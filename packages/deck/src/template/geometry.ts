@@ -24,7 +24,11 @@ const LEDE_STEPS = [28, 24, 18];
 const TALK_H = 32;
 const META_H = 48;
 const SOURCE_H = 24;
-const SOURCE_GAP = 8;
+// One line of our body text (--t2) between the last content and the source line; inside a card the source also clears the card's side inset.
+const SOURCE_GAP = 25;
+type TitleAnchor = 'top' | 'middle' | 'bottom';
+const ANCHOR_JUSTIFY: Record<TitleAnchor, string> = { top: 'flex-start', middle: 'center', bottom: 'flex-end' };
+const ANCHOR_ALIGN: Record<TitleAnchor, string> = { top: 'start', middle: 'center', bottom: 'end' };
 
 export function boxedFrame(f: FrameJson): boolean {
   return KIND_NAMES.some((k) => f.kinds[k].title.from === 'read');
@@ -201,7 +205,7 @@ function sourceSlot(m: MaterialJson, k: FrameKind, kind: KindName, ground: strin
   }
   // A body box too small for a line of ours and our source: place the source just below it, above their footer.
   const body = k.body.box;
-  const r: Box = [body[0], Math.min(810 - SOURCE_H, body[1] + body[3] + 4), Math.min(body[2], 1440 - 16 - body[0]), SOURCE_H];
+  const r: Box = [body[0], Math.min(810 - SOURCE_H, body[1] + body[3] + SOURCE_GAP), Math.min(body[2], 1440 - 16 - body[0]), SOURCE_H];
   const hard: Box[] = [k.title.box, k.body.box, k.page.box];
   if (k.label.text.value.trim() || kind !== 'dark') hard.push(k.label.box);
   for (const fx of k.fixed ?? []) hard.push(fx.box.box);
@@ -247,11 +251,14 @@ function contentAvailBottom(m: MaterialJson, k: FrameKind, ground: string): numb
   const card = cardOf(m, k, ground);
   if (!card) return base[1] + base[3];
   const top = Math.min(base[1], card[1] + 8);
-  let bottomLimit = card[1] + card[3] - 8;
+  // The source line keeps at least the card's side inset from the card's bottom edge, and stays inside the body box.
+  const sideLeft = base[0] - card[0], sideRight = card[0] + card[2] - (base[0] + base[2]);
+  const sideInset = Math.max(0, Math.min(sideLeft, sideRight) >= 0 ? Math.max(sideLeft, sideRight) : 0);
+  let bottomLimit = Math.min(base[1] + base[3], card[1] + card[3] - sideInset);
   if (k.page.box[1] > top) bottomLimit = Math.min(bottomLimit, k.page.box[1] - 8);
   if (k.source.box[1] > top) bottomLimit = Math.min(bottomLimit, k.source.box[1] - 8);
   if (k.label.text.value.trim() && k.label.box[1] > top) bottomLimit = Math.min(bottomLimit, k.label.box[1] - 12);
-  return Math.max(base[1] + base[3], bottomLimit);
+  return Math.max(base[1] + 80 + SOURCE_H + SOURCE_GAP, bottomLimit);
 }
 function stageBox(m: MaterialJson, k: FrameKind, ground: string): Box {
   const base = k.body.box;
@@ -349,6 +356,11 @@ export function learnedCss(rt: ResolvedTemplate): string {
     section: `${NR} .slide:has(.section):not(:has(.cover))`,
   };
   const ink = (name: string): string => name.startsWith('#') ? cssColor(name) : colourCss(name);
+  const titleAlign = m.parts.title.align?.value === 'center' ? 'center' : 'left';
+  const anchorOf = (k: FrameKind): TitleAnchor => {
+    const a = k.title.anchor?.value;
+    return a === 'middle' || a === 'bottom' ? a : 'top';
+  };
   // Their page number stays in its frame box when the chapter line takes the foot: the chapter line is ours.
   rules.push(`${NR} .slide:has(.section):has(>.talk)>.foot{display:flex}`);
   rules.push(`${NR} .slide:has(.section):has(>.talk)>.foot>.source{display:none}`);
@@ -374,8 +386,11 @@ export function learnedCss(rt: ResolvedTemplate): string {
   }
   // Our body words take the body pair; only the title slots take the title pair.
   rules.push(`${P} .slide{color:var(--body)}`);
-  // Inside a learned frame's body our layouts take the next smaller step of our scale, so they fit the smaller placeholder.
-  rules.push(`${P} .slide .stage{--t4:28px;--t5:34px;--t6:44px;--t7:69px;--t8:86px;--t9:108px;--sub:var(--body)}`);
+  // Inside a learned frame's body our layouts take smaller steps of our scale and tighter spacing, so they fit the smaller placeholder above the source line.
+  rules.push(`${P} .slide .stage{--t4:28px;--t5:34px;--t6:44px;--t7:69px;--t8:69px;--t9:108px;--sub:var(--body)}`);
+  rules.push(`${P} .slide .stage .finding .copy{padding-top:24px}`);
+  rules.push(`${P} .slide .stage .verdict{gap:16px}`);
+  rules.push(`${P} .slide .stage .verdict>header{gap:12px}`);
   // Our labels and figure words inside the body take the body pair, never the title pair (they are not titles).
   rules.push(`${P} .slide .stage .label{color:var(--body)}`);
   rules.push(`${P} .slide .stage :is(.panel--deep,.option.on,.layer.on,.quad>.cell.on,.tag--on,.app .line.on) .label{color:inherit}`);
@@ -399,7 +414,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     if (k.label.text.value) rules.push(`${S} .tpl-label{color:${ink(m.textPairs[kind].footer.color.value)}}`);
     // Our source line stands inside the body box, above their footer (or just below a body box too small for both).
     const ss = sourceSlot(m, k, kind, hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF');
-    rules.push(`${S} .foot .source{position:absolute;left:${cssPx(ss.left)};top:${cssPx(ss.top)};width:${cssPx(ss.width)};height:${cssPx(ss.height)};margin:0;display:flex;align-items:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;clip-path:inset(0);color:${ss.color};font-size:var(--t1);line-height:1.3}`);
+    rules.push(`${S} .foot .source{position:absolute;left:${cssPx(ss.left)};top:${cssPx(ss.top)};width:${cssPx(ss.width)};height:${cssPx(ss.height)};margin:0;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;clip-path:inset(0);color:${ss.color};font-size:var(--t1);line-height:${cssPx(ss.height)}}`);
     // Page number in its own box and style when the layout has one.
     if (k.pageStyle) {
       const align = k.pageStyle.align.value;
@@ -417,14 +432,23 @@ export function learnedCss(rt: ResolvedTemplate): string {
     if (t) {
       rules.push(`${S}{display:block;padding:0}`);
       rules.push(`${S} .stage{position:absolute;left:${cssPx(k.body.box[0])};top:${cssPx(k.body.box[1])};width:${cssPx(k.body.box[2])};height:${cssPx(Math.max(80, k.body.box[3] - SOURCE_H - SOURCE_GAP))}}`);
+      const anchor = anchorOf(k);
       if (spec.kickerBody) {
-        rules.push(`${S} .head{position:static;display:block}`);
-        rules.push(`${S} .head h2{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};max-width:none}`);
-        rules.push(`${S} .head .kicker{position:absolute;left:${cssPx(k.body.box[0])};top:${cssPx(k.body.box[1])};width:${cssPx(k.body.box[2])};z-index:1}`);
+        if (anchor !== 'top') {
+          rules.push(`${S} .head{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};height:${cssPx(k.title.box[3])};display:flex;flex-direction:column;justify-content:${ANCHOR_JUSTIFY[anchor]};gap:0}`);
+          rules.push(`${S} .head h2{position:static;left:auto;top:auto;width:100%;max-width:none}`);
+          rules.push(`${S} .head .kicker{position:absolute;left:0;top:${cssPx(k.body.box[1] - t.top)};width:${cssPx(t.width)};z-index:1;text-align:${titleAlign}}`);
+        } else {
+          rules.push(`${S} .head{position:static;display:block}`);
+          rules.push(`${S} .head h2{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};max-width:none}`);
+          rules.push(`${S} .head .kicker{position:absolute;left:${cssPx(t.left)};top:${cssPx(k.body.box[1])};width:${cssPx(t.width)};z-index:1;text-align:${titleAlign}}`);
+        }
         rules.push(`${S}:has(.head .kicker) .stage{top:${cssPx(k.body.box[1] + 32)};height:${cssPx(Math.max(80, k.body.box[3] - 32 - SOURCE_H - SOURCE_GAP))}}`);
       } else {
-        rules.push(`${S} .head{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};height:auto;display:grid;gap:10px}`);
+        const anchored = anchor !== 'top' ? `height:${cssPx(k.title.box[3])};align-content:${ANCHOR_ALIGN[anchor]};` : 'height:auto;';
+        rules.push(`${S} .head{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};${anchored}display:grid;gap:10px}`);
         rules.push(`${S} .head h2{max-width:none}`);
+        rules.push(`${S} .head .kicker{text-align:${titleAlign}}`);
       }
     }
     for (const kind of KIND_NAMES) {
@@ -448,23 +472,35 @@ export function learnedCss(rt: ResolvedTemplate): string {
     const t = spec.titleFit!;
     const sb = stageBox(m, k, hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF');
     rules.push(`${S} .stage{position:absolute;left:${cssPx(sb[0])};top:${cssPx(sb[1])};width:${cssPx(sb[2])};height:${cssPx(sb[3])}}`);
+    const anchor = anchorOf(k);
     if (spec.kickerBody) {
-      rules.push(`${S} .head{position:static;display:block}`);
-      rules.push(`${S} .head h2{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};max-width:none}`);
-      rules.push(`${S} .head .kicker{position:absolute;left:${cssPx(k.body.box[0])};top:${cssPx(k.body.box[1])};width:${cssPx(k.body.box[2])};z-index:1}`);
+      if (anchor !== 'top') {
+        rules.push(`${S} .head{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};height:${cssPx(k.title.box[3])};display:flex;flex-direction:column;justify-content:${ANCHOR_JUSTIFY[anchor]};gap:0}`);
+        rules.push(`${S} .head h2{position:static;left:auto;top:auto;width:100%;max-width:none}`);
+        rules.push(`${S} .head .kicker{position:absolute;left:0;top:${cssPx(k.body.box[1] - t.top)};width:${cssPx(t.width)};z-index:1;text-align:${titleAlign}}`);
+      } else {
+        rules.push(`${S} .head{position:static;display:block}`);
+        rules.push(`${S} .head h2{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};max-width:none}`);
+        rules.push(`${S} .head .kicker{position:absolute;left:${cssPx(t.left)};top:${cssPx(k.body.box[1])};width:${cssPx(t.width)};z-index:1;text-align:${titleAlign}}`);
+      }
       rules.push(`${S}:has(.head .kicker) .stage{top:${cssPx(sb[1] + 32)};height:${cssPx(sb[3] - 32)}}`);
     } else {
-      rules.push(`${S} .head{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};height:auto;display:grid;gap:10px}`);
+      const anchored = anchor !== 'top' ? `height:${cssPx(k.title.box[3])};align-content:${ANCHOR_ALIGN[anchor]};` : 'height:auto;';
+      rules.push(`${S} .head{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};${anchored}display:grid;gap:10px}`);
       rules.push(`${S} .head h2{max-width:none}`);
+      rules.push(`${S} .head .kicker{text-align:${titleAlign}}`);
     }
   }
   {
     const spec = layout.kinds.cover;
     const S = nsel.cover;
     const t = spec.titleFit!, l = spec.ledeFit!;
+    const anchor = anchorOf(f.kinds.cover);
+    const titleTop = anchor === 'bottom' ? t.top + f.kinds.cover.title.box[3] : anchor === 'middle' ? t.top + f.kinds.cover.title.box[3] / 2 : t.top;
+    const titleShift = anchor === 'bottom' ? ';transform:translateY(-100%)' : anchor === 'middle' ? ';transform:translateY(-50%)' : '';
     rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
     rules.push(`${S} .cover{display:block;height:auto}`);
-    rules.push(`${S} .cover>h1{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};max-width:none}`);
+    rules.push(`${S} .cover>h1{position:absolute;left:${cssPx(t.left)};top:${cssPx(titleTop)};width:${cssPx(t.width)};max-width:none${titleShift}}`);
     rules.push(`${S} .cover>.lede{position:absolute;left:${cssPx(l.left)};top:${cssPx(l.top)};width:${cssPx(l.width)};max-width:none;margin:0}`);
     if (spec.meta) {
       const ms = spec.meta;
@@ -484,17 +520,24 @@ export function learnedCss(rt: ResolvedTemplate): string {
     const spec = layout.kinds.dark;
     const S = nsel.dark;
     const t = spec.titleFit!, l = spec.ledeFit!;
+    const anchor = anchorOf(f.kinds.dark);
+    const titleTop = anchor === 'bottom' ? t.top + f.kinds.dark.title.box[3] : anchor === 'middle' ? t.top + f.kinds.dark.title.box[3] / 2 : t.top;
+    const titleShift = anchor === 'bottom' ? ';transform:translateY(-100%)' : anchor === 'middle' ? ';transform:translateY(-50%)' : '';
     rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
     rules.push(`${S} .statement{display:block;max-width:none}`);
-    rules.push(`${S} .statement h1{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};max-width:none}`);
+    rules.push(`${S} .statement h1{position:absolute;left:${cssPx(t.left)};top:${cssPx(titleTop)};width:${cssPx(t.width)};max-width:none${titleShift}}`);
     rules.push(`${S} .statement .lede{position:absolute;left:${cssPx(l.left)};top:${cssPx(l.top)};width:${cssPx(l.width)};max-width:none;margin:0}`);
   }
   {
     const spec = layout.kinds.section;
     const S = nsel.section;
     const z = spec.section!;
+    const anchor = anchorOf(f.kinds.section);
+    const kb = f.kinds.section.title.box;
     rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
-    rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(z.top)};width:${cssPx(z.width)};height:${cssPx(z.height)};max-width:none;display:grid;align-content:start;gap:20px}`);
+    if (anchor === 'bottom') rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:auto;bottom:${cssPx(810 - (kb[1] + kb[3]))};width:${cssPx(z.width)};height:auto;max-width:none;display:grid;align-content:start;gap:20px}`);
+    else if (anchor === 'middle') rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(kb[1] + kb[3] / 2)};transform:translateY(-50%);width:${cssPx(z.width)};height:auto;max-width:none;display:grid;align-content:start;gap:20px}`);
+    else rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(z.top)};width:${cssPx(z.width)};height:${cssPx(z.height)};max-width:none;display:grid;align-content:start;gap:20px}`);
     if (spec.talk) {
       const ts = spec.talk;
       rules.push(`${S}>.talk{position:absolute;grid-row:auto;left:${cssPx(ts.left)};top:${cssPx(ts.top)};width:${cssPx(ts.width)};height:auto;z-index:1;color:${ts.color};font-size:var(--t1);line-height:1.2}`);

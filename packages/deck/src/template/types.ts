@@ -112,7 +112,7 @@ export interface PageStyle {
 export interface FrameKind {
   ground: Value<string>;
   dark: Value<boolean>;
-  title: { box: Box; from: From; page?: string };
+  title: { box: Box; from: From; page?: string; anchor?: Value<'top' | 'middle' | 'bottom'> };
   body: BoxValue;
   logos: BoxValue[];
   label: { box: Box; text: Value<string>; from: From; page?: string };

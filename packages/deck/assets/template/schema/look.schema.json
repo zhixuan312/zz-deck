@@ -382,6 +382,27 @@
                         },
                         "page": {
                           "type": "string"
+                        },
+                        "anchor": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "value",
+                            "from"
+                          ],
+                          "properties": {
+                            "value": {
+                              "enum": [
+                                "top",
+                                "middle",
+                                "bottom"
+                              ]
+                            },
+                            "from": {
+                              "$ref": "#/$defs/from"
+                            }
+                          },
+                          "description": "Their title box's vertical anchor, read from the PowerPoint placeholder."
                         }
                       }
                     },

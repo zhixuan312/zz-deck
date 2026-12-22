@@ -539,8 +539,19 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
     if (!k) { issues.push({ file: F, item: `${P}.kinds.${kindName}`, message: 'the kind is missing' }); continue; }
     for (const key of Object.keys(k)) if (!(KIND_KEYS as readonly string[]).includes(key)) issues.push({ file: F, item: `${P}.${kindName}.${key}`, message: `the name "${key}" is not in the schema` });
     if (!k.ground?.value || (!(k.ground.value in colors) && !isHexColour(String(k.ground.value)))) issues.push({ file: F, item: `${P}.${kindName}.ground`, message: 'the colour is not a hex colour or a name in material' });
-    if (k.title) checkBox(`${P}.${kindName}.title`, k.title.box, issues);
-    else issues.push({ file: F, item: `${P}.${kindName}.title`, message: 'the title is missing' });
+    if (k.title) {
+      checkBox(`${P}.${kindName}.title`, k.title.box, issues);
+      for (const key of Object.keys(k.title)) if (!['box', 'from', 'page', 'anchor'].includes(key)) issues.push({ file: F, item: `${P}.${kindName}.title.${key}`, message: `the name "${key}" is not in the schema` });
+      const anchor = (k.title as unknown as { anchor?: { value?: unknown; from?: unknown } }).anchor;
+      if (anchor !== undefined) {
+        if (!anchor || typeof anchor !== 'object') issues.push({ file: F, item: `${P}.${kindName}.title.anchor`, message: 'the title anchor must be an object with a value and from' });
+        else {
+          for (const key of Object.keys(anchor)) if (!['value', 'from'].includes(key)) issues.push({ file: F, item: `${P}.${kindName}.title.anchor.${key}`, message: `the name "${key}" is not in the schema` });
+          if (!['top', 'middle', 'bottom'].includes(String(anchor.value))) issues.push({ file: F, item: `${P}.${kindName}.title.anchor`, message: 'the title anchor must be top, middle or bottom' });
+          if (!['read', 'measured', 'chosen', 'ours'].includes(String(anchor.from))) issues.push({ file: F, item: `${P}.${kindName}.title.anchor`, message: 'the title anchor must say where it came from' });
+        }
+      }
+    } else issues.push({ file: F, item: `${P}.${kindName}.title`, message: 'the title is missing' });
     if (k.body) {
       const ok = checkBox(`${P}.${kindName}.body`, k.body.box, issues);
       const [, , w, h] = k.body.box ?? [0, 0, 0, 0];

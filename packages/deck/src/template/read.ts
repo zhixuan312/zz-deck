@@ -235,6 +235,13 @@ function pairOf(ctx: Ctx, entry: PptxHolder | undefined, ground: Value<string>, 
   return { color: { value: fallback, from: 'ours' }, ground: { ...ground }, from: 'ours' };
 }
 
+function titleAnchor(a: string | undefined): 'top' | 'middle' | 'bottom' {
+  const v = (a ?? 'top').toLowerCase();
+  if (v === 'ctr' || v === 'center' || v === 'middle') return 'middle';
+  if (v === 'b' || v === 'bottom') return 'bottom';
+  return 'top';
+}
+
 function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withMaster: boolean, fallback: KindBuild | null): KindBuild {
   const title = hold(ctx, layout, kindName === 'cover' ? ['ctrTitle', 'title'] : ['title'], withMaster);
   const sub = hold(ctx, layout, kindName === 'cover' ? ['subTitle', 'body'] : ['subTitle', 'body'], withMaster);
@@ -285,7 +292,9 @@ function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withM
     }
   }
   const frame: FrameKind = {
-    ground, dark: { value: dark, from: 'read' }, title: { box: titleBox, from: 'read' }, body: { box: bodyBox, from: 'read' },
+    ground, dark: { value: dark, from: 'read' },
+    title: { box: titleBox, from: 'read', ...(title ? { anchor: { value: titleAnchor(title.anchor), from: 'read' as const } } : {}) },
+    body: { box: bodyBox, from: 'read' },
     logos: boxes.map((b) => ({ box: b, from: 'read' })),
     label,
     titleMark: null,
