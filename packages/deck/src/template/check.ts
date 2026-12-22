@@ -552,6 +552,7 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
       checkBox(`${P}.${kindName}.${key}`, (value as { box?: unknown }).box, issues);
     }
     if (k.label && !k.label.text) issues.push({ file: F, item: `${P}.${kindName}.label.text`, message: 'the label text is missing' });
+    else if (k.label && (typeof k.label.text !== 'object' || typeof (k.label.text as { value?: unknown }).value !== 'string')) issues.push({ file: F, item: `${P}.${kindName}.label.text`, message: 'the label text must be a value with a string' });
     if (k.pageStyle !== undefined) {
       const ps = k.pageStyle as unknown as Record<string, { value?: unknown } | undefined>;
       if (!ps || typeof ps !== 'object') issues.push({ file: F, item: `${P}.${kindName}.pageStyle`, message: 'pageStyle must be an object' });
@@ -573,6 +574,7 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
     });
     (k.fixed ?? []).forEach((item, i) => {
       checkBox(`${P}.${kindName}.fixed.${i}`, item.box?.box, issues);
+      if (!item.text || typeof item.text !== 'object' || typeof (item.text as { value?: unknown }).value !== 'string') issues.push({ file: F, item: `${P}.${kindName}.fixed.${i}.text`, message: 'the fixed text must be a value with a string' });
       const fc = item.color?.value;
       if (item.color !== undefined && (typeof fc !== 'string' || (!(fc in colors) && !isHexColour(fc)))) issues.push({ file: F, item: `${P}.${kindName}.fixed.${i}.color`, message: 'the colour is not a hex colour or a name in material' });
     });
