@@ -152,8 +152,8 @@ export function writeProof(folder: string, lang: 'zh-CN' | 'en-US', outFile: str
     };
     const g = family.family.general;
     const vars = {
-      ink: cssColor(family.base.ink), card: cssColor(family.base['wh' + 'ite']),
-      quiet: cssColor(g['pigment-text']), paper: cssColor(g.whisper), line: cssColor(g['part-line']), accent: cssColor(g.pigment),
+      ink: cssColor(family.base.ink), card: cssColor(g.whisper),
+      quiet: cssColor(g['pigment-text']), paper: cssColor(g['pigment-soft']), line: cssColor(g['part-line']), accent: cssColor(g.pigment),
     };
     const html = `<!doctype html>
 <html lang="${lang}">
