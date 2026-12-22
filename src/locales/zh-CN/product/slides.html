@@ -1,0 +1,48 @@
+<section class="slide" data-slide-id="arrival" data-chapter="问题" data-ground="paper" aria-label="车还没出发，就能约好卸货时间">
+<div class="stage"><div class="cover">
+<p class="eyebrow" data-sign>到仓预约</p>
+<h1>车还没出发，<br>就能约好卸货时间</h1>
+<p class="lede">司机选时段，仓库留好卸货口。</p>
+<p class="meta"><span>东仓试点提案</span><span>虚构产品演示</span></p>
+</div></div>
+<aside class="notes" hidden><p>假设你要送货去东仓。九点钟最方便，但大家也都这么想。要是出发前就知道哪一趟不用排长队呢？</p></aside>
+</section>
+
+<section class="slide" data-slide-id="peak" data-chapter="问题" aria-label="早上九点到仓，司机等得最久">
+<header class="head"><h2>早上九点到仓，司机等得最久</h2></header>
+<div class="stage"><div class="finding">
+<div class="copy"><p class="label">九点比十点多等</p><p class="figure-no">26<small>分钟</small></p><h3>九点等 42 分钟，十点等 16 分钟</h3><p>预约能省下其中多少，现在还不知道，要等试点验证。</p></div>
+<figure class="fig" data-fig="columns" aria-label="各时段平均等候时间。八点 18 分钟，九点 42 分钟，十点 16 分钟，十一点 12 分钟。"><script type="application/json">{"unit":" 分钟","items":[["08:00",18],["09:00",42,1],["10:00",16],["11:00",12]]}</script></figure>
+</div></div>
+<p class="source">出处：<a href="#/doc/九点的队">九点的队</a> · 模拟数据，四周，从签到到开始卸货</p>
+<aside class="notes" hidden><p>这是两个时段的差值。预约后究竟能省多少时间，需要试点来验证。</p></aside>
+</section>
+
+<section class="slide" data-slide-id="booking" data-chapter="试点" data-ground="mist" aria-label="九点已满，司机可以直接约十点">
+<header class="head"><h2>九点已满，司机可以直接约十点</h2></header>
+<div class="stage"><div class="split">
+<div class="copy"><h3>仓库先设好名额</h3><p class="lede">司机看一眼就知道哪个时段有空位。选好时间，确认后就能拿到预约号。</p><p>临时要改时间？新时段确认后，再把原来的名额让出来。</p></div>
+<div class="app"><header>东仓 · 周四上午</header><div>
+<div class="line"><span>09:00 – 10:00</span><span>已满</span></div>
+<div class="line on"><b>10:00 – 11:00</b><b>已选 · 还剩 2 个名额</b></div>
+<div class="line"><span>11:00 – 12:00</span><span>还剩 4 个名额</span></div>
+<span class="go">确认预约</span>
+</div></div></div></div>
+<p class="source">出处：<a href="#/doc/司机怎么预约">司机怎么预约</a> · 概念界面，时段和余量均为示例</p>
+<aside class="notes" hidden><p>司机只需要知道还能选哪个时段。仓库负责定名额，司机不需要打电话确认。</p></aside>
+</section>
+
+<section class="slide" data-slide-id="guardrail" data-chapter="试点" data-ground="night" aria-label="没有预约的车，也能照常卸货">
+<div class="stage"><div class="statement"><h1>没有预约的车，<br>也能照常卸货。</h1><p class="lede">一个卸货口接受预约，另外两个先到先卸。</p></div></div>
+<p class="source">出处：<a href="#/doc/没预约的车照常卸货">没预约的车照常卸货</a></p>
+<aside class="notes" hidden><p>如果预约系统离线，当班调度员就把三个卸货口都切回现场排队。</p></aside>
+</section>
+
+<section class="slide" data-slide-id="pilot" data-chapter="请决定" data-ground="paper" aria-label="请批准东仓试行两周">
+<div class="stage"><div class="verdict">
+<header><p class="label">请运营负责人决定</p><h1>东仓先试<span class="em">两周</span></h1><p class="lede">目标是平均少等 5 分钟，未预约车辆的平均等候时间也不能增加。</p></header>
+<ol><li><h3>开始前</h3><p>调度组按过去四周的记录，算出上午的平均等候时间。</p></li><li><h3>试行期间</h3><p>门岗登记每辆车的预约状态、签到时间和开始卸货时间。</p></li><li><h3>两周后</h3><p>运营组核对两项目标。两项都达到，再讨论扩大试点。</p></li></ol>
+</div></div>
+<p class="source">出处：<a href="#/doc/请批准的事">请批准的事</a>、<a href="#/doc/试点看哪两个数">试点看哪两个数</a> · 提案，前后按相同时段比较</p>
+<aside class="notes" hidden><p>两周后要看两个数。第一个是全部车的平均时间，第二个是无预约车辆的平均时间。两者都和试点前的现场排队均值比较。</p></aside>
+</section>

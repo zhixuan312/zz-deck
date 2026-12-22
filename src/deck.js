@@ -1,0 +1,561 @@
+(()=>{
+if(/[?&]report\b/.test(location.search)){window.deckErrors=[];addEventListener('error',e=>deckErrors.push(e.message))}
+// A picture for the check command is taken at once, so nothing may still be moving.
+if(/[?&](report|shot)\b/.test(location.search)){const still=document.createElement('style');still.textContent='*,*::before,*::after{transition:none!important;animation:none!important}';document.head.append(still)}
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const root=document.documentElement,stage=$('#stage'),slides=$$('.slide',stage);
+for(const u of $$('.figure-no small',stage))u.classList.toggle('han',/^[\u2e80-\u9fff]/.test(u.textContent.trim()));
+if(!slides.length)return;
+const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const doc=$('#doc'),man=JSON.parse($('#deck-manifest').textContent),entry=s=>man.slides.find(e=>e.id===s.dataset.slideId)||{};
+// The viewer's own words are English in every deck, whatever language its slides are written in.
+const words={contents:'Contents',notes:'Notes',guide:'Guide',code:'Code',check:'Check',find:'Find a slide',overview:'Overview',read:'Read',present:'Present',back:'Back',none:'This slide has no notes.',more:'Notes',prev:'Previous',next:'Next',close:'Close',ok:'Every slide passes.'};
+const title=s=>s.getAttribute('aria-label')||'',NS='http://www.w3.org/2000/svg';
+const viewerIcons=/*ICONS*/{},signs=/*SIGNS*/{},LIGHT=/*LIGHT*/"";
+// The light is drawn once in each place it stands, each drawing with its own names.
+const light=k=>LIGHT.replace(/(id="|url\(#)/g,'$1'+k);
+const markup=man.guide?new Map(slides.map(s=>[s,s.outerHTML])):null;
+const hasSource=new Set(slides.filter(s=>$('.source',s)?.textContent.trim())),last0=slides.length-1;
+// The talk's chapters, in order: a run of slides that name the same chapter.
+const chapters=[];
+slides.forEach((s,i)=>{const c=s.dataset.chapter||'',l=chapters.at(-1);if(l&&l.name===c)l.n++;else chapters.push({name:c,from:i,n:1})});
+// A cover and a closing sentence are not chapters of their own: each joins the chapter beside it.
+if(chapters.length>1&&chapters[0].n===1&&$('.cover',slides[0])){chapters[1].from=0;chapters[1].n++;chapters.shift()}
+const closing=chapters.length>1&&chapters.at(-1).n===1&&$('.statement',slides[last0])&&!$(':scope>.head',slides[last0]);
+if(closing){chapters.at(-2).n++;chapters.pop()}
+const named=chapters.length>1&&chapters.every(c=>c.name);
+const chapterOf=i=>chapters.find(c=>i<c.from+c.n).name;
+slides.forEach((s,i)=>{
+  const frame=document.createElement('div');frame.className='frame';frame.tabIndex=-1;s.before(frame);frame.append(s);
+  for(const host of $$('[data-sign]',s)){
+    const sign=signs[root.dataset.product];
+    if(sign){host.innerHTML=sign;host.classList.add('product-sign')}
+  }
+  const foot=document.createElement('div'),src=s.querySelector(':scope>.source');foot.className='foot';
+  if(src)foot.append(src);else{const c=document.createElement('p');c.className='source';c.textContent=closing&&i===last0?'':chapterOf(i);foot.append(c)}
+  const n=document.createElement('p');n.className='no';n.textContent=String(i+1).padStart(2,'0');
+  foot.append(n);s.append(foot);
+  // The chapter stands over the title. A slide with no title of its own says it in the foot, where a source would stand.
+  const head=$(':scope>.head',s);
+  if(head&&named&&chapterOf(i).trim()!==title(s).trim()){const k=document.createElement('p');k.className='kicker';k.textContent=chapterOf(i);head.prepend(k)}
+  if(head&&!src)foot.firstElementChild.textContent='';
+  // A slide that opens the talk or opens a chapter draws the whole line, with each chapter's name.
+  const opens=i===0&&$('.cover',s)&&!s.matches('.bleed'),turns=!!$('.section',s);
+  if(named&&(opens||turns)){
+    const at=chapters.findIndex(c=>i<c.from+c.n);
+    s.insertAdjacentHTML('beforeend',`<div class="talk" aria-hidden="true">${chapters.map((c,k)=>`<span class="${k<at?'read':turns&&k===at?'now':''}${k>chapters.length/2?' end':''}" style="flex:${c.n} 1 0"><i></i><b>${esc(c.name)}</b></span>`).join('')}</div>`);
+  }
+  // Rows, table rows, layers and dates stand at their own height: the count chooses it.
+  for(const el of $$('.rows,.layers,.timeline,.table,.metrics',s)){
+    const count=el.matches('.table')?$$('tbody tr',el).length:el.matches('.metrics')?(el.children.length<4?1:Math.ceil(el.children.length/2)):el.children.length;
+    for(const t of [el,el.matches('.rows')&&el.parentElement.matches('.split')?el.parentElement:null])if(t){t.dataset.rows=count;t.style.setProperty('--n',count)}
+  }
+  const notes=$('.notes',s);if(notes){notes.hidden=true;const d=document.createElement('details');d.innerHTML=`<summary>${words.more}</summary>${notes.innerHTML}`;frame.append(d)}
+});
+/* Checks. Each returns [name, what is wrong]. */
+const textRects=el=>{const out=[],w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;while(n=w.nextNode()){if(!n.textContent.trim()||n.parentElement.closest('script,style,.notes,svg'))continue;const r=document.createRange();r.selectNodeContents(n);const b=r.getBoundingClientRect();if(b.width)out.push([n.parentElement,b])}return out};
+const rgb=c=>{const m=c.match(/[\d.]+/g);return m?[+m[0],+m[1],+m[2],m[3]===undefined?1:+m[3]]:[0,0,0,0]};
+const lum=c=>{const a=c.slice(0,3).map(v=>(v/=255)<=.03928?v/12.92:((v+.055)/1.055)**2.4);return .2126*a[0]+.7152*a[1]+.0722*a[2]};
+function ground(el){let acc=[255,255,255];const st=[];for(let n=el;n&&n!==stage;n=n.parentElement){const c=rgb(getComputedStyle(n).backgroundColor);if(c[3]>0)st.push(c);if(c[3]===1)break}for(const c of st.reverse())acc=acc.map((v,i)=>c[i]*c[3]+v*(1-c[3]));return acc}
+// What can be wrong inside a drawn figure: a label outside it, or two labels on each other. k is one drawn unit on the screen.
+function labels(g){
+  const pic=$('svg',g),out=[];if(!pic)return out;
+  const gb=pic.getBoundingClientRect(),k=gb.width/pic.viewBox.baseVal.width,t=$$('text',pic).filter(x=>x.textContent).map(x=>[x,x.getBoundingClientRect()]);
+  const o=t.find(([,b])=>b.left<gb.left-4*k||b.right>gb.right+4*k||b.top<gb.top-6*k||b.bottom>gb.bottom+6*k);if(o)out.push('A label leaves the figure: "'+o[0].textContent+'".');
+  const p=4*k;outer:for(let i=0;i<t.length;i++)for(let j=i+1;j<t.length;j++){const a=t[i][1],b=t[j][1];if(Math.min(a.right,b.right)-Math.max(a.left,b.left)>p&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>a.height*.32){out.push(`Two labels touch: "${t[i][0].textContent}" and "${t[j][0].textContent}".`);break outer}}
+  return out;
+}
+function check(s){
+  const bad=[],box=s.getBoundingClientRect(),k=box.width/1440,st=$('.stage',s),sb=st.getBoundingClientRect(),texts=textRects(s);
+  if(!$('h1,h2,h3,blockquote',s))bad.push(['Title','The slide has no heading.']);
+  for(const img of $$('img',s))if(img.complete&&!img.naturalWidth)bad.push(['Image','An embedded picture could not be displayed.']);
+  const h=$('.head h2',s);if(h&&h.getBoundingClientRect().height/k>parseFloat(getComputedStyle(h).lineHeight)*2.3)bad.push(['Title','The title runs past two lines. Shorten it.']);
+  const tall=(e,n)=>{const c=getComputedStyle(e);return e.getBoundingClientRect().height/k>(parseFloat(c.lineHeight)||parseFloat(c.fontSize)*1.2)*n};
+  const big=$$('.figure-no',s).find(e=>tall(e,1.5));if(big)bad.push(['Fit','A large number runs past one line: "'+big.textContent.trim().slice(0,30)+'". Shorten it, or set its unit in <small>.']);
+  const say=$('.statement h1',s);if(say&&tall(say,4.4))bad.push(['Fit','The statement runs past four lines. Keep it to 14 words.']);
+  const out=texts.filter(([e,b])=>{const c=e.closest('.panel,.app,.cell,.layer,.core,.step,td,th')?.getBoundingClientRect()||box;return b.left<c.left-2*k||b.right>c.right+2*k||b.top<c.top-2*k||b.bottom>c.bottom+2*k||b.bottom>box.bottom-12*k});
+  const inStage=textRects(st).filter(([,b])=>b.bottom>sb.bottom+3*k||b.top<sb.top-3*k);
+  if(out.length||inStage.length)bad.push(['Fit','Text leaves its box: "'+(out[0]||inStage[0])[0].textContent.trim().slice(0,50)+'". Cut words or split the slide.']);
+  const small=texts.filter(([e])=>parseFloat(getComputedStyle(e).fontSize)<18);if(small.length)bad.push(['Size','Text is under 18: "'+small[0][0].textContent.trim().slice(0,40)+'".']);
+  if(!$('.cover,.statement,.section,.quote',s)&&!s.matches('.bleed,.full')){
+    const bs=[...textRects(st).map(x=>x[1]),...$$('svg,img,.panel,.cell,.layer,.ring,.app,.step,.swatches>div',st).map(e=>e.getBoundingClientRect())],top=Math.min(...bs.map(b=>b.top)),bot=Math.max(...bs.map(b=>b.bottom));
+    if(!bs.length){if(!$('.fig',st))bad.push(['Stage','The stage is empty. Give the slide a layout.'])}
+    else if((bot-top)/sb.height<($('.steps,.metrics[data-rows="1"]',st)?.45:.6))bad.push(['Fill','The content uses '+Math.round((bot-top)/sb.height*100)+'% of the stage height. Add what is missing, or take a layout made for fewer points.']);
+  }
+  for(const [e] of texts){const bg=ground(e),c=rgb(getComputedStyle(e).color),a=lum(c.slice(0,3).map((v,i)=>v*c[3]+bg[i]*(1-c[3]))),b=lum(bg),r=(Math.max(a,b)+.05)/(Math.min(a,b)+.05);if(!e.closest('.visual')&&r<4.5){bad.push(['Contrast',`${r.toFixed(1)}:1 on "${e.textContent.trim().slice(0,40)}".`]);break}}
+  for(const g of $$('.fig',s)){
+    if(g._bad||!$('svg',g)){bad.push(['Figure','The figure could not be drawn: '+(g._bad||'no data')+'.']);continue}
+    if(!g.getAttribute('aria-label'))bad.push(['Figure','The figure needs an aria-label that says what it shows, with its numbers.']);
+    if(/(?:NaN|Infinity)/.test($('svg',g).innerHTML))bad.push(['Figure','A chart value has no valid position.']);
+    for(const m of labels(g))bad.push(['Figure',m]);
+  }
+  if($('.fig:not([data-fig=map],[data-fig=loop],[data-fig=sequence],[data-fig=venn]),.table--data',s)&&!hasSource.has(s))bad.push(['Source','Say where the figures come from in a .source line.']);
+  const sl=$('.foot .source',s);if(sl&&hasSource.has(s)&&!$('.cover',s)&&sl.getBoundingClientRect().height/k>parseFloat(getComputedStyle(sl).lineHeight)*1.6)bad.push(['Source','The source line runs past one line. Shorten it.']);
+  if($$('img',s).some(i=>!i.hasAttribute('alt')))bad.push(['Image','An image has no alt text.']);
+  const left=s.textContent.match(/\{\{?[a-z][^{}"]{1,40}\}\}?/i);if(left&&!$('.fig',s))bad.push(['Draft','An authoring field is left: '+left[0]]);
+  // Notes, which a person judges: they do not fail the check.
+  const marked=$('.on,.em,.panel--deep,.tag--on,.row--on',s)||$$('.fig script',s).some(x=>/,\s*1\s*\]|"focus"|"on"/.test(x.textContent));
+  if(!marked&&!$('.figure-no',st)&&$('.table,.fig[data-fig=columns],.fig[data-fig=bars],.fig[data-fig=line]',st))bad.push(['Mark','Nothing in the table or chart is marked. When the claim rests on one row, cell, bar or line, mark it.']);
+  // What the build found when it looked for this slide's numbers in the sections it cites.
+  for(const f of man.numbers||[])if(f.id===s.dataset.slideId)bad.push(['Number',f.say]);
+  return bad;
+}
+
+const W=Object.assign(words,{menu:'More',
+  exit:'Exit',single:'Slide',empty:'No matching slides. Try a slide number or another word.',hint:man.guide?'Number, layout or keyword':'Slide number or keyword',controls:'Controls',expand:'Open slide'
+});
+if(man.guide)W.overview='Layouts';
+const frames=slides.map(s=>s.parentElement), last=slides.length-1;
+const svg=k=>viewerIcons[k];
+const keys={menu:'?',prev:'ArrowLeft',next:'ArrowRight',overview:'O',read:'V',present:'P',notes:'N',contents:'M',guide:'G',doc:'D',remarks:'R',home:'Escape',close:'Escape'};
+// A control carries its key on its face, so nobody looks a key up for what is already on the screen.
+const cap=a=>({contents:'M',notes:'N',remarks:'R',guide:'G',doc:'D',present:'P',overview:'O',menu:'?'})[a];
+const face=(act,label)=>svg(label)+(['prev','next','close'].includes(act)?'':`<span>${W[label]}</span>`)+(cap(act)?`<kbd>${cap(act)}</kbd>`:'');
+const btn=(act,label=act)=>`<button data-do="${act}" aria-keyshortcuts="${keys[act]}" aria-label="${W[label]}" title="${W[label]} (${keys[act]})">${face(act,label)}</button>`;
+const bar=document.createElement('nav'),side=document.createElement('aside');
+bar.id='bar';bar.setAttribute('aria-label',W.controls);
+const helper=man.guide?'guide':slides.some(s=>$('.notes',s))?'notes':null;
+// The bar holds what the view needs. At its start, the panel's tabs and the way back; in the middle, moving;
+// at its end, the other view and the show. Everything else is behind ?.
+bar.innerHTML=`<div class="identity">${btn('contents')}${helper?btn(helper):''}${man.guide?'':`<button data-do="remarks" aria-keyshortcuts="R" aria-label="Remarks" title="Remarks (R)">${svg('remarks')}<span></span><kbd>R</kbd></button>`}${doc?`<button data-do="home"><strong>${esc(man.name)}</strong></button>`:`<strong>${esc(man.name)}</strong>`}</div>
+<div class="pager">${btn('prev')}<span id="count"></span>${btn('next')}</div>
+<div class="tools">${man.guide?btn('overview'):''}${doc?btn('doc'):''}${btn('present')}${btn('menu')}</div>`;
+side.id='side';side.hidden=true;
+// The line at the head of the bar is the whole talk or the whole document, one piece a slide or a section. The light stands where the reader is.
+bar.insertAdjacentHTML('afterbegin','<span id="trail" aria-hidden="true"></span>');
+const trailEl=bar.firstElementChild;let trailNow=null;
+function trail(weights,done){
+  trailNow=[weights,done];
+  if(trailEl.children.length!==weights.length+1){
+    trailEl.innerHTML=weights.map(w=>`<i style="flex-grow:${Math.max(w,.001)}"></i>`).join('')+`<b>${light('t')}</b>`;
+    trailEl.dataset.pieces=weights.length>120?'many':weights.length>48?'more':'few';
+  }
+  let k=0;
+  weights.forEach((w,i)=>{trailEl.children[i].style.setProperty('--f',done[i]);if(done[i]>0)k=i});
+  const p=trailEl.children[k];
+  trailEl.lastElementChild.style.transform=`translateX(${p.offsetLeft+p.offsetWidth*done[k]}px)`;
+}
+addEventListener('resize',()=>{if(trailNow)trail(...trailNow)});
+document.body.append(bar,side);
+const control=a=>$(`button[data-do="${a}"]`,bar);
+const live=document.createElement('span');live.className='sr';live.setAttribute('aria-live','polite');bar.append(live);
+const copyLabel=(act,name)=>{
+  const b=control(act);
+  if(b.getAttribute('aria-label')===W[name])return;
+  b.setAttribute('aria-label',W[name]);b.title=W[name]+' ('+keys[act]+')';
+  b.innerHTML=face(act,name);
+};
+let at=0,mode='slide',tab='contents',opener=null,query='',pending=false;
+// A panel opened by a key takes the focus and gives it back when it closes. One opened by a pointer does neither.
+let keyed=false;
+addEventListener('keydown',()=>{keyed=true},true);addEventListener('pointerdown',()=>{keyed=false},true);
+/*DOOR*/
+const library=document.createElement('nav');
+let subset=null;
+if(man.guide){
+  const names=['All',...new Set(slides.map(s=>s.dataset.chapter))];
+  library.id='library';library.setAttribute('aria-label','Choose a layout by purpose');
+  library.innerHTML=names.map((name,i)=>`<button aria-pressed="${i===0}">${esc(name)}</button>`).join('');
+  stage.before(library);
+  library.onclick=e=>{
+    const k=[...library.children].indexOf(e.target);if(k<0)return;
+    subset=k?slides.map((s,i)=>s.dataset.chapter===names[k]?i:-1).filter(i=>i>=0):null;
+    [...library.children].forEach((b,i)=>b.setAttribute('aria-pressed',k===i));
+    frames.forEach((f,i)=>f.hidden=!!subset&&!subset.includes(i));
+    fit();mark(subset?.[0]??0);scrollTo(0,0);
+  };
+}
+const bound=(i)=>subset?subset[Math.max(0,Math.min(subset.length-1,i))]:i;
+const move=(i,step)=>show(bound((subset?subset.indexOf(i):i)+step));
+const presenting=()=>root.classList.contains('presenting');
+const narrow=()=>matchMedia('(max-width: 743px)').matches,upright=()=>narrow()&&innerHeight>root.clientWidth;
+// The view one slide is read in: the slide itself, and on a phone held upright the column, where its words are large enough to read.
+const home=()=>upright()?'reading':'slide';
+const modal=()=>!side.hidden&&root.clientWidth<1000;
+const hashIndex=()=>slides.findIndex(s=>'#'+s.dataset.slideId===location.hash||'#'+encodeURIComponent(s.dataset.slideId)===location.hash);
+const label=(s,i)=>`${i+1} · ${man.guide?entry(s).layout:title(s)}`;
+frames.forEach((f,i)=>{
+  const s=slides[i],tag=document.createElement('div');
+  tag.className='caption';tag.innerHTML=`<span>${String(i+1).padStart(2,'0')}</span><strong>${esc(man.guide?entry(s).layout:title(s))}</strong>`;
+  f.append(tag);
+  if(!hasSource.has(s))$('.foot .source',s).classList.add('only-chapter');
+  for(const table of $$('table',s)){
+    const names=$$('thead th',table).map(h=>h.textContent);
+    for(const row of $$('tbody tr,tfoot tr',table)){
+      // A cell's words are kept as one run, so they stay together beside the column's name on a phone.
+      [...row.cells].forEach((c,j)=>{if(!j||!names[j])return;c.dataset.column=names[j];if(c.childNodes.length>1){const run=document.createElement('span');run.append(...c.childNodes);c.append(run)}});
+    }
+  }
+  const readHead=document.createElement('div');readHead.className='readhead';
+  readHead.innerHTML=`<span>${String(i+1).padStart(2,'0')}　${esc(man.guide?entry(s).layout:s.dataset.chapter)}</span><button data-to="${i}">${W.expand}</button>`;
+  f.prepend(readHead);
+});
+function fit(){
+  const w=!side.hidden&&!modal()?side.offsetWidth:0;
+  root.style.setProperty('--dock',w+'px');
+  stage.inert=modal();bar.inert=modal()||view==='door';
+  if(mode!=='slide'){
+    frames.forEach(f=>{if(!f.hidden)f.style.setProperty('--z',f.clientWidth/1440)});
+    return;
+  }
+  const margin=presenting()?0:root.clientWidth<740?8:16;
+  const h=root.clientHeight-(presenting()?0:bar.offsetHeight);
+  const k=Math.min((root.clientWidth-w-2*margin)/1440,Math.max(1,h-2*margin)/810);
+  stage.style.transform=`translate(-50%,-50%) scale(${k})`;
+  stage.style.top=h/2+'px';
+}
+function mark(i,hash=true){
+  at=Math.max(0,Math.min(last,i));
+  slides.forEach((s,k)=>{
+    s.classList.toggle('active',k===at);frames[k].classList.toggle('on',k===at);
+    s.inert=mode==='overview'||(mode==='slide'&&k!==at);
+    if(mode==='overview'&&at===k)frames[k].setAttribute('aria-current','page');else frames[k].removeAttribute('aria-current');
+  });
+  if(view==='doc')return;
+  const count=$('#count');count.textContent=`${at+1} / ${last+1}`;
+  count.setAttribute('aria-label',W.find+' · '+count.textContent);
+  trail(Array.from({length:last+1},()=>1),Array.from({length:last+1},(x,i)=>+(i<=at)));
+  control('prev').setAttribute('aria-disabled',at===bound(0)&&!(doc&&mode==='slide'&&!presenting()));
+  control('next').setAttribute('aria-disabled',at===bound(last));
+  document.title=view==='door'?man.name:title(slides[at])+' · '+man.name;
+  live.textContent=label(slides[at],at);
+  if(hash&&view==='deck'&&hashIndex()!==at&&!(doc&&location.hash.startsWith('#/')))try{history.replaceState(null,'','#'+encodeURIComponent(slides[at].dataset.slideId))}catch{}
+}
+function reveal(){
+  if(mode==='slide')scrollTo(0,0);
+  else frames[at].scrollIntoView({block:mode==='reading'?'start':'center'});
+}
+function show(i,hash=true){
+  if(subset&&!subset.includes(i))library.firstChild.click();
+  mark(i,hash);reveal();
+  if(!side.hidden)panel(tab);
+}
+function readingIndex(){
+  const guide=Math.min(innerHeight*.2,140);
+  const i=frames.findIndex(f=>f.getBoundingClientRect().bottom>guide);
+  return scrollY>0&&innerHeight+scrollY>=root.scrollHeight-2?last:i<0?last:i;
+}
+// While the browser lays the page out for paper it resizes and scrolls it. None of that is the reader moving, so nothing follows it.
+let printing=false,printed=0;
+// Paper takes the slide's own figures, and the document's at the width of a page.
+addEventListener('beforeprint',()=>{printing=true;clearTimeout(printed);drawFigures();if(doc)D.figures(true)});
+addEventListener('afterprint',()=>{printed=setTimeout(()=>{printing=false;drawFigures();if(doc&&view==='doc')D.figures()},600)});
+addEventListener('scroll',()=>{
+  if(printing||(mode!=='reading'&&view!=='doc')||pending)return;
+  pending=true;requestAnimationFrame(()=>{
+    pending=false;if(view==='doc'){D.track();return}
+    if(mode!=='reading')return;
+    const i=readingIndex();if(i!==at)mark(i);
+  });
+},{passive:true});
+function pressed(){
+  for(const b of $$('.identity button,.tools button',bar)){
+    const a=b.dataset.do;
+    if(!['present','menu','doc','home'].includes(a))b.setAttribute('aria-pressed',a==='overview'?mode==='overview':!side.hidden&&tab===a);
+  }
+}
+// A closed panel leaves nothing marked: the focus goes back to the page, not to the button that opened it.
+function close(){
+  if(side.hidden)return;
+  if(side.contains(document.activeElement))document.activeElement.blur();
+  side.hidden=true;
+  fit();pressed();
+}
+/* A figure is drawn for where it stands: on the slide at the size of its place, and in a phone's column in the form that runs
+   down the page. Where that form cannot be drawn in the column, or its labels would touch, the figure's sentence stands alone. */
+const figs=$$('.fig',stage);
+function drawFigures(){
+  const down=narrow()&&mode==='reading'&&view==='deck'&&!printing;
+  for(const g of figs){
+    if(!g._box)continue;
+    const w=down?Math.round(g.clientWidth*1.6):0,key=down?'d'+w:'c';
+    if(down&&!w||g._key===key)continue;
+    g._key=key;
+    Fig.draw(g,down?{down:true,w}:{w:g._box[0],h:g._box[1]});g.append(g._cap);
+    const plain=down&&(!!g._bad||labels(g).length>0);if(plain)$('svg',g)?.remove();
+    g.toggleAttribute('data-says',down&&(plain||g._says));
+  }
+}
+function setMode(m,i){
+  if(mode===m&&m!=='slide')m='slide';
+  const from=mode;
+  if(i==null&&from==='reading')at=readingIndex();
+  if(presenting()&&m!=='slide')present(false);
+  close(false);mode=m;
+  if(subset&&m!=='overview'){
+    subset=null;frames.forEach(f=>f.hidden=false);
+    [...library.children].forEach((b,k)=>b.setAttribute('aria-pressed',k===0));
+  }
+  root.classList.toggle('reading',m==='reading');root.classList.toggle('overview',m==='overview');
+  frames.forEach((f,k)=>{
+    if(m==='overview'){
+      f.tabIndex=0;f.setAttribute('role','button');f.setAttribute('aria-label',label(slides[k],k));
+    }else{f.tabIndex=-1;f.removeAttribute('role');f.removeAttribute('aria-label')}
+  });
+  drawFigures();fit();pressed();show(i??at);
+  if(m==='overview')frames[at].focus({preventScroll:true});
+}
+function present(on=!presenting()){
+  close(false);if(on&&mode!=='slide')setMode('slide');
+  root.classList.toggle('presenting',on);root.classList.remove('awake');
+  copyLabel('present',on?'exit':'present');fit();
+  if(on){
+    if(bar.contains(document.activeElement))document.activeElement.blur();
+    root.requestFullscreen?.().catch(()=>{});
+  }else{if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});if(mode!==home())setMode(home(),at)}
+}
+const asked=new URLSearchParams(location.search),qa=asked.has('qa'),probe=asked.has('report')||asked.has('shot');
+// The tabs stand in one order in every view. Check is the author's own, and shows only when asked for with ?qa.
+const tabsNow=()=>view==='doc'?['contents','remarks']:['contents',...(helper==='notes'?['notes']:[]),...(man.guide?['guide','code']:['remarks']),...(qa?['check']:[])];
+const drawList=()=>view==='doc'?D.draw():results();
+const searchIndex=slides.map(s=>[title(s),s.dataset.chapter,s.dataset.slideId,entry(s).layout,entry(s).use,
+  ...$$('p,h1,h2,h3,blockquote,th,td,figcaption',s).filter(n=>!n.closest('.notes')).map(n=>n.textContent),
+  ...$$('.fig',s).map(n=>n.getAttribute('aria-label'))].join(' ').toLowerCase());
+// The slides as the same tree the document has: a chapter on the line, its slides beside it.
+function results(){
+  const list=$('.matches',side);if(!list)return;
+  const q=query.trim().toLowerCase(),notes=R?.tally()||new Map;
+  if(!q&&!man.guide){
+    let chapter=null,out='';
+    slides.forEach((s,i)=>{
+      const c=s.dataset.chapter||'',n=notes.get('slide:'+s.dataset.slideId);
+      if(c!==chapter){chapter=c;out+=`<button class="node d0${i<=at?' read':''}" data-to="${i}"><i></i><span>${esc(c||title(s))}</span></button>`}
+      out+=`<button class="node d1" data-to="${i}" ${i===at?'aria-current="page"':''}><i></i><span><small>${String(i+1).padStart(2,'0')}</small>${esc(title(s))}</span>${n?`<em><b title="${W.items(n)}">${n}</b></em>`:''}</button>`;
+    });
+    list.className='matches tree';list.innerHTML=out;
+    $('[aria-current]',list)?.scrollIntoView({block:'nearest'});
+    return;
+  }
+  list.className='matches';
+  const numeric=/^\d+$/.test(q)&&+q>0&&+q<=slides.length;
+  const ids=slides.map((s,i)=>i).filter(i=>numeric?i===+q-1:searchIndex[i].includes(q));
+  list.innerHTML=ids.map(i=>{
+    const s=slides[i],e=entry(s);
+    return `<button class="item" data-to="${i}" ${i===at?'aria-current="page"':''}><span>${String(i+1).padStart(2,'0')}</span><span>${man.guide?`<strong>${esc(e.layout)}</strong><br>`:''}${esc(title(s))}</span></button>`;
+  }).join('')||`<p role="status">${W.empty}</p>`;
+  if(!q)$('[aria-current]',list)?.scrollIntoView({block:'nearest'});else list.scrollTop=0;
+}
+function panel(name){
+  const s=slides[at],e=entry(s),names=tabsNow();
+  if(!names.includes(name))name=names[0];
+  tab=name;pressed();side.setAttribute('aria-label',W[name]);
+  side.innerHTML=`<nav>${names.map(t=>`<button data-tab="${t}" aria-pressed="${t===name}">${W[t]}${t==='remarks'&&R.size()?` <b>${R.size()}</b>`:''}</button>`).join('')}${btn('close')}</nav><div class="body"></div>`;
+  const b=$('.body',side);
+  if(name==='remarks'){R.show(b);return}
+  if(name==='contents'){
+    const inDoc=view==='doc';
+    b.classList.add('finder');b.innerHTML=`<input type="search" placeholder="${inDoc?W.docHint:W.hint}" aria-label="${inDoc?W.docFind:W.find}" aria-keyshortcuts="Control+k Meta+k"><div class="matches"></div>`;
+    const input=$('input',b);input.value=query;input.oninput=()=>{query=input.value;drawList()};drawList();
+    return;
+  }
+  if(name==='notes')b.classList.add('script');
+  if(name==='notes')b.innerHTML=`<span class="kicker">${at+1} / ${last+1}　${esc(e.chapter)}</span><h4>${esc(title(s))}</h4>${$('.notes',s)?.innerHTML||`<p>${W.none}</p>`}`;
+  if(name==='guide')b.innerHTML=`<span class="kicker">${esc(e.chapter)}　/　${esc(e.id)}</span><h4>${esc(e.layout)}</h4>`+
+    [['Use it when',e.use],['Choose another layout when',e.avoid],['Limits',e.limits]].filter(x=>x[1]).map(x=>`<h5>${x[0]}</h5><p>${esc(x[1])}</p>`).join('')+'<button data-tab="code" class="use">View HTML</button>';
+  if(name==='code'){
+    b.innerHTML='<button data-do="copy">Copy HTML</button><pre tabindex="0"></pre>';
+    $('pre',b).textContent=markup.get(s);
+  }
+  if(name==='check'){
+    const all=slides.map((x,i)=>[i,check(x)]).filter(x=>x[1].length);
+    b.innerHTML=all.length?all.map(([i,v])=>`<button class="item" data-to="${i}"><span>${i+1}</span><span>${v.map(x=>`<b>${x[0]}</b> ${esc(x[1])}`).join('<br>')}</span></button>`).join(''):`<p>${W.ok}</p>`;
+  }
+}
+function toggle(t,source,find){
+  if(!side.hidden&&tab===t&&!find){close();remember();return}
+  if(view==='deck'&&mode!==home())setMode(home());
+  if(side.hidden){opener=source||control(t);if(t==='contents')query=''}
+  side.hidden=false;fit();panel(t);remember();
+  if(find)$('input',side)?.select();
+  else if(keyed)($('input',side)||$('[aria-pressed=true]',side)).focus({preventScroll:true});
+}
+function jump(i){
+  if(modal())close(false);
+  if(mode===home())show(i);else setMode(home(),i);
+}
+// Esc in the search gives the search up first, and leaves the keys to the page.
+function clearFind(){const input=$('input',side);if(query){query=input.value='';drawList()}input.blur()}
+const go={
+  prev:()=>view==='doc'?D.step(-1):doc&&mode==='slide'&&at===0&&!presenting()?open('#/'):move(at,-1),next:()=>view==='doc'?D.step(1):move(at,1),contents:b=>toggle('contents',b),
+  doc:()=>open(view==='doc'?slideHash():'#/doc'),home:()=>open('#/'),remarks:b=>toggle('remarks',b),
+  guide:b=>toggle('guide',b),notes:b=>toggle('notes',b),overview:()=>setMode('overview'),
+  read:()=>setMode('reading'),present:()=>{if(view!=='deck')open(slideHash());present()},close:()=>{close();remember()},
+  copy:async b=>{
+    const pre=$('pre',side);
+    try{await navigator.clipboard.writeText(pre.textContent);b.textContent='Copied'}
+    catch{const r=document.createRange();r.selectNodeContents(pre);getSelection().removeAllRanges();getSelection().addRange(r);b.textContent='Selected · press Ctrl+C or ⌘C'}
+  }
+};
+/*REMARKS*/
+// Everything a view can do, with its key, one press away. A line that names an action does it when pressed.
+const keysBox=document.createElement('dialog');keysBox.id='keys';keysBox.setAttribute('aria-label',W.menu);document.body.append(keysBox);
+go.menu=()=>{
+  if(keysBox.open){keysBox.close();return}
+  const cmd=/Mac|iPhone|iPad/.test(navigator.platform)?'\u2318':'Ctrl',find=()=>toggle('contents',null,true);
+  const hand=R?.size()?[['Shift C','Copy remarks',()=>{R.hand();live.textContent=W.copied}]]:[],start=doc?[['Esc','Back to the start',go.home]]:[];
+  const rows=view==='doc'?[
+    ['\u2190 \u2192','Previous or next section'],['Space','Scroll'],['J K','Step through the text, block by block'],
+    ['C','Remark on that block, or on the words you selected'],[cmd+' Enter','Save the remark you are writing'],
+    ['M','Contents',()=>toggle('contents')],['/','Search the document',find],['R','Remarks',()=>toggle('remarks')],...hand,
+    ['D','Slides',go.doc],['P','Present the slides',go.present],[cmd+' P','Print the handout on A4: slides, document, remarks',()=>setTimeout(print,60)],['','Print the slides alone, one a page',()=>{open(slideHash());setTimeout(print,160)}],...start
+  ]:[
+    ['\u2190 \u2192','Previous or next slide'],['Home End','First or last slide'],
+    ...(R?[['C','Remark on this slide, or on the words you selected'],[cmd+' Enter','Save the remark you are writing']]:[]),
+    ['M','Contents',()=>toggle('contents')],['/','Search the slides',find],
+    ...(helper==='notes'?[['N','Notes',()=>toggle('notes')]]:[]),...(man.guide?[['G','Guide to this layout',()=>toggle('guide')]]:[['R','Remarks',()=>toggle('remarks')]]),...hand,
+    ['O',man.guide?'Layouts by purpose':'Overview of every slide',()=>setMode('overview')],...(upright()&&mode==='reading'?[]:[['V','View the slides as one column',()=>setMode('reading')]]),
+    ...(doc?[['D','The full document',go.doc]]:[]),['P','Present, full screen',()=>present()],[cmd+' P','Print the slides, one a page',()=>setTimeout(print,60)],...(doc?[['','Print the handout on A4: slides, document, remarks',()=>{open('#/doc');setTimeout(print,160)}]]:[]),...start
+  ];
+  const caps=k=>k?`<span>${k.split(' ').map(x=>`<kbd>${x}</kbd>`).join('')}</span>`:'';
+  keysBox.innerHTML=`<form method="dialog"><header><strong>${W.menu}</strong><button aria-label="${W.close}">${svg('close')}</button></header><div class="rows" tabindex="-1" autofocus>${rows.map(([k,w,act],i)=>act?`<button type="button" data-run="${i}">${w}${caps(k)}</button>`:`<div>${w}${caps(k)}</div>`).join('')}</div></form>`;
+  keysBox.onclick=e=>{
+    const b=e.target.closest('[data-run]');
+    if(b){keysBox.close();rows[+b.dataset.run][2]()}else if(e.target===keysBox)keysBox.close();
+  };
+  keysBox.showModal();
+};
+addEventListener('click',e=>{
+  const part=e.target.closest('[data-sec],[data-block],[data-fold]'),note=e.target.closest('[data-remark]'),copy=e.target.closest('[data-copy]');
+  if(copy){
+    const pre=$('pre',copy.closest('.doc-code'));
+    navigator.clipboard.writeText(pre.textContent).then(()=>{copy.textContent=W.copied;setTimeout(()=>copy.textContent=W.copy,1600)},()=>{const r=document.createRange();r.selectNodeContents(pre);getSelection().removeAllRanges();getSelection().addRange(r)});
+    return;
+  }
+  if(note){R.open(note.dataset.remark);return}
+  if(part){D.jump(part);return}
+  const b=e.target.closest('[data-do],[data-tab],[data-to]');
+  if(b){
+    if(b.dataset.do){
+      const a=b.dataset.do,inside=side.contains(b);
+      if(b.getAttribute('aria-disabled')!=='true')go[a](b);
+      if(!keyed&&bar.contains(b))b.blur();
+      if(inside&&['prev','next'].includes(a))($(`[data-do="${a}"]:enabled`,side)||$('[aria-pressed=true]',side)).focus({preventScroll:true});
+    }else if(b.dataset.tab){
+      panel(b.dataset.tab);remember();if(keyed)($('input',side)||$('[aria-pressed=true]',side)).focus();
+    }else jump(+b.dataset.to);
+    return;
+  }
+  const f=e.target.closest('.frame');if(mode==='overview'&&f){setMode(home(),frames.indexOf(f));return}
+  if(presenting()&&!e.target.closest('a,button,summary,input,#side,#bar')&&matchMedia('(any-pointer:coarse)').matches)root.classList.toggle('awake');
+});
+addEventListener('pointermove',e=>{if(e.pointerType==='mouse'&&presenting())root.classList.toggle('awake',e.clientY>innerHeight-bar.offsetHeight-14)});
+addEventListener('keydown',e=>{
+  if(keysBox.open){if(e.key==='?'){e.preventDefault();keysBox.close()}return}
+  if(R?.busy()){
+    if(e.key==='Escape'){e.preventDefault();R.cancel()}
+    else if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();R.save()}
+    return;
+  }
+  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'&&!e.isComposing&&view!=='door'){
+    e.preventDefault();
+    toggle('contents',null,true);
+    return;
+  }
+  if(e.metaKey||e.ctrlKey||e.altKey||e.isComposing)return;
+  const k=e.key,l=k.toLowerCase();
+  if(view==='door'){
+    const way=e.target.closest?.('.way');
+    if(l==='d')open('#/doc');
+    else if(l==='p'){open(slideHash());present(true)}
+    else if(way&&k===' '){e.preventDefault();way.click()}
+    else if(!(way&&k==='Enter')&&['Enter','ArrowRight','ArrowDown','PageDown',' '].includes(k)){e.preventDefault();open(slideHash())}
+    return;
+  }
+  if(k==='Escape'){
+    if(modal()){e.preventDefault();close()}
+    else if(e.target.matches?.('#side input')){e.preventDefault();clearFind()}
+    else if(view==='doc'&&D.marked()){e.preventDefault();D.unmark()}
+    else if(presenting())present(false);else if(mode!=='slide')setMode('slide');else if(doc)open('#/');
+    return;
+  }
+  if(e.target.closest('#library')&&['ArrowLeft','ArrowRight'].includes(k)){
+    e.preventDefault();(k==='ArrowRight'?e.target.nextElementSibling:e.target.previousElementSibling)?.focus();return;
+  }
+  const host=e.target.closest?.('#side');
+  if(e.target.matches?.('input,textarea,[contenteditable=true]')){
+    if(host&&k==='Enter'){e.preventDefault();$('.matches button',host)?.click()}
+    if(host&&k==='ArrowDown'){e.preventDefault();$('.matches button',host)?.focus()}
+    return;
+  }
+  if(e.target.closest('.matches')&&['ArrowDown','ArrowUp'].includes(k)){
+    e.preventDefault();(k==='ArrowDown'?e.target.nextElementSibling:e.target.previousElementSibling||$('input',host))?.focus();return;
+  }
+  if(k==='?'){e.preventDefault();go.menu();return}
+  if(view==='doc'){
+    if(l==='c'&&e.shiftKey){if(R.size()){R.hand();live.textContent=W.copied}}
+    else if(l==='c'||(k==='Enter'&&D.marked()&&!e.target.closest?.('a,button,summary,#side,#map'))){if(!R.fromSelection()&&D.marked()){e.preventDefault();R.start(D.marked())}else e.preventDefault()}
+    else if(l==='j'||l==='k'){e.preventDefault();D.move(l==='j'?1:-1)}
+    else if(l==='d')go.doc();else if(l==='p')go.present();
+    else if(l==='m'||k==='/'){e.preventDefault();toggle('contents',null,k==='/')}
+    else if(l==='r')toggle('remarks');
+    else if(['ArrowLeft','ArrowRight'].includes(k)&&!e.target.closest?.('.doc-table,pre,#side')){e.preventDefault();D.step(k==='ArrowRight'?1:-1)}
+    return;
+  }
+  if(mode==='overview'&&e.target.matches('.frame')&&['Enter',' '].includes(k)){
+    e.preventDefault();setMode(home(),frames.indexOf(e.target));return;
+  }
+  if(l==='o')setMode('overview');else if(l==='v')setMode('reading');else if(l==='p')present();
+  else if(l==='m'||k==='/'){e.preventDefault();toggle('contents',null,k==='/')}
+  else if(l==='c'&&e.shiftKey&&R){if(R.size()){R.hand();live.textContent=W.copied}}
+  else if(l==='c'&&R&&mode==='slide'&&!presenting()){e.preventDefault();if(!R.fromSelection())R.start($('h1,h2,blockquote,h3',slides[at])||slides[at])}
+  else if(l==='r'&&R)toggle('remarks');
+  else if(l==='n'&&helper==='notes')toggle('notes');else if(l==='g'&&man.guide)toggle('guide');else if(l==='d'&&doc)go.doc();
+  else if(mode!=='reading'){
+    if(k===' '&&e.target.closest?.('button,summary,a'))return;
+    const delta={ArrowRight:1,PageDown:1,' ':1,ArrowDown:1,ArrowLeft:-1,PageUp:-1,ArrowUp:-1}[k];
+    if(delta||k==='Home'||k==='End'){
+      e.preventDefault();const i=mode==='overview'&&e.target.matches('.frame')?frames.indexOf(e.target):at;
+      const focus=side.contains(e.target);if(delta<0&&doc&&mode==='slide'&&i===0&&!presenting())open('#/');else if(delta)move(i,delta);else show(bound(k==='Home'?0:last));
+      if(mode==='overview')frames[at].focus({preventScroll:true});
+      else if(focus)$('[aria-pressed=true]',side).focus({preventScroll:true});
+    }
+  }
+});
+let touch=null;
+stage.addEventListener('touchstart',e=>touch=e.touches.length===1&&!e.target.closest('button,a,input')?e.touches[0]:null,{passive:true});
+stage.addEventListener('touchend',e=>{
+  if(!touch||mode!=='slide'||view!=='deck'||(visualViewport?.scale||1)>1)return;
+  const t=e.changedTouches[0],dx=t.clientX-touch.clientX,dy=t.clientY-touch.clientY;touch=null;
+  if(Math.abs(dx)>Math.max(55,Math.abs(dy)*1.5))show(at+(dx<0?1:-1));
+},{passive:true});
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement&&presenting())present(false)});
+let previousWidth=innerWidth,redraw=0;
+addEventListener('resize',()=>{
+  if(printing)return;
+  const widthChanged=previousWidth!==innerWidth;previousWidth=innerWidth;
+  if(widthChanged&&view==='deck'&&mode==='slide'&&upright()&&!presenting())setMode('reading',at);
+  fit();if(widthChanged&&mode!=='slide')reveal();
+  if(widthChanged){clearTimeout(redraw);redraw=setTimeout(()=>{drawFigures();if(doc&&view==='doc')D.figures()},120)}
+});
+addEventListener('hashchange',()=>{if(doc)route();else{const i=hashIndex();if(i>=0)show(i,false)}});
+
+fit();mark(Math.max(0,hashIndex()),false);
+if(doc&&!qa&&!probe)route();
+entered=view==='deck';
+const ready=Promise.all([...['400','500','600'].flatMap(weight=>['Sora','Han'].map(face=>document.fonts.load(weight+' 20px '+face,'Ab永'))),
+  ...$$('img',stage).map(i=>i.decode().catch(()=>{}))]).then(()=>{
+  if(view==='doc')D.figures();
+  // A chart reads its box. While the opening page or the document hides the stage, it is laid out, out of sight, for the drawing.
+  const laid=stage.offsetWidth>0;
+  if(!laid){stage.style.setProperty('display','block','important');stage.style.visibility='hidden'}
+  // A figure's place on the slide is measured once, since the canvas never changes. Its sentence is kept beside it.
+  const reading=root.classList.contains('reading');root.classList.remove('reading');
+  for(const g of figs){g._box=[g.clientWidth,g.clientHeight];g._cap=document.createElement('figcaption');g._cap.textContent=g.getAttribute('aria-label')}
+  root.classList.toggle('reading',reading);
+  drawFigures();
+  // Names that do not fit their pieces are left out, all but the chapter a slide opens. A cover title past three lines steps down a size.
+  for(const line of $$('.talk',stage))line.classList.toggle('close',$$('b',line).some(b=>b.scrollWidth>b.parentElement.clientWidth+1));
+  for(const h of $$('.cover>h1',stage))h.classList.toggle('long',h.offsetHeight>parseFloat(getComputedStyle(h).lineHeight)*3.2);
+  if(!laid){stage.style.removeProperty('display');stage.style.visibility=''}
+  if(probe){
+    // What the check command reads: every slide's own findings, and a slide alone on the screen for its picture.
+    const what=asked.get('shot');
+    if(what==='door'||what==='doc'){if(doc)open(what==='doc'?'#/doc':'#/')}
+    else if(asked.has('shot')){root.requestFullscreen=null;present(true);show(Math.max(0,Math.min(last,(+what||1)-1)),false)}
+    else{const r=document.createElement('script');r.type='application/json';r.id='deck-report';// The slides are measured as they stand. The document's figures are drawn in its own view, where they have their size.
+      const found=slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:check(s)}));if(doc)open('#/doc');
+      r.textContent=JSON.stringify({version:man.version,errors:window.deckErrors||[],document:!!doc,figures:doc?$$('.doc-fig',doc).filter(g=>g._bad).map(g=>({say:g.getAttribute('aria-label'),bad:g._bad})):[],slides:found}).replace(/</g,'\\u003c');document.body.append(r)}
+  }else if(qa)toggle('check');else if(view==='deck'&&upright()&&mode==='slide'&&!presenting()&&side.hidden)setMode('reading',at);
+});
+window.deck={slides,show,present,setMode,check,ready,open,view:()=>view};
+})();

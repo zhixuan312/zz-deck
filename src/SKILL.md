@@ -1,0 +1,168 @@
+---
+name: zz-deck
+description: Create or revise a standalone offline HTML presentation for any product, company or topic, with the full document behind it in the same file. Use for product demos, launches, proposals, reviews, spec walkthroughs, pitches and talks, with optional brand assets, speaker notes, reader remarks, a separate audience copy and print-to-PDF support. Includes ZZ Family presets.
+---
+
+# ZZ Deck
+
+Version {{VERSION}}. Run Python 3 from this folder. Keep each talk in a new work folder outside it, and set `W` to that folder's path, such as `W=~/decks/east-depot`: every command below names your files through `$W`. The package needs no repository, network, Node or external Python modules. Read layouts and examples through the commands, to avoid loading the embedded fonts. The commands read `deck-chassis.html`, `deck-guidebook.html`, `presets.json` and `examples/` themselves: do not open them as text. `agents/` holds another host's settings.
+
+## One path, seven steps
+
+Take the steps in order. Each command reads what the step before it wrote, refuses what is unfinished, and prints the next command.
+
+| Step | Command | What you do |
+|---|---|---|
+| 1. Brief | `python3 assemble.py start --out $W` | Fill the five lines of `$W/brief.md` |
+| 2. Document | `python3 assemble.py outline $W/article.md` | Write `$W/article.md`, or take the user's document as it is, then run the command on it |
+| 3. Draft | `python3 assemble.py draft $W/article.md --brief $W/brief.md --out $W/slides.html` | Nothing: it writes one slide for each section |
+| 4. Edit | `python3 assemble.py list`, `show` | Make each slide prove one claim |
+| 5. Build | `python3 assemble.py build $W/slides.html --doc $W/article.md --lang en-US --out $W/talk.html` | Fix what it refuses |
+| 6. Check | `python3 assemble.py check $W/talk.html --shots $W/shots` | Fix every slide it flags, and look at every picture |
+| 7. Hand over | | Link the files and say what is not verified |
+
+Four words are used in one sense each. A **slide** is one screen of the talk. A **layout** is a composition a slide can take, named by its id in `list`. A **figure type** is the chart a figure draws, named in `data-fig`. The **document** is the Markdown file behind the slides. An **article** is a document you write.
+
+`python3 assemble.py example product --lang en-US --out $W/example` writes a finished example of all of it: the brief, the article and the slides that cite it. There are two stories, `talk` and `product`, each in `zh-CN` and `en-US`. They are fictional. Read one for the standard, and copy none of its names, facts or figures.
+
+## 1. Brief
+
+Read the supplied material, then fill `$W/brief.md`. Every later step reads it, and `draft` refuses a brief with an empty line.
+
+| Line | What it holds |
+|---|---|
+| Audience | Who is in the room, what they know already and what they care about |
+| Point | The one sentence they should be able to repeat afterwards |
+| Ask | What they are asked to decide or do, or `none` |
+| Time | Minutes for the talk, as a number |
+| Language | The audience's language as a tag, such as `zh-CN` or `en-US`. Any language tag is accepted |
+
+Take Audience, Ask and Time from the material. Ask the user for an Audience or an Ask the material does not give: never guess them. When only the Time is missing, take the length the material suggests, and say in the handover that you chose it. Compose the Point yourself when the material holds no such sentence. That is your work, and the user confirms it when they read the article. Time is the minutes of speaking, without the discussion after it. The Language tag sets the language of the built file and of the few words `draft` writes itself, which are Chinese for a tag that begins with `zh` and English otherwise. Use `en` when the material is English and its region is unknown.
+
+Write nothing in a line but its content. The cover and the last slide carry the Point and the Ask word for word, so a note to yourself in a line would be shown to the room.
+
+## 2. Document
+
+Each presentation carries its whole argument as a document in the same file. The file opens on a page that offers both: the slides to present, and the document to read, search and remark on. A reader who was not in the room can then check every claim.
+
+- **A document is supplied**, such as a spec, a report or a proposal. Include it as it is. Do not shorten, reorder or correct it. Tell the user about a problem you find in it.
+- **No document is supplied.** Write `$W/article.md` from the user's material before any slide. Read [Article](article.md) for its shape, its evidence chain and the form each kind of thought takes. When the material has no claim, no evidence or no audience, ask for what is missing. Never fill a gap with an invented fact.
+
+Keep quotes word for word and attribute them. Say what kind each number is: a measurement, an estimate, a target or a proposal. Leave unknowns visibly unknown.
+
+`outline` prints every heading with its address, the form each list takes with its line number, each paragraph longer than a screen, and each link that points nowhere. It ends by saying whether the document can be included. A list left plain is right when its items are sentences with no name, and a mistake when they have names, an order or parts. The document view shows a supplied document's file name beside its title, so keep the name it came with. An article you write stays `article.md`, a name the view does not show. Omit the document only when the user asks for slides alone: then skip `draft`, take layouts with `show`, and build without `--doc`.
+
+## 3. Draft
+
+`draft` writes the first slides from the document, so the first version never starts from an example's content. It gives each section one slide, in the layout that section's own shape fills:
+
+| The section holds | The slide it gets |
+|---|---|
+| A figure | The same figure on the whole stage |
+| A table of up to seven rows and five columns | `records` |
+| A numbered list of three to five steps | `process` |
+| Three to five named or short points | `reasons` |
+| A short quotation with the speaker in the line after it | `quote` |
+| Sub-headings only, three to five of them | `reasons`, one row a sub-heading |
+| Anything else | A slide marked TO DO: its section carries `data-todo` with the reason, and holds only the heading and one sentence |
+
+The cover takes the document's title and the brief's point. Keep the title to nine words. The build takes the first slide's `aria-label` as the name of the file: it stands on the browser tab and heads the opening page, which repeats the cover's point under it. So keep the cover's `aria-label` the same as its title, and write the point as one sentence a stranger understands. The last slide takes the brief's ask, or its point when nothing is asked, as a `statement`, which holds 14 words. Every slide's source line links to its section. Every word and number on a drafted slide comes from the document or the brief. `draft` prints the slides it made, how many the brief's time holds (one for each 75 to 120 seconds), and the work that is left for you. It never writes over a file: to draft again after the article changes, name a new file.
+
+## 4. Edit
+
+A draft is a start. It has the right evidence in the right order, and it still reads like a table of contents. For each slide:
+
+- **Write the claim as the title.** The heading "Wait times" becomes "Arrivals at 9 AM wait 26 minutes longer than at 10 AM". Read the titles in order: they should make the argument without the slides.
+- **Choose the layout the claim needs.** `python3 assemble.py list` prints every layout with its use and limits, and `list measure` the ones that match a word. `python3 assemble.py show finding bars` prints the markup of a layout, or of the layout that draws a figure type. Open `deck-guidebook.html` to see them: O browses, G explains, Code shows the markup.
+- **Settle every TO DO slide.** Give it a layout, fold it into the slide beside it, or delete it when the talk does not need it, then remove `data-todo`. The build refuses a slide that still has it. A sources section rarely needs a slide.
+- **Cut to the time.** Merge or drop slides until the count fits what `draft` printed. The document keeps everything a slide loses.
+- **Mark the one thing** the claim rests on. In `columns` and `bars`, add a third item `1` to its row. In a figure with series, run `show` on its figure type: its example marks one series, and yours marks it the same way. In a table, put `class="on"` on the cells of its row or column. A step, a layer, a date or an option takes `class="on"` beside its own class, and a row `row--on`. In a sentence, wrap it in `<span class="em">`. Points of equal weight stay unmarked.
+- **Group the slides into chapters.** `draft` names each slide's chapter by its section. Give neighbouring slides one name of a word or two, two to five chapters for a talk. The name stands over each title, and the cover draws the chapters as one line, a piece each. The cover belongs to the first chapter and a closing sentence to the last.
+- **Say a number once.** When a slide shows one large number, its title says what the number means and does not repeat it. A limit that changes how the number is read stands on the slide beside it, where a reader of the copy without notes still sees it.
+- **Add notes** for the speaker's transition, qualification or question. The slide must keep its meaning when the notes are removed.
+
+`list` is the one index of the layouts. It groups them by what the slide does: Open, Say it, Decide, Explain, Measure. The Kit group is reference pages and never goes into a deck. Each line gives a layout's use and its limits, and `show` adds when to take another layout instead.
+
+A layout has slots, and some slots need a fact: the option you recommend, an owner, a date, a baseline. When the document does not give that fact, choose a plainer layout or write the slot as not known. Never fill a slot to complete a layout. When there are two asks, the main one is the request and the other a commitment under it.
+
+`show` prints each layout filled with a fictional library's talk. Replace every word and number of it, as with an example.
+
+```html
+<section class="slide" data-slide-id="handoff" data-chapter="Pilot" aria-label="Thursday leads by 12 missed pickups">
+  <header class="head"><h2>Thursday leads by 12 missed pickups</h2></header>
+  <div class="stage">
+    <figure class="fig" data-fig="columns" aria-label="Weekly missed pickups. Tuesday 17, Wednesday 19, Thursday 31.">
+      <script type="application/json">{"items":[["Tue",17],["Wed",19],["Thu",31,1]]}</script>
+    </figure>
+  </div>
+  <p class="source">Source: <a href="#/doc/thursday-has-the-most-missed-pickups">Thursday has the most missed pickups</a>, weekly averages</p>
+  <aside class="notes" hidden><p>Would readers arrive if the desk stayed open later?</p></aside>
+</section>
+```
+
+- Keep one section for each slide, with a unique, stable id. The `aria-label` is the claim shown in search and in the contents. Keep chapter names short and in one language.
+- Every slide that states a fact has a `.source` line after its stage, a `statement` and a `verdict` included. The notes come after it. A cover draws no source line: the slides after it carry the evidence for its point. Name the section by its own heading, as the reader sees it, and write no section sign before it. The build refuses a link to a heading that does not exist.
+- Use a real picture when it is evidence. Give every image an alt and a local path relative to the slides file. Keep the important subject visible through the crop. Use `.panel--contain` when edges matter. Embed media and avoid remote scripts, web fonts and trackers. Show actual product screens when available, and label concept screens, simulated data and targets visibly.
+- For chart data and limits read [Figures](figures.md). Check arithmetic, denominator, time period and units against the document before and after rendering.
+- `data-ground` sets the ground: `paper` opens or closes, white (no attribute) holds detail, `mist` introduces a new question, `night` holds a short statement. A slide has no ornament. The cover and a section opener draw the talk as one line with its chapters' names.
+- A list, a table, layers and dates stand at their own height, and fewer rows take a larger size. Never stretch one over an empty stage: add what is missing or take a layout made for fewer points.
+- Preserve the 1440 × 810 canvas and built-in type scale. Shorten, rephrase or split a crowded slide. Remove line breaks inherited from examples. Keep numbers and units together. Use natural Simplified Chinese, Sora for Latin text and figures, and the embedded Han face for Chinese.
+- On a phone the slides read down one column in source order, and each figure is drawn again for that column: a category is a line with its bar and its value, and a diagram is its boxes in the order you wrote them, each with the arrows that leave it. So put the key point first, write a diagram's nodes in the order a person should read them, and use real table headers. Give every figure an `aria-label` that says what it shows with its numbers: a screen reader reads it, and it stands under a trend or a scatter, whose drawing does not write every number.
+
+## Match the identity to the brief
+
+Never import a previous customer's name, claims, images, palette, dates, units or market assumptions. In a comparison, keep the canvas neutral and identify each product directly. Choose one mode.
+
+- **General.** Omit all brand flags, which is the same as `--product general`. The deck uses Indigo, with no product mark. Use this for a general topic or when the identity is unknown. Use the `cover` layout, or `cover-picture` when a real picture shows the subject.
+- **Any product.** Use its approved assets when supplied. Put its name and optional color and logo in a local JSON file, e.g. `$W/brand.json`, beside the logo. Never invent a logo for an existing product. A name alone works.
+- **ZZ Family.** When the brief calls for a family identity, use a built-in preset such as `--product wish`. Run `python3 assemble.py build --help` for the ids. Do not infer a family identity from a similar name.
+
+```json
+{"name":"Dockline","accent":"#D35A2F"}
+```
+
+Use a six-digit sRGB hex color. The template derives readable shades for type, figures, the viewer and backgrounds. To include a logo, add `"logo":"dockline.svg"`: a local self-contained SVG, PNG, JPEG or WebP lockup for light backgrounds, which stays unchanged. Without a logo the name appears as text, so write it exactly as the product does. Without an accent the palette stays Indigo. Keep a single `<p class="eyebrow" data-sign></p>` inside the cover: the sign is drawn there and on the opening page. Check logo legibility and brand requirements by eye.
+
+## 5. Build
+
+```sh
+python3 assemble.py build $W/slides.html --doc $W/article.md --lang zh-CN --brand $W/brand.json --out $W/talk.html --audience-out $W/share.html
+```
+
+Use the brief's language. Slides and document share one language unless the user asks for two: then add `--doc-lang en`. Omit `--brand` for a general deck or replace it with the chosen family preset. The document goes whole into every file built, the audience copy included, with its local pictures embedded. A link in it to another file is kept as text.
+
+With `--doc`, `build` also looks for every number on a slide in the sections that slide's source line cites, and prints each number it does not find there with the place it stands in: the title, the slide, a figure or the notes. So when the document changes, build again and read that list: it names the slides that still carry the old figure, and it keeps naming them until the slide and the document agree. It compares digits only. A number written as a word, one you worked out, or one taken from the brief is not found this way: write a worked-out number into the document, or leave the note. A drawn interface (`.app`) is not compared, because its values are examples.
+
+Produce only the requested deliverables. Add `--audience-out` when the audience needs a copy: it removes the notes blocks from the HTML. Visible content, image metadata, custom scripts and other material outside notes are still included, so check these separately for confidential information. Notes opened in the speaker file appear on the same display.
+
+## 6. Check
+
+`check` opens the built file without a window, in a Chrome, Chromium, Edge or Brave already on the machine, and prints what the file's own checks found on each slide: text that leaves its box, a large number that runs past one line, a statement past four lines, type under 18, low contrast, a figure that could not be drawn, whose labels touch or whose numbers do not add up, a missing source. It then prints notes, which do not fail the check: a stage that is mostly empty, a table or chart with nothing marked, and each number that `build` did not find in the section its slide cites. It also draws the document's figures and names one that fails. With `--shots` it saves a picture of every slide at full size and sheets of nine. For a file with a document it adds `opening.png`, `document.png` (the top of the document view) and `handout.pdf`, the whole handout as it prints.
+
+- Fix each flagged slide, build again and check again until all pass. Read each note and decide it: mark the value the claim rests on, or leave it when the table or chart is there to be read whole. For a number, change the slide or the document until they agree, or cite the section that holds it.
+- Open every sheet and look at it. Read chart labels, source lines, long titles and crops at full size, and look for words that touch a line or a neighbour. Read the document pages of `handout.pdf` for a list, table or figure drawn wrong. The check cannot judge the argument, a crop or whether a number is right, and it passes some slides that only an eye finds crowded.
+- When it prints `Not run`, nothing was checked. Say so in the handover, and ask the user to open the file with `?qa`, which shows the same findings in a Check tab.
+
+Then read the result as its reader will:
+
+1. Compare each slide's claim with the section its source line names. Compare the document view's headings, tables, code and pictures with the source file.
+2. Remove all example residue. Verify the identity, the product screenshots and the audience language.
+3. Inspect the audience copy when one was built.
+
+## 7. Hand over
+
+Link the finished files. Say which is safe to distribute after review. Name what you could not verify: data you did not check against a source, a check that did not run, behaviour you did not try, such as a phone, a projector or printing. Mention only the controls useful for this talk.
+
+## What the reader gets
+
+The viewer's own words (buttons, labels, hints) are English in every deck. The slides, the chapter names and the document are in the audience's language.
+
+- **Opening page.** One page before the cover: the title, the cover's point, and the talk drawn as one line, one piece a chapter, each opening where it starts. Enter opens the slides and D the document. D switches between them later, and the title in the bar returns to the opening page.
+- **The line and the light.** The same line heads the bar in both views, one piece a slide or a section. The gold light stands where the reader is.
+- **One panel, on the left, in both views**, with the same tabs in the same order: Contents (M, and / to search), Notes on slides that have them (N), and Remarks (R). The contents are a tree in both views: chapters with their slides, and headings with their sub-headings. The slides open with the panel closed, and the document with its contents open on a wide screen.
+- **The bar** shows only what the view needs, with each key on its button. ? lists every other command.
+- **The document view** draws each block by its shape: named points as cards, steps on a line, nested lists as branches, records as a table, numbers as a figure, a caveat as a note. Beside each heading it lists the slides that cite it. Its bar says how much has been read and how long is left. J and K move through the text block by block.
+- **Remarks.** A reader selects any words on a slide or in the document and presses Remark, or presses C. A remark with no words is not kept. Remarks stay in that reader's browser until they press Copy remarks, so tell the user that nothing reaches the presenter by itself.
+- **Print.** From the slides, one slide a page, for a PDF of the deck. From the document, the whole handout on A4: the slides two to a page, then the document, then the reader's remarks. Print with backgrounds on.
+- **Presenting.** P presents, Esc returns, arrows or Space move, O opens the overview and V shows the slides as one column. Move to the bottom edge or tap empty space in a show to reveal controls.
+- **A phone.** Held upright it shows the slides as one column, with each figure drawn again for that column. On its side it shows the slides as they are presented.

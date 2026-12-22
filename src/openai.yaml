@@ -1,0 +1,6 @@
+interface:
+  display_name: "ZZ Deck"
+  short_description: "Offline presentations for any product or brand"
+  default_prompt: "Use $zz-deck to turn my material into a clear HTML presentation for this audience, using the product’s identity if supplied."
+policy:
+  allow_implicit_invocation: false

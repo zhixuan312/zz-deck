@@ -1,0 +1,7 @@
+{
+  "name": "zz-deck",
+  "private": true,
+  "devDependencies": {
+    "@playwright/test": "1.66.0"
+  }
+}

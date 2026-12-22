@@ -1,0 +1,47 @@
+<section class="slide" data-slide-id="arrival" data-chapter="The problem" data-ground="paper" aria-label="Book a dock before leaving">
+<div class="stage"><div class="cover">
+<p class="eyebrow" data-sign>Dock scheduling</p>
+<h1>Book a dock<br>before leaving</h1>
+<p class="lede">Drivers choose a time. Dispatch holds the dock.</p>
+<p class="meta"><span>East Depot pilot</span><span>Fictional product demo</span></p>
+</div></div>
+<aside class="notes" hidden><p>Imagine heading to East Depot. Nine works for you, and for everyone else. What if you could see an open slot before leaving?</p></aside>
+</section>
+
+<section class="slide" data-slide-id="peak" data-chapter="The problem" aria-label="Drivers who arrive at 9 AM wait the longest">
+<header class="head"><h2>Drivers who arrive at 9 AM wait the longest</h2></header>
+<div class="stage"><div class="finding">
+<div class="copy"><p class="label">9 AM compared with 10 AM</p><p class="figure-no">26<small>min</small></p><h3>42 minutes vs. 16</h3><p>Show drivers with flexible schedules when the next slot opens.</p></div>
+<figure class="fig" data-fig="columns" aria-label="Mean wait by arrival hour. 8 AM, 18 minutes. 9 AM, 42. 10 AM, 16. 11 AM, 12."><script type="application/json">{"unit":" min","items":[["8 AM",18],["9 AM",42,1],["10 AM",16],["11 AM",12]]}</script></figure>
+</div></div>
+<p class="source">Simulated · Four weeks at East Depot · Mean wait from check-in to unloading</p>
+<aside class="notes" hidden><p>The gap tells us where to look. We still need the pilot to learn how much time booking saves.</p></aside>
+</section>
+
+<section class="slide" data-slide-id="booking" data-chapter="The pilot" data-ground="mist" aria-label="When 9 AM fills up, drivers can book 10 AM">
+<header class="head"><h2>When 9 AM fills up, drivers can book 10 AM</h2></header>
+<div class="stage"><div class="split">
+<div class="copy"><h3>Dispatch sets capacity</h3><p class="lede">Drivers pick a time and get a booking number when they confirm.</p><p>Plans change? Keep the old slot until the new one is confirmed.</p></div>
+<div class="app"><header>East Depot · Thursday</header><div>
+<div class="line"><span>9 – 10 AM</span><span>Full</span></div>
+<div class="line on"><b>10 – 11 AM</b><b>Selected · 2 left</b></div>
+<div class="line"><span>11 AM – noon</span><span>4 left</span></div>
+<span class="go">Confirm booking</span>
+</div></div></div></div>
+<p class="source">Concept screen · Illustrative times and capacity</p>
+<aside class="notes" hidden><p>Dispatch decides how many trucks the depot can take. Drivers can see availability without a call.</p></aside>
+</section>
+
+<section class="slide" data-slide-id="guardrail" data-chapter="The pilot" data-ground="night" aria-label="Drivers can still arrive without a booking">
+<div class="stage"><div class="statement"><h1>Drivers can still arrive without a booking.</h1><p class="lede">One dock takes bookings. The other two keep serving trucks in order of arrival.</p></div></div>
+<aside class="notes" hidden><p>If the booking system goes offline, dispatch returns all three docks to the walk-in queue.</p></aside>
+</section>
+
+<section class="slide" data-slide-id="pilot" data-chapter="The decision" data-ground="paper" aria-label="Approve two weeks at East Depot">
+<div class="stage"><div class="verdict">
+<header><p class="label">For the operations lead</p><h1>Approve <span class="em">two weeks</span> at East Depot</h1><p class="lede">Aim to cut the overall mean wait by five minutes while keeping the walk-in average at or below its baseline.</p></header>
+<ol><li><h3>Before launch</h3><p>Dispatch calculates the mean morning wait over the prior four weeks.</p></li><li><h3>During the pilot</h3><p>Gate staff log booking status, check-in and unloading times for each truck.</p></li><li><h3>After two weeks</h3><p>Operations considers expansion only if both targets are met.</p></li></ol>
+</div></div>
+<p class="source">Proposal · Compare weekdays from 8 AM to noon in both periods</p>
+<aside class="notes" hidden><p>Compare both means with the original walk-in baseline. A better average can hide a longer walk-in queue.</p></aside>
+</section>
