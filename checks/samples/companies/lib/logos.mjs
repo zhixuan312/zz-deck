@@ -67,8 +67,8 @@ function tarvenby(light) {
   const paths = strokeWord(name, '6.5', { ...TARVENBY_LETTERS }, word, 126, 40);
   return `<svg xmlns="http://www.w3.org/2000/svg" width="920" height="200" viewBox="0 0 460 100">
   <rect x="0" y="0" width="100" height="100" fill="${tile}"/>
-  <path d="M76 26H30V74H76" fill="none" stroke="#FFFFFF" stroke-width="12" stroke-linejoin="miter"/>
-  <rect x="54" y="38" width="22" height="24" fill="#F5A800"/>
+  <path d="M26 30H74M50 30V68" fill="none" stroke="#FFFFFF" stroke-width="8"/>
+  <rect x="26" y="76" width="48" height="6" fill="#F5A800"/>
   ${paths}
   <rect x="126" y="76" width="30" height="5" fill="#F5A800"/>
 </svg>`;

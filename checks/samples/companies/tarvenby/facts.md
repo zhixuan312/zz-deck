@@ -50,7 +50,7 @@ Six sample slides use them in that order (Cover, Section Divider, Title and Cont
 
 ## Logo
 
-- Lockup: a square navy tile (0E1F33) holding a white square-cornered "C" bracket with an amber (F5A800) block inside the opening, then the wordmark TARVENBY drawn as geometric strokes, with a short amber bar under the first letters. Drawn as paths (no font needed).
+- Lockup: a square navy tile (0E1F33) holding a white T in thin strokes with a short amber (F5A800) bar under it, then the wordmark TARVENBY drawn as geometric strokes, with a short amber bar under the first letters. Drawn as paths (no font needed).
 - Placement: top right of every light-ground slide (on the master), 1.68 in x 0.40 in, right edge on the 0.6 in margin, top at 0.42 in. On Cover and Closing it is top left, 2.52 in x 0.6 in, at (0.6 in, 0.6 in), in the light variant (tile 24476B, white wordmark). On the Section Divider it is top right, light variant. All are pictures (PNG).
 - Files: `logo.svg` and `logo.png` (navy wordmark, transparent background, 920 x 200), `logo-light.svg` and `logo-light.png` (light variant, 920 x 200).
 
@@ -77,6 +77,6 @@ Flat navy-and-amber freight look, condensed bold Barlow Condensed headlines, the
 - `fonts/`: Barlow Condensed and Barlow files with their licences and `SOURCES.md`.
 - `facts.md`: this document.
 
-`../../make.mjs` writes the pptx from the template data, the logo drawings and deterministic zip entries with fixed
+`../make.mjs` writes the pptx from the template data, the logo drawings and deterministic zip entries with fixed
 document dates. The PDF embeds Barlow-Bold, Barlow-Regular, BarlowCondensed-Bold and BarlowCondensed-Regular (plus
 DejaVuMathTeXGyre-Regular for the bullet glyph). The file has not been opened in Microsoft PowerPoint.

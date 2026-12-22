@@ -256,6 +256,6 @@ Exact text, in the master, in every layout that has a footer, and in sample slid
 - `fonts/`: Source Serif 4 and Inter files with their licences and `SOURCES.md`.
 - `facts.md`: this document.
 
-`../../make.mjs` writes the pptx from the template data, the logo drawings and deterministic zip entries with fixed
+`../make.mjs` writes the pptx from the template data, the logo drawings and deterministic zip entries with fixed
 document dates; the pdf is the LibreOffice export (`soffice --headless --convert-to pdf`). The PDF embeds
 SourceSerif4-Regular and Inter-Regular. The file has not been opened in Microsoft PowerPoint.

@@ -72,4 +72,4 @@ A: cover, "Production Postgres, without the pager." B: content with an SQL code 
 - `fonts/`: Space Grotesk, Source Serif 4 and JetBrains Mono files with their licences and `SOURCES.md`.
 - `facts.md`: this document.
 
-The PDF embeds subsets of SpaceGrotesk-Medium, SpaceGrotesk-Regular, SourceSerif4-Regular, SourceSerif4-Bold, SourceSerif4-It, JetBrainsMono-Regular and JetBrainsMono-Bold. `../../make.mjs` writes the PDF and the logos from repository data with fixed dates, so two builds give the same bytes.
+The PDF embeds subsets of SpaceGrotesk-Medium, SpaceGrotesk-Regular, SourceSerif4-Regular, SourceSerif4-Bold, SourceSerif4-It, JetBrainsMono-Regular and JetBrainsMono-Bold. `../make.mjs` writes the PDF and the logos from repository data with fixed dates, so two builds give the same bytes.

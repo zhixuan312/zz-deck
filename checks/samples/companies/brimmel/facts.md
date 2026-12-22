@@ -303,7 +303,7 @@ number on an orange sticker bottom right.
 
 ## How the files were made
 
-- `../../make.mjs` writes the pptx from the template data, the logo drawings and deterministic zip entries with fixed
+- `../make.mjs` writes the pptx from the template data, the logo drawings and deterministic zip entries with fixed
   document dates. The zip opens, every part named in `[Content_Types].xml` exists and has a content type, every
   relationship target exists, and every XML part parses.
 - `pages.pdf` is the LibreOffice export (`soffice --headless --convert-to pdf`) made with a temporary font configuration
