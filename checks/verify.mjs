@@ -189,7 +189,7 @@ try {
       const secBad = (r, name) => (r.sections || []).flatMap((s) => s.bad.filter((x) => x[0] === name).map((x) => s.name + ' ' + x[1]));
       const one = async (name) => report(path.join(outDir, name + '.html'));
       let r = await one('over-title'); ok('check: a mark or label over a title is flagged', slideBad(r, 'Overlap').some((w) => /A mark or label sits over the title/.test(w)), JSON.stringify(slideBad(r, 'Overlap')));
-      r = await one('fig-contrast'); ok('check: figure words under 4.5:1 are flagged', slideBad(r, 'Contrast').some((w) => /Words in the figure are 3\.4:1, under 4\.5:1/.test(w)), JSON.stringify(slideBad(r, 'Contrast')));
+      r = await one('fig-contrast'); ok('check: figure words under 4.5:1 are flagged with both colours and the ratio', slideBad(r, 'Contrast').some((w) => /Words in the figure are #8c8c8c on #ffffff, 3\.4:1, under 4\.5:1/.test(w)), JSON.stringify(slideBad(r, 'Contrast')));
       r = await one('fig-contrast-large'); ok('check: figure words at 60 px or more need only 3:1', !slideBad(r, 'Contrast').length, JSON.stringify(slideBad(r, 'Contrast')));
       r = await one('css-content'); ok('check: a label written by CSS content is flagged', slideBad(r, 'Content').some((w) => /A label is written by CSS content, which the check cannot read/.test(w)), JSON.stringify(slideBad(r, 'Content')));
       r = await one('italic-han'); ok('check: italic Chinese is flagged', slideBad(r, 'Italic').some((w) => /Chinese text is set in italic/.test(w)), JSON.stringify(slideBad(r, 'Italic')));
