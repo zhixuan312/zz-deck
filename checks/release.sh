@@ -36,6 +36,12 @@ printf 'x\n' > "$C/untracked.txt"
 want_refusal "a dirty tree" "working tree is not clean" 3.3.0 --dry-run
 rm "$C/untracked.txt"
 
+# Current branch is not master.
+git -C "$C" checkout -b other >/dev/null 2>&1
+want_refusal "a branch other than master" "not master" 3.3.0 --dry-run
+git -C "$C" checkout master >/dev/null 2>&1
+git -C "$C" branch -D other >/dev/null
+
 # Bad version form.
 want_refusal "a bad version form" "must be x.y.z" 3.3 --dry-run
 
@@ -114,14 +120,14 @@ if [ "$(git -C "$C" rev-parse refs/heads/release-deck)" = "$head" ] && [ "$(git 
 else
   fail "release-deck is not at the tag on the remote"
 fi
-if (cd "$C" && node <<'JS'
+if (cd "$C" && RELEASE_DATE="$(date +%Y-%m-%d)" node <<'JS'
 const fs = require('node:fs');
 const lines = fs.readFileSync('packages/deck/CHANGELOG.md', 'utf8').split('\n');
 const u = lines.findIndex((line) => line.trim() === '## [Unreleased]');
 if (u < 0) process.exit(1);
 let v = -1;
 for (let i = u + 1; i < lines.length; i++) if (lines[i].startsWith('## [')) { v = i; break; }
-if (v < 0 || !/^## \[3\.3\.0\] · \d{4}-\d{2}-\d{2}$/.test(lines[v])) process.exit(1);
+if (v < 0 || lines[v] !== `## [3.3.0] · ${process.env.RELEASE_DATE}`) process.exit(1);
 if (lines.slice(u + 1, v).some((line) => line.trim())) process.exit(1);
 if (!lines.slice(v + 1).some((line) => line.startsWith('- '))) process.exit(1);
 JS

@@ -15,6 +15,8 @@ const WAIT_LIMIT_MS = 20 * 60 * 1000;
 const POLL_MS = 10 * 1000;
 
 const firstLine = (text) => String(text ?? '').trim().split(/\r?\n/)[0] ?? '';
+const localDate = (d = new Date()) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 function refuse(message) {
   console.error(`release: ${firstLine(message)}`);
@@ -97,6 +99,11 @@ function rehearse(version) {
   if (status.status !== 0) throw new Error(`git status: ${firstLine(status.stderr)}`);
   if (status.stdout.trim()) refuse(`working tree is not clean: ${firstLine(status.stdout)}`);
 
+  const head = git(['symbolic-ref', '--quiet', '--short', 'HEAD']);
+  if (head.error) throw new Error(head.error.message);
+  if (head.status !== 0) refuse('current branch is detached, not master');
+  if (head.stdout.trim() !== 'master') refuse(`current branch is ${head.stdout.trim()}, not master`);
+
   const tag = `v${version}`;
   if (git(['rev-parse', '--verify', '--quiet', `refs/tags/${tag}`]).status === 0) refuse(`tag ${tag} already exists`);
 
@@ -175,7 +182,7 @@ async function waitForRelease(version) {
 async function main() {
   const { version, dryRun } = parseArgs();
   const { lines, start } = rehearse(version);
-  const date = new Date().toISOString().slice(0, 10);
+  const date = localDate();
   const tag = `v${version}`;
   if (dryRun) {
     console.log(`dry run: release deck ${version}`);
