@@ -63,6 +63,7 @@ export function writePayload(): void {
   fs.rmSync(PAYLOAD, { recursive: true, force: true });
   fs.mkdirSync(path.join(PAYLOAD, 'agents'), { recursive: true });
   fs.cpSync(path.join(assets, 'templates'), path.join(PAYLOAD, 'templates'), { recursive: true });
+  fs.copyFileSync(path.join(assets, 'family.json'), path.join(PAYLOAD, 'family.json'));
   // pdf.js: its two built files and licence, copied from the pinned dev dependency into the payload.
   const pdfjs = path.resolve(PACKAGE_ROOT, '../../node_modules/pdfjs-dist');
   const pdfOut = path.join(PAYLOAD, 'pdfjs');

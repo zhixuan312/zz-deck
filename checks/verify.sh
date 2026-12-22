@@ -177,6 +177,8 @@ out="$(zz-deck template proof "$V/product.en-US/template" --lang en-US --out "$V
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'proof for dockline' && [ -s "$V/proof-en.html" ]; then echo "ok    template proof writes an en-US proof"; else echo "FAIL  template proof en: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(zz-deck template proof "$V/product.en-US/template" --lang zh-CN --out "$V/proof-zh.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && [ -s "$V/proof-zh.html" ]; then echo "ok    template proof writes a zh-CN proof"; else echo "FAIL  template proof zh: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+fam_accent="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).family.general.pigment' "$S/packages/deck/assets/family.json")"
+if grep -q -- "--accent:${fam_accent}" "$V/proof-en.html"; then echo "ok    template proof accent reads family.general ($fam_accent)"; else echo "FAIL  template proof accent: wanted --accent:${fam_accent}"; bad=$((bad+1)); fi
 # layouts --template leaves out a layout that does not fit.
 out="$(zz-deck layouts --template "$T/frame-body" 2>&1)"; keep "$out"
 want "layouts --template names a left-out layout" "$out" "Left out for this look:"
@@ -237,7 +239,7 @@ if printf '%s' "$allout" | grep -q 'python3'; then echo "FAIL  no command output
 colour_bad="$(node -e '
 const fs = require("fs"), path = require("path");
 const dir = process.argv[1];
-const files = ["deck.css", "viewer.css", "doc.css", "figures.js", "door.js", "remarks.js", "forms.js", "deck.js"];
+const files = ["deck.css", "viewer.css", "doc.css", "figures.js", "door.js", "remarks.js", "forms.js", "deck.js", "../src/template/proof.ts"];
 const colour = /#[0-9a-fA-F]{3,8}\b|(?:rgba?|hsla?)\(\s*[0-9]|(?<![-\w])(white|black|red|blue|green|gray|grey|silver|navy|teal|olive|maroon|purple|orange|yellow|currentColor|transparent)(?![-\w])/g;
 const allow = new Set(["transparent", "currentColor"]);
 const bad = [];

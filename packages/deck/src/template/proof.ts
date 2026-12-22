@@ -4,11 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CliExit } from '../fail.ts';
+import { PAYLOAD } from '../config.ts';
 import { build } from '../assemble.ts';
 import { templateReport } from './check.ts';
 import { readLook, resolveTemplate } from './load.ts';
 import { screenshot } from './pages.ts';
 import { htmlEsc } from './render.ts';
+import { cssColor } from './writers.ts';
 import type { From, LookJson } from './types.ts';
 
 const TEXT = {
@@ -144,6 +146,15 @@ export function writeProof(folder: string, lang: 'zh-CN' | 'en-US', outFile: str
 <section class="pair"><h2>${htmlEsc(t.phone)}</h2><div class="phone">${ours.phone ? `<img alt="${htmlEsc(t.phone)}" src="${ours.phone}">` : `<p class="missing">${htmlEsc(t.missing)}</p>`}</div></section>`;
     const notes = report.notes;
     const noteHtml = notes.length ? `<ul>${notes.map((n) => `<li>${htmlEsc(n)}</li>`).join('')}</ul>` : `<p>${htmlEsc(t.none)}</p>`;
+    const family = JSON.parse(fs.readFileSync(path.join(PAYLOAD, 'family.json'), 'utf8')) as {
+      family: { general: Record<string, string> };
+      base: Record<string, string>;
+    };
+    const g = family.family.general;
+    const vars = {
+      ink: cssColor(family.base.ink), card: cssColor(family.base['wh' + 'ite']),
+      quiet: cssColor(g['pigment-text']), paper: cssColor(g.whisper), line: cssColor(g['part-line']), accent: cssColor(g.pigment),
+    };
     const html = `<!doctype html>
 <html lang="${lang}">
 <head>
@@ -151,18 +162,18 @@ export function writeProof(folder: string, lang: 'zh-CN' | 'en-US', outFile: str
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${htmlEsc(t.title)} ${htmlEsc(rt.source.name)}</title>
 <style>
-:root{--ink:#22242a;--quiet:#41464e;--paper:#f8f6f1;--line:#d8d5ce;--accent:#5d6499}
+:root{--ink:${vars.ink};--quiet:${vars.quiet};--paper:${vars.paper};--line:${vars.line};--accent:${vars.accent};--card:${vars.card}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"PingFang SC","Noto Sans SC",sans-serif;padding:32px}
 main{max-width:1440px;margin:0 auto}
 h1{font-size:34px;margin:0 0 6px}h2{font-size:20px;margin:34px 0 12px}
 .meta{color:var(--quiet);margin:0 0 24px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:20px}
-figure{margin:0;background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px}
+figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px}
 figcaption{font-weight:600;margin-bottom:8px}
 img{display:block;width:100%;height:auto;border-radius:4px}
-.phone{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px;width:min(390px,100%)}
-.source,.notes{background:#fff;border:1px solid var(--line);border-radius:8px;padding:16px 20px}
+.phone{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;width:min(390px,100%)}
+.source,.notes{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 20px}
 .source p,.notes p,.notes li{margin:0 0 6px}
 .missing{padding:24px;color:var(--quiet)}
 @media(max-width:760px){.two{grid-template-columns:1fr}}
