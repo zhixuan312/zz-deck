@@ -15,6 +15,6 @@ zd deck build "$M/plain.html" --lang en-US --doc "$M/memo.md" --out "$O/Memo.htm
 zd deck build "$M/plain.html" --title "Handbook" --lang en-US --doc "$M/big.md" --out "$O/Big.html" >/dev/null
 zd deck build "$M/plain.html" --lang en-US --out "$O/SlidesOnly.html" >/dev/null
 zd deck build "$M/plain.html" --doc "$M/memo.md" --lang en-US --template "$M/templates/dark" --out "$O/Dark.html" >/dev/null
-for h in a b c; do H=$(printf '%s' "$h" | tr a-z A-Z); zd deck build "$O/work/product.en-US/slides.html" --doc "$O/work/product.en-US/article.md" --lang en-US --template "$M/templates/hostile-svg-$h" --out "$O/HostileSvg$H.html" >/dev/null; done
+for h in a b c d; do H=$(printf '%s' "$h" | tr a-z A-Z); zd deck build "$O/work/product.en-US/slides.html" --doc "$O/work/product.en-US/article.md" --lang en-US --template "$M/templates/hostile-svg-$h" --out "$O/HostileSvg$H.html" >/dev/null; done
 cp "$S/packages/deck/payload/deck-guidebook.html" "$O/Guidebook.html"
 echo generated

@@ -106,6 +106,7 @@ refused "refuses a face family a writer cannot take" "$T/bad-face-values" "look.
 refused "refuses a face weight a writer cannot take" "$T/bad-face-values" "look.json: material.faces.0.weights.0.weight:.*weight must be 100 to 900"
 refused "refuses a face style a writer cannot take" "$T/bad-face-values" "look.json: material.faces.0.weights.0.style:.*style must be normal or italic"
 out="$(zz-deck template check "$T/hostile-svg-a" 2>&1)"; want "a well-formed hostile SVG logo passes check (it is inert as an image)" "$out" "passes check"
+out="$(zz-deck template check "$T/hostile-svg-d" 2>&1)"; want "an SVG with a quoted attribute directly before onload and a > inside an attribute passes check as an inert image" "$out" "passes check"
 out="$(zz-deck deck build "$S/checks/samples/plain.html" --doc "$S/checks/samples/memo.md" --lang en-US --template "$T/value-format" --out "$V/injection.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'template check refused' && [ ! -f "$V/injection.html" ]; then echo "ok    deck build refuses a template that template check refuses"; else echo "FAIL  deck build template check: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 # A read pair under the standard passes with a note, and does not refuse.

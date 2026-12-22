@@ -139,7 +139,7 @@ try {
     const doc = await ratio('#doc');
     ok('dark template: the document view is readable', doc >= 4.5, doc.toFixed(2));
   });
-  for (const [idx, f] of ['HostileSvgA.html', 'HostileSvgB.html', 'HostileSvgC.html'].entries()) {
+  for (const [idx, f] of ['HostileSvgA.html', 'HostileSvgB.html', 'HostileSvgC.html', 'HostileSvgD.html'].entries()) {
     await step('hostile SVG logo ' + f, async () => {
       errs = []; net = []; await go(f);
       if ((await view()) === 'door') { await p.keyboard.press('Enter'); await p.waitForTimeout(180); }
@@ -148,7 +148,8 @@ try {
         return { pwned: window.PWNED, n: imgs.length, drawn: imgs.filter((i) => i.complete && i.naturalWidth > 0 && i.getBoundingClientRect().width > 0).length };
       });
       ok('hostile SVG ' + (idx + 1) + ': window.PWNED stays undefined, no script error, no network', info.pwned === undefined && !errs.length && !net.length, [info.pwned, ...errs, ...net].join(' | '));
-      ok('hostile SVG ' + (idx + 1) + ': the logo is still drawn as an image', info.n > 0 && info.drawn > 0, JSON.stringify(info));
+      if (idx < 3) ok('hostile SVG ' + (idx + 1) + ': the logo is still drawn as an image', info.n > 0 && info.drawn > 0, JSON.stringify(info));
+      else ok('hostile SVG 4: the invalid-XML logo trick is inert as an image', info.pwned === undefined && !errs.length && !net.length, JSON.stringify(info));
     });
   }
   // --- TEMPLATE-1: CHANGE 6 writers fuzz ---
