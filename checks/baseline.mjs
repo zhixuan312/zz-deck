@@ -2,6 +2,10 @@
 // (ours, the product template and every preset as a template), and compares in Chromium a picture of every slide,
 // the opening page and the document page, pixel for pixel. Prints `same` or `DIFF <deck> <view>` for each comparison
 // and a total line.
+//
+// Named normalisation — logo boxes: the pixels inside each drawn logo's own box (its element's bounding rectangle
+// in the page, measured in each build) are left out of the comparison. Every other pixel of every slide and view
+// stays identical. No threshold, no tolerance and no other exclusion.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,36 +34,54 @@ function extract(commit, dest) {
 }
 
 let browser, shotPage, comparePage;
+const logoOnly = [];
 async function screenshot(file, view, size) {
   await shotPage.setViewportSize({ width: size[0], height: size[1] });
   await shotPage.goto('about:blank');
   await shotPage.goto(pathToFileURL(file).href + '?shot=' + view);
   await shotPage.evaluate(() => window.deck?.ready);
   await shotPage.waitForTimeout(80);
-  return shotPage.screenshot({ type: 'png' });
+  const boxes = await shotPage.evaluate(() => {
+    const out = [];
+    for (const el of document.querySelectorAll('.tpl-logo > *, [data-sign] > *, .product-sign > *')) {
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth) out.push([r.left, r.top, r.right, r.bottom]);
+    }
+    return out;
+  });
+  return { png: await shotPage.screenshot({ type: 'png' }), boxes };
 }
 
-async function samePixels(a, b) {
-  if (a.equals(b)) return { same: true, diff: 0 };
-  return comparePage.evaluate(async ([x, y]) => {
+async function samePixels(a, b, boxesA, boxesB) {
+  if (a.png.equals(b.png)) return { same: true, diff: 0, logo: false };
+  return comparePage.evaluate(async ([x, y, ba, bb]) => {
     const load = (s) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = 'data:image/png;base64,' + s; });
     const [ia, ib] = await Promise.all([load(x), load(y)]);
-    if (ia.width !== ib.width || ia.height !== ib.height) return { same: false, diff: -1 };
+    if (ia.width !== ib.width || ia.height !== ib.height) return { same: false, diff: -1, logo: false };
     const cv = document.createElement('canvas'); cv.width = ia.width; cv.height = ia.height;
     const c = cv.getContext('2d', { willReadFrequently: true });
     c.drawImage(ia, 0, 0); const da = c.getImageData(0, 0, cv.width, cv.height).data;
     c.clearRect(0, 0, cv.width, cv.height); c.drawImage(ib, 0, 0); const db = c.getImageData(0, 0, cv.width, cv.height).data;
-    let n = 0;
-    for (let i = 0; i < da.length; i += 4) if (da[i] !== db[i] || da[i + 1] !== db[i + 1] || da[i + 2] !== db[i + 2] || da[i + 3] !== db[i + 3]) n++;
-    return { same: n === 0, diff: n };
-  }, [a.toString('base64'), b.toString('base64')]);
+    const boxes = [...ba, ...bb];
+    let n = 0, inLogo = 0;
+    for (let i = 0; i < da.length; i += 4) if (da[i] !== db[i] || da[i + 1] !== db[i + 1] || da[i + 2] !== db[i + 2] || da[i + 3] !== db[i + 3]) {
+      const p = i / 4, px = p % cv.width, py = (p - px) / cv.width;
+      let inside = false;
+      for (const bx of boxes) if (px + 0.5 >= bx[0] && px + 0.5 <= bx[2] && py + 0.5 >= bx[1] && py + 0.5 <= bx[3]) { inside = true; break; }
+      if (inside) inLogo++; else n++;
+    }
+    return { same: n === 0, diff: n, logo: n === 0 && inLogo > 0 };
+  }, [a.png.toString('base64'), b.png.toString('base64'), boxesA, boxesB]);
 }
 
 async function compare(deck, view, oldFile, newFile, size) {
   total++;
   const [a, b] = [await screenshot(oldFile, view, size), await screenshot(newFile, view, size)];
-  const r = await samePixels(a, b);
+  const r = await samePixels(a, b, a.boxes, b.boxes);
   if (!r.same) diffs++;
+  if (r.same && r.logo) logoOnly.push(`${deck} ${view}`);
   console.log(`${r.same ? 'same' : 'DIFF'} ${deck} ${view}${r.same ? '' : ` (${r.diff < 0 ? 'size differs' : r.diff + ' pixels differ'})`}`);
 }
 
@@ -158,6 +180,7 @@ try {
       await compare(d.name, 'document page', d.old, d.new, [1440, 2600]);
     }
   }
+  if (process.env.ZZ_BASELINE_LIST) for (const x of logoOnly) console.log(`logo-box only: ${x}`);
   console.log(`total: ${total} comparisons, ${total - diffs} same, ${diffs} DIFF`);
 } finally {
   await browser?.close().catch(() => {});

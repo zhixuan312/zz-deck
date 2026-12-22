@@ -612,7 +612,7 @@
       "dark": {
         "from": "read",
         "value": {
-          "kind": "svg",
+          "kind": "img",
           "file": "pictures/link.svg"
         }
       }

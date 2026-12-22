@@ -19,11 +19,21 @@ export function logoMarkup(rt: ResolvedTemplate, logo: LogoValue): string {
   if (logo.kind === 'none') return '';
   if (logo.kind === 'text') return `<span>${htmlEsc(logo.text)}</span>`;
   const file = templateLogoPath(rt, logo.file);
-  if (logo.kind === 'svg') return fs.readFileSync(file, 'utf8');
   const ext = path.extname(file).toLowerCase();
   const mime = ext === '.svg' ? 'image/svg+xml' : ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
   const alt = htmlEsc(logo.alt ?? rt.source.name);
-  return `<img alt="${alt}" src="data:${mime};base64,${fs.readFileSync(file).toString('base64')}">`;
+  let data = fs.readFileSync(file);
+  // Every picture enters the deck as an img data URL, never as markup. An SVG needs its namespace to load as an image.
+  if (mime === 'image/svg+xml') {
+    let text = data.toString('utf8');
+    const rootTag = /<svg\b[^>]*>/i.exec(text)?.[0] ?? '';
+    if (!/\sxmlns\s*=/.test(rootTag)) text = text.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+    // An SVG drawn as an image does not inherit CSS colour: give currentColor the look's emphasis colour.
+    const emphasis = rt.material.colors[rt.material.parts.emphasis.color.value]?.value;
+    if (emphasis && text.includes('currentColor')) text = text.replaceAll('currentColor', emphasis);
+    data = Buffer.from(text, 'utf8');
+  }
+  return `<img alt="${alt}" src="data:${mime};base64,${data.toString('base64')}">`;
 }
 
 export function signMarkup(rt: ResolvedTemplate): string {

@@ -139,12 +139,18 @@ try {
     const doc = await ratio('#doc');
     ok('dark template: the document view is readable', doc >= 4.5, doc.toFixed(2));
   });
-  await step('hostile svg logo is inert', async () => {
-    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="window.PWNED=1"><rect width="10" height="10"/></svg>').toString('base64');
-    await p.setContent(`<img src="data:image/svg+xml;base64,${svg}">`);
-    await p.waitForTimeout(200);
-    ok('a hostile SVG logo embedded as an img data URL does not run', await p.evaluate(() => window.PWNED === undefined));
-  });
+  for (const [idx, f] of ['HostileSvgA.html', 'HostileSvgB.html', 'HostileSvgC.html'].entries()) {
+    await step('hostile SVG logo ' + f, async () => {
+      errs = []; net = []; await go(f);
+      if ((await view()) === 'door') { await p.keyboard.press('Enter'); await p.waitForTimeout(180); }
+      const info = await p.evaluate(() => {
+        const imgs = [...document.querySelectorAll('.slide.active [data-sign] img, .slide.active .tpl-logo img, #door .product-sign img')].filter((i) => i.getClientRects().length);
+        return { pwned: window.PWNED, n: imgs.length, drawn: imgs.filter((i) => i.complete && i.naturalWidth > 0 && i.getBoundingClientRect().width > 0).length };
+      });
+      ok('hostile SVG ' + (idx + 1) + ': window.PWNED stays undefined, no script error, no network', info.pwned === undefined && !errs.length && !net.length, [info.pwned, ...errs, ...net].join(' | '));
+      ok('hostile SVG ' + (idx + 1) + ': the logo is still drawn as an image', info.n > 0 && info.drawn > 0, JSON.stringify(info));
+    });
+  }
   // --- end TEMPLATE-1 ---
   await desk.close();
 

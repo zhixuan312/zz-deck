@@ -26,77 +26,51 @@ function isHexColour(v: string): boolean { return /^#([0-9a-f]{3,4}|[0-9a-f]{6}|
 function isColourValue(v: unknown): v is string { return typeof v === 'string' && (v === 'transparent' || isHexColour(v)); }
 function isSafeStack(v: unknown): boolean { return typeof v === 'string' && v.trim().length > 0 && /^[\p{L}\p{N} _,"'().-]+$/u.test(v); }
 function isSafeLength(v: unknown): boolean { return typeof v === 'string' && /^[0-9a-zA-Z.%()/\s,+-]+$/.test(v); }
-function decodeEntities(text: string): string {
-  return text
-    .replace(/&#x([0-9a-fA-F]+);?/g, (_m, h: string) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);?/g, (_m, d: string) => String.fromCodePoint(Number(d)))
-    .replace(/&(amp|lt|gt|quot|apos|colon|Tab|NewLine);/gi, (_m, e: string) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", colon: ':', tab: '\t', newline: '\n' } as Record<string, string>)[e.toLowerCase()] ?? '');
-}
-const SAFE_SVG_TAGS = new Set(['svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'defs', 'lineargradient', 'radialgradient', 'stop', 'clippath', 'mask', 'use', 'title', 'desc', 'text', 'tspan', 'symbol', 'pattern']);
-const SAFE_SVG_ATTRS = new Set(['xmlns', 'xmlns:xlink', 'xml:space', 'viewbox', 'width', 'height', 'role', 'aria-label', 'aria-hidden', 'focusable', 'fill', 'fill-rule', 'fill-opacity', 'clip-rule', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-opacity', 'opacity', 'class', 'id', 'd', 'points', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'transform', 'offset', 'stop-color', 'stop-opacity', 'gradientunits', 'gradienttransform', 'spreadmethod', 'fx', 'fy', 'fr', 'patternunits', 'patterncontentunits', 'patterntransform', 'clippathunits', 'maskunits', 'maskcontentunits', 'preserveaspectratio', 'font-family', 'font-size', 'font-weight', 'font-style', 'letter-spacing', 'text-anchor', 'dominant-baseline', 'dx', 'dy', 'version', 'href', 'xlink:href']);
-interface SvgToken { name: string; closing: boolean; self: boolean; attrs: { name: string; value: string }[] }
-function tokenizeSvg(text: string): SvgToken[] | null {
-  if (/<!(?!\-\-)/.test(text)) return null;
-  const tags: SvgToken[] = [];
+function wellFormedSvg(text: string): boolean {
+  const t = text.trim();
+  if (!/^<svg[\s>]/i.test(t)) return false;
+  const stack: string[] = [];
   let i = 0;
-  while (i < text.length) {
-    const lt = text.indexOf('<', i);
+  while (i < t.length) {
+    const lt = t.indexOf('<', i);
     if (lt < 0) break;
-    if (text.startsWith('<!--', lt)) { const e = text.indexOf('-->', lt + 4); if (e < 0) return null; i = e + 3; continue; }
-    if (text.startsWith('<?', lt)) { const e = text.indexOf('?>', lt + 2); if (e < 0) return null; i = e + 2; continue; }
+    if (t.startsWith('<!--', lt)) { const e = t.indexOf('-->', lt + 4); if (e < 0) return false; i = e + 3; continue; }
+    if (t.startsWith('<![CDATA[', lt)) { const e = t.indexOf(']]>', lt + 9); if (e < 0) return false; i = e + 3; continue; }
+    if (t.startsWith('<?', lt)) { const e = t.indexOf('?>', lt + 2); if (e < 0) return false; i = e + 2; continue; }
+    if (t.startsWith('<!', lt)) return false;
     let j = lt + 1, closing = false;
-    if (text[j] === '/') { closing = true; j++; }
-    const nm = /^[A-Za-z_][\w:.-]*/.exec(text.slice(j));
-    if (!nm) return null;
-    const name = nm[0]; j += name.length;
-    const attrs: { name: string; value: string }[] = [];
+    if (t[j] === '/') { closing = true; j++; }
+    const nm = /^[A-Za-z_][\w:.-]*/.exec(t.slice(j));
+    if (!nm) return false;
+    const name = nm[0].toLowerCase(); j += name.length;
+    const attrs = new Set<string>();
     let self = false, closed = false;
-    while (j < text.length) {
-      while (j < text.length && /\s/.test(text[j]!)) j++;
-      if (text[j] === '>') { j++; closed = true; break; }
-      if (text[j] === '/' && text[j + 1] === '>') { self = true; j += 2; closed = true; break; }
-      if (text[j] === '/') return null;
-      const am = /^[A-Za-z_][\w:.-]*/.exec(text.slice(j));
-      if (!am) return null;
-      const an = am[0]; j += an.length;
-      while (j < text.length && /\s/.test(text[j]!)) j++;
-      if (text[j] !== '=') return null;
+    while (j < t.length) {
+      while (j < t.length && /\s/.test(t[j]!)) j++;
+      if (t[j] === '>') { j++; closed = true; break; }
+      if (t[j] === '/' && t[j + 1] === '>') { self = true; j += 2; closed = true; break; }
+      const am = /^[A-Za-z_][\w:.-]*/.exec(t.slice(j));
+      if (!am) return false;
+      const an = am[0].toLowerCase(); j += an.length;
+      if (attrs.has(an)) return false;
+      attrs.add(an);
+      while (j < t.length && /\s/.test(t[j]!)) j++;
+      if (t[j] !== '=') return false;
       j++;
-      while (j < text.length && /\s/.test(text[j]!)) j++;
-      const q = text[j];
-      if (q !== '"' && q !== "'") return null;
+      while (j < t.length && /\s/.test(t[j]!)) j++;
+      const q = t[j];
+      if (q !== '"' && q !== "'") return false;
       j++;
-      const qe = text.indexOf(q, j);
-      if (qe < 0) return null;
-      attrs.push({ name: an, value: text.slice(j, qe) });
+      const qe = t.indexOf(q, j);
+      if (qe < 0) return false;
       j = qe + 1;
     }
-    if (!closed) return null;
-    tags.push({ name, closing, self, attrs });
+    if (!closed) return false;
+    if (closing) { if (stack.pop() !== name) return false; }
+    else if (!self) stack.push(name);
     i = j;
   }
-  return tags;
-}
-function unsafeSvg(text: string): boolean {
-  const decoded = decodeEntities(decodeEntities(text));
-  const tags = tokenizeSvg(decoded);
-  if (!tags || !tags.length) return true;
-  let depth = 0, rootSeen = false;
-  for (const t of tags) {
-    const lname = t.name.toLowerCase().replace(/^.*:/, '');
-    if (!SAFE_SVG_TAGS.has(lname)) return true;
-    if (t.closing) { depth--; if (depth < 0) return true; continue; }
-    if (!rootSeen) { if (lname !== 'svg') return true; rootSeen = true; }
-    if (!t.self) depth++;
-    for (const a of t.attrs) {
-      const an = a.name.toLowerCase();
-      if (!SAFE_SVG_ATTRS.has(an)) return true;
-      const val = decodeEntities(a.value);
-      if (/(?:javascript|vbscript)\s*:|data\s*:\s*text\/html|expression\s*\(/i.test(val)) return true;
-      if ((an === 'href' || an === 'xlink:href') && val.trim() && !val.trim().startsWith('#')) return true;
-    }
-  }
-  return depth !== 0 || !rootSeen;
+  return stack.length === 0;
 }
 
 function readForCheck(dir: string): { raw: Raw; issues: Issue[] } {
@@ -324,12 +298,16 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
   for (const [side, logo] of Object.entries(m.logos ?? {})) {
     if (!['light', 'dark'].includes(side)) { issues.push({ file: F, item: `${P}.logos.${side}`, message: `the name "${side}" is not in the schema` }); continue; }
     const val = logo?.value as unknown as Record<string, unknown> | undefined;
-    if (!val || !['none', 'img', 'svg', 'text'].includes(String(val.kind))) { issues.push({ file: F, item: `${P}.logos.${side}`, message: 'a logo is none, img, svg or text' }); continue; }
-    if (val.kind === 'img' || val.kind === 'svg') {
+    if (!val || !['none', 'img', 'text'].includes(String(val.kind))) { issues.push({ file: F, item: `${P}.logos.${side}`, message: 'a logo is none, img or text' }); continue; }
+    if (val.kind === 'img') {
       const rel = String(val.file ?? '');
       const f = inside(raw.dir, rel);
       if (!f || !existsFile(f)) issues.push({ file: F, item: `${P}.logos.${side}`, message: `the logo file ${rel || '(none)'} does not exist inside the look folder` });
-      else if ((val.kind === 'svg' || /\.svg$/i.test(rel)) && unsafeSvg(fs.readFileSync(f, 'utf8'))) issues.push({ file: F, item: `${P}.logos.${side}`, message: 'the inline SVG logo contains a script, an event handler, a foreignObject or javascript:' });
+      else {
+        const ext = path.extname(f).toLowerCase();
+        if (!['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(ext)) issues.push({ file: F, item: `${P}.logos.${side}`, message: 'the logo is not a known image type (png, jpg, jpeg, webp or svg)' });
+        else if (ext === '.svg' && !wellFormedSvg(fs.readFileSync(f, 'utf8'))) issues.push({ file: F, item: `${P}.logos.${side}`, message: 'the logo is not a well-formed SVG' });
+      }
     }
   }
   // Text pairs: each kind's title, body and footer, with the words' colour and their ground.
@@ -440,6 +418,11 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
       checkBox(`${P}.${kindName}.pictures.${i}`, p.box?.box, issues);
       const f = inside(raw.dir, p.file?.value);
       if (!p.file?.value || !f || !existsFile(f)) issues.push({ file: F, item: `${P}.${kindName}.pictures.${i}`, message: `the picture ${p.file?.value ?? '(none)'} does not exist inside the look folder` });
+      else {
+        const ext = path.extname(f).toLowerCase();
+        if (!['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(ext)) issues.push({ file: F, item: `${P}.${kindName}.pictures.${i}`, message: 'the picture is not a known image type (png, jpg, jpeg, webp or svg)' });
+        else if (ext === '.svg' && !wellFormedSvg(fs.readFileSync(f, 'utf8'))) issues.push({ file: F, item: `${P}.${kindName}.pictures.${i}`, message: 'the picture is not a well-formed SVG' });
+      }
     });
   }
   if (!Array.isArray(fileFrame.not_drawn) || fileFrame.not_drawn.some((x) => typeof x !== 'string')) issues.push({ file: F, item: `${P}.not_drawn`, message: 'not_drawn is a list of words' });

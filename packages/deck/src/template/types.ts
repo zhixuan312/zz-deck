@@ -32,7 +32,6 @@ export interface Face {
 export type LogoValue =
   | { kind: 'none' }
   | { kind: 'img'; file: string; alt?: string }
-  | { kind: 'svg'; file: string; alt?: string }
   | { kind: 'text'; text: string; alt?: string };
 
 export interface PartTitle { color: Value<string>; face: Value<string>; weight: Value<number> }

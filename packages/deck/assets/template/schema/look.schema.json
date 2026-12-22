@@ -175,8 +175,7 @@
           "properties": {
             "kind": {
               "enum": [
-                "img",
-                "svg"
+                "img"
               ]
             },
             "file": {

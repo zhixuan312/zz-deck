@@ -393,14 +393,14 @@
         "from": "ours",
         "value": {
           "file": "pictures/logo-light.svg",
-          "kind": "svg"
+          "kind": "img"
         }
       },
       "light": {
         "from": "ours",
         "value": {
           "file": "pictures/logo-light.svg",
-          "kind": "svg"
+          "kind": "img"
         }
       }
     },
@@ -935,7 +935,7 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "ba31eeea6a7e72618af1f87ec0c3615d23b2c72c8571fea47ac00f6b8fa21501",
+      "look.json": "d0a5c4d364abfcf5a72c8f48780660a579e169f830e79163a10074268d9c5f37",
       "pictures/logo-dark.svg": "724f0ddc53e27ca27279806604b02351d23ce1a8255da6f136abf8e582b5bd98",
       "pictures/logo-light.svg": "724f0ddc53e27ca27279806604b02351d23ce1a8255da6f136abf8e582b5bd98"
     },

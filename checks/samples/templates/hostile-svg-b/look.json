@@ -33,7 +33,7 @@
           "from": "ours",
           "text": {
             "from": "ours",
-            "value": "Dark test \u00b7 Internal use only"
+            "value": "Dark test · Internal use only"
           }
         },
         "logos": [
@@ -130,7 +130,7 @@
           "from": "ours",
           "text": {
             "from": "ours",
-            "value": "Dark test \u00b7 Internal use only"
+            "value": "Dark test · Internal use only"
           }
         },
         "logos": [
@@ -227,7 +227,7 @@
           "from": "ours",
           "text": {
             "from": "ours",
-            "value": "Dark test \u00b7 Internal use only"
+            "value": "Dark test · Internal use only"
           }
         },
         "logos": [
@@ -324,7 +324,7 @@
           "from": "ours",
           "text": {
             "from": "ours",
-            "value": "Dark test \u00b7 Internal use only"
+            "value": "Dark test · Internal use only"
           }
         },
         "logos": [
@@ -724,17 +724,15 @@
       "dark": {
         "from": "ours",
         "value": {
-          "alt": "Test mark",
           "file": "pictures/logo-dark.svg",
-          "kind": "svg"
+          "kind": "img"
         }
       },
       "light": {
         "from": "ours",
         "value": {
-          "alt": "Test mark",
           "file": "pictures/logo-light.svg",
-          "kind": "svg"
+          "kind": "img"
         }
       }
     },
@@ -1268,15 +1266,21 @@
     }
   },
   "source": {
-    "fingerprint": {},
+    "fingerprint": {
+      "fonts/OFL.txt": "13d760128ca7a4fa72e200e7756a0eaab00bf0ccebd1afc977913ec7ef424241",
+      "fonts/sora-variable.woff2": "fa26406eeda9a3c6ec3d9ea8813c3045d6dc755e30c716d5c094e8ef43be5a7f",
+      "look.json": "99c60712485819815d8a50c8ca7cd6a446ca81df329268a4e4cb8448e0a0a12e",
+      "pictures/logo-dark.svg": "2023e2245e419d28008ae3d78786a822a4ae978b137b1e45a2077987dd568eef",
+      "pictures/logo-light.svg": "e1bcd6e6204de4258a1089c5ce2f09da3cd4a460826d8d99e42d6068e989d914"
+    },
     "frameHash": "16638e63a4eb7b9702239b157ab196f4dbdc531393c049eab5641379893dae40",
-    "id": "unsafe-svg-onload",
+    "id": "hostile-svg-b",
     "learnedFrom": null,
     "materialOnly": false,
-    "name": "unsafe-svg-onload",
+    "name": "hostile-svg-b",
     "sealed": {
-      "by": "",
-      "at": ""
+      "at": "2026-12-22T00:00:00.000Z",
+      "by": "zz-deck"
     }
   }
 }
