@@ -177,6 +177,7 @@ export async function pdfjs(): Promise<any> {
   try {
     if (fs.existsSync(legacy)) {
       pdfModule = await import(pathToFileURL(legacy).href);
+      pdfModule.GlobalWorkerOptions.workerSrc = pathToFileURL(path.join(PAYLOAD, 'pdfjs', 'pdf.worker.min.mjs')).href;
     } else {
       pdfModule = await import(pathToFileURL(main).href);
       pdfModule.GlobalWorkerOptions.workerSrc = pathToFileURL(worker).href;

@@ -68,7 +68,7 @@ export function writePayload(): void {
   const pdfjs = path.resolve(PACKAGE_ROOT, '../../node_modules/pdfjs-dist');
   const pdfOut = path.join(PAYLOAD, 'pdfjs');
   fs.mkdirSync(pdfOut, { recursive: true });
-  for (const [from, to] of [['build/pdf.min.mjs', 'pdf.min.mjs'], ['build/pdf.worker.min.mjs', 'pdf.worker.min.mjs'], ['LICENSE', 'LICENSE']] as const) {
+  for (const [from, to] of [['build/pdf.min.mjs', 'pdf.min.mjs'], ['build/pdf.worker.min.mjs', 'pdf.worker.min.mjs'], ['legacy/build/pdf.mjs', 'pdf-legacy.mjs'], ['LICENSE', 'LICENSE']] as const) {
     const src = path.join(pdfjs, from);
     if (!fs.existsSync(src)) throw new Error(`pdfjs-dist is not installed at ${pdfjs}`);
     fs.copyFileSync(src, path.join(pdfOut, to));

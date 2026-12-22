@@ -207,35 +207,32 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
   }
 
   // Header and footer: runs that repeat in the same place on more than half the pages (digits count as the same).
-  interface RepEntry { run: Run; norm: string; pages: Set<number> }
+  // Grouped by normalized words and a small position bucket, so the work grows with the runs and not with pages squared.
+  interface RepCluster { x: number; y: number; runs: Run[]; pages: Set<number> }
   const normOf = (s: string): string => s.replace(/\d/g, '#').replace(/\s+/g, ' ').trim();
-  const byNorm = new Map<string, RepEntry[]>();
+  const repBuckets = new Map<string, RepCluster[]>();
+  const repKey = (norm: string, bx: number, by: number): string => `${norm}|${bx}|${by}`;
   for (const r of runs) {
     if (r.mark || r.garbled || !r.words) continue;
     const norm = normOf(r.words);
     if (!norm) continue;
-    const list = byNorm.get(norm) ?? [];
-    const hit = list.find((e) => e.run.page === r.page && Math.abs(e.run.x - r.x) < 8 && Math.abs(e.run.y - r.y) < 3);
-    if (hit) hit.run = r; else list.push({ run: r, norm, pages: new Set([r.page]) });
-    if (hit) { hit.run = r; }
-  }
-  for (const [, list] of byNorm) {
-    for (const e of list) {
-      const pages = new Set<number>([e.run.page]);
-      for (const o of list) if (o !== e && Math.abs(o.run.x - e.run.x) < 8 && Math.abs(o.run.y - e.run.y) < 3) pages.add(o.run.page);
-      if (pages.size * 2 > numPages) { for (const o of list) if (o.run === e.run) o.run.repeat = true; e.run.repeat = true; }
+    const bx = Math.round(r.x / 8), by = Math.round(r.y / 3);
+    let hit: RepCluster | null = null;
+    outer: for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      for (const c of repBuckets.get(repKey(norm, bx + dx, by + dy)) ?? []) {
+        if (Math.abs(c.x - r.x) < 8 && Math.abs(c.y - r.y) < 3) { hit = c; break outer; }
+      }
     }
-  }
-  // Also mark matching runs in other norm groups by position and normalized text.
-  for (const r of runs) {
-    if (r.repeat || r.mark || r.garbled || !r.words) continue;
-    const norm = normOf(r.words);
-    const pages = new Set<number>([r.page]);
-    for (const o of runs) {
-      if (o === r || o.mark || o.garbled || !o.words) continue;
-      if (Math.abs(o.x - r.x) < 8 && Math.abs(o.y - r.y) < 3 && normOf(o.words) === norm) pages.add(o.page);
+    if (!hit) {
+      hit = { x: r.x, y: r.y, runs: [], pages: new Set<number>() };
+      const k = repKey(norm, bx, by);
+      const list = repBuckets.get(k) ?? [];
+      list.push(hit); repBuckets.set(k, list);
     }
-    if (pages.size * 2 > numPages) r.repeat = true;
+    hit.runs.push(r); hit.pages.add(r.page);
+  }
+  for (const list of repBuckets.values()) for (const c of list) {
+    if (c.pages.size * 2 > numPages) for (const r of c.runs) r.repeat = true;
   }
 
   // RULE VERSION 2: margins from the body text only (header and footer runs left out), median over pages,
@@ -327,9 +324,8 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
   }
   const refOf = (hex: string): string => roleByHex.get(hex) ?? hex;
   // Stand-in faces: an embedded subset is not a usable font; name our Sora, record what it stands for.
+  // The stand-in font and its licence are written only when at least one face uses them.
   const soraFile = 'fonts/sora-variable.woff2', soraLic = 'fonts/OFL.txt';
-  pictures.set(soraFile, fs.readFileSync(path.join(general.dir, soraFile)));
-  pictures.set(soraLic, fs.readFileSync(path.join(general.dir, soraLic)));
   const realFaces = [...faces.values()].filter((f) => isFamilyName(f.family)).sort((a, b) => a.family.localeCompare(b.family) || Number(a.weight) - Number(b.weight) || a.style.localeCompare(b.style));
   const byFamily = new Map<string, FaceInfo[]>();
   for (const f of realFaces) { const l = byFamily.get(f.family) ?? []; l.push(f); byFamily.set(f.family, l); }
@@ -342,6 +338,10 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
       file: { value: soraFile, from: 'ours' }, licence: { value: soraLic, from: 'ours' },
     })),
   }));
+  if (material.faces.length) {
+    pictures.set(soraFile, fs.readFileSync(path.join(general.dir, soraFile)));
+    pictures.set(soraLic, fs.readFileSync(path.join(general.dir, soraLic)));
+  }
   const tail = ',"Noto Sans SC","PingFang SC",system-ui,sans-serif';
   const sora = quoteFamily('Sora');
   material.stacks = {
