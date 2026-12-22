@@ -430,6 +430,26 @@
                     "page": {
                       "$ref": "#/$defs/boxValue"
                     },
+                    "pageStyle": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "color",
+                        "align"
+                      ],
+                      "properties": {
+                        "color": {
+                          "$ref": "#/$defs/value"
+                        },
+                        "align": {
+                          "$ref": "#/$defs/value"
+                        },
+                        "weight": {
+                          "$ref": "#/$defs/value"
+                        }
+                      },
+                      "description": "The style of the page number where their layout gives one: colour, alignment and optional weight."
+                    },
                     "source": {
                       "$ref": "#/$defs/boxValue"
                     },
@@ -495,6 +515,9 @@
                           },
                           "text": {
                             "$ref": "#/$defs/stringValue"
+                          },
+                          "color": {
+                            "$ref": "#/$defs/value"
                           }
                         }
                       },

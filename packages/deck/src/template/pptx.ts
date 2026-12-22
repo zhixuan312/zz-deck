@@ -59,6 +59,8 @@ export class Pptx {
   readonly layouts: PptxSheet[];
   readonly titleColour: string | null;
   readonly bodyColour: string | null;
+  readonly titleAlign: string;
+  readonly bodyAlign: string;
 
   constructor(file: string, bytes: Buffer) {
     this.file = file;
@@ -96,6 +98,13 @@ export class Pptx {
     };
     this.titleColour = styleColour('titleStyle');
     this.bodyColour = styleColour('bodyStyle');
+    const styleAlign = (name: string): string => {
+      const st = styles ? child(styles, name) : undefined;
+      const lvl = st ? child(st, 'lvl1pPr') : undefined;
+      return lvl ? attr(lvl, 'algn') ?? '' : '';
+    };
+    this.titleAlign = styleAlign('titleStyle');
+    this.bodyAlign = styleAlign('bodyStyle');
     this.master = this.readSheet(this.masterPart);
     this.layouts = this.layoutParts.map((p) => this.readSheet(p));
   }
@@ -257,7 +266,7 @@ export class Pptx {
       const runs = txBody ? descendants(txBody, 'rPr') : [];
       const defRuns = txBody ? descendants(txBody, 'defRPr') : [];
       const run = runs.find((r) => attr(r, 'sz')) ?? defRuns.find((r) => attr(r, 'sz'));
-      const para = txBody ? descendants(txBody, 'pPr').find((p) => attr(p, 'algn')) : undefined;
+      const para = txBody ? [...descendants(txBody, 'pPr'), ...descendants(txBody, 'lvl1pPr')].find((p) => attr(p, 'algn')) : undefined;
       const boldTag = [...runs, ...defRuns].find((r) => attr(r, 'b') === '1');
       const capTag = [...runs, ...defRuns].find((r) => attr(r, 'cap') === 'all');
       const explicit = (txBody ? this.firstColourIn(txBody) : null) ?? this.firstColourIn(run) ?? null;
@@ -268,7 +277,7 @@ export class Pptx {
       const geom = spPr ? descendant(spPr, 'prstGeom') : undefined;
       const entry: PptxHolder = {
         type, idx: attr(ph, 'idx') ? Number(attr(ph, 'idx')) : null, box: at, anchor: bodyPr ? attr(bodyPr, 'anchor') ?? 'top' : 'top',
-        align: para ? attr(para, 'algn') ?? 'left' : 'left',
+        align: para ? attr(para, 'algn') ?? '' : '',
         sizePx: run && attr(run, 'sz') ? Math.round(Number(attr(run, 'sz')) / 100 * this.pxPerPt) : null,
         bold: Boolean(boldTag), caps: Boolean(capTag), colour,
         fill: fill && fill.toUpperCase() !== (sheet.ground ?? '').toUpperCase() ? fill : null,

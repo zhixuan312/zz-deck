@@ -1,0 +1,441 @@
+// Frame-aware geometry for a learned look: our parts stand in the frame's boxes, never on their text, logo or marks.
+import { cssColor, cssCustomName, cssPx } from './writers.ts';
+import { KIND_NAMES, type Box, type FrameJson, type FrameKind, type KindName, type MaterialJson, type ResolvedTemplate } from './types.ts';
+
+export interface FitSpec { left: number; top: number; width: number; maxH: number; maxLines: number; steps: number[] }
+export interface LedeFit { left: number; top: number; width: number; maxH: number; steps: number[] }
+export interface SlotSpec { left: number; top: number; width: number; height: number; color: string }
+export interface SectionFit { left: number; top: number; width: number; height: number; noSteps: number[]; hSteps: number[] }
+export interface RuntimeKind {
+  titleFit: FitSpec | null;
+  ledeFit: LedeFit | null;
+  meta: SlotSpec | null;
+  talk: SlotSpec | null;
+  section: SectionFit | null;
+  kickerBody: boolean;
+}
+export interface RuntimeLayout { boxed: boolean; kinds: Record<KindName, RuntimeKind> }
+
+const COVER_STEPS = [108, 86, 69, 44, 34, 28, 24, 18];
+const CONTENT_STEPS = [44, 34, 28, 24, 18];
+const STATEMENT_STEPS = [86, 69, 44, 34, 28, 24, 18];
+const SECTION_H_STEPS = [69, 44, 34, 28, 24, 18];
+const LEDE_STEPS = [28, 24, 18];
+const CANVAS_W = 1440, CANVAS_H = 810;
+const TALK_H = 32;
+const META_H = 48;
+
+export function boxedFrame(f: FrameJson): boolean {
+  return KIND_NAMES.some((k) => f.kinds[k].title.from === 'read');
+}
+
+function resolveColour(m: MaterialJson, v: string): string | null {
+  if (v.startsWith('#')) return v;
+  const c = m.colors[v];
+  return c && typeof c.value === 'string' ? c.value : null;
+}
+function hex6(v: string | null): string | null {
+  if (!v) return null;
+  const m = /^#([0-9a-fA-F]{6})/.exec(v);
+  return m ? '#' + m[1]!.toUpperCase() : null;
+}
+function colourCss(v: string): string {
+  return v.startsWith('#') ? cssColor(v) : `var(--${cssCustomName(v)})`;
+}
+function lum(hex: string): number {
+  const h = hex.slice(1, 7);
+  const a = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * a[0]! + 0.7152 * a[1]! + 0.0722 * a[2]!;
+}
+export function contrastHex(a: string, b: string): number {
+  const la = lum(a), lb = lum(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+function overlaps(a: Box, b: Box, pad = 2): boolean {
+  return a[0] < b[0] + b[2] - pad && a[0] + a[2] > b[0] + pad && a[1] < b[1] + b[3] - pad && a[1] + a[3] > b[1] + pad;
+}
+function anyOverlap(r: Box, list: Box[], pad = 2): boolean {
+  return list.some((b) => overlaps(r, b, pad));
+}
+function insidePoint(x: number, y: number, b: Box): boolean {
+  return x >= b[0] && x <= b[0] + b[2] && y >= b[1] && y <= b[1] + b[3];
+}
+function fillHex(m: MaterialJson, fill: string): string | null {
+  return hex6(resolveColour(m, fill));
+}
+function shapeVisible(m: MaterialJson, shape: FrameKind['shapes'][number], groundHex: string): boolean {
+  const f = fillHex(m, shape.fill.value);
+  if (!f) return false;
+  if (shape.fill.value === 'transparent' || /^#\w{6}00$/i.test(shape.fill.value)) return false;
+  return f.toUpperCase() !== groundHex.toUpperCase();
+}
+function slotGround(m: MaterialJson, k: FrameKind, rect: Box): string {
+  const base = hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF';
+  let ground = base;
+  const cx = rect[0] + rect[2] / 2, cy = rect[1] + rect[3] / 2;
+  for (const s of k.shapes) {
+    const b = s.rect.box;
+    if (insidePoint(cx, cy, b) && s.fill.value !== 'transparent') {
+      const f = fillHex(m, s.fill.value);
+      if (f) ground = f;
+    }
+  }
+  return ground;
+}
+function pairColour(m: MaterialJson, kind: KindName, ground: string): { css: string; hex: string } {
+  const pairs = [m.textPairs[kind].footer, m.textPairs[kind].body, m.textPairs[kind].title];
+  const rows = pairs.map((p) => ({ p, c: hex6(resolveColour(m, p.color.value)), g: hex6(resolveColour(m, p.ground.value)) }));
+  const exact = rows.filter((x) => x.g && x.g.toUpperCase() === ground.toUpperCase());
+  const pool = exact.length ? exact : rows;
+  let best = pool[0]!;
+  let bestC = -1;
+  for (const x of pool) {
+    const c = x.c ? contrastHex(x.c, ground) : 0;
+    if (c > bestC) { bestC = c; best = x; }
+  }
+  return { css: colourCss(best.p.color.value), hex: best.c ?? ground };
+}
+function hardObstacles(m: MaterialJson, k: FrameKind, ground: string, skip: { shapes?: boolean; labelText?: boolean; title?: boolean; body?: boolean } = {}): Box[] {
+  const out: Box[] = [];
+  if (!skip.shapes) for (const s of k.shapes) if (shapeVisible(m, s, ground)) out.push(s.rect.box);
+  for (const p of k.pictures) if (p.box.box[2] < CANVAS_W * 0.6 || p.box.box[3] < CANVAS_H * 0.6) out.push(p.box.box);
+  for (const b of k.logos) out.push(b.box);
+  for (const fx of k.fixed ?? []) out.push(fx.box.box);
+  if (!skip.labelText && k.label.text.value.trim()) out.push(k.label.box);
+  if (!skip.title) out.push(k.title.box);
+  if (!skip.body) out.push(k.body.box);
+  return out;
+}
+function findMeta(m: MaterialJson, k: FrameKind, ground: string, own: Box[]): SlotSpec | null {
+  const [tx, ty, tw] = k.title.box;
+  const w = tw, h = META_H;
+  const obs = [...hardObstacles(m, k, ground), ...own];
+  for (let y = Math.max(0, Math.floor(ty - 10 - h)); y >= 0; y -= 4) {
+    const r: Box = [tx, y, w, h];
+    if (!anyOverlap(r, obs)) {
+      const g = slotGround(m, k, r);
+      return { left: tx, top: y, width: w, height: h, color: pairColour(m, 'cover', g).css };
+    }
+  }
+  return null;
+}
+function findTalk(m: MaterialJson, k: FrameKind, kind: KindName, ground: string, own: Box[]): SlotSpec | null {
+  const label = k.label;
+  if (!label.text.value.trim() && label.box[3] >= TALK_H && label.box[2] >= 120) {
+    const r: Box = [label.box[0], label.box[1], label.box[2], label.box[3]];
+    // An empty label box is a frame slot: text there may sit on their shape, but not on their logo, picture or fixed words.
+    const hard: Box[] = [];
+    for (const p of k.pictures) if (p.box.box[2] < CANVAS_W * 0.6 || p.box.box[3] < CANVAS_H * 0.6) hard.push(p.box.box);
+    for (const b of k.logos) hard.push(b.box);
+    for (const fx of k.fixed ?? []) hard.push(fx.box.box);
+    hard.push(k.title.box, k.body.box, ...own);
+    if (!anyOverlap(r, hard, 0)) {
+      const g = slotGround(m, k, r);
+      return { left: r[0], top: r[1], width: r[2], height: r[3], color: pairColour(m, kind, g).css };
+    }
+  }
+  const obs = [...hardObstacles(m, k, ground), ...own];
+  const x = k.title.box[0];
+  const maxRight = Math.min(1440 - 24, Math.max(k.title.box[0] + k.title.box[2], k.body.box[0] + k.body.box[2]));
+  const w = Math.max(160, maxRight - x);
+  const anchors = new Set<number>();
+  if (label.text.value.trim()) anchors.add(label.box[1] - 2);
+  else anchors.add(810 - 24);
+  anchors.add(k.source.box[1] - 12);
+  anchors.add(k.page.box[1] - 12);
+  anchors.add(k.body.box[1] + k.body.box[3] + 52);
+  const starts = [...anchors].map((a) => Math.round(a - TALK_H)).filter((y) => y >= k.title.box[1] && y + TALK_H <= 810);
+  starts.sort((a, b) => b - a);
+  for (const y of starts) {
+    const r: Box = [x, y, w, TALK_H];
+    if (!anyOverlap(r, obs)) {
+      const g = slotGround(m, k, r);
+      return { left: x, top: y, width: w, height: TALK_H, color: pairColour(m, kind, g).css };
+    }
+  }
+  return null;
+}
+function titleMaxH(m: MaterialJson, k: FrameKind, ground: string, limitY: number, boxSlack: number): number {
+  const [tx, ty, , th] = k.title.box;
+  let limit = Math.min(limitY, ty + th + boxSlack);
+  const cx = tx + k.title.box[2] / 2, cy = ty + 6;
+  for (const s of k.shapes) {
+    if (!shapeVisible(m, s, ground)) continue;
+    const b = s.rect.box;
+    if (insidePoint(cx, cy, b)) limit = Math.min(limit, b[1] + b[3]);
+    else if (b[0] < tx + k.title.box[2] && b[0] + b[2] > tx && b[1] >= ty + 2) limit = Math.min(limit, b[1] - 4);
+  }
+  for (const b of k.logos) {
+    if (b.box[0] < tx + k.title.box[2] && b.box[0] + b.box[2] > tx && b.box[1] >= ty + 2) limit = Math.min(limit, b.box[1] - 4);
+  }
+  for (const fx of k.fixed ?? []) {
+    if (fx.box.box[0] < tx + k.title.box[2] && fx.box.box[0] + fx.box.box[2] > tx && fx.box.box[1] >= ty + 2) limit = Math.min(limit, fx.box.box[1] - 4);
+  }
+  return Math.max(18, limit - ty);
+}
+function sectionZone(k: FrameKind): { left: number; top: number; width: number; height: number } {
+  const [tx, ty, tw] = k.title.box;
+  let bottom = 810;
+  if (k.page.box[1] > ty) bottom = Math.min(bottom, k.page.box[1] - 8);
+  if (k.label.text.value.trim() && k.label.box[1] > ty) bottom = Math.min(bottom, k.label.box[1] - 12);
+  if (k.source.box[1] > ty) bottom = Math.min(bottom, k.source.box[1] - 8);
+  for (const b of k.logos) if (b.box[1] > ty && b.box[0] < tx + tw && b.box[0] + b.box[2] > tx) bottom = Math.min(bottom, b.box[1] - 8);
+  for (const fx of k.fixed ?? []) if (fx.box.box[1] > ty && fx.box.box[0] < tx + tw && fx.box.box[0] + fx.box.box[2] > tx) bottom = Math.min(bottom, fx.box.box[1] - 8);
+  return { left: tx, top: ty, width: tw, height: Math.max(60, bottom - ty) };
+}
+
+function stageBox(m: MaterialJson, k: FrameKind, ground: string): Box {
+  const base = k.body.box;
+  const cx = base[0] + base[2] / 2, cy = base[1] + base[3] / 2;
+  let card: Box | null = null;
+  for (const s of k.shapes) if (shapeVisible(m, s, ground) && insidePoint(cx, cy, s.rect.box)) card = s.rect.box;
+  if (!card) return [base[0], base[1], base[2], base[3]];
+  const top = Math.min(base[1], card[1] + 8);
+  let bottomLimit = card[1] + card[3] - 8;
+  if (k.page.box[1] > top) bottomLimit = Math.min(bottomLimit, k.page.box[1] - 8);
+  if (k.source.box[1] > top) bottomLimit = Math.min(bottomLimit, k.source.box[1] - 8);
+  if (k.label.text.value.trim() && k.label.box[1] > top) bottomLimit = Math.min(bottomLimit, k.label.box[1] - 12);
+  const bottom = Math.max(base[1] + base[3], bottomLimit);
+  return [base[0], top, base[2], bottom - top];
+}
+
+export function stageBoxOf(rt: ResolvedTemplate, kind: KindName): Box {
+  const k = rt.frame.kinds[kind];
+  if (kind !== 'content' || !boxedFrame(rt.frame)) return k.body.box;
+  const ground = hex6(resolveColour(rt.material, k.ground.value)) ?? '#FFFFFF';
+  return stageBox(rt.material, k, ground);
+}
+
+export function learnedLayout(rt: ResolvedTemplate): RuntimeLayout {
+  const f = rt.frame, m = rt.material;
+  const boxed = boxedFrame(f);
+  const kinds = {} as Record<KindName, RuntimeKind>;
+  for (const kind of KIND_NAMES) {
+    kinds[kind] = { titleFit: null, ledeFit: null, meta: null, talk: null, section: null, kickerBody: false };
+  }
+  if (!boxed) {
+    // Stage-3 looks keep our flow for cover, section and dark; the content title keeps clear of their logo when it stands on it.
+    for (const kind of ['cover', 'section'] as const) {
+      const k = f.kinds[kind];
+      const ground = hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF';
+      if (kind === 'cover') kinds[kind].titleFit = { left: k.title.box[0], top: k.title.box[1], width: k.title.box[2], maxH: k.title.box[3], maxLines: 3, steps: COVER_STEPS };
+      kinds[kind].talk = findTalk(m, k, kind, ground, []);
+    }
+    const kc = f.kinds.content;
+    let left = kc.title.box[0], top = kc.title.box[1], width = kc.title.box[2];
+    for (const b of kc.logos) {
+      if (overlaps([left, top, width, kc.title.box[3]], b.box, 0)) {
+        const right = kc.title.box[0] + kc.title.box[2];
+        const nl = b.box[0] + b.box[2] + 24;
+        if (right - nl >= 240) { left = nl; width = right - nl; }
+      }
+    }
+    const kg = hex6(resolveColour(m, kc.ground.value)) ?? '#FFFFFF';
+    const maxH = titleMaxH(m, kc, kg, kc.body.box[1] - 8, 10000);
+    const shapeBelow = kc.shapes.some((sh) => shapeVisible(m, sh, kg) && sh.rect.box[1] >= top + 2 && sh.rect.box[0] < left + width && sh.rect.box[0] + sh.rect.box[2] > left);
+    const kickerBody = shapeBelow && kc.body.box[3] >= 392;
+    kinds.content.titleFit = { left, top, width, maxH, maxLines: 2, steps: CONTENT_STEPS };
+    kinds.content.kickerBody = kickerBody;
+    return { boxed, kinds };
+  }
+  for (const kind of KIND_NAMES) {
+    const k = f.kinds[kind];
+    const ground = hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF';
+    if (kind === 'content') {
+      const anchorInside = k.shapes.some((s) => shapeVisible(m, s, ground) && insidePoint(k.title.box[0] + k.title.box[2] / 2, k.title.box[1] + 6, s.rect.box));
+      const kickerBody = anchorInside && k.body.box[3] >= 392;
+      const maxH = titleMaxH(m, k, ground, k.body.box[1] - 8, 10000);
+      kinds[kind].titleFit = { left: k.title.box[0], top: k.title.box[1], width: k.title.box[2], maxH, maxLines: 2, steps: CONTENT_STEPS };
+      kinds[kind].kickerBody = kickerBody;
+    } else if (kind === 'cover') {
+      const maxH = titleMaxH(m, k, ground, k.body.box[1] - 8, 8);
+      kinds[kind].titleFit = { left: k.title.box[0], top: k.title.box[1], width: k.title.box[2], maxH, maxLines: 3, steps: COVER_STEPS };
+      kinds[kind].ledeFit = { left: k.body.box[0], top: k.body.box[1], width: k.body.box[2], maxH: k.body.box[3], steps: LEDE_STEPS };
+      const meta = findMeta(m, k, ground, []);
+      kinds[kind].meta = meta;
+      kinds[kind].talk = findTalk(m, k, kind, ground, meta ? [[meta.left, meta.top, meta.width, meta.height]] : []);
+    } else if (kind === 'dark') {
+      const maxH = titleMaxH(m, k, ground, k.body.box[1] - 8, 8);
+      kinds[kind].titleFit = { left: k.title.box[0], top: k.title.box[1], width: k.title.box[2], maxH, maxLines: 4, steps: STATEMENT_STEPS };
+      kinds[kind].ledeFit = { left: k.body.box[0], top: k.body.box[1], width: k.body.box[2], maxH: k.body.box[3], steps: LEDE_STEPS };
+    } else {
+      const z = sectionZone(k);
+      kinds[kind].section = { ...z, noSteps: COVER_STEPS.length ? [168, 108, 86, 69, 44, 34, 28, 24, 18] : [], hSteps: SECTION_H_STEPS };
+      kinds[kind].talk = findTalk(m, k, kind, ground, []);
+    }
+  }
+  return { boxed, kinds };
+}
+
+export function learnedCss(rt: ResolvedTemplate): string {
+  const f = rt.frame, m = rt.material;
+  const layout = learnedLayout(rt);
+  const rules: string[] = [];
+  const P = 'html.tpl-frame';
+  const NR = `${P}:not(.reading)`;
+  const sel: Record<KindName, string> = {
+    content: `${P} .slide:not(:has(.cover)):not(:has(.section)):not([data-ground=night])`,
+    cover: `${P} .slide:has(.cover)`,
+    dark: `${P} .slide[data-ground=night]:not(:has(.cover)):not(:has(.section))`,
+    section: `${P} .slide:has(.section):not(:has(.cover))`,
+  };
+  const nsel: Record<KindName, string> = {
+    content: `${NR} .slide:not(:has(.cover)):not(:has(.section)):not([data-ground=night])`,
+    cover: `${NR} .slide:has(.cover)`,
+    dark: `${NR} .slide[data-ground=night]:not(:has(.cover)):not(:has(.section))`,
+    section: `${NR} .slide:has(.section):not(:has(.cover))`,
+  };
+  const ink = (name: string): string => name.startsWith('#') ? cssColor(name) : colourCss(name);
+  // The frame's kind decides the ground and the words' pair; our data-ground does not move theirs.
+  for (const kind of KIND_NAMES) {
+    const k = f.kinds[kind];
+    const pair = m.textPairs[kind];
+    rules.push(`${sel[kind]}{--bg:${ink(k.ground.value)};--fg:${ink(pair.title.color.value)};--sub:${ink(pair.footer.color.value)};--body:${ink(pair.body.color.value)}${k.dark.value ? ';--rule:var(--on-deep-rule);--em:var(--on-deep)' : ''}}`);
+  }
+  // Our body words take the body pair; only the title slots take the title pair.
+  rules.push(`${P} .slide{color:var(--body)}`);
+  // Inside a learned frame's body our layouts take the next smaller step of our scale, so they fit the smaller placeholder.
+  rules.push(`${P} .slide .stage{--t4:28px;--t5:34px;--t6:44px;--t7:69px;--t8:86px;--t9:108px;--sub:var(--body)}`);
+  // Our labels and figure words inside the body take the body pair, never the title pair (they are not titles).
+  rules.push(`${P} .slide .stage .label{color:var(--body)}`);
+  rules.push(`${P} .slide .stage :is(.panel--deep,.option.on,.layer.on,.quad>.cell.on,.tag--on,.app .line.on) .label{color:inherit}`);
+  rules.push(`${P} .slide .stage .app .line.on{background:var(--key-ground);color:var(--key-ink);--sub:var(--key-ink)}`);
+  rules.push(`:where(${P} .slide) .fig text{fill:var(--body)}`);
+  rules.push(`@media print{${P} #doc .doc-tile :is(h1,.h){line-height:1.4}}`);
+  rules.push(`${P} .slide .head h2,${P} .slide:has(.cover) .cover>h1,${P} .slide:has(.section) .section h1,${P} .slide[data-ground=night] .statement h1{color:var(--fg)}`);
+  // Reading column: their words and logo stand in the flow, never wider than the column.
+  rules.push(`${P} .slide .tpl-label{box-sizing:border-box}`);
+  const reading = 'html.tpl-frame.reading';
+  rules.push(`${reading} .slide .tpl-label{width:auto!important;max-width:100%;height:auto!important;white-space:normal}`);
+  rules.push(`${reading} .slide .tpl-fixed{position:static;order:10;width:auto!important;max-width:100%;height:auto!important;white-space:normal}`);
+  rules.push(`${reading} .slide .stage .no{font-size:var(--s5)!important}`);
+  // The in-flow sign steps aside where the frame draws the logo in its own slot.
+  if (f.kinds.cover.logos.length > 0) rules.push(`${P} .slide:has(.cover) .cover>:is(.eyebrow,[data-sign]){display:none}`);
+  // Non-reading slide structure: we place our parts in the frame's boxes ourselves.
+  for (const kind of KIND_NAMES) {
+    const k = f.kinds[kind];
+    const S = nsel[kind];
+    // Logo boxes and labels stay where the frame puts them; the label takes the footer pair's colour.
+    if (k.label.text.value) rules.push(`${S} .tpl-label{color:${ink(m.textPairs[kind].footer.color.value)}}`);
+    // Source line in its frame box; a line longer than the box is clipped there and not read as overlapping the next frame word.
+    const sourceTop = k.source.box[1] + Math.max(0, (k.source.box[3] - 23.4) / 2);
+    rules.push(`${S} .foot .source{position:absolute;left:${cssPx(k.source.box[0])};top:${cssPx(Math.round(sourceTop * 10) / 10)};width:${cssPx(k.source.box[2])};margin:0;display:flex;align-items:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;clip-path:inset(0);color:var(--sub);font-size:var(--t1);line-height:1.3}`);
+    // Page number in its own box and style when the layout has one.
+    if (k.pageStyle) {
+      const align = k.pageStyle.align.value;
+      const justify = align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start';
+      rules.push(`${S} .foot .no{position:absolute;left:${cssPx(k.page.box[0])};top:${cssPx(k.page.box[1])};width:${cssPx(k.page.box[2])};height:${cssPx(k.page.box[3])};margin:0;display:flex;align-items:center;justify-content:${justify};color:${ink(k.pageStyle.color.value)};font-weight:${k.pageStyle.weight?.value ?? 500};font-size:var(--t1);line-height:1.3}`);
+    } else if (layout.boxed) {
+      rules.push(`${S} .foot .no{display:none}`);
+    } else {
+      const right = k.page.box[0] > 720;
+      rules.push(`${S} .foot .no{position:absolute;left:${cssPx(k.page.box[0])};top:${cssPx(k.page.box[1])};width:${cssPx(k.page.box[2])};height:${cssPx(k.page.box[3])};margin:0;display:flex;align-items:center;justify-content:${right ? 'flex-end' : 'flex-start'};color:var(--sub);font-weight:500;font-size:var(--t1);line-height:1.3}`);
+    }
+  }
+  if (!layout.boxed) {
+    const spec = layout.kinds.content, k = f.kinds.content, S = nsel.content, t = spec.titleFit;
+    if (t) {
+      rules.push(`${S}{display:block;padding:0}`);
+      rules.push(`${S} .stage{position:absolute;left:${cssPx(k.body.box[0])};top:${cssPx(k.body.box[1])};width:${cssPx(k.body.box[2])};height:${cssPx(k.body.box[3])}}`);
+      if (spec.kickerBody) {
+        rules.push(`${S} .head{position:static;display:block}`);
+        rules.push(`${S} .head h2{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};max-width:none}`);
+        rules.push(`${S} .head .kicker{position:absolute;left:${cssPx(k.body.box[0])};top:${cssPx(k.body.box[1])};width:${cssPx(k.body.box[2])};z-index:1}`);
+        rules.push(`${S}:has(.head .kicker) .stage{top:${cssPx(k.body.box[1] + 32)};height:${cssPx(k.body.box[3] - 32)}}`);
+      } else {
+        rules.push(`${S} .head{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};height:auto;display:grid;gap:10px}`);
+        rules.push(`${S} .head h2{max-width:none}`);
+      }
+    }
+    for (const kind of KIND_NAMES) {
+      const sp = layout.kinds[kind];
+      if (sp.talk) {
+        const K = nsel[kind];
+        const tk = sp.talk;
+        rules.push(`${K}>.talk{position:absolute;grid-row:auto;left:${cssPx(tk.left)};top:${cssPx(tk.top)};width:${cssPx(tk.width)};height:auto;z-index:1;color:${tk.color};font-size:var(--t1);line-height:1.2}`);
+        rules.push(`${K}>.talk>span{gap:6px}`);
+      } else {
+        rules.push(`${nsel[kind]}>.talk{display:none}`);
+      }
+    }
+    return rules.join('\n');
+  }
+  // Boxed frame (PowerPoint): every kind places our parts in its boxes.
+  rules.push(`${NR} .slide{display:block;padding:0}`);
+  {
+    const spec = layout.kinds.content, k = f.kinds.content;
+    const S = nsel.content;
+    const t = spec.titleFit!;
+    const sb = stageBox(m, k, hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF');
+    rules.push(`${S} .stage{position:absolute;left:${cssPx(sb[0])};top:${cssPx(sb[1])};width:${cssPx(sb[2])};height:${cssPx(sb[3])}}`);
+    if (spec.kickerBody) {
+      rules.push(`${S} .head{position:static;display:block}`);
+      rules.push(`${S} .head h2{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};max-width:none}`);
+      rules.push(`${S} .head .kicker{position:absolute;left:${cssPx(k.body.box[0])};top:${cssPx(k.body.box[1])};width:${cssPx(k.body.box[2])};z-index:1}`);
+      rules.push(`${S}:has(.head .kicker) .stage{top:${cssPx(sb[1] + 32)};height:${cssPx(sb[3] - 32)}}`);
+    } else {
+      rules.push(`${S} .head{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};height:auto;display:grid;gap:10px}`);
+      rules.push(`${S} .head h2{max-width:none}`);
+    }
+  }
+  {
+    const spec = layout.kinds.cover;
+    const S = nsel.cover;
+    const t = spec.titleFit!, l = spec.ledeFit!;
+    rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
+    rules.push(`${S} .cover{display:block;height:auto}`);
+    rules.push(`${S} .cover>h1{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};max-width:none}`);
+    rules.push(`${S} .cover>.lede{position:absolute;left:${cssPx(l.left)};top:${cssPx(l.top)};width:${cssPx(l.width)};max-width:none;margin:0}`);
+    if (spec.meta) {
+      const ms = spec.meta;
+      rules.push(`${S} .cover>.meta{position:absolute;left:${cssPx(ms.left)};top:${cssPx(ms.top)};width:${cssPx(ms.width)};height:${cssPx(ms.height)};margin:0;display:flex;flex-wrap:wrap;align-content:flex-end;column-gap:40px;row-gap:2px;font-size:var(--t1);line-height:1.3;color:${ms.color}}`);
+    } else {
+      rules.push(`${S} .cover>.meta{display:none}`);
+    }
+    if (spec.talk) {
+      const ts = spec.talk;
+      rules.push(`${S}>.talk{position:absolute;grid-row:auto;left:${cssPx(ts.left)};top:${cssPx(ts.top)};width:${cssPx(ts.width)};height:auto;z-index:1;color:${ts.color};font-size:var(--t1);line-height:1.2}`);
+      rules.push(`${S}>.talk>span{gap:6px}`);
+    } else {
+      rules.push(`${S}>.talk{display:none}`);
+    }
+  }
+  {
+    const spec = layout.kinds.dark;
+    const S = nsel.dark;
+    const t = spec.titleFit!, l = spec.ledeFit!;
+    rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
+    rules.push(`${S} .statement{display:block;max-width:none}`);
+    rules.push(`${S} .statement h1{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};max-width:none}`);
+    rules.push(`${S} .statement .lede{position:absolute;left:${cssPx(l.left)};top:${cssPx(l.top)};width:${cssPx(l.width)};max-width:none;margin:0}`);
+  }
+  {
+    const spec = layout.kinds.section;
+    const S = nsel.section;
+    const z = spec.section!;
+    rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
+    rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(z.top)};width:${cssPx(z.width)};height:${cssPx(z.height)};max-width:none;display:grid;align-content:start;gap:20px}`);
+    if (spec.talk) {
+      const ts = spec.talk;
+      rules.push(`${S}>.talk{position:absolute;grid-row:auto;left:${cssPx(ts.left)};top:${cssPx(ts.top)};width:${cssPx(ts.width)};height:auto;z-index:1;color:${ts.color};font-size:var(--t1);line-height:1.2}`);
+      rules.push(`${S}>.talk>span{gap:6px}`);
+    } else {
+      rules.push(`${S}>.talk{display:none}`);
+    }
+  }
+  return rules.join('\n');
+}
+
+/** Notes for template check and proof: a part of ours whose frame box is too small for our smallest step names that box. */
+export function learnedFitNotes(rt: ResolvedTemplate): string[] {
+  const f = rt.frame, layout = learnedLayout(rt), notes: string[] = [];
+  for (const kind of KIND_NAMES) {
+    const k = f.kinds[kind], spec = layout.kinds[kind];
+    if (spec.titleFit && spec.titleFit.maxH < 21) notes.push(`note look.json: frame.${kind}.title [${k.title.box.join(', ')}]: our smallest title (18 px) does not fit the box`);
+    if (spec.ledeFit && spec.ledeFit.maxH < 26) notes.push(`note look.json: frame.${kind}.body [${k.body.box.join(', ')}]: our smallest subtitle (18 px) does not fit the box`);
+    if (kind === 'section' && spec.section && spec.section.height < 62) notes.push(`note look.json: frame.${kind}.title [${k.title.box.join(', ')}]: our smallest section opener does not fit the box`);
+    if (layout.boxed && kind === 'cover' && !spec.meta) notes.push(`note look.json: frame.${kind}.title [${k.title.box.join(', ')}]: our meta line has no free place in the frame`);
+    if ((kind === 'cover' || kind === 'section') && !spec.talk) notes.push(`note look.json: frame.${kind}.label [${k.label.box.join(', ')}]: our chapter line has no free place in the frame`);
+  }
+  return notes;
+}

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fontPath, templateLogoPath } from './load.ts';
 import { CORNER_NAMES } from './schema.ts';
+import { learnedCss, learnedLayout, stageBoxOf } from './geometry.ts';
 import {
   base64Text, cssColor, cssCustomName, cssFamily, cssLength, cssNumber, cssPx, cssStack, cssStyle, cssWeight,
   htmlAttr, htmlText, isColourValue, isHexColour, isLengthValue,
@@ -223,7 +224,8 @@ function variables(m: MaterialJson, f: FrameJson): string {
       rules.push(`${sel} .tpl-picture-${kindName}-${i}{${boxCss(pic.box.box)};object-fit:${fit}}`);
     });
     (k.fixed ?? []).forEach((item, i) => {
-      rules.push(`${sel} .tpl-fixed-${kindName}-${i}{${boxCss(item.box.box)}}`);
+      const fc = item.color ? `;color:${ink(item.color.value)}` : '';
+      rules.push(`${sel} .tpl-fixed-${kindName}-${i}{${boxCss(item.box.box)}${fc}}`);
     });
   }
   // The cover logo slot sizes the product sign.
@@ -275,7 +277,8 @@ function variables(m: MaterialJson, f: FrameJson): string {
 }
 
 export function renderCss(rt: ResolvedTemplate): string {
-  return variables(rt.material, rt.frame);
+  const base = variables(rt.material, rt.frame);
+  return rt.source.learnedFrom ? `${base}\n${learnedCss(rt)}` : base;
 }
 
 export function kindOfSlide(openTag: string, inner: string): KindName {
@@ -285,14 +288,14 @@ export function kindOfSlide(openTag: string, inner: string): KindName {
   return 'content';
 }
 
-function frameElements(kind: KindName, k: FrameKind, rt: ResolvedTemplate, hasSign: boolean, openTag: string, inner: string): string {
+function frameElements(kind: KindName, k: FrameKind, rt: ResolvedTemplate, hasSign: boolean, openTag: string, inner: string, learned: boolean): string {
   const out: string[] = [];
   if (k.label.text.value) out.push(`<p class="tpl-label">${htmlText(k.label.text.value)}</p>`);
   if (k.titleMark) out.push('<span class="tpl-title-mark" aria-hidden="true"></span>');
   const logos = rt.material.logos;
   if (logos.light.value.kind !== 'none' || logos.dark.value.kind !== 'none') {
     const markup = logos[k.dark.value ? 'dark' : 'light'].value;
-    if (!(kind === 'cover' && hasSign)) {
+    if (!(kind === 'cover' && hasSign && !learned)) {
       k.logos.forEach((_slot, i) => out.push(`<span class="tpl-logo tpl-logo-${kind}-${i}" aria-hidden="true">${logoMarkup(rt, markup)}</span>`));
     }
   }
@@ -319,7 +322,7 @@ export function injectFrame(pages: string, rt: ResolvedTemplate): string {
     if (!/class="[^"]*\bslide\b/.test(open)) return whole;
     const kind = kindOfSlide(open, inner);
     const hasSign = /\bdata-sign\b/.test(inner);
-    const extra = frameElements(kind, rt.frame.kinds[kind], rt, hasSign, open, inner);
+    const extra = frameElements(kind, rt.frame.kinds[kind], rt, hasSign, open, inner, rt.source.learnedFrom !== null);
     return extra ? `${whole.replace(/<\/section>$/, '')}${extra}</section>` : whole;
   });
 }
@@ -345,6 +348,23 @@ export function templateMetaTags(rt: ResolvedTemplate): string {
     const v = name.startsWith('#') ? name : (rt.material.colors[name]?.value ?? '');
     return isHexColour(v) ? v.slice(0, 7).toLowerCase() : '';
   };
+  const resolveHex = (name: string): string => {
+    const v = name.startsWith('#') ? name : (rt.material.colors[name]?.value ?? '');
+    return isHexColour(v) ? v.slice(0, 7).toLowerCase() : '';
+  };
+  const pageGround = (kind: KindName): string => {
+    const fk = rt.frame.kinds[kind];
+    let g = resolveHex(fk.ground.value);
+    const cx = fk.page.box[0] + fk.page.box[2] / 2, cy = fk.page.box[1] + fk.page.box[3] / 2;
+    for (const sh of fk.shapes) {
+      const b = sh.rect.box;
+      if (cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3]) {
+        const f = resolveHex(sh.fill.value);
+        if (f) g = f;
+      }
+    }
+    return g;
+  };
   const pairs: Record<string, Record<string, { c: string; g: string; t: boolean }>> = {};
   for (const kind of KIND_NAMES) {
     const k = rt.material.textPairs[kind];
@@ -356,7 +376,18 @@ export function templateMetaTags(rt: ResolvedTemplate): string {
         && (p.ground.from === 'read' || p.ground.from === 'measured');
       pairs[kind]![role] = { c: hexOf(p.color.value), g: hexOf(p.ground.value), t: theirs };
     }
+    const ps = rt.frame.kinds[kind].pageStyle;
+    if (ps) pairs[kind]!.page = { c: hexOf(ps.color.value), g: pageGround(kind), t: ps.color.from === 'read' || ps.color.from === 'measured' };
   }
   const json = JSON.stringify(pairs).replace(/</g, '\\u003c');
-  return `<meta name="zz-template" content="${htmlAttr(rt.source.id)}">\n<meta name="zz-template-seal" content="${htmlAttr(seal)}">\n<script type="application/json" id="zz-template-pairs">${json}</script>`;
+  const learned = rt.source.learnedFrom !== null;
+  const slots = Object.fromEntries(KIND_NAMES.map((kind) => {
+    const fk = rt.frame.kinds[kind];
+    const body = (learned && kind === 'content') ? stageBoxOf(rt, kind) : fk.body.box;
+    return [kind, { title: fk.title.box, body, label: fk.label.box, page: fk.page.box, source: fk.source.box }];
+  }));
+  const extra = learned
+    ? `\n<meta name="zz-template-frame" content="learned">\n<script type="application/json" id="zz-template-layout">${JSON.stringify(learnedLayout(rt)).replace(/</g, '\\u003c')}</script>\n<script type="application/json" id="zz-template-slots">${JSON.stringify({ kinds: slots }).replace(/</g, '\\u003c')}</script>`
+    : '';
+  return `<meta name="zz-template" content="${htmlAttr(rt.source.id)}">\n<meta name="zz-template-seal" content="${htmlAttr(seal)}">\n<script type="application/json" id="zz-template-pairs">${json}</script>${extra}`;
 }

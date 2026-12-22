@@ -3,7 +3,7 @@ import path from 'node:path';
 import { OURS_DIR, resolveTemplate, sha256 } from './load.ts';
 import { isFamilyName, isStyleValue, isWeightValue } from './writers.ts';
 import { attr, child, descendants, descendant, kids, nodeText, type XmlNode } from './xml.ts';
-import { CANVAS_H, CANVAS_W, isDarkColour } from './pptx.ts';
+import { CANVAS_H, CANVAS_W } from './pptx.ts';
 import { Docx, type RunInfo } from './docx-file.ts';
 import type { Box, FrameJson, FrameKind, KindName, LookJson, MaterialJson, Value } from './types.ts';
 import { KIND_NAMES } from './types.ts';
@@ -368,9 +368,8 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   const buildKind = (kindName: KindName): FrameKind => {
     const base = frameBase.kinds[kindName];
     const k: FrameKind = JSON.parse(JSON.stringify(base)) as FrameKind;
-    k.ground = { value: (base.ground.value === 'night' ? 'white' : base.ground.value), from: 'ours' };
-    if (k.ground.value === 'night' || !(k.ground.value in material.colors)) k.ground = { value: 'white', from: 'ours' };
-    k.dark = { value: isDarkColour(material.colors[k.ground.value]?.value ?? '#ffffff'), from: 'ours' };
+    k.ground = { value: 'white', from: 'ours' };
+    k.dark = { value: false, from: 'ours' };
     k.title = { ...k.title, from: 'ours' };
     k.body = {
       box: [insetL, base.body.box[1], CANVAS_W - insetL - insetR, base.body.box[3]],
@@ -379,12 +378,22 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
     k.logos = logoPic && material.logos.light.value.kind === 'img'
       ? [{ box: logoBox, from: 'measured', measure: { corner: logoCorner, source: logoSource } }]
       : [];
-    k.label = { box: base.label.box, text: { value: labelText, from: labelText ? 'read' : 'ours' }, from: 'ours' };
+    const labelBox = base.label.box;
+    let sourceBox: Box = base.source.box;
+    if (labelText) {
+      const overlap = !(sourceBox[0] + sourceBox[2] <= labelBox[0] || labelBox[0] + labelBox[2] <= sourceBox[0]);
+      if (overlap) {
+        const bodyBox = k.body.box;
+        const above: Box = [bodyBox[0], Math.max(bodyBox[1] + bodyBox[3] + 4, labelBox[1] - 28), bodyBox[2], 24];
+        sourceBox = above[1] + above[3] <= labelBox[1] ? above : [bodyBox[0], labelBox[1], Math.max(80, labelBox[0] - bodyBox[0] - 16), labelBox[3]];
+      }
+    }
+    k.label = { box: labelBox, text: { value: labelText, from: labelText ? 'read' : 'ours' }, from: 'ours' };
     k.page = {
       box: pageSide === 'left' ? [base.source.box[0], base.page.box[1], base.page.box[2], base.page.box[3]] : base.page.box,
       from: 'measured', measure: { side: pageSide },
     };
-    k.source = { ...k.source, from: 'ours' };
+    k.source = { box: sourceBox, from: 'ours' };
     k.pictures = [];
     const shape = ruleShape(kindName, k);
     k.shapes = shape ? [shape] : [];

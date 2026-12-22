@@ -125,6 +125,10 @@ if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'template check refused' && [
 # A read pair under the standard passes with a note, and does not refuse; a read cover title at 3.29:1 needs only 3:1.
 out="$(zz-deck template check "$T/contrast-read" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check' && printf '%s' "$out" | grep -q 'note look.json: textPairs.content.title: 3.55:1' && printf '%s' "$out" | grep -q 'note look.json: textPairs.cover.body: 3.29:1' && printf '%s' "$out" | grep -q 'note look.json: textPairs.cover.footer: 3.29:1' && ! printf '%s' "$out" | grep -q 'note look.json: textPairs.cover.title'; then echo "ok    read pairs under the standard pass with a note, and a 60 px cover title needs only 3:1"; else echo "FAIL  read contrast pair: exit $rc, got: $(printf '%s' "$out" | head -5 | cut -c1-300)"; bad=$((bad+1)); fi
+refused "refuses a chosen part under the standard, naming the part, ground, page kind and ratio" "$T/chosen-part" "look.json: material.emphasis.color: part emphasis.color, ground content.ground, page kind content: 1.61:1 is below 4.5:1"
+refused "refuses a chosen part on a section ground at 3:1 for the 168 px section number" "$T/chosen-part" "look.json: material.emphasis.color: part emphasis.color, ground section.ground, page kind section: 1.34:1 is below 3:1"
+out="$(zz-deck template check "$T/part-read" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check' && printf '%s' "$out" | grep -q 'note look.json: material.contrast key card on white: 2.85:1 is below 4.5:1 (read from their file; a person decides)' && printf '%s' "$out" | grep -q 'note look.json: material.contrast table head on white: 2.85:1 is below 4.5:1 (read from their file; a person decides)'; then echo "ok    read key card and table head pairs under the standard pass with notes"; else echo "FAIL  read part pairs: exit $rc, got: $(printf '%s' "$out" | head -5 | cut -c1-300)"; bad=$((bad+1)); fi
 # template read: hostile files, refusals, pages and the valid fixture.
 T="$S/checks/samples/templates"
 readref() { # name file expected

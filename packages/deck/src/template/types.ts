@@ -104,6 +104,11 @@ export interface FramePicture {
   fit?: Value<'cover' | 'contain'>;
 }
 
+export interface PageStyle {
+  color: Value<string>;
+  align: Value<'left' | 'center' | 'right'>;
+  weight?: Value<number>;
+}
 export interface FrameKind {
   ground: Value<string>;
   dark: Value<boolean>;
@@ -113,10 +118,11 @@ export interface FrameKind {
   label: { box: Box; text: Value<string>; from: From; page?: string };
   titleMark: BoxValue | null;
   page: BoxValue;
+  pageStyle?: PageStyle;
   source: BoxValue;
   shapes: FrameShape[];
   pictures: FramePicture[];
-  fixed?: { box: BoxValue; text: Value<string> }[];
+  fixed?: { box: BoxValue; text: Value<string>; color?: Value<string> }[];
 }
 
 export interface FrameJson {

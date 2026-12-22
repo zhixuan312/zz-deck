@@ -91,7 +91,7 @@ function mergeHolder(base: PptxHolder | undefined, over: PptxHolder | undefined)
   };
   return {
     type: over.type || base.type, idx: over.idx ?? base.idx, box: over.box ?? base.box, anchor: over.anchor !== 'top' ? over.anchor : base.anchor,
-    align: over.align !== 'left' ? over.align : base.align, sizePx: nonEmpty('sizePx'), bold: Boolean(over.bold || base.bold),
+    align: over.align || base.align, sizePx: nonEmpty('sizePx'), bold: Boolean(over.bold || base.bold),
     caps: Boolean(over.caps || base.caps), colour: nonEmpty('colour'), fill: nonEmpty('fill'), geom: nonEmpty('geom'),
     text: over.text || base.text,
   };
@@ -106,8 +106,12 @@ function pickHolder(list: PptxHolder[] | undefined, base?: PptxHolder): PptxHold
 
 function hold(ctx: Ctx, layout: PptxSheet | null, types: string[], withMaster: boolean): PptxHolder | undefined {
   for (const type of types) {
-    const base = withMaster ? ctx.deck.master.holders[type]?.[0] : undefined;
-    const merged = pickHolder(layout?.holders[type], base);
+    const list = layout?.holders[type];
+    const declared = Boolean(list?.length);
+    // A layout that declares a placeholder (even empty) inherits its master position and style; a layout that hides
+    // the master and declares none has none.
+    const base = (withMaster || declared) ? ctx.deck.master.holders[type]?.[0] : undefined;
+    const merged = pickHolder(list, base);
     if (merged) return merged;
   }
   return undefined;
@@ -163,9 +167,9 @@ function mediaPictureName(ctx: Ctx, part: string): string {
   return name;
 }
 
-function addShape(ctx: Ctx, shape: PptxShape, kind: string, shapes: FrameShape[], boxes: Box[], pictures: { file: Value<string>; box: BoxValue; fit?: Value<'cover' | 'contain'> }[], fixed: { box: BoxValue; text: Value<string> }[]): void {
+function addShape(ctx: Ctx, shape: PptxShape, kind: string, shapes: FrameShape[], boxes: Box[], pictures: { file: Value<string>; box: BoxValue; fit?: Value<'cover' | 'contain'> }[], fixed: { box: BoxValue; text: Value<string>; color?: Value<string> }[]): void {
   if (shape.kind === 'text') {
-    if (shape.text && shape.text.trim()) fixed.push({ box: { box: validBox(shape.box), from: 'read' }, text: { value: shape.text.trim(), from: 'read' } });
+    if (shape.text && shape.text.trim()) fixed.push({ box: { box: validBox(shape.box), from: 'read' }, text: { value: shape.text.trim(), from: 'read' }, ...(shape.colour ? { color: { value: ctx.refOf(shape.colour), from: 'read' as const } } : {}) });
     return;
   }
   if (shape.kind === 'picture') {
@@ -248,7 +252,7 @@ function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withM
   const labelBox: Box = validBox(footer?.box ?? fallback?.kind.label.box ?? [bodyBox[0], Math.min(CANVAS_H, bodyBox[1] + bodyBox[3]), bodyBox[2], 24]);
   const pageBox: Box = validBox(number?.box ?? fallback?.kind.page.box ?? [CANVAS_W - 140, CANVAS_H - 34, 60, 24]);
   const sheets = sheetsOf(ctx, layout);
-  const shapes: FrameShape[] = [], boxes: Box[] = [], pictures: { file: Value<string>; box: BoxValue; fit?: Value<'cover' | 'contain'> }[] = [], fixed: { box: BoxValue; text: Value<string> }[] = [];
+  const shapes: FrameShape[] = [], boxes: Box[] = [], pictures: { file: Value<string>; box: BoxValue; fit?: Value<'cover' | 'contain'> }[] = [], fixed: { box: BoxValue; text: Value<string>; color?: Value<string> }[] = [];
   for (const sheet of sheets) {
     for (const shape of sheet.shapes) {
       if (shape.kind === 'picture' && shape.part && logoBySize(shape.part, shape.box)) {
@@ -259,6 +263,13 @@ function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withM
       addShape(ctx, shape, kindName, shapes, boxes, pictures, fixed);
     }
     for (const s of sheet.skipped) ctx.notDrawn.push(s);
+  }
+  // A layout that hides the master still inherits the master placeholder's own shape (the slide number circle).
+  if (layout?.own && number?.fill && number.box) {
+    const b = validBox(number.box);
+    if (b[2] > 0 && b[3] > 0 && !shapes.some((s) => s.rect.box.every((v, i) => v === b[i]))) {
+      shapes.push({ rect: { box: b, from: 'read' }, fill: { value: ctx.refOf(number.fill), from: 'read' }, ...(number.geom === 'ellipse' ? { ellipse: { value: true, from: 'read' } } : {}) });
+    }
   }
   const labelText = footer?.text ?? '';
   const label: FrameKind['label'] = { box: labelBox, text: { value: labelText, from: labelText ? 'read' : 'ours' }, from: 'read' };
@@ -275,7 +286,13 @@ function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withM
     logos: boxes.map((b) => ({ box: b, from: 'read' })),
     label,
     titleMark: null,
-    page: { box: pageBox, from: 'read' }, source: { box: sourceBox, from: 'read' },
+    page: { box: pageBox, from: 'read' },
+    ...(number ? { pageStyle: {
+      color: { value: ctx.refOf(number.colour ?? (dark ? ctx.deck.theme.slots['lt1'] ?? '#FFFFFF' : ctx.deck.theme.slots['dk1'] ?? '#000000')), from: 'read' as const },
+      align: { value: (/^(ctr|center)$/i.test(number.align) ? 'center' : /^(r|right)$/i.test(number.align) ? 'right' : 'left') as 'left' | 'center' | 'right', from: 'read' as const },
+      weight: { value: number.bold ? 700 : 500, from: 'read' as const },
+    } } : {}),
+    source: { box: sourceBox, from: 'read' },
     shapes, pictures,
     ...(fixed.length ? { fixed } : {}),
   };
@@ -444,6 +461,8 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
     title: {
       color: { value: titleColour, from: 'read' }, face: { value: 'display', from: 'read' },
       weight: { value: content.title?.bold ? 700 : 700, from: 'read' },
+      align: { value: (/^(ctr|center)$/i.test(content.title?.align || deck.titleAlign) ? 'center' : 'left') as 'left' | 'center', from: 'read' },
+      caps: { value: Boolean(content.title?.caps), from: 'read' },
     },
     label: {
       color: { value: footerColour, from: 'read' }, face: { value: 'sans', from: 'read' },

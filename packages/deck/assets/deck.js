@@ -4,6 +4,7 @@ if(/[?&]report\b/.test(location.search)){window.deckErrors=[];addEventListener('
 if(/[?&](report|shot)\b/.test(location.search)){const still=document.createElement('style');still.textContent='*,*::before,*::after{transition:none!important;animation:none!important}';document.head.append(still)}
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const root=document.documentElement,stage=$('#stage'),slides=$$('.slide',stage);
+if($('meta[name="zz-template-frame"]'))root.classList.add('tpl-frame');
 for(const u of $$('.figure-no small',stage))u.classList.toggle('han',/^[\u2e80-\u9fff]/.test(u.textContent.trim()));
 if(!slides.length)return;
 const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
@@ -76,7 +77,7 @@ slides.forEach((s,i)=>{
 const textRects=el=>{const out=[],w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;while(n=w.nextNode()){if(!n.textContent.trim()||n.parentElement.closest('script,style,.notes,svg'))continue;const r=document.createRange();r.selectNodeContents(n);const b=r.getBoundingClientRect();if(b.width)out.push([n.parentElement,b])}return out};
 const rgb=c=>{const m=c.match(/[\d.]+/g);return m?[+m[0],+m[1],+m[2],m[3]===undefined?1:+m[3]]:[0,0,0,0]};
 const lum=c=>{const a=c.slice(0,3).map(v=>(v/=255)<=.03928?v/12.92:((v+.055)/1.055)**2.4);return .2126*a[0]+.7152*a[1]+.0722*a[2]};
-function ground(el){let acc=[255,255,255];const st=[];for(let n=el;n&&n!==stage;n=n.parentElement){const c=rgb(getComputedStyle(n).backgroundColor);if(c[3]>0)st.push(c);if(c[3]===1)break}for(const c of st.reverse())acc=acc.map((v,i)=>c[i]*c[3]+v*(1-c[3]));return acc}
+function ground(el){let acc=[255,255,255];const st=[];let top=null;for(let n=el;n&&n!==stage;n=n.parentElement){const c=rgb(getComputedStyle(n).backgroundColor);if(c[3]>0)st.push(c);if(c[3]===1){top=n;break}}for(const c of st.reverse())acc=acc.map((v,i)=>c[i]*c[3]+v*(1-c[3]));if(top&&top.classList?.contains('slide')){const r=el.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;for(const sh of $$(':scope>.tpl-shape',top)){const b=sh.getBoundingClientRect();if(cx<b.left||cx>b.right||cy<b.top||cy>b.bottom)continue;const c=rgb(getComputedStyle(sh).backgroundColor);if(c[3]>0)acc=acc.map((v,i)=>c[i]*c[3]+v*(1-c[3]))}}return acc}
 // What can be wrong inside a drawn figure: a label outside it, or two labels on each other. k is one drawn unit on the screen.
 function labels(g){
   const pic=$('svg',g),out=[];if(!pic)return out;
@@ -96,13 +97,35 @@ function labels(g){
   outer2:for(let i=0;i<t.length;i++)for(let j=i+1;j<t.length;j++){const a=t[i][1],b=t[j][1];if(Math.min(a.right,b.right)-Math.max(a.left,b.left)>p&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>a.height*.32){out.push(`Two labels touch: "${t[i][0].textContent}" and "${t[j][0].textContent}".`);break outer2}}
   return out;
 }
-function check(s){const roleOf=e=>e.closest('.foot,.tpl-label,.talk,.cover>.meta')?'footer':e.closest('h1,h2,h3,blockquote,.head')?'title':'body',pairOf=e=>TPL[slideKind(s)]?.[roleOf(e)];
+// Text of ours laid over their frame: their shape, their logo or their words. A text in its own frame slot may sit on their shape.
+function frameOverlap(root,prefix){
+  const slide=root.matches?.('.slide')?root:root.closest?.('.slide');if(!slide)return [];
+  const slotsData=JSON.parse($('#zz-template-slots')?.textContent||'null');if(!slotsData)return [];
+  const kind=$('.cover',slide)?'cover':$('.section',slide)?'section':slide.getAttribute('data-ground')==='night'?'dark':'content';
+  const slots=slotsData.kinds?.[kind]||{},sr=slide.getBoundingClientRect(),k=sr.width/1440,reading=document.documentElement.classList.contains('reading');
+  const inSlot=b=>{if(reading)return false;const cx=(b.left+b.right)/2,cy=(b.top+b.bottom)/2;return ['title','body','label','page','source'].some(name=>{const s=slots[name];if(!s)return false;const l=sr.left+s[0]*k,t=sr.top+s[1]*k;return cx>=l&&cx<=l+s[2]*k&&cy>=t&&cy<=t+s[3]*k})};
+  const ours=textLines(slide).filter(([p,b,tx])=>b.width&&b.height&&getComputedStyle(p).visibility!=='hidden'&&!p.closest('.tpl-label,.tpl-fixed,.tpl-logo,.notes,details'));
+  const sbg=rgb(getComputedStyle(slide).backgroundColor);
+  const shapes=$$(':scope>.tpl-shape',slide).map(sh=>{const c=rgb(getComputedStyle(sh).backgroundColor),b=sh.getBoundingClientRect();return {c,b}}).filter(s=>s.c[3]>0&&s.b.width&&s.b.height&&(Math.abs(s.c[0]-sbg[0])+Math.abs(s.c[1]-sbg[1])+Math.abs(s.c[2]-sbg[2])>2));
+  const logos=$$(':scope>.tpl-logo',slide).map(el=>{const inner=$(':scope>img,:scope>svg,:scope>span',el);const b=(inner||el).getBoundingClientRect();return {b}}).filter(x=>x.b.width&&x.b.height);
+  const frameWords=$$(':scope>.tpl-label,:scope>.tpl-fixed',slide).flatMap(el=>textLines(el).map(([p,b,tx])=>({b,tx})));
+  const pre=prefix?prefix+', ':'',out=[];let shapeHit=false,logoHit=false,wordsHit=false;
+  const ov=(a,b)=>{const w=Math.min(a.right,b.right)-Math.max(a.left,b.left),h=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);return w>2&&h>2?[w,h]:null};
+  for(const [p,b,tx] of ours){
+    if(!logoHit)for(const l of logos){const o=ov(b,l.b);if(o){logoHit=true;out.push(['Overlap',`${pre}text overlaps their logo by ${Math.round(o[0])} x ${Math.round(o[1])} px: "${tx.slice(0,30)}".`]);break}}
+    if(!shapeHit&&!inSlot(b))for(const sh of shapes){const o=ov(b,sh.b);if(o){shapeHit=true;out.push(['Overlap',`${pre}text overlaps their shape ${hex(sh.c)} by ${Math.round(o[0])} x ${Math.round(o[1])} px: "${tx.slice(0,30)}".`]);break}}
+    if(!wordsHit)for(const fw of frameWords){const o=ov(b,fw.b);if(o){wordsHit=true;out.push(['Overlap',`${pre}text overlaps their text "${fw.tx.slice(0,30)}" by ${Math.round(o[0])} x ${Math.round(o[1])} px: "${tx.slice(0,30)}".`]);break}}
+  }
+  return out;
+}
+function check(s){const roleOf=e=>e.closest('.foot .no')?'page':e.closest('.foot,.tpl-label,.talk,.cover>.meta')?'footer':e.closest('h1,h2,h3,blockquote,.head')?'title':'body',pairOf=e=>{const role=roleOf(e);return TPL[slideKind(s)]?.[role]||(role==='page'?TPL[slideKind(s)]?.footer:undefined)};
   const bad=[],box=s.getBoundingClientRect(),k=box.width/1440,st=$('.stage',s),sb=st.getBoundingClientRect(),texts=textRects(s);
   if(!$('h1,h2,h3,blockquote',s))bad.push(['Title','The slide has no heading.']);
   for(const img of $$('img',s))if(img.complete&&!img.naturalWidth)bad.push(['Image','An embedded picture could not be displayed.']);
   const h=$('.head h2',s);if(h&&h.getBoundingClientRect().height/k>parseFloat(getComputedStyle(h).lineHeight)*2.3)bad.push(['Title','The title runs past two lines. Shorten it.']);
   const cov=$('.cover h1',s),cwords=cov?cov.textContent.trim().split(/\s+/).filter(Boolean).length:0;if(cov&&((!zh&&cwords>9)||cov.classList.contains('long')))bad.push(['Title',!zh&&cwords>9?`The cover title runs to ${cwords} words, and a cover holds nine. Shorten it.`:'The cover title runs past three lines. Shorten it.']);
   const om=overMark(s);if(om)bad.push(['Overlap',om]);
+  for(const f of frameOverlap(s,''))bad.push(f);
   const tall=(e,n)=>{const c=getComputedStyle(e);return e.getBoundingClientRect().height/k>(parseFloat(c.lineHeight)||parseFloat(c.fontSize)*1.2)*n};
   const big=$$('.figure-no',s).find(e=>tall(e,1.5));if(big)bad.push(['Fit','A large number runs past one line: "'+big.textContent.trim().slice(0,30)+'". Shorten it, or set its unit in <small>.']);
   const say=$('.statement h1',s);if(say&&tall(say,4.4))bad.push(['Fit','The statement runs past four lines. Keep it to 14 words.']);
@@ -115,6 +138,19 @@ function check(s){const roleOf=e=>e.closest('.foot,.tpl-label,.talk,.cover>.meta
     else if((bot-top)/sb.height<($('.steps,.metrics[data-rows="1"]',st)?.45:.6))bad.push(['Fill','The content uses '+Math.round((bot-top)/sb.height*100)+'% of the stage height. Add what is missing, or take a layout made for fewer points.']);
   }
   for(const [e] of texts){const css=getComputedStyle(e),bg=ground(e),c=rgb(css.color),fg=c.slice(0,3).map((v,i)=>v*c[3]+bg[i]*(1-c[3])),a=lum(fg),b=lum(bg),r=(Math.max(a,b)+.05)/(Math.min(a,b)+.05),need=roleOf(e)==='title'&&parseFloat(css.fontSize)>=60?3:4.5;if(!e.closest('.visual')&&r+1e-9<need){const tp=pairOf(e),theirs=tp?.t&&tp.c===hex(fg)&&tp.g===hex(bg);if(theirs)bad.push(['Contrast note',`Their pair: words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${e.textContent.trim().slice(0,40)}" (read from their file; a person decides).`]);else{bad.push(['Contrast',`Words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${e.textContent.trim().slice(0,40)}".`]);break}}}
+  // A marked table cell is checked on its own: its fill and its words are our pairing, whatever the row around it holds.
+  for(const cell of $$('.table :is(td,th).on,.table tr.on>:is(td,th)',s)){
+    let done=false;
+    for(const [e] of textRects(cell)){
+      const css=getComputedStyle(e),bg=ground(e),c=rgb(css.color),fg=c.slice(0,3).map((v,i)=>v*c[3]+bg[i]*(1-c[3])),a=lum(fg),b=lum(bg),r=(Math.max(a,b)+.05)/(Math.min(a,b)+.05),need=4.5;
+      if(r+1e-9>=need)continue;
+      const tp=pairOf(e),theirs=tp?.t&&tp.c===hex(fg)&&tp.g===hex(bg),label=e.textContent.trim().slice(0,40);
+      if(theirs)bad.push(['Contrast note',`Their pair in a marked table cell: words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${label}" (read from their file; a person decides).`]);
+      else if(!bad.some(x=>x[0]==='Contrast'&&x[1].includes(label)))bad.push(['Contrast',`The marked table cell is ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${label}".`]);
+      done=true;break;
+    }
+    if(done)break;
+  }
   for(const g of $$('.fig',s)){
     if(g._bad||!$('svg',g)){bad.push(['Figure','The figure could not be drawn: '+(g._bad||'no data')+'.']);continue}
     if(!g.getAttribute('aria-label'))bad.push(['Figure','The figure needs an aria-label that says what it shows, with its numbers.']);
@@ -164,7 +200,7 @@ function overMark(root){
   const titles=$$('.head h2,.cover h1,.statement h1,.section h1,.quote blockquote',root),lines=textLines(root);
   for(const t of titles){const tr=textLines(t).map(x=>x[1]),tt=t.textContent.trim();if(!tr.length)continue;
     for(const [p,b,tx] of lines)if(!t.contains(p)&&!p.contains(t)&&tr.some(a=>collide(a,b)))return `A mark or label sits over the title "${tt.slice(0,40)}": "${tx.slice(0,30)}".`;
-    for(const el of $$('svg,img,.tag,.pin,.figure-no,.kicker,.chip,.chips span',root)){if(t.contains(el)||el.contains(t)||el.closest('.visual'))continue;const b=el.getBoundingClientRect();if(b.width&&b.height&&tr.some(a=>collide(a,b)))return `A mark or label sits over the title "${tt.slice(0,40)}"${el.textContent.trim()?': "'+el.textContent.trim().slice(0,30)+'"':''}.`}}
+    for(const el of $$('svg,img,.tag,.pin,.figure-no,.kicker,.chip,.chips span',root)){if(t.contains(el)||el.contains(t)||el.closest('.visual,.tpl-picture'))continue;const b=el.getBoundingClientRect();if(b.width&&b.height&&tr.some(a=>collide(a,b)))return `A mark or label sits over the title "${tt.slice(0,40)}"${el.textContent.trim()?': "'+el.textContent.trim().slice(0,30)+'"':''}.`}}
   return '';
 }
 // CSS content writes a label where the check cannot read it: only the deck's own style sheets are at fault; the engine's labels are known.
@@ -185,7 +221,8 @@ function surfaceBad(root,prefix,o){
     if(r.left<c.left-2||r.right>c.right+2||r.top<c.top-2||r.bottom>c.bottom+2){say(['Fit',`${prefix}, a ${el.tagName==='IMG'?'picture':'figure'} leaves its box.`]);break}}
   outer:for(let i=0;i<lines.length;i++)for(let j=i+1;j<lines.length;j++){const [p,a,ta]=lines[i],[q,b,tb]=lines[j];if(p===q)continue;const w=Math.min(a.right,b.right)-Math.max(a.left,b.left),h=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);
     if(w>3&&h>3&&w*h>.25*Math.min(a.width*a.height,b.width*b.height)){say(['Overlap',`${prefix}, two pieces of text overlap: "${ta.slice(0,30)}" and "${tb.slice(0,30)}".`]);break outer}}
-  if(!bad.some(x=>x[0]==='Overlap'))outer2:for(const [,a,ta] of lines)for(const el of $$('svg,img',root)){if(el.closest('.notes,details')||(o.kind==='slide'&&el.closest('.slide.full>.visual')))continue;const b=el.getBoundingClientRect();if(!b.width||!b.height||!hits(a,b,3))continue;say(['Overlap',`${prefix}, text overlaps a picture or figure: "${ta.slice(0,30)}".`]);break outer2}
+  if(!bad.some(x=>x[0]==='Overlap'))outer2:for(const [,a,ta] of lines)for(const el of $$('svg,img',root)){if(el.closest('.notes,details,.tpl-picture')||(o.kind==='slide'&&el.closest('.slide.full>.visual')))continue;const b=el.getBoundingClientRect();if(!b.width||!b.height||!hits(a,b,3))continue;say(['Overlap',`${prefix}, text overlaps a picture or figure: "${ta.slice(0,30)}".`]);break outer2}
+  if(o.kind==='slide')for(const f of frameOverlap(root,prefix))if(!bad.some(x=>x[0]===f[0]&&x[1]===f[1]))bad.push(f);
   for(const g of $$('.fig,.doc-fig',root)){if(!$('svg',g))continue;const m=labels(g)[0];if(m){say(['Figure',`${prefix}, ${m.charAt(0).toLowerCase()+m.slice(1)}`]);break}}
   let figNote=false;for(const g of $$('.fig,.doc-fig',root)){const c=figContrast(g,o.surface);if(!c)continue;if(c.theirs){if(!figNote){say(['Contrast note',`Their pair: ${prefix.charAt(0).toLowerCase()+prefix.slice(1)}, words in the figure are ${hex(c.fg)} on ${hex(c.bg)}, ${c.r.toFixed(1)}:1, under ${c.need}:1: "${c.text.slice(0,30)}" (read from their file; a person decides).`]);figNote=true}continue}say(['Contrast',`${prefix}, words in the figure are ${hex(c.fg)} on ${hex(c.bg)}, ${c.r.toFixed(1)}:1, under ${c.need}:1: "${c.text.slice(0,30)}".`]);break}
   const lb=cssLabels(root);if(lb)say(['Content',`${prefix}, ${lb.charAt(0).toLowerCase()+lb.slice(1)}`]);
@@ -202,7 +239,7 @@ function printCss(on){
 function runSurface(id){
   const out={deckSurface:id,slides:[],sections:[]},rows=()=>slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:[]}));
   if(id==='canvas'){if(view!=='deck')open(slideHash());if(mode!=='slide')setMode('slide');out.slides=slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:check(s)}));return out}
-  if(id==='phone'){if(view!=='deck')open(slideHash());setMode('reading',0);out.slides=slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:surfaceBad(s,'In the phone column',{kind:'slide',surface:'phone'})}));return out}
+  if(id==='phone'){if(view!=='deck')open(slideHash());if(mode!=='reading')setMode('reading',0);out.slides=slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:surfaceBad(s,'In the phone column',{kind:'slide',surface:'phone'})}));return out}
   if(id==='doc1180'||id==='doc820'){if(!doc)return out;if(view!=='doc')open('#/doc');const label=`In the document at ${SURF[id].w} wide`;for(const r of $$('#doc>.doc-tile,#doc>.sec',doc)){const bad=surfaceBad(r,label,{kind:'doc',surface:'doc'});if(bad.length)out.sections.push({...secInfo(r),bad})}return out}
   if(id==='printSlides'){if(view!=='deck')open(slideHash());if(mode!=='slide')setMode('slide');printCss(true);drawFigures();out.slides=slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:surfaceBad(s,'In the printed slides',{kind:'slide',surface:'print'})}));printCss(false);return out}
   if(id==='printHandout'){if(!doc)return out;if(view!=='doc')open('#/doc');printCss(true);drawFigures();D.figures(true);out.slides=slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:surfaceBad(s,'In the print handout',{kind:'slide',surface:'print'})}));for(const r of $$('#doc>.doc-tile,#doc>.sec',doc)){const bad=surfaceBad(r,'In the print handout',{kind:'doc',surface:'print'});if(bad.length)out.sections.push({...secInfo(r),bad})}printCss(false);return out}
@@ -673,6 +710,39 @@ addEventListener('resize',()=>{
 addEventListener('hashchange',()=>{if(!measured)return;if(doc)route();else{const i=hashIndex();if(i>=0)show(i,false)}});
 
 fit();mark(Math.max(0,hashIndex()),false);
+// A learned look's frame has fixed boxes: our titles, subtitles and section openers step down our own type scale to fit them.
+const tplLayout=JSON.parse($('#zz-template-layout')?.textContent||'null');
+function fitTpl(){
+  if(!tplLayout)return;
+  const wasReading=root.classList.contains('reading');if(wasReading)root.classList.remove('reading');
+  const pick=(el,steps,ok)=>{if(!el)return;for(const px of steps){el.style.fontSize=px+'px';if(ok(el,px))return;}el.style.display='none';el.dataset.tplFit='smallest'};
+  for(const s of slides){
+    const kind=$('.cover',s)?'cover':$('.section',s)?'section':s.getAttribute('data-ground')==='night'?'dark':'content';
+    const spec=tplLayout.kinds[kind];if(!spec)continue;
+    if(kind==='content'&&spec.titleFit){
+      const head=$('.head',s),t=$('.head h2',s);
+      if(t){
+        let rest=0;if(!spec.kickerBody){const kk=$('.kicker',head);if(kk)rest=kk.offsetHeight+(parseFloat(getComputedStyle(head).rowGap)||10);}
+        const maxH=Math.max(18,spec.titleFit.maxH-rest);
+        pick(t,spec.titleFit.steps,el=>{const lh=parseFloat(getComputedStyle(el).lineHeight)||parseFloat(el.style.fontSize)*1.2;const h=el.offsetHeight;return h<=maxH+1&&h<=lh*spec.titleFit.maxLines+1});
+      }
+    }else if(kind==='cover'||kind==='dark'){
+      const t=kind==='cover'?$('.cover>h1',s):$('.statement h1',s);
+      if(t&&spec.titleFit){const {maxH,maxLines}=spec.titleFit;pick(t,spec.titleFit.steps,el=>{const lh=parseFloat(getComputedStyle(el).lineHeight)||parseFloat(el.style.fontSize)*1.2;const h=el.offsetHeight;return h<=maxH+1&&h<=lh*maxLines+1})}
+      const l=kind==='cover'?$('.cover>.lede',s):$('.statement .lede',s);
+      if(l&&spec.ledeFit){const maxH=spec.ledeFit.maxH;pick(l,spec.ledeFit.steps,el=>el.offsetHeight<=maxH+1)}
+    }else if(kind==='section'&&spec.section){
+      const sec=$('.section',s);if(!sec)continue;
+      const no=$('.no',sec),h1=$('h1',sec);
+      const gap=parseFloat(getComputedStyle(sec).rowGap)||20;
+      const fits=()=>((no?no.offsetHeight:0)+(no&&h1?gap:0)+(h1?h1.offsetHeight:0))<=spec.section.height+1;
+      let done=false;
+      outer:for(const ns of spec.section.noSteps){if(no)no.style.fontSize=ns+'px';for(const hs of spec.section.hSteps){if(h1)h1.style.fontSize=hs+'px';if(fits()){done=true;break outer}}}
+      if(!done){sec.style.display='none';sec.dataset.tplFit='smallest'}
+    }
+  }
+  if(wasReading)root.classList.add('reading');
+}
 // Every face the file declares is loaded before anything is measured, so no figure or line is laid out in a fallback face.
 const ready=Promise.all([...[...document.fonts].map(f=>f.load().catch(()=>{})),
   ...$$('img',stage).map(i=>i.decode().catch(()=>{}))]).then(()=>{
@@ -687,6 +757,7 @@ const ready=Promise.all([...[...document.fonts].map(f=>f.load().catch(()=>{})),
   for(const g of figs){g._box=[g.clientWidth,g.clientHeight];g._cap=document.createElement('figcaption');g._cap.textContent=g.getAttribute('aria-label')}
   root.classList.toggle('reading',reading);
   drawFigures();
+  fitTpl();
   // Names that do not fit their pieces are left out, all but the chapter a slide opens. A cover title past three lines steps down a size.
   for(const line of $$('.talk',stage))line.classList.toggle('close',$$('b',line).some(b=>b.scrollWidth>b.parentElement.clientWidth+1));
   for(const h of $$('.cover>h1',stage))h.classList.toggle('long',h.offsetHeight>parseFloat(getComputedStyle(h).lineHeight)*3.2);

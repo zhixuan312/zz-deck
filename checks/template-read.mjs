@@ -4,10 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { applyAgentPass } from './agent-pass.mjs';
 
 const ROOT = process.cwd();
 const CLI = path.join(ROOT, 'packages/deck/dist/cli.js');
-const GENERAL = path.join(ROOT, 'packages/deck/payload/templates/general');
 const SAMPLES = process.env.ZZ_SAMPLES_DIR ? path.resolve(process.env.ZZ_SAMPLES_DIR) : path.join(ROOT, 'checks/samples/companies');
 const SLOTS = ['dk1', 'lt1', 'dk2', 'lt2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'];
 const KINDS = ['content', 'cover', 'section', 'dark'];
@@ -85,36 +85,7 @@ function agentPass(dir) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-read-pass-'));
   const out = path.join(tmp, 'look');
   fs.cpSync(dir, out, { recursive: true });
-  const lookPath = path.join(out, 'look.json');
-  const look = JSON.parse(fs.readFileSync(lookPath, 'utf8'));
-  const g = JSON.parse(fs.readFileSync(path.join(GENERAL, 'look.json'), 'utf8'));
-  if (look.material.faces.length) {
-    fs.mkdirSync(path.join(out, 'fonts'), { recursive: true });
-    for (const f of ['sora-variable.woff2', 'OFL.txt']) fs.copyFileSync(path.join(GENERAL, 'fonts', f), path.join(out, 'fonts', f));
-  }
-  for (const face of look.material.faces) {
-    const original = face.family.value;
-    if (face.standIn.value !== true) {
-      face.standsFor = { value: original, from: 'read' };
-      face.standIn = { value: true, from: 'ours' };
-      face.family = { value: 'Sora', from: 'ours' };
-    }
-    for (const w of face.weights) { w.file = { value: 'fonts/sora-variable.woff2', from: 'ours' }; w.licence = { value: 'fonts/OFL.txt', from: 'ours' }; }
-  }
-  for (const k of ['sans', 'display', 'figure', 'doc']) look.material.stacks[k] = { value: 'Sora,sans-serif', from: 'ours' };
-  const m = look.material;
-  if (m.parts.keyCard.ground.from === 'chosen') m.parts.keyCard = {
-    ground: { value: 'ink', from: 'ours' }, ink: { value: 'white', from: 'ours' },
-    rule: { value: 'deep', from: 'ours' }, em: { value: 'accent', from: 'ours' },
-  };
-  if (m.parts.tableHead.ground.from === 'chosen') m.parts.tableHead = JSON.parse(JSON.stringify(g.material.parts.tableHead));
-  if (m.parts.figureMain.color.from === 'chosen') m.parts.figureMain = JSON.parse(JSON.stringify(g.material.parts.figureMain));
-  if (m.parts.cornerFactor.from === 'chosen') m.parts.cornerFactor = JSON.parse(JSON.stringify(g.material.parts.cornerFactor));
-  if (m.parts.figureFace.from === 'chosen') m.parts.figureFace = JSON.parse(JSON.stringify(g.material.parts.figureFace));
-  if (m.parts.emphasis.color.from === 'chosen') m.parts.emphasis = JSON.parse(JSON.stringify(g.material.parts.emphasis));
-  if (m.parts.mark.color.from === 'chosen') m.parts.mark = JSON.parse(JSON.stringify(g.material.parts.mark));
-  for (const k of ['numbers', 'sectionMark', 'table']) if (m.forms[k].from === 'chosen') m.forms[k] = JSON.parse(JSON.stringify(g.material.forms[k]));
-  fs.writeFileSync(lookPath, JSON.stringify(look, null, 2) + '\n');
+  applyAgentPass(out, { actualFonts: false });
   const r = spawnSync(process.execPath, [CLI, 'template', 'check', out], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
   fs.rmSync(tmp, { recursive: true, force: true });
   return { ok: r.status === 0 && /passes check/.test(r.stdout || ''), out: (r.stdout || '') + (r.stderr || '') };

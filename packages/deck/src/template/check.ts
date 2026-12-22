@@ -11,6 +11,7 @@ import {
 } from './schema.ts';
 import { KIND_NAMES, TITLE_PX } from './types.ts';
 import { excludedLayouts, layoutOfSection } from './fit.ts';
+import { learnedFitNotes } from './geometry.ts';
 import { build, guide } from '../assemble.ts';
 import { isColourValue, isFamilyName, isHexColour, isLengthValue, isStackValue, isStyleValue, isWeightValue, terminalText } from './writers.ts';
 import type { FrameJson, LookJson, LookSource, MaterialJson } from './types.ts';
@@ -393,16 +394,92 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
     if (c + 1e-9 >= min) continue;
     issues.push({ file: F, item: `${P}.textPairs.${kName}.${partName}`, message: `${c.toFixed(2)}:1 is below ${min}:1` });
   }
+  // Chosen parts hold the standard where the engine draws them, in every page kind they are drawn on.
+  const chosen = (v: { from?: string } | undefined): boolean => v?.from === 'chosen';
+  const valOf = (v: { value?: string } | undefined): string | undefined => (v && typeof v.value === 'string') ? v.value : undefined;
+  const hexOfName = (name: string | undefined): string | undefined => {
+    if (!name) return undefined;
+    if (name.startsWith('#')) return isHexColour(name) ? name : undefined;
+    const c = colors[name];
+    return c && typeof c.value === 'string' && isHexColour(c.value) ? c.value : undefined;
+  };
+  const shapeGround = (kind: FrameJson['kinds'][keyof FrameJson['kinds']], box: [number, number, number, number]): string | undefined => {
+    let ground = hexOfName(valOf(kind.ground));
+    const cx = box[0] + box[2] / 2, cy = box[1] + box[3] / 2;
+    for (const s of kind.shapes ?? []) {
+      const b = s.rect.box;
+      if (cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3]) {
+        const f = hexOfName(valOf(s.fill));
+        if (f) ground = f;
+      }
+    }
+    return ground;
+  };
+  const partPair = (itemName: string, partLabel: string, groundLabel: string, kindName: string, fg: string | undefined, bg: string | undefined, min: number): void => {
+    if (!fg || !bg) return;
+    const c = contrast(fg, bg);
+    if (c === null || c + 1e-9 >= min) return;
+    issues.push({ file: F, item: `${P}.${itemName}`, message: `part ${partLabel}, ground ${groundLabel}, page kind ${kindName}: ${c.toFixed(2)}:1 is below ${min}:1` });
+  };
+  const fk = raw.frame?.kinds;
+  if (fk && m.parts) {
+    const parts = m.parts;
+    if (chosen(parts.emphasis?.color)) {
+      for (const kindName of KIND_NAMES) {
+        const k = fk[kindName];
+        if (!k || k.dark.value) continue;
+        const min = kindName === 'section' ? 3 : 4.5;
+        partPair('emphasis.color', 'emphasis.color', `${kindName}.ground`, kindName, hexOfName(valOf(parts.emphasis.color)), hexOfName(valOf(k.ground)), min);
+      }
+    }
+    if (chosen(parts.title?.color)) {
+      for (const kindName of KIND_NAMES) {
+        const k = fk[kindName];
+        if (!k) continue;
+        const size = TITLE_PX[kindName] ?? 0;
+        partPair('title.color', 'title.color', `${kindName}.ground`, kindName, hexOfName(valOf(parts.title.color)), shapeGround(k, k.title.box), size >= 60 ? 3 : 4.5);
+      }
+    }
+    if (chosen(parts.label?.color)) {
+      for (const kindName of KIND_NAMES) {
+        const k = fk[kindName];
+        if (!k || !k.label.text.value.trim()) continue;
+        partPair('label.color', 'label.color', `${kindName}.ground`, kindName, hexOfName(valOf(parts.label.color)), shapeGround(k, k.label.box), 4.5);
+      }
+    }
+    if (parts.keyCard && (chosen(parts.keyCard.ground) || chosen(parts.keyCard.ink))) {
+      const item = chosen(parts.keyCard.ink) ? 'keyCard.ink' : 'keyCard.ground';
+      partPair(item, 'keyCard.ink', 'keyCard.ground', 'content', hexOfName(valOf(parts.keyCard.ink)), hexOfName(valOf(parts.keyCard.ground)), 4.5);
+    }
+    if (parts.keyCard && chosen(parts.keyCard.em)) {
+      partPair('keyCard.em', 'keyCard.em', 'keyCard.ground', 'content', hexOfName(valOf(parts.keyCard.em)), hexOfName(valOf(parts.keyCard.ground)), 4.5);
+    }
+    if (parts.tableHead && (chosen(parts.tableHead.color) || chosen(parts.tableHead.ground))) {
+      const gh = valOf(parts.tableHead.ground);
+      const transparent = gh === 'transparent';
+      const gname = transparent ? `${fk.content.ground.value}` : 'tableHead.ground';
+      const bg = transparent ? shapeGround(fk.content, fk.content.body.box) : hexOfName(gh);
+      partPair('tableHead.color', 'tableHead.color', gname, 'content', hexOfName(valOf(parts.tableHead.color)), bg, 4.5);
+    }
+    if (parts.figureMain && chosen(parts.figureMain.color)) {
+      const onDeep = hexOfName('on-deep') ?? '#FFFFFF';
+      partPair('figureMain.color', 'figureMain.color', 'on-deep (words on figureMain)', 'content', onDeep, hexOfName(valOf(parts.figureMain.color)), 4.5);
+    }
+  }
   if (raw.frame?.kinds) {
-    const name = (role: string, color: string | undefined, bg: string | undefined, min: number): void => {
+    const theirsFrom = (a?: { from?: string }, b?: { from?: string }): boolean =>
+      Boolean(a && b && (a.from === 'read' || a.from === 'measured') && (b.from === 'read' || b.from === 'measured'));
+    const name = (role: string, color: string | undefined, bg: string | undefined, min: number, theirs: boolean): void => {
       if (!color || !bg) return;
       const fg = colorOf(color), back = colorOf(bg);
       if (!fg || !back) return;
       const c = contrast(fg, back);
-      if (c !== null && c + 1e-9 < min) issues.push({ file: F, item: `${P}.contrast ${role} on ${bg}`, message: `${c.toFixed(2)}:1 is below ${min}:1` });
+      if (c === null || c + 1e-9 >= min) return;
+      if (theirs) notes.push(`note ${F}: ${P}.contrast ${role} on ${bg}: ${c.toFixed(2)}:1 is below ${min}:1 (read from their file; a person decides)`);
+      else issues.push({ file: F, item: `${P}.contrast ${role} on ${bg}`, message: `${c.toFixed(2)}:1 is below ${min}:1` });
     };
-    name('key card', m.parts?.keyCard?.ink?.value, m.parts?.keyCard?.ground?.value, 4.5);
-    if (m.parts?.tableHead?.ground?.value && m.parts.tableHead.ground.value !== 'transparent') name('table head', m.parts.tableHead.color?.value, m.parts.tableHead.ground?.value, 4.5);
+    name('key card', m.parts?.keyCard?.ink?.value, m.parts?.keyCard?.ground?.value, 4.5, theirsFrom(m.parts?.keyCard?.ink, m.parts?.keyCard?.ground));
+    if (m.parts?.tableHead?.ground?.value && m.parts.tableHead.ground.value !== 'transparent') name('table head', m.parts.tableHead.color?.value, m.parts.tableHead.ground?.value, 4.5, theirsFrom(m.parts.tableHead.color, m.parts.tableHead.ground));
   }
   const sh = m.shell;
   if (sh) {
@@ -455,6 +532,18 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
       checkBox(`${P}.${kindName}.${key}`, (value as { box?: unknown }).box, issues);
     }
     if (k.label && !k.label.text) issues.push({ file: F, item: `${P}.${kindName}.label.text`, message: 'the label text is missing' });
+    if (k.pageStyle !== undefined) {
+      const ps = k.pageStyle as unknown as Record<string, { value?: unknown } | undefined>;
+      if (!ps || typeof ps !== 'object') issues.push({ file: F, item: `${P}.${kindName}.pageStyle`, message: 'pageStyle must be an object' });
+      else {
+        for (const key of Object.keys(ps)) if (!['color', 'align', 'weight'].includes(key)) issues.push({ file: F, item: `${P}.${kindName}.pageStyle.${key}`, message: `the name "${key}" is not in the schema` });
+        const col = ps.color?.value;
+        if (typeof col !== 'string' || (!(col in colors) && !isHexColour(col))) issues.push({ file: F, item: `${P}.${kindName}.pageStyle.color`, message: 'the colour is not a hex colour or a name in material' });
+        if (!['left', 'center', 'right'].includes(String(ps.align?.value))) issues.push({ file: F, item: `${P}.${kindName}.pageStyle.align`, message: 'the page number alignment must be left, center or right' });
+        const w = ps.weight?.value;
+        if (ps.weight !== undefined && (typeof w !== 'number' || !Number.isFinite(w) || w < 100 || w > 900 || w % 100 !== 0)) issues.push({ file: F, item: `${P}.${kindName}.pageStyle.weight`, message: 'the page number weight must be 100 to 900 in steps of 100' });
+      }
+    }
     (k.logos ?? []).forEach((b, i) => checkBox(`${P}.${kindName}.logos.${i}`, b.box, issues));
     (k.shapes ?? []).forEach((s, i) => {
       checkBox(`${P}.${kindName}.shapes.${i}`, s.rect?.box, issues);
@@ -462,7 +551,11 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
       if (!fill || (!(fill in colors) && !isHexColour(String(fill)))) issues.push({ file: F, item: `${P}.${kindName}.shapes.${i}.fill`, message: 'the colour is not a hex colour or a name in material' });
       if (s.radius && !isLengthValue(s.radius.value) && !(CORNER_NAMES as readonly string[]).includes(s.radius.value)) issues.push({ file: F, item: `${P}.${kindName}.shapes.${i}.radius`, message: 'the radius is not a corner name or a CSS length' });
     });
-    (k.fixed ?? []).forEach((item, i) => checkBox(`${P}.${kindName}.fixed.${i}`, item.box?.box, issues));
+    (k.fixed ?? []).forEach((item, i) => {
+      checkBox(`${P}.${kindName}.fixed.${i}`, item.box?.box, issues);
+      const fc = item.color?.value;
+      if (item.color !== undefined && (typeof fc !== 'string' || (!(fc in colors) && !isHexColour(fc)))) issues.push({ file: F, item: `${P}.${kindName}.fixed.${i}.color`, message: 'the colour is not a hex colour or a name in material' });
+    });
     (k.pictures ?? []).forEach((p, i) => {
       checkBox(`${P}.${kindName}.pictures.${i}`, p.box?.box, issues);
       const f = inside(raw.dir, p.file?.value);
@@ -520,6 +613,9 @@ export function templateReport(dir: string): { issues: Issue[]; notes: string[] 
     if (raw.frame?.kinds?.content?.body?.box) {
       const left = excludedLayouts(knownIds(), raw.frame.kinds.content.body.box);
       if (left.length > 8) notes.push(`note ${LOOK_FILE}: ${left.length} layouts of ours do not fit the body box ${raw.frame.kinds.content.body.box.join(', ')}; they are left out for this look.`);
+    }
+    if (look.source?.learnedFrom && look.frame && look.material) {
+      try { notes.push(...learnedFitNotes(resolveTemplate(raw.dir))); } catch { /* the frame issues are already reported */ }
     }
     if (look.source?.learnedFrom) {
       const dirTheirs = path.join(raw.dir, 'theirs');
