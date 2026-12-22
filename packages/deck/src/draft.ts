@@ -16,7 +16,7 @@ Time:
 Language:
 
 <!--
-Fill each line before a word of the article is written. One line each.
+Fill each line from the article once it is written, best effort. One line each.
 
 Audience   Who is in the room, what they know already and what they care about.
 Point      The one sentence they should be able to repeat afterwards.
@@ -50,7 +50,7 @@ export function readBrief(filePath: string): Brief {
   if ((brief.Language as string) && !/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(brief.Language as string)) {
     wrong.push('Language needs a tag such as zh-CN or en-US.');
   }
-  if (wrong.length) fail(`The brief ${filePath} is not finished.\n- ${wrong.join('\n- ')}\nAsk the user when the material does not say.`);
+  if (wrong.length) fail(`The brief ${filePath} is not finished.\n- ${wrong.join('\n- ')}\nFill it from the article, best effort, and name the value you chose in the handover.`);
   brief.minutes = parseInt(minutes![0], 10);
   brief.asks = !['none', 'nothing', 'no', '\u65e0', '\u6ca1\u6709'].includes(stripChars(brief.Ask as string, ' ."\'').toLowerCase());
   return brief as Brief;

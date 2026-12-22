@@ -190,8 +190,7 @@ function commandStart(out: string): void {
   fs.mkdirSync(p, { recursive: true });
   const brief = path.join(p, 'brief.md'), article = path.join(p, 'article.md'), slides = path.join(p, 'slides.html');
   fs.writeFileSync(brief, BRIEF_WITH_TEMPLATE, 'utf8');
-  cliLog(`${pyResolve(brief)}\nFill its lines from the material, and ask the user for a line the material does not give.\n`
-    + `Then write ${article}, or take the document the user supplied as it is, and run these two in order:\n`
+  cliLog(`${pyResolve(brief)}\nWrite ${article} first from whatever the user gave, or take their Markdown document as it is when deck outline accepts it. Then fill the brief's lines from the article, best effort, and run these two in order:\n`
     + `  npx zz-deck deck outline ${article}\n`
     + `  npx zz-deck deck draft ${article} --brief ${brief} --out ${slides}`);
 }

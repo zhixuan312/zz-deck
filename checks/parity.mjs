@@ -35,8 +35,7 @@
 //    the example tree comparison because they are the same identity in the two formats. The old presets.json is no
 //    longer written by the package build (the presets are template folders checked by template check instead), so
 //    parity compares the payload files that remain: deck-chassis.html, deck-guidebook.html and agents/openai.yaml.
-// 10. Brief template line: the new brief has one extra line, `Template:`; it is removed from brief.md comparisons,
-//    and the start message's `Fill its lines` and `Fill its five lines` are one string in stdout/stderr.
+// 10. Brief template line: the new brief has one extra line, `Template:`; it is removed from brief.md comparisons.
 // 11. Payload chassis placeholders: the new package's deck-chassis.html is the template skeleton (its template CSS,
 //    fonts and meta are added by each build), so the old fonts block and the new <!--TEMPLATE_FONTS--> and
 //    <!--TEMPLATE_META--> comments are removed in the chassis file comparison only. Built pages still compare their
@@ -50,6 +49,9 @@ import { spawnSync, execFileSync } from 'node:child_process';
 //    because font faces and licence text now go through the named writers (quoted family, base64 licences).
 // 13. Product example rename: the 2.5.1 reference's sample product name and id are mapped to this tree's name and id
 //    as one placeholder on both sides; nothing else in the text changes.
+// 14. Intended words since 2.5.1: a fixed map of each 2.5.1 passage to its new text, applied to the 2.5.1 side before
+//    comparing, for exactly five places: the deck start hint, the BRIEF_FILE line, the unfinished-brief message,
+//    SKILL.md and article.md. Anything else that differs still prints DIFF.
 const ROOT = path.resolve(import.meta.dirname, '..');
 const REF_COMMIT = 'a369df4';
 const REF_VERSION = '2.5.1';
@@ -90,21 +92,50 @@ function productRename(text) {
     .split('dockline').join('<PRODUCT-ID>').split('tessimer').join('<PRODUCT-ID>');
 }
 
-function normalize(text) {
+// Normalisation 14: "intended words since 2.5.1", applied to the 2.5.1 side before comparing.
+const INTENDED_WORDS = [
+  // start hint
+  ["Fill its five lines from the material, and ask the user for a line the material does not give.\nThen write <ROOT>/new/article.md, or take the document the user supplied as it is, and run these two in order:", "Write <ROOT>/new/article.md first from whatever the user gave, or take their Markdown document as it is when deck outline accepts it. Then fill the brief's lines from the article, best effort, and run these two in order:"],
+  // brief comment
+  ["Fill each line before a word of the article is written. One line each.", "Fill each line from the article once it is written, best effort. One line each."],
+  // brief refusal
+  ["Ask the user when the material does not say.", "Fill it from the article, best effort, and name the value you chose in the handover."],
+  // skill intro
+  ["Take the steps in order. Each command reads what the step before it wrote, refuses what is unfinished, and prints the next command.", "Take the steps in order. Each command reads the files earlier steps wrote, refuses what is unfinished, and prints the next command."],
+  // skill rows
+  ["| 1. Brief | `python3 assemble.py start --out $W` | Fill the five lines of `$W/brief.md` |\n| 2. Document | `python3 assemble.py outline $W/article.md` | Write `$W/article.md`, or take the user's document as it is, then run the command on it |", "| 1. Article | `npx zz-deck deck outline $W/article.md` | Read whatever the person gave and write or take `$W/article.md`, then run the command on it |\n| 2. Brief | `npx zz-deck deck start --out $W` | Fill the lines of `$W/brief.md` |"],
+  // skill words
+  ["Four words are used in one sense each. A **slide** is one screen of the talk. A **layout** is a composition a slide can take, named by its id in `list`. A **figure type** is the chart a figure draws, named in `data-fig`. The **document** is the Markdown file behind the slides. An **article** is a document you write.", "Four words are used in one sense each. A **slide** is one screen of the talk. A **layout** is a composition a slide can take, named by its id in `layouts`. A **figure type** is the chart a figure draws, named in `data-fig`. The **document** is the Markdown file behind the slides. An **article** is the Markdown document behind the slides, written by you from whatever the person gave, or a supplied Markdown document taken as it is."],
+  // skill article and brief
+  ["## 1. Brief\n\nRead the supplied material, then fill `$W/brief.md`. Every later step reads it, and `draft` refuses a brief with an empty line.\n\n| Line | What it holds |\n|---|---|\n| Audience | Who is in the room, what they know already and what they care about |\n| Point | The one sentence they should be able to repeat afterwards |\n| Ask | What they are asked to decide or do, or `none` |\n| Time | Minutes for the talk, as a number |\n| Language | The audience's language as a tag, such as `zh-CN` or `en-US`. Any language tag is accepted |\n\nTake Audience, Ask and Time from the material. Ask the user for an Audience or an Ask the material does not give: never guess them. When only the Time is missing, take the length the material suggests, and say in the handover that you chose it. Compose the Point yourself when the material holds no such sentence. That is your work, and the user confirms it when they read the article. Time is the minutes of speaking, without the discussion after it. The Language tag sets the language of the built file and of the few words `draft` writes itself, which are Chinese for a tag that begins with `zh` and English otherwise. Use `en` when the material is English and its region is unknown.\n\nWrite nothing in a line but its content. The cover and the last slide carry the Point and the Ask word for word, so a note to yourself in a line would be shown to the room.\n\n## 2. Document\n\nEach presentation carries its whole argument as a document in the same file. The file opens on a page that offers both: the slides to present, and the document to read, search and remark on. A reader who was not in the room can then check every claim.\n\n- **A document is supplied**, such as a spec, a report or a proposal. Include it as it is. Do not shorten, reorder or correct it. Tell the user about a problem you find in it.\n- **No document is supplied.** Write `$W/article.md` from the user's material before any slide. Read [Article](article.md) for its shape, its evidence chain and the form each kind of thought takes. When the material has no claim, no evidence or no audience, ask for what is missing. Never fill a gap with an invented fact.\n\nKeep quotes word for word and attribute them. Say what kind each number is: a measurement, an estimate, a target or a proposal. Leave unknowns visibly unknown.\n\n`outline` prints every heading with its address, the form each list takes with its line number, each paragraph longer than a screen, and each link that points nowhere. It ends by saying whether the document can be included. A list left plain is right when its items are sentences with no name, and a mistake when they have names, an order or parts. The document view shows a supplied document's file name beside its title, so keep the name it came with. An article you write stays `article.md`, a name the view does not show. Omit the document only when the user asks for slides alone: then skip `draft`, take layouts with `show`, and build without `--doc`.", "## 1. Article\n\nEach presentation carries its whole argument as a document in the same file. The file opens on a page that offers both: the slides to present, and the document to read, search and remark on. A reader who was not in the room can then check every claim.\n\nThe input can be anything you can read: Markdown or plain text, a Word file, a PDF, a PowerPoint or Keynote export, slides in HTML, notes, an email, a transcript, a spreadsheet, pictures of a whiteboard, or several of these together. All of it becomes one `$W/article.md`. Read [Article](article.md) for its shape, its evidence chain and the form each kind of thought takes.\n\n- **A supplied document in Markdown** that `deck outline` can include is the article as it is. Do not shorten, reorder or correct it. Tell the user about a problem you find in it.\n- **A supplied document in another form** is written into `$W/article.md` word for word, with its headings, order, lists, tables, numbers and quotes kept; name the file after the document it came from, so the document view shows that name.\n- **A plain deck to be made presentable.** Each of their slides becomes a section in their order, with every fact, number and quote kept; their speaker notes are kept for the slides' notes. Its look is not taken from it unless the person asks for their own look: then `template read` reads the same file (see [Learn a look from their PowerPoint file](#learn-a-look-from-their-powerpoint-file)).\n- **Brief, messy or thin material.** Write the article from it anyway. Give it order and a chain from evidence to conclusion; keep the person's facts and their words; write \"not known\" where the material is silent. Never invent a fact, a number, a name, a date or a source. A thin article makes a short deck: the slide count follows the material, never padding to the time.\n- **Ask only when no article can be written.** The person gave nothing, or gave no subject, or gave a subject with nothing of their own to say about it (no claim, no fact, no reason). Then ask once, in one message, for the content, saying what is missing, and stop until it comes. Everything else continues without a question.\n\nKeep quotes word for word and attribute them. Say what kind each number is: a measurement, an estimate, a target or a proposal. Leave unknowns visibly unknown.\n\nThe article is not shown to the person for a separate read before the deck is made. The handover says it was written from their material, names what was chosen and what could not be verified.\n\n`deck outline` prints every heading with its address, the form each list takes with its line number, each paragraph longer than a screen, and each link that points nowhere. It ends by saying whether the document can be included. A list left plain is right when its items are sentences with no name, and a mistake when they have names, an order or parts. The document view shows a supplied document's file name beside its title, so keep the name it came with. An article you write from material with no document name stays `article.md`, a name the view does not show. Omit the document only when the user asks for slides alone: then skip `deck draft`, take layouts with `layouts <name>`, and build without `--doc`.\n\n## 2. Brief\n\nRead the supplied material and the article, then fill `$W/brief.md`. Every later step reads it, and `deck draft` refuses a brief with an empty line.\n\n| Line | What it holds |\n|---|---|\n| Audience | Who is in the room, what they know already and what they care about |\n| Point | The one sentence they should be able to repeat afterwards |\n| Ask | What they are asked to decide or do, or `none` |\n| Time | Minutes for the talk, as a number |\n| Language | The audience's language as a tag, such as `zh-CN` or `en-US`. Any language tag is accepted |\n| Template | The template folder to build with, or empty for our own look |\n\nEvery line is filled by you, best effort, and never asked. Take Audience from the material, or the most likely room when the material does not say; Ask from the material, or `none`; Time from the material, or the length the article suggests; and Language from the material. Compose the Point yourself when the material holds no such sentence: it is the article's claim. Name in the handover each value you chose rather than read. Time is the minutes of speaking, without the discussion after it. The Language tag sets the language of the built file and of the few words `deck draft` writes itself, which are Chinese for a tag that begins with `zh` and English otherwise. Use `en` when the material is English and its region is unknown.\n\nWrite nothing in a line but its content. The cover and the last slide carry the Point and the Ask word for word, so a note to yourself in a line would be shown to the room."],
+  // skill handover
+  ["Link the finished files. Say which is safe to distribute after review. Name what you could not verify: data you did not check against a source, a check that did not run, behaviour you did not try, such as a phone, a projector or printing. Mention only the controls useful for this talk.", "Link the finished files. Say which is safe to distribute after review. Say that the article was written from their material, name every brief line you chose rather than read, and name what could not be verified: data you did not check against a source, a check that did not run, behaviour you did not try, such as a phone, a projector or printing. Mention only the controls useful for this talk."],
+  // article open
+  ["# Article\n\nThe article is the document you write when the user supplies none. It is the whole argument in prose: what a careful reader needs in order to agree or disagree without the speaker in the room. The slides are its summary, and each slide points back to the section that supports it.\n\nWrite it after the brief and before any slide. The brief's point is the article's claim, and its audience decides what the context must explain.\n\nWrite it from the user's material: notes, data, messages, an outline, a recording's transcript, an earlier deck. Keep their facts and their words. Give them a clear order and a chain from evidence to conclusion.", "# Article\n\nThe article is the document behind every deck, whatever the input: a supplied Markdown document taken as it is, a supplied document in another form written into it word for word, or material you write into it yourself. It is the whole argument in prose: what a careful reader needs in order to agree or disagree without the speaker in the room. The slides are its summary, and each slide points back to the section that supports it.\n\nWrite the article after reading whatever the person gave and before the brief. The brief's point is composed from the article's claim, and its audience decides what the context must explain.\n\nWrite it from the user's material: notes, data, messages, an outline, a recording's transcript, an earlier deck, a plain deck made presentable, slides in HTML, a spreadsheet, pictures of a whiteboard, or several of these together. Keep their facts and their words. Give them a clear order and a chain from evidence to conclusion. If the material is messy or thin, write the article anyway, give it order, and write \"not known\" where it is silent. Never invent a fact, a number, a name, a date or a source. A thin article makes a short deck: the slide count follows the material, never padding to the time.\n\nAsk only when no article can be written: the person gave nothing, gave no subject, or gave a subject with nothing of their own to say about it. Then ask once, in one message, for the content, saying what is missing, and stop until it comes. The article is not shown to the person for a separate read before the deck is made: continue to the brief without waiting."],
+  // article step
+  ["4. Show the user the article when they have time to read it. In the handover, say that you wrote it from their material and name what you could not verify.", "4. Continue to the brief without waiting for the user to read the article. In the handover, say that you wrote it from their material, name what was chosen and name what you could not verify."],
+];
+function intendedWords(text) {
+  let out = text;
+  for (const [oldText, newText] of INTENDED_WORDS) out = out.split(oldText).join(newText);
+  return out;
+}
+
+function normalize(text, reference = false) {
   let out = outputCommandNames(text
     .split('python3 assemble.py').join('npx zz-deck')
     .split('Use deck-chassis.html from the same package as assemble.py.').join('Use deck-chassis.html from the same package as this command.'));
   out = out.replace(/ --brand (\S*?)brand\.json/g, ' --template $1template');
-  out = out.split('Fill its lines from the material').join('Fill its five lines from the material');
   out = out.split('article.md, brand.json, brief.md, slides.html').join('<EXAMPLE-FILES>')
     .split('article.md, brief.md, slides.html, template/look.json').join('<EXAMPLE-FILES>');
   out = guideWording(out);
   for (const root of new Set([ROOT_REF, ROOT_NEW, fs.realpathSync(ROOT_REF), fs.realpathSync(ROOT_NEW)])) out = out.split(root).join('<ROOT>');
-  return productRename(out);
+  out = productRename(out);
+  return reference ? intendedWords(out) : out;
 }
 
 function compareResult(name, ref, now) {
-  const a = `${ref.status}\n${normalize(ref.stdout)}\n${normalize(ref.stderr)}`;
+  const a = `${ref.status}\n${normalize(ref.stdout, true)}\n${normalize(ref.stderr, true)}`;
   const b = `${now.status}\n${normalize(now.stdout)}\n${normalize(now.stderr)}`;
   same(name, a === b);
 }
@@ -211,8 +242,9 @@ function skillTemplate(text) {
   return out;
 }
 
-function fixedDoc(p, f) {
+function fixedDoc(p, f, reference = false) {
   let text = fs.readFileSync(p, 'utf8');
+  if (reference) text = intendedWords(text);
   text = versionStamps(text)
     .replaceAll('python3 assemble.py', 'npx zz-deck')
     .replaceAll(', and `list measure` the ones that match a word.', '.')
@@ -266,7 +298,7 @@ try {
     else compareFile(`package ${f}`, a, b);
   }
   for (const f of ['SKILL.md', 'article.md', 'figures.md']) {
-    same(`package ${f}`, fixedDoc(path.join(REF_PKG, f), f) === fixedDoc(path.join(NEW_PKG, 'payload', f), f));
+    same(`package ${f}`, fixedDoc(path.join(REF_PKG, f), f, true) === fixedDoc(path.join(NEW_PKG, 'payload', f), f));
   }
 
   const refWork = path.join(ROOT_REF, 'work'), newWork = path.join(ROOT_NEW, 'work');
@@ -333,9 +365,11 @@ try {
   {
     const sr = path.join(ROOT_REF, 'new'), sn = path.join(ROOT_NEW, 'new');
     cmd('start', ['start', '--out', sr], ['deck', 'start', '--out', sn]);
-    compareFile('start brief.md', path.join(sr, 'brief.md'), path.join(sn, 'brief.md'), withoutTemplateLine);
-    // check the new brief differs only by its Template line
-    same('start brief.md holds the Template line', withoutTemplateLine(fs.readFileSync(path.join(sr, 'brief.md'), 'utf8')) === withoutTemplateLine(fs.readFileSync(path.join(sn, 'brief.md'), 'utf8')) && /^Template:/m.test(fs.readFileSync(path.join(sn, 'brief.md'), 'utf8')));
+    const refBrief = intendedWords(fs.readFileSync(path.join(sr, 'brief.md'), 'utf8'));
+    const newBrief = fs.readFileSync(path.join(sn, 'brief.md'), 'utf8');
+    same('start brief.md', withoutTemplateLine(refBrief) === withoutTemplateLine(newBrief));
+    // check the new brief differs only by its Template line (and the intended words since 2.5.1)
+    same('start brief.md holds the Template line', withoutTemplateLine(refBrief) === withoutTemplateLine(newBrief) && /^Template:/m.test(newBrief));
     cmd('refusal empty brief', ['draft', path.join(refWork, 'talk.en-US/article.md'), '--brief', path.join(sr, 'brief.md'), '--out', path.join(sr, 'slides.html')],
       ['deck', 'draft', path.join(newWork, 'talk.en-US/article.md'), '--brief', path.join(sn, 'brief.md'), '--out', path.join(sn, 'slides.html')]);
   }
