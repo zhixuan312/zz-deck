@@ -1,6 +1,6 @@
 # Figures
 
-A figure is drawn from JSON by its **figure type**, the word in `data-fig` on a slide and after `figure` in the document. Each type has a **layout** that shows it on a slide. `python3 assemble.py show <figure type or layout>` prints the exact JSON structure. The viewer computes coordinates. Write the title, the labels beside the data and a self-contained description in the audience's language.
+A figure is drawn from JSON by its **figure type**, the word in `data-fig` on a slide and after `figure` in the document. Each type has a **layout** that shows it on a slide. `npx zz-deck show <figure type or layout>` prints the exact JSON structure. The viewer computes coordinates. Write the title, the labels beside the data and a self-contained description in the audience's language.
 
 | Figure type | Layout | Data and constraints |
 |---|---|---|

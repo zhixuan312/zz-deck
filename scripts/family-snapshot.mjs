@@ -1,4 +1,4 @@
-// node family-snapshot.mjs <brand checkout>  Rewrites src/family.json from a brand checkout's built client package.
+// node family-snapshot.mjs <brand checkout>  Rewrites packages/deck/assets/family.json from a brand checkout's built client package.
 // The snapshot holds exactly what build.mjs takes from the family: pigments, signs, icons, light and base.
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
@@ -41,6 +41,6 @@ export const base = { ink: brand.paper.ink.value, white: brand.paper.card.value,
   'card-radius': brand.shape['corner-card'].value + 'px', 'view-time': brand.motion.view.value + 'ms', ease: brand.motion.ease.value };
 
 const here = fileURLToPath(new URL('.', import.meta.url));
-const out = join(here, '..', 'src', 'family.json');
+const out = join(here, '..', 'packages', 'deck', 'assets', 'family.json');
 writeFileSync(out, JSON.stringify({ family, signs, icons, light, base }, null, 2) + '\n');
 console.log('wrote', out);

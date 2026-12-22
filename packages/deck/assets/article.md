@@ -70,7 +70,7 @@ Parcels returned unclaimed each week: 212, 198, 224 and 231.
 ```
 ````
 
-The word after `figure` is the figure's type: `columns`, `bars`, `line`, `stacked`, `grouped`, `waterfall`, `heat`, `scatter`, `radar`, `dots` or `funnel`. The first lines are one sentence that says what the figure shows, with its numbers. It is drawn above the chart and read aloud by a screen reader. The JSON follows, in the same structure the slides use: run `python3 assemble.py show bars` with a figure type for its structure, and read [Figures](figures.md) for its limits. Every number in a figure also stands in the text or in a table of the same section, with its source. Never draw a number the material does not hold. A sum or a share you work out from the user's own numbers may be shown, with the word "calculated" beside it.
+The word after `figure` is the figure's type: `columns`, `bars`, `line`, `stacked`, `grouped`, `waterfall`, `heat`, `scatter`, `radar`, `dots` or `funnel`. The first lines are one sentence that says what the figure shows, with its numbers. It is drawn above the chart and read aloud by a screen reader. The JSON follows, in the same structure the slides use: run `npx zz-deck show bars` with a figure type for its structure, and read [Figures](figures.md) for its limits. Every number in a figure also stands in the text or in a table of the same section, with its source. Never draw a number the material does not hold. A sum or a share you work out from the user's own numbers may be shown, with the word "calculated" beside it.
 
 ### The reader's map
 
@@ -83,7 +83,7 @@ The contents are drawn as a tree, so the structure of the headings is the map a 
 
 ## Before the slides
 
-1. Run `python3 assemble.py outline $W/article.md` and read only the headings. They should make the argument in order. Fix every list it reports as left plain that has a shape, and every link it kept as plain words.
+1. Run `npx zz-deck outline $W/article.md` and read only the headings. They should make the argument in order. Fix every list it reports as left plain that has a shape, and every link it kept as plain words.
 2. Read each number. Check its unit, period, denominator and source against the user's material.
 3. Trace each conclusion back to its evidence. Remove a conclusion nothing supports, or mark it as an assumption.
 4. Show the user the article when they have time to read it. In the handover, say that you wrote it from their material and name what you could not verify.

@@ -1,0 +1,28 @@
+{
+  "name": "zz-deck",
+  "version": "3.0.0-dev",
+  "description": "Create a standalone offline HTML presentation with its whole document behind it.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "zz-deck": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "payload",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node dist/build.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "5.9.3"
+  }
+}

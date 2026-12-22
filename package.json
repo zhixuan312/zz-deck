@@ -1,6 +1,14 @@
 {
-  "name": "zz-deck",
+  "name": "zz-deck-repo",
   "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/deck"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace packages/deck",
+    "typecheck": "npm run typecheck --workspace packages/deck"
+  },
   "devDependencies": {
     "@playwright/test": "1.66.0"
   }

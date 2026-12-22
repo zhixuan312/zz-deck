@@ -1,0 +1,313 @@
+// A first set of slides from the document, one for each section, ported from draft.py.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fail, pyOsError } from './fail.ts';
+import { Document, type ListEntry, type Part } from './markdown.ts';
+import { Pages } from './assemble.ts';
+import { meta } from './config.ts';
+import {
+  cpLen, htmlEscape, pyJsonDumps, pyResolve, pyRound, splitWhitespace, stripChars,
+} from './py.ts';
+
+export const BRIEF_FILE = `Audience:
+Point:
+Ask:
+Time:
+Language:
+
+<!--
+Fill each line before a word of the article is written. One line each.
+
+Audience   Who is in the room, what they know already and what they care about.
+Point      The one sentence they should be able to repeat afterwards.
+Ask        What they are asked to decide or do. Write "none" when nothing is asked.
+Time       Minutes for the talk, as a number.
+Language   The audience's language as a tag, such as zh-CN or en-US.
+-->
+`;
+
+const BRIEF = ['Audience', 'Point', 'Ask', 'Time', 'Language'] as const;
+type BriefName = typeof BRIEF[number];
+export interface Brief extends Record<BriefName, string> { minutes: number; asks: boolean }
+
+export function readBrief(filePath: string): Brief {
+  let text: string;
+  try { text = fs.readFileSync(filePath, 'utf8'); }
+  catch (e) {
+    fail(`Cannot read the brief ${filePath}. ${pyOsError(e, filePath)}\nMake one with: python3 assemble.py start --out ${path.dirname(filePath)}`);
+  }
+  text = text.replace(/<!--.*?-->/gs, '');
+  const brief: Partial<Brief> & Record<string, unknown> = {};
+  const wrong: string[] = [];
+  for (const name of BRIEF) {
+    const m = new RegExp(`^[ \\t]*${name}[ \\t]*[:\\uff1a][ \\t]*(.*)$`, 'mi').exec(text);
+    const value = m ? m[1]!.trim() : '';
+    brief[name] = value;
+    if (!value) wrong.push(`${name} is empty.`);
+  }
+  const minutes = /\d+/.exec(brief.Time as string);
+  if ((brief.Time as string) && !minutes) wrong.push('Time needs the minutes as a number, such as "Time: 10".');
+  if ((brief.Language as string) && !/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(brief.Language as string)) {
+    wrong.push('Language needs a tag such as zh-CN or en-US.');
+  }
+  if (wrong.length) fail(`The brief ${filePath} is not finished.\n- ${wrong.join('\n- ')}\nAsk the user when the material does not say.`);
+  brief.minutes = parseInt(minutes![0], 10);
+  brief.asks = !['none', 'nothing', 'no', '\u65e0', '\u6ca1\u6709'].includes(stripChars(brief.Ask as string, ' ."\'').toLowerCase());
+  return brief as Brief;
+}
+
+export function sentence(text: string): string {
+  const m = /^.+?(?:[.!?](?=["\u201d')\]]*(?:\s|$))|[\u3002\uff01\uff1f][\u201d\u300d]?)/s.exec(text);
+  return (m ? m[0] : text).trim();
+}
+
+interface Unit {
+  top: boolean;
+  heading: string;
+  anchor: string;
+  blocks: Part[];
+  children: Unit[];
+  chapter: string;
+  layout?: string;
+  stage?: string;
+  held?: string;
+}
+
+function units(document: Document): Unit[] {
+  const levels = document.parts.filter((p) => p[0] === 'h').map((p) => (p as ['h', number, string, string])[1]);
+  let base = 2;
+  for (let n = 1; n <= 6; n++) {
+    if (levels.filter((l) => l === n).length > 1) { base = n; break; }
+  }
+  const out: Unit[] = [];
+  let unit: Unit | null = null, parent: Unit | null = null;
+  for (const part of document.parts) {
+    if (part[0] === 'h' && base <= part[1] && part[1] <= base + 1) {
+      const [, level, text, anchor] = part;
+      const top: boolean = level === base || parent === null;
+      unit = { top, heading: text, anchor, blocks: [], children: [], chapter: top ? text : parent!.heading };
+      if (top) parent = unit;
+      else parent!.children.push(unit);
+      out.push(unit);
+    } else if (unit && part[0] !== 'h') {
+      unit.blocks.push(part);
+    }
+  }
+  return out;
+}
+
+function bare(heading: string): string {
+  const out = heading.replace(/^\s*(?:\d+[a-z]?[.)\u3001]|\d+(?:\.\d+)+\.?|[\u7b2c][\d\u4e00-\u9fff]+[\u7ae0\u8282\u90e8\u5206]+)\s*/, '').trim();
+  return out || heading;
+}
+
+const NUMBER = /^[-+\u2212~\u2248<>]?\s*[A-Z]{0,3}[$\u20ac\u00a3\u00a5]?\d[\d,.]*\s*(?:%|[A-Za-z\u4e00-\u9fff]{1,3})?$/;
+
+let WORDS = meta().draftWords['en-US']!;
+let cut = 0;
+
+function briefWords(rest: string): string {
+  if (cpLen(rest) <= 150) return rest;
+  cut += 1;
+  return sentence(rest);
+}
+
+function rowsOf(items: ListEntry[]): string {
+  const e = htmlEscape;
+  return '<div class="rows">' + items.map(([name, rest], i) =>
+    `<div class="row"><span class="no">${i + 1}</span><h3>${e(name)}</h3>` + (rest ? `<p>${e(briefWords(rest))}</p>` : '') + '</div>').join('') + '</div>';
+}
+
+function choose(unit: Unit): [string, string, string] {
+  const e = htmlEscape;
+  const blocks = unit.blocks;
+  const kinds = blocks.map((b) => b[0]);
+  if (kinds.includes('figure')) {
+    const block = blocks[kinds.indexOf('figure')] as ['figure', string, string, unknown];
+    const [, kind, say, data] = block;
+    const body = `<figure class="fig" data-fig="${kind}" aria-label="${e(say)}"><script type="application/json">`
+      + pyJsonDumps(data, { ensureAscii: false }).replaceAll('<', '\\u003c') + '</script></figure>';
+    return [meta().figureLayout[kind] ?? kind, body, ''];
+  }
+  let held = '';
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i]!;
+    if (block[0] === 'table') {
+      const [, head, rows] = block;
+      if (!(rows.length >= 1 && rows.length <= 7) || !(head.length >= 2 && head.length <= 5)) {
+        if (!held) held = `its table has ${rows.length} rows and ${head.length} columns, and a slide holds seven and five: choose the rows that carry the point`;
+        continue;
+      }
+      const side = head.map((_h, k) => {
+        const filled = rows.filter((r) => r[k]);
+        return filled.length > 0 && filled.every((r) => NUMBER.test(r[k]!));
+      });
+      const n = side.map((s, k) => (s && k ? ' class="n"' : ''));
+      const body = '<table class="table table--fill table--data"><thead><tr>'
+        + head.map((c, k) => `<th${n[k]}>${e(c)}</th>`).join('') + '</tr></thead><tbody>'
+        + rows.map((r) => '<tr>' + r.map((c, k) => (k ? `<td${n[k]}>${e(c)}</td>` : `<th>${e(c)}</th>`)).join('') + '</tr>').join('')
+        + '</tbody></table>';
+      return ['records', body, ''];
+    }
+    if (block[0] === 'ol' || block[0] === 'ul') {
+      let items = block[1];
+      let named = items.every(([name]) => Boolean(name));
+      if (block[0] === 'ol' && (named || items.every(([, rest]) => rest.length <= 48))) {
+        if (!(items.length >= 3 && items.length <= 5)) {
+          if (!held) held = `its ${items.length} steps do not fit the three to five a slide holds: group them, or use timeline or lanes`;
+          continue;
+        }
+        const steps = items.map(([name, rest], k) =>
+          `<div class="step "><span class="no">${k + 1}</span><div><h3>${e(name || rest)}</h3>`
+          + (name && rest ? `<p>${e(briefWords(rest))}</p>` : '') + '</div></div>').join('');
+        return ['process', `<div class="steps">${steps}</div>`, ''];
+      }
+      if (!named && items.every(([, rest]) => cpLen(sentence(rest)) <= 80)) {
+        items = items.map(([, rest]) => {
+          const first = sentence(rest);
+          return [stripChars(first, '.\u3002'), rest.slice(first.length).trim()];
+        });
+        named = true;
+      }
+      if (named) {
+        if (!(items.length >= 3 && items.length <= 5)) {
+          if (!held) {
+            held = items.length > 1
+              ? `its ${items.length} points do not fit the three to five a slide holds: choose, or group them`
+              : 'its one point does not fill a slide: fold it into the slide beside it';
+          }
+          continue;
+        }
+        return ['reasons', rowsOf(items), ''];
+      }
+      if (!held) held = 'its list has long items with no name in bold: a slide needs a short name for each point';
+    }
+    if (block[0] === 'quote' && splitWhitespace(block[1]).length <= 40 && cpLen(block[1]) <= 220) {
+      const next = blocks[i + 1];
+      const after = next && next[0] === 'p' ? next[1] : '';
+      if (!after || cpLen(after) > 160) {
+        if (!held) held = 'its quotation has no line after it that names the speaker and the date';
+        continue;
+      }
+      const words = stripChars(block[1].trim(), '"\u201c\u201d\u300c\u300d');
+      return ['quote', `<div class="quote"><blockquote>${WORDS.lq}${e(words)}${WORDS.rq}</blockquote><p class="lede">${e(after)}</p></div>`, ''];
+    }
+  }
+  return ['', '', held];
+}
+
+export interface DraftArgs { doc: string; brief: string; out: string }
+
+export function draft(args: DraftArgs): void {
+  const brief = readBrief(args.brief);
+  const document = new Document(args.doc);
+  if (document.errors.length) fail(`Not drafted. The document cannot be included yet.\n- ${document.errors.join('\n- ')}`);
+  const out = args.out;
+  if (fs.existsSync(out)) fail(`${out} exists. Choose a new path, so an edited file is never written over.`);
+  const e = htmlEscape;
+  const zh = brief.Language.toLowerCase().startsWith('zh');
+  WORDS = meta().draftWords[zh ? 'zh-CN' : 'en-US']!;
+  cut = 0;
+  const slides: string[] = [];
+  const lines: [string, string, string][] = [];
+  const used = new Set<string>();
+  const add = (key: string, chapter: string, title: string, layout: string, stage: string, unit?: Unit, head = true, ground = '', note = '', todo = '') => {
+    while (used.has(key)) key += '-slide';
+    used.add(key);
+    const source = unit ? `\n<p class="source">${WORDS.source}<a href="#/doc/${e(unit.anchor)}">${e(unit.heading)}</a></p>` : '';
+    slides.push(`<section class="slide" data-slide-id="${e(key)}" data-chapter="${e(chapter)}"` + (ground ? ` data-ground="${ground}"` : '') + (todo ? ` data-todo="${e(todo)}"` : '') + ` aria-label="${e(title)}">\n`
+      + (head ? `<header class="head"><h2>${e(title)}</h2></header>\n` : '') + `<div class="stage">${stage}</div>${source}\n</section>`);
+    lines.push([key, layout, note]);
+  };
+  const point = brief.Point, title = document.title;
+  const stripWord = (s: string) => s.replace(/[^\p{L}\p{N}_]/gu, '').toLowerCase();
+  const same = stripWord(point) === stripWord(title);
+  add('cover', WORDS.start, title, 'cover', `<div class="cover"><p class="eyebrow" data-sign></p><h1>${e(title)}</h1>`
+    + (same ? '' : `<p class="lede">${e(point)}</p>`) + '</div>', undefined, false, 'paper',
+    "the article's title" + (same ? '' : ", and the brief's point under it"));
+  let todo = 0;
+  const shown = new Set<Unit>();
+  const allUnits = units(document);
+  for (const unit of allUnits) [unit.layout, unit.stage, unit.held] = choose(unit);
+  for (const unit of allUnits) {
+    const name = bare(unit.heading), chapter = bare(unit.chapter);
+    if (unit.layout) {
+      const quote = unit.layout === 'quote';
+      add(unit.anchor, chapter, name, unit.layout, unit.stage!, unit, !quote, quote ? 'paper' : '');
+      shown.add(unit);
+    } else if (unit.top && !unit.children.some((c) => c.layout)) {
+      shown.add(unit);
+      for (const c of unit.children) shown.add(c);
+      const parts: ListEntry[] = unit.children.map((c) => {
+        const p = c.blocks.find((b) => b[0] === 'p');
+        return [bare(c.heading), p && p[0] === 'p' ? p[1] : ''];
+      });
+      if (parts.length >= 3 && parts.length <= 5) {
+        add(unit.anchor, chapter, name, 'reasons', rowsOf(parts), unit, true, '', 'its sub-headings, each with its first sentence');
+        continue;
+      }
+      const firstBlock = unit.blocks.find((b) => b[0] === 'p');
+      const first = firstBlock && firstBlock[0] === 'p' ? firstBlock[1] : '';
+      todo += 1;
+      const why = unit.held || unit.children.find((c) => c.held)?.held || 'it is reasoning with no list, table, figure or quotation';
+      add(unit.anchor, chapter, name, 'TO DO', '<div class="copy">' + (first ? `<h3>${e(sentence(first))}</h3>` : '') + '</div>', unit, true, '', why, why);
+    }
+  }
+  if (brief.asks) {
+    add('close', WORDS.end, brief.Ask, 'statement', `<div class="statement"><h1>${e(brief.Ask)}</h1><p class="lede">${e(point)}</p></div>`,
+      undefined, false, 'paper',
+      "the brief's ask, with its point. When the room must decide, rebuild it as decision or verdict with the owners and dates the article gives");
+  } else {
+    add('close', WORDS.end, point, 'statement', `<div class="statement"><h1>${e(point)}</h1></div>`, undefined, false, 'paper', "the brief's point");
+  }
+  const text = slides.join('\n\n') + '\n';
+  const wrong = new Pages(text).errors.filter((x) => !x.includes('TO DO'));
+  if (wrong.length) fail(`Not drafted. Report this with the article:\n- ${wrong.join('\n- ')}`);
+  fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
+  fs.writeFileSync(out, text, 'utf8');
+  const low = Math.max(3, pyRound(brief.minutes / 2));
+  const high = Math.max(low, pyRound(brief.minutes / 1.25));
+  const n = slides.length;
+  const fit = low <= n && n <= high ? 'which fits' : n > high ? `so merge or cut ${n - high}` : 'so the talk has room for more evidence';
+  console.log(`${pyResolve(out)}  ${n} slides drafted from ${path.basename(document.path)}. ${brief.minutes} minutes hold ${low} to ${high}, ${fit}.`);
+  const width = Math.max(...lines.map(([key]) => cpLen(key)));
+  lines.forEach(([key, layout, note], k) => {
+    console.log(`  ${String(k + 1).padStart(2, '0')}  ${key.padEnd(width)}  ${layout.padEnd(10)}` + (note ? `  ${note}` : ''));
+  });
+  const left = allUnits.filter((u) => !shown.has(u) && u.blocks.some((b) => b[0] !== 'h')).map((u) => bare(u.heading));
+  const firstIdx = document.parts.findIndex((p) => p[0] === 'h' && allUnits.length > 0 && (p as ['h', number, string, string])[3] === allUnits[0]!.anchor);
+  const first = firstIdx >= 0 ? firstIdx : document.parts.length;
+  const above = document.parts.slice(0, first).some((p) => p[0] !== 'h');
+  if (n <= 2) {
+    console.log('No slide was drafted between the cover and the close: the document has no section a slide could take. Give the article a heading for each claim and draft again, or write the slides yourself with show.');
+  }
+  console.log('Still for you, because no command can do them:');
+  if (left.length) {
+    console.log(`- ${left.length} section${left.length > 1 ? 's have' : ' has'} no slide and stay${left.length > 1 ? '' : 's'} in the document only: ${left.join('; ')}. Read each: a limit or a risk the room must hear goes on the slide beside it.`);
+  }
+  if (above && n > 2) console.log("- The text above the first section stays in the document only. The cover carries the brief's point in its place.");
+  const last = brief.asks ? brief.Ask : point;
+  if (!zh && splitWhitespace(title).length > 9) {
+    console.log(`- The cover's title runs to ${splitWhitespace(title).length} words, and a cover holds nine. Shorten it on the cover, and keep the cover's aria-label the same.`);
+  }
+  if (!zh && splitWhitespace(last).length > 14) {
+    console.log(`- The last slide's sentence runs to ${splitWhitespace(last).length} words, and a statement holds 14. Shorten it there, and say the rest in the line under it.`);
+  }
+  console.log('- Every title is the heading of its section. Rewrite each as the claim its slide proves.');
+  if (todo) {
+    console.log(`- ${todo} slide${todo > 1 ? 's' : ''} marked TO DO hold${todo > 1 ? '' : 's'} a heading and one sentence, and carr${todo > 1 ? 'y' : 'ies'} data-todo with the reason. `
+      + 'Give each a layout, fold it into the slide beside it or delete it. The build refuses a slide that still has data-todo.');
+  }
+  if (cut) {
+    console.log(`- ${cut} long point${cut > 1 ? 's were' : ' was'} cut to the first sentence. Read the section, and put back a caveat or a "not known" the cut removed.`);
+  }
+  console.log('- Every slide has its own chapter, named by its section. Group neighbouring slides under one name of a word or two, two to five chapters for a talk.');
+  if (slides.some((s) => s.includes('data-fig=') || s.includes('class="table') || s.includes('<table'))) {
+    console.log('- A figure or a table was copied whole. Mark the one bar, row or number the claim rests on.');
+  }
+  console.log('- Add speaker notes where the speaker needs a transition or a qualification.');
+  const parent = path.dirname(out);
+  const talk = parent === '.' ? 'talk.html' : path.join(parent, 'talk.html');
+  console.log(`Then: python3 assemble.py build ${args.out} --doc ${args.doc} --lang ${brief.Language} --out ${talk}`);
+}
+

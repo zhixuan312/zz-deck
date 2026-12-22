@@ -13,17 +13,17 @@ Take the steps in order. Each command reads what the step before it wrote, refus
 
 | Step | Command | What you do |
 |---|---|---|
-| 1. Brief | `python3 assemble.py start --out $W` | Fill the five lines of `$W/brief.md` |
-| 2. Document | `python3 assemble.py outline $W/article.md` | Write `$W/article.md`, or take the user's document as it is, then run the command on it |
-| 3. Draft | `python3 assemble.py draft $W/article.md --brief $W/brief.md --out $W/slides.html` | Nothing: it writes one slide for each section |
-| 4. Edit | `python3 assemble.py list`, `show` | Make each slide prove one claim |
-| 5. Build | `python3 assemble.py build $W/slides.html --doc $W/article.md --lang en-US --out $W/talk.html` | Fix what it refuses |
-| 6. Check | `python3 assemble.py check $W/talk.html --shots $W/shots` | Fix every slide it flags, and look at every picture |
+| 1. Brief | `npx zz-deck start --out $W` | Fill the five lines of `$W/brief.md` |
+| 2. Document | `npx zz-deck outline $W/article.md` | Write `$W/article.md`, or take the user's document as it is, then run the command on it |
+| 3. Draft | `npx zz-deck draft $W/article.md --brief $W/brief.md --out $W/slides.html` | Nothing: it writes one slide for each section |
+| 4. Edit | `npx zz-deck list`, `show` | Make each slide prove one claim |
+| 5. Build | `npx zz-deck build $W/slides.html --doc $W/article.md --lang en-US --out $W/talk.html` | Fix what it refuses |
+| 6. Check | `npx zz-deck check $W/talk.html --shots $W/shots` | Fix every slide it flags, and look at every picture |
 | 7. Hand over | | Link the files and say what is not verified |
 
 Four words are used in one sense each. A **slide** is one screen of the talk. A **layout** is a composition a slide can take, named by its id in `list`. A **figure type** is the chart a figure draws, named in `data-fig`. The **document** is the Markdown file behind the slides. An **article** is a document you write.
 
-`python3 assemble.py example product --lang en-US --out $W/example` writes a finished example of all of it: the brief, the article and the slides that cite it. There are two stories, `talk` and `product`, each in `zh-CN` and `en-US`. They are fictional. Read one for the standard, and copy none of its names, facts or figures.
+`npx zz-deck example product --lang en-US --out $W/example` writes a finished example of all of it: the brief, the article and the slides that cite it. There are two stories, `talk` and `product`, each in `zh-CN` and `en-US`. They are fictional. Read one for the standard, and copy none of its names, facts or figures.
 
 ## 1. Brief
 
@@ -73,7 +73,7 @@ The cover takes the document's title and the brief's point. Keep the title to ni
 A draft is a start. It has the right evidence in the right order, and it still reads like a table of contents. For each slide:
 
 - **Write the claim as the title.** The heading "Wait times" becomes "Arrivals at 9 AM wait 26 minutes longer than at 10 AM". Read the titles in order: they should make the argument without the slides.
-- **Choose the layout the claim needs.** `python3 assemble.py list` prints every layout with its use and limits, and `list measure` the ones that match a word. `python3 assemble.py show finding bars` prints the markup of a layout, or of the layout that draws a figure type. Open `deck-guidebook.html` to see them: O browses, G explains, Code shows the markup.
+- **Choose the layout the claim needs.** `npx zz-deck list` prints every layout with its use and limits, and `list measure` the ones that match a word. `npx zz-deck show finding bars` prints the markup of a layout, or of the layout that draws a figure type. Open `deck-guidebook.html` to see them: O browses, G explains, Code shows the markup.
 - **Settle every TO DO slide.** Give it a layout, fold it into the slide beside it, or delete it when the talk does not need it, then remove `data-todo`. The build refuses a slide that still has it. A sources section rarely needs a slide.
 - **Cut to the time.** Merge or drop slides until the count fits what `draft` printed. The document keeps everything a slide loses.
 - **Mark the one thing** the claim rests on. In `columns` and `bars`, add a third item `1` to its row. In a figure with series, run `show` on its figure type: its example marks one series, and yours marks it the same way. In a table, put `class="on"` on the cells of its row or column. A step, a layer, a date or an option takes `class="on"` beside its own class, and a row `row--on`. In a sentence, wrap it in `<span class="em">`. Points of equal weight stay unmarked.
@@ -115,7 +115,7 @@ Never import a previous customer's name, claims, images, palette, dates, units o
 
 - **General.** Omit all brand flags, which is the same as `--product general`. The deck uses Indigo, with no product mark. Use this for a general topic or when the identity is unknown. Use the `cover` layout, or `cover-picture` when a real picture shows the subject.
 - **Any product.** Use its approved assets when supplied. Put its name and optional color and logo in a local JSON file, e.g. `$W/brand.json`, beside the logo. Never invent a logo for an existing product. A name alone works.
-- **ZZ Family.** When the brief calls for a family identity, use a built-in preset such as `--product wish`. Run `python3 assemble.py build --help` for the ids. Do not infer a family identity from a similar name.
+- **ZZ Family.** When the brief calls for a family identity, use a built-in preset such as `--product wish`. Run `npx zz-deck build --help` for the ids. Do not infer a family identity from a similar name.
 
 ```json
 {"name":"Dockline","accent":"#D35A2F"}
@@ -126,7 +126,7 @@ Use a six-digit sRGB hex color. The template derives readable shades for type, f
 ## 5. Build
 
 ```sh
-python3 assemble.py build $W/slides.html --doc $W/article.md --lang zh-CN --brand $W/brand.json --out $W/talk.html --audience-out $W/share.html
+npx zz-deck build $W/slides.html --doc $W/article.md --lang zh-CN --brand $W/brand.json --out $W/talk.html --audience-out $W/share.html
 ```
 
 Use the brief's language. Slides and document share one language unless the user asks for two: then add `--doc-lang en`. Omit `--brand` for a general deck or replace it with the chosen family preset. The document goes whole into every file built, the audience copy included, with its local pictures embedded. A link in it to another file is kept as text.

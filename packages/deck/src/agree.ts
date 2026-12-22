@@ -1,0 +1,252 @@
+// Slides against the document they cite: a number on a slide should stand in a section its source line cites.
+// Ported from agree.py. It reads digits only, and it is a note, not a failure.
+import { HTMLParser, type Attr } from './htmlparser.ts';
+import { Document } from './markdown.ts';
+import { isPyFloat, isPyNumber, pyFormatFixed, pyJsonLoads, splitWhitespace } from './py.ts';
+
+const FULL_WIDTH = new Map([...'０１２３４５６７８９．，：％'].map((ch, i) => [ch, '0123456789.,:%'[i]!] as [string, string]));
+const FIGURE = /(?<![A-Za-z\d.])(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?::\d\d)+|\d+(?:\.\d+)*)/g;
+
+function translateFullWidth(text: string): string {
+  let out = '';
+  for (const ch of text) out += FULL_WIDTH.get(ch) ?? ch;
+  return out;
+}
+
+export function figuresIn(text: unknown): string[] {
+  const found: string[] = [];
+  for (const raw of translateFullWidth(String(text)).match(FIGURE) ?? []) {
+    let token = raw.includes(':') ? raw : raw.replaceAll(',', '');
+    if ((token.match(/\./g) ?? []).length === 1) {
+      let b = token.length;
+      while (b > 0 && token[b - 1] === '0') b--;
+      token = token.slice(0, b);
+      if (token.endsWith('.')) token = token.slice(0, -1);
+      if (!token) token = '0';
+    }
+    found.push(token);
+  }
+  return found;
+}
+
+export function valuesIn(kind: string | null, data: unknown): string[] {
+  let got: unknown[];
+  try {
+    const rec = data as Record<string, unknown>;
+    const get = (key: string): unknown => {
+      if (rec === null || typeof rec !== 'object' || Array.isArray(rec) || !(key in rec)) throw new Error('KeyError');
+      return rec[key];
+    };
+    if (kind === 'columns' || kind === 'bars' || kind === 'funnel' || kind === 'waterfall') {
+      const items = get('items') as unknown[];
+      got = items.map((row) => (row as unknown[])[1]);
+      if (kind === 'columns' && rec.target) got = got.concat([((rec.target as Record<string, unknown>).value)]);
+    } else if (kind === 'grouped' || kind === 'stacked') {
+      const items = get('items') as unknown[];
+      got = items.flatMap((row) => (row as unknown[])[1] as unknown[]);
+    } else if (kind === 'line' || kind === 'radar') {
+      const series = get('series') as { values: unknown[] }[];
+      got = series.flatMap((s) => s.values);
+    } else if (kind === 'heat') {
+      const rows = get('rows') as unknown[];
+      got = rows.flatMap((row) => (row as unknown[])[1] as unknown[]);
+    } else if (kind === 'dots') {
+      got = [get('value'), 'total' in (data as object) ? (data as Record<string, unknown>).total : 100];
+    } else if (kind === 'scatter') {
+      const points = get('points') as unknown[][];
+      got = points.filter((point) => point.length > 3 && point[3]).flatMap((point) => point.slice(0, 2));
+    } else got = [];
+  } catch { return []; }
+  return got.filter(isPyNumber).map((v) => {
+    const text = isPyFloat(v) ? pyFormatFixed(v.value) : Number.isInteger(v) ? String(v) : pyFormatFixed(v);
+    return figuresIn(text)[0] ?? '';
+  });
+}
+
+interface SlideNow { found: [string, string][]; counts: string[] }
+export interface Finding {
+  n: number; id: string; value: string; places: string[]; cites: string; elsewhere: string; say?: string;
+}
+
+class SlideFigures extends HTMLParser {
+  slides: SlideNow[] = [];
+  private now: SlideNow | null = null;
+  private stack: [string, string][] = [];
+  private kind: string | null = null;
+  private json: string | null = null;
+
+  constructor(content: string) {
+    super();
+    this.feed(content);
+    this.close();
+  }
+
+  private add(place: string, text: string): void {
+    if (!this.now) return;
+    for (const n of figuresIn(text)) this.now.found.push([n, place]);
+  }
+
+  override handle_starttag(tag: string, attrs: Attr[]): void {
+    const a: Record<string, string | null> = {};
+    for (const [k, v] of attrs) a[k] = v;
+    const classes = splitWhitespace(a.class ?? '');
+    if (tag === 'section' && classes.includes('slide')) {
+      this.now = { found: [], counts: [] };
+      this.slides.push(this.now);
+      this.stack = [];
+      this.add('title', a['aria-label'] ?? '');
+    }
+    if (!this.now) return;
+    if (tag === 'figure' && classes.includes('fig')) {
+      this.kind = a['data-fig'] ?? null;
+      this.add('figure', a['aria-label'] ?? '');
+    }
+    if (tag === 'script') this.json = '';
+    if (!['br', 'img', 'hr', 'input', 'meta', 'link', 'source', 'path', 'rect', 'circle', 'line'].includes(tag)) {
+      const place = classes.includes('notes') ? 'notes'
+        : classes.some((c) => c === 'source' || c === 'app') ? 'source'
+          : classes.some((c) => c === 'no' || c === 'pin') ? 'count'
+            : (tag === 'h1' || tag === 'h2') ? 'title' : '';
+      this.stack.push([tag, place]);
+    }
+  }
+
+  override handle_endtag(tag: string): void {
+    if (!this.now) return;
+    if (tag === 'script' && this.json !== null) {
+      try {
+        const data = pyJsonLoads(this.json);
+        for (const value of valuesIn(this.kind, data)) this.now.found.push([value, 'figure']);
+      } catch { /* invalid JSON adds nothing, as in Python */ }
+      this.json = null;
+    }
+    if (tag === 'figure') this.kind = null;
+    for (let k = this.stack.length - 1; k >= 0; k--) {
+      if (this.stack[k]![0] === tag) { this.stack.length = k; break; }
+    }
+    if (tag === 'section') {
+      const counts = this.now.counts;
+      if (JSON.stringify(counts) !== JSON.stringify(counts.map((_c, k) => String(k + 1)))) {
+        for (const c of counts) this.now.found.push([c, 'slide']);
+      }
+      this.now = null;
+    }
+  }
+
+  override handle_data(data: string): void {
+    if (!this.now) return;
+    if (this.json !== null) { this.json += data; return; }
+    const places = this.stack.map(([, place]) => place);
+    if (places.includes('source')) return;
+    if (places.includes('count') && !places.includes('notes')) {
+      if (data.trim()) this.now.counts.push(...figuresIn(data));
+      return;
+    }
+    const place = places.includes('notes') ? 'notes' : places.includes('title') ? 'title' : this.kind ? 'figure' : 'slide';
+    this.add(place, data);
+  }
+}
+
+interface SectionInfo { name: string; found: Set<string>; size: number }
+
+function sectionsOf(document: Document): Map<string, SectionInfo> {
+  const marks: [number, number, string][] = [];
+  for (const m of document.html.matchAll(/<h([1-6]) id="doc-([^"]*)"/g)) {
+    marks.push([m.index!, parseInt(m[1]!, 10), m[2]!]);
+  }
+  const names = new Map<string, string>();
+  for (const [, name, anchor] of document.headings) names.set(anchor, name);
+  const out = new Map<string, SectionInfo>();
+  for (let k = 0; k < marks.length; k++) {
+    const [start, level, anchor] = marks[k]!;
+    const next = marks.slice(k + 1).find(([, lvl]) => lvl <= level);
+    const stop = next ? next[0] : document.html.length;
+    const part = document.html.slice(start, stop);
+    const found = new Set<string>();
+    for (const m of part.matchAll(/<figure class="fig doc-fig" data-fig="([^"]*)"[^>]*><script type="application\/json">(.*?)<\/script>/gs)) {
+      try { for (const v of valuesIn(m[1]!, pyJsonLoads(m[2]!))) found.add(v); } catch { /* skip */ }
+    }
+    const words = Document.words(part.replace(/<script\b.*?<\/script>/gs, ' '));
+    for (const v of figuresIn(words)) found.add(v);
+    out.set(anchor, { name: names.get(anchor) ?? anchor, found, size: stop - start });
+  }
+  return out;
+}
+
+export function agree(pages: string, entries: { number: number; id: string | null }[], cites: [number, string][], document: Document): [string[], Finding[]] {
+  const sections = sectionsOf(document);
+  const whole = new Set<string>();
+  for (const info of sections.values()) for (const v of info.found) whole.add(v);
+  const allWords = Document.words(document.html.replace(/<script\b.*?<\/script>/gs, ' '));
+  for (const v of figuresIn(allWords)) whole.add(v);
+  const slides = new SlideFigures(pages).slides;
+  const findings: Finding[] = [];
+  let compared = 0, cited = 0;
+  const total = Math.min(entries.length, slides.length);
+  for (let idx = 0; idx < total; idx++) {
+    const entry = entries[idx]!, slide = slides[idx]!;
+    const anchors = cites.filter(([n]) => n === entry.number).map(([, a]) => a);
+    if (!anchors.length) continue;
+    cited += 1;
+    const known = anchors.includes('') ? whole : new Set<string>();
+    if (known !== whole) for (const a of anchors) { const info = sections.get(a); if (info) for (const v of info.found) known.add(v); }
+    const names = [...new Set(anchors)].filter((a) => sections.has(a)).map((a) => `"${sections.get(a)!.name}"`).join(', ') || 'the document';
+    const missing = new Map<string, string[]>();
+    for (const [value, place] of slide.found) {
+      compared += 1;
+      if (!known.has(value)) {
+        const places = missing.get(value);
+        if (places) places.push(place); else missing.set(value, [place]);
+      }
+    }
+    for (const [value, places] of missing) {
+      let elsewhere = '';
+      let best: [number, string] | null = null;
+      for (const [anchor, info] of sections) {
+        if (info.found.has(value) && !anchors.includes(anchor)) {
+          if (!best || info.size < best[0] || (info.size === best[0] && info.name < best[1])) best = [info.size, info.name];
+        }
+      }
+      if (best) elsewhere = best[1];
+      findings.push({ n: entry.number, id: entry.id ?? '', value, places: [...new Set(places)], cites: names, elsewhere });
+    }
+  }
+  const limit = 'Digits only are compared. A number written as a word, one you worked out, or one from the brief is not found this way: '
+    + 'write a worked-out number into the document, or leave the note.';
+  const left = entries.length - cited;
+  const apart = left ? ` ${left} slide${left !== 1 ? 's' : ''} cite${left === 1 ? 's' : ''} no section and ${left === 1 ? 'was' : 'were'} not compared.` : '';
+  if (!cited) {
+    return [['Numbers: none compared. No slide\'s source line links to a section of the document, so there was nothing to look a number up in. '
+      + 'Link each slide to its section: <p class="source">Source: <a href="#/doc/ADDRESS">Heading</a></p>, with the address that outline prints.'], []];
+  }
+  if (!findings.length) {
+    return [[`Numbers: ${compared} on ${cited} slide${cited !== 1 ? 's' : ''} were looked for in the sections those slides cite, and each was found there.${apart}`, limit], []];
+  }
+  const by = new Map<number, Finding[]>();
+  for (const f of findings) {
+    const group = by.get(f.n);
+    if (group) group.push(f); else by.set(f.n, [f]);
+  }
+  const lines = [`Numbers: ${by.size} slide${by.size !== 1 ? 's' : ''} carr${by.size !== 1 ? 'y' : 'ies'} a number that the section it cites does not. `
+    + 'Change the slide, change the document, or cite the section that holds the number.'];
+  for (const [n, group] of by) {
+    const one = (f: Finding) => `${f.value} (${f.places.join(', ')})`;
+    let say: string;
+    if (group.length <= 3) {
+      const what = group.slice(0, -1).map(one).join(', ') + (group.length > 1 ? ' and ' : '') + one(group[group.length - 1]!);
+      say = `${what} ${group.length === 1 ? 'is' : 'are'} not in ${group[0]!.cites}.`;
+      for (const f of group) if (f.elsewhere) say += ` ${f.value} is in "${f.elsewhere}".`;
+    } else {
+      const places = [...new Set(group.flatMap((f) => f.places))];
+      const more = group.length - 8;
+      say = `${group.length} numbers (${places.join(', ')}) are not in ${group[0]!.cites}: `
+        + group.slice(0, 8).map((f) => f.value).join(', ') + (more > 0 ? ` and ${more} more` : '') + '.';
+    }
+    group[0]!.say = say;
+    lines.push(`  ${String(n).padStart(2, '0')}  ${group[0]!.id}  ${say}`);
+  }
+  const out = [...by.values()].map((group) => group[0]!);
+  lines.push(`${compared} numbers on ${cited} slide${cited !== 1 ? 's' : ''} were compared.${apart}`);
+  lines.push(limit);
+  return [lines, out];
+}
