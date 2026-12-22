@@ -1,7 +1,12 @@
-// node checks/baseline.mjs  Builds every sample at 28103d9 (git archive, as parity does) and with this tree
-// (ours, the product template and every preset as a template), and compares in Chromium a picture of every slide,
-// the opening page and the document page, pixel for pixel. Prints `same` or `DIFF <deck> <view>` for each comparison
-// and a total line.
+// node checks/baseline.mjs [--ref <commit>]  Builds every sample at <commit> (git archive, as parity does) and with
+// this tree (ours, the product template and every preset as a template), and compares in Chromium a picture of every
+// slide, the opening page and the document page, pixel for pixel. Prints `same` or `DIFF <deck> <view>` for each
+// comparison and a total line.
+//
+// The reference is the commit given with --ref, or by default the merge base of HEAD with origin/master, so a run says
+// what this change does to pixels against master; a handoff lists each DIFF it causes. A reference before the template
+// folder is built with its old --product/--brand commands; a later reference uses its own templates. A requested view
+// must open as asked or the run fails; an unknown view never falls back to slide 1.
 //
 // Named normalisation — logo boxes: the pixels inside each drawn logo's own box (its element's bounding rectangle
 // in the page, measured in each build) are left out of the comparison. Every other pixel of every slide and view
@@ -14,7 +19,39 @@ import { pathToFileURL } from 'node:url';
 import * as pw from '@playwright/test';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const REF_COMMIT = '28103d9';
+
+function fail(message) {
+  console.error(`baseline: ${message}`);
+  process.exit(2);
+}
+
+function gitOut(args) {
+  const r = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+  return r.status === 0 ? r.stdout.trim() : null;
+}
+
+let refArg = null;
+for (let i = 2; i < process.argv.length; i++) {
+  const a = process.argv[i];
+  if (a === '--help' || a === '-h') {
+    console.log('usage: node checks/baseline.mjs [--ref <commit>]');
+    process.exit(0);
+  } else if (a === '--ref') {
+    if (i + 1 >= process.argv.length) fail('--ref needs a commit');
+    refArg = process.argv[++i];
+  } else if (a.startsWith('--ref=')) {
+    refArg = a.slice(6);
+  } else {
+    fail(`unknown argument: ${a}`);
+  }
+}
+if (refArg === '') fail('--ref needs a commit');
+const REF_COMMIT = refArg
+  ? gitOut(['rev-parse', '--verify', `${refArg}^{commit}`])
+  : gitOut(['merge-base', 'HEAD', 'origin/master']);
+if (!REF_COMMIT) fail(refArg ? `not a commit: ${refArg}` : 'no merge base of HEAD with origin/master; pass --ref <commit>');
+console.log(`reference ${REF_COMMIT}`);
+
 const TMP = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zz-deck-baseline-')));
 const REF = path.join(TMP, 'ref');
 const NEW = path.join(TMP, 'new');
@@ -33,14 +70,34 @@ function extract(commit, dest) {
   execFileSync('tar', ['-xf', tar, '-C', dest]);
 }
 
+function viewOf(label) {
+  const m = /^slide (\d+)$/.exec(label);
+  if (m) return { shot: m[1], kind: 'slide', index: Number(m[1]) - 1 };
+  if (label === 'opening page') return { shot: 'door', kind: 'door' };
+  if (label === 'document page') return { shot: 'doc', kind: 'doc' };
+  throw new Error(`unknown view "${label}"`);
+}
+
 let browser, shotPage, comparePage;
 const logoOnly = [];
 async function screenshot(file, view, size) {
+  const asked = viewOf(view);
   await shotPage.setViewportSize({ width: size[0], height: size[1] });
   await shotPage.goto('about:blank');
-  await shotPage.goto(pathToFileURL(file).href + '?shot=' + view);
+  await shotPage.goto(pathToFileURL(file).href + '?shot=' + asked.shot);
   await shotPage.evaluate(() => window.deck?.ready);
   await shotPage.waitForTimeout(80);
+  const opened = await shotPage.evaluate(() => {
+    if (!window.deck) return { view: null, active: -1, slides: 0 };
+    const active = document.querySelector('#stage .slide.active');
+    return { view: window.deck.view(), active: active ? window.deck.slides.indexOf(active) : -1, slides: window.deck.slides.length };
+  });
+  const ok = asked.kind === 'slide'
+    ? opened.view === 'deck' && opened.active === asked.index
+    : opened.view === asked.kind;
+  if (!ok) {
+    throw new Error(`view did not open: wanted ${view} in ${file} (?shot=${asked.shot}); page reports view "${opened.view}", active slide ${opened.active < 0 ? 'none' : opened.active + 1} of ${opened.slides}`);
+  }
   const boxes = await shotPage.evaluate(() => {
     const out = [];
     for (const el of document.querySelectorAll('.tpl-logo > *, [data-sign] > *, .product-sign > *')) {
@@ -90,7 +147,7 @@ function slideCount(file) {
 }
 
 try {
-  // Old package from 28103d9.
+  // Reference package from the chosen commit.
   extract(REF_COMMIT, REF);
   fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(REF, 'node_modules'), 'dir');
   run(process.execPath, [path.join(ROOT, 'node_modules/typescript/bin/tsc'), '-p', path.join(REF, 'packages/deck/tsconfig.json')], REF);
@@ -101,6 +158,7 @@ try {
   const newCli = path.join(ROOT, 'packages/deck/dist/cli.js');
   const oldBuild = (args) => run(process.execPath, [oldCli, ...args], REF);
   const newBuild = (args) => run(process.execPath, [newCli, ...args], ROOT);
+  const refTemplated = fs.existsSync(path.join(REF, 'packages/deck/payload/templates'));
   fs.mkdirSync(path.join(NEW, 'work'), { recursive: true });
 
   const decks = [];
@@ -121,22 +179,26 @@ try {
     newBuild(['deck', 'build', path.join(nw, 'slides.html'), '--doc', path.join(nw, 'article.md'), '--lang', lang, '--out', nh]);
     decks.push({ name: `talk.${lang}`, old: oh, new: nh, doc: true });
   }
-  // The product story: old brand.json, new template folder converted from it.
+  // The product story: old brand.json, new template folder converted from it; or both templates on a later reference.
   for (const lang of ['zh-CN', 'en-US']) {
     const [or, nw] = makeExample('product', lang);
     const oh = path.join(REF, 'out', `product.${lang}.html`), nh = path.join(NEW, 'out', `product.${lang}.html`);
-    oldBuild(['deck', 'build', path.join(or, 'slides.html'), '--doc', path.join(or, 'article.md'), '--lang', lang, '--brand', path.join(or, 'brand.json'), '--out', oh]);
+    if (refTemplated) oldBuild(['deck', 'build', path.join(or, 'slides.html'), '--doc', path.join(or, 'article.md'), '--lang', lang, '--template', path.join(or, 'template'), '--out', oh]);
+    else oldBuild(['deck', 'build', path.join(or, 'slides.html'), '--doc', path.join(or, 'article.md'), '--lang', lang, '--brand', path.join(or, 'brand.json'), '--out', oh]);
     newBuild(['deck', 'build', path.join(nw, 'slides.html'), '--doc', path.join(nw, 'article.md'), '--lang', lang, '--template', path.join(nw, 'template'), '--out', nh]);
     decks.push({ name: `product.${lang}`, old: oh, new: nh, doc: true });
   }
-  // Dockline with its logo: old brand profile, new material-only template.
+  // Dockline with its logo: old brand profile, new material-only template; or both templates on a later reference.
   for (const lang of ['zh-CN', 'en-US']) {
     const [or, nw] = [path.join(REF, 'work', `product.${lang}`), path.join(NEW, 'work', `product.${lang}`)];
-    const oldBrand = path.join(REF, 'checks/samples/dock/brand.json');
-    fs.copyFileSync(oldBrand, path.join(or, 'brand.json'));
-    fs.copyFileSync(path.join(REF, 'checks/samples/dock/dockline.svg'), path.join(or, 'dockline.svg'));
     const oh = path.join(REF, 'out', `Dockline.${lang}.html`), nh = path.join(NEW, 'out', `Dockline.${lang}.html`);
-    oldBuild(['deck', 'build', path.join(or, 'slides.html'), '--doc', path.join(or, 'article.md'), '--lang', lang, '--brand', path.join(or, 'brand.json'), '--out', oh]);
+    if (refTemplated) oldBuild(['deck', 'build', path.join(or, 'slides.html'), '--doc', path.join(or, 'article.md'), '--lang', lang, '--template', path.join(REF, 'checks/samples/dock'), '--out', oh]);
+    else {
+      const oldBrand = path.join(REF, 'checks/samples/dock/brand.json');
+      fs.copyFileSync(oldBrand, path.join(or, 'brand.json'));
+      fs.copyFileSync(path.join(REF, 'checks/samples/dock/dockline.svg'), path.join(or, 'dockline.svg'));
+      oldBuild(['deck', 'build', path.join(or, 'slides.html'), '--doc', path.join(or, 'article.md'), '--lang', lang, '--brand', path.join(or, 'brand.json'), '--out', oh]);
+    }
     newBuild(['deck', 'build', path.join(nw, 'slides.html'), '--doc', path.join(nw, 'article.md'), '--lang', lang, '--template', path.join(ROOT, 'checks/samples/dock'), '--out', nh]);
     decks.push({ name: `Dockline.${lang}`, old: oh, new: nh, doc: true });
   }
@@ -153,12 +215,13 @@ try {
     build('Big', (w) => ['--title', 'Handbook', '--lang', 'en-US', '--doc', path.join(w, 'big.md')]);
     build('SlidesOnly', () => ['--lang', 'en-US']);
   }
-  // Each family preset, old --product and new material-only template.
+  // Each family preset, old --product or template and new material-only template.
   const productWorkOld = path.join(REF, 'work', 'product.en-US'), productWorkNew = path.join(NEW, 'work', 'product.en-US');
   const presets = fs.readdirSync(path.join(ROOT, 'packages/deck/assets/templates')).filter((d) => d !== 'general').sort();
   for (const key of presets) {
     const oh = path.join(REF, 'out', `preset-${key}.html`), nh = path.join(NEW, 'out', `preset-${key}.html`);
-    oldBuild(['deck', 'build', path.join(productWorkOld, 'slides.html'), '--doc', path.join(productWorkOld, 'article.md'), '--lang', 'en-US', '--product', key, '--out', oh]);
+    if (refTemplated) oldBuild(['deck', 'build', path.join(productWorkOld, 'slides.html'), '--doc', path.join(productWorkOld, 'article.md'), '--lang', 'en-US', '--template', path.join(REF, 'packages/deck/payload/templates', key), '--out', oh]);
+    else oldBuild(['deck', 'build', path.join(productWorkOld, 'slides.html'), '--doc', path.join(productWorkOld, 'article.md'), '--lang', 'en-US', '--product', key, '--out', oh]);
     newBuild(['deck', 'build', path.join(productWorkNew, 'slides.html'), '--doc', path.join(productWorkNew, 'article.md'), '--lang', 'en-US', '--template', path.join(ROOT, 'packages/deck/payload/templates', key), '--out', nh]);
     decks.push({ name: `preset-${key}`, old: oh, new: nh, doc: true, noDoc: false, preset: true });
   }

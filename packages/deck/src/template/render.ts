@@ -150,6 +150,8 @@ function variables(m: MaterialJson, f: FrameJson): string {
     const pageBottom = 810 - (k.page.box[1] + k.page.box[3]);
     const gap = Math.max(0, k.page.box[1] - (k.body.box[1] + k.body.box[3]));
     rules.push(`${sel}{padding:${cssPx(titleY)} ${cssPx(1440 - (k.body.box[0] + k.body.box[2]))} ${cssPx(pageBottom)} ${cssPx(k.body.box[0])};grid-template-rows:auto minmax(0,1fr) ${cssPx(k.page.box[3])};row-gap:${cssPx(gap)};--foot-gap:${cssPx(Math.max(0, k.page.box[0] - (k.source.box[0] + k.source.box[2])))};--page-w:${cssPx(k.page.box[2])};--source-w:${cssPx(k.source.box[2])}}`);
+    // Our cover-with-picture layout bleeds to the top, right and bottom inside our own frame. A look whose body box is theirs keeps its inset.
+    if (kindName === 'content' && k.body.from === 'ours') rules.push(`${sel}.bleed{padding:0 0 ${cssPx(pageBottom)} ${cssPx(k.body.box[0])}}`);
     if (kindName === 'content') {
       rules.push(`${sel} .head h2{max-width:${cssPx(k.title.box[2])}}`);
     } else if (kindName === 'cover') {
