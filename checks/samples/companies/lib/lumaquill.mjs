@@ -67,7 +67,7 @@ h1,h2,h3{font-family:${H};font-weight:600;margin:0} .mono{font-family:${M}}
 `;
   const scaled = (html, w) => {
     const s = w / 960;
-    return `<div style="width:${w}px;height:${(540 * s).toFixed(1)}px;overflow:hidden"><div class="sw" style="transform:scale(${s})">${html}</div></div>`;
+    return `<div style="width:${w}px;height:${(540 * s).toFixed(1)}px;overflow:hidden;contain:strict"><div class="sw" style="transform:scale(${s})">${html}</div></div>`;
   };
   const page = (n, title, body, dark = false) => {
     const bg = dark ? INK : BONE, fg = dark ? BONE : INK;
@@ -138,9 +138,9 @@ ${sw('Signal Red', RED, 'Errors and negative deltas only, never decoration')}
 <li><b>Callouts:</b> square panel, 3 px Lagoon rule on the left.</li>
 <li><b>Footer:</b> the same internal line, repeated on every page, in mono.</li></ul>
 <div style="margin-top:18px;border-left:3px solid ${LAG};padding:8px 14px;background:#fff;font-size:14px;line-height:1.5"><b style="font-family:${H}">Voice.</b> Say what happened, with the number. Never “blazing fast”, “seamless” or “revolutionary”.</div></div></div>`));
-  const ex = (i, t, s) => `<div style="display:inline-block;vertical-align:top;width:340px;margin-right:22px"><div style="border:1px solid ${SLATE}">${scaled(s, 338)}</div><div class="mono" style="font-size:11px;margin-top:8px;color:${LAG}">${t}</div></div>`;
+  const ex = (i, t, s) => `<div style="width:320px"><div style="border:1px solid ${SLATE}">${scaled(s, 318)}</div><div class="mono" style="font-size:11px;margin-top:8px;color:${LAG}">${t}</div></div>`;
   P.push(page(6, '', sec('05 · EXAMPLES', 'Three slides', 'Cover, content with code, and a chart. Copy the structure, not the words.') + `
-<div style="display:block;margin-top:6px;margin-right:-22px;font-size:0">${ex(1, 'A · COVER', SLIDES[0])}${ex(2, 'B · CONTENT WITH CODE', SLIDES[1])}${ex(3, 'C · CHART', SLIDES[2])}</div>
+<div style="display:flex;gap:22px;margin-top:6px">${ex(1, 'A · COVER', SLIDES[0])}${ex(2, 'B · CONTENT WITH CODE', SLIDES[1])}${ex(3, 'C · CHART', SLIDES[2])}</div>
 <p style="font-size:14px;line-height:1.55;margin-top:22px;max-width:900px">Note on all three: Deep Ink ground, amber kicker, one amber highlight, hairline rules, the internal footer, and the lockup (top-left on the cover, bottom-right elsewhere).</p>`));
   const dd = (ok, t, inner, desc) => {
     const c = ok ? LAG : RED;

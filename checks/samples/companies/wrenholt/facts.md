@@ -42,7 +42,7 @@ Title, Subtitle, Heading 1–3, Normal, Body Text, Caption, List Bullet, List Nu
 - Bullets are a small square (▪) in Moor Bronze; numbered items use bold Moor Bronze numerals.
 
 ## Page
-A4, margins 2.5 cm left and right, 3.0 cm top, 2.8 cm bottom. The cover has a different first page: no header, and a footer without a page number. Heading 1 starts "1  Purpose and recommendation" and "3  Proposed allocation" on a new page (explicit page break before).
+A4, margins 2.5 cm left and right, 3.0 cm top, 2.8 cm bottom. The cover has a different first page: no header, and a footer without a page number. Heading 1 starts "1  Purpose and recommendation" on a new page (one explicit page break before it); "3  Proposed allocation" follows on the current page, and the table's rows do not split across pages.
 
 ## Logo
 Mark: a square Wren Green tile with a "W" in Parchment and a Moor Bronze horizontal bar across it, which reads as a horizon over a moor. Lockup: tile, then "WRENHOLT" in tracked capitals (Wren Green, serif), a bronze hairline, and "PRIVATE BANK" in tracked small capitals (Slate, sans).
@@ -69,7 +69,7 @@ Deep wren green with bronze hairlines and nothing else loud; a serif headline fa
 ## Files
 
 - `wrenholt-report.docx`: the document template with its sample content, header and footer parts, styles, theme and logo picture.
-- `pages.pdf`: the five A4 pages as LibreOffice 26.8.3 draws them. The named commercial faces have no files, so the export's replacement table maps them to Liberation Serif, Liberation Sans and Liberation Mono; its PDF embeds LiberationSerif, LiberationSans and LiberationMono.
+- `pages.pdf`: the four A4 pages as LibreOffice 26.8.3 draws them. The named commercial faces have no files, so the export's replacement table maps them to Liberation Serif, Liberation Sans and Liberation Mono; its PDF embeds LiberationSerif, LiberationSans and LiberationMono.
 - `logo.svg`, `logo.png`.
 - `fonts/SOURCES.md`: the three named commercial faces (no files) and the shared Chinese face `../fonts-han/NotoSerifSC.ttf`.
 - `facts.md`: this document.

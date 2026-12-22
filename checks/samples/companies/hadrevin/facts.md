@@ -72,7 +72,7 @@ No sample slide uses the Closing layout.
 
 A real chart part: `ppt/charts/chart1.xml` (`c:barChart`, `barDir="col"`, `grouping="clustered"`, three series filled with `accent1`, `accent2`, `accent3`),
 shown through a `p:graphicFrame` in the content placeholder of slide 6. Its data is also kept as a workbook part,
-`ppt/embeddings/Microsoft_Excel_Sheet1.xlsx`, which `../../make.mjs` writes itself. Nothing is drawn with rectangles.
+`ppt/embeddings/Microsoft_Excel_Sheet1.xlsx`, which `../make.mjs` writes itself. Nothing is drawn with rectangles.
 
 ## The logo
 
@@ -110,7 +110,7 @@ shown through a `p:graphicFrame` in the content placeholder of slide 6. Its data
 
 ## How the files were made
 
-- `../../make.mjs` writes the pptx from the template data, the logo drawings and deterministic zip entries with fixed
+- `../make.mjs` writes the pptx from the template data, the logo drawings and deterministic zip entries with fixed
   document dates. Before writing it checks that every part parses, has a content type, and that every relationship leads
   to a part. Two builds give the same bytes.
 - The PDF embeds LiberationSans, LiberationSans-Bold and LiberationSans-Italic.
