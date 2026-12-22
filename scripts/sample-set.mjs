@@ -154,7 +154,6 @@ try {
   }
 
   const looks = [];
-  const lookById = new Map();
 
   // Our look: no template folder. Its origins are counted from the installed package's general look.
   const generalLook = path.join(PROJECT, 'node_modules/zz-deck/payload/templates/general/look.json');
@@ -163,7 +162,7 @@ try {
     try { oursOrigins = countOrigins(JSON.parse(fs.readFileSync(generalLook, 'utf8'))); } catch {}
   }
   const ours = { id: 'ours', name: 'Ours', kind: 'ours', folder: null, origins: oursOrigins, languages: {} };
-  looks.push(ours); lookById.set('ours', ours);
+  looks.push(ours);
 
   // The six company looks: read their own file, stand-in agent pass, sealed.
   const companyDirs = fs.readdirSync(COMPANIES, { withFileTypes: true })
@@ -201,7 +200,7 @@ try {
       origins: countOrigins(lookJson),
       languages: {},
     };
-    looks.push(look); lookById.set(id, look);
+    looks.push(look);
   }
 
   // Build, check with shots and (for a company look) prove both languages of every look.
