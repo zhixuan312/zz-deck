@@ -138,6 +138,7 @@ npx zz-deck template read <their.pptx> --pages <their-export.pdf> --out $W/look
 Then make the `chosen` items and write the house lines yourself:
 
 - Look at every picture in `theirs/`. For each item whose `from` is `chosen` (the drawing forms, which named values the remaining parts take), set its `value` and its `page` to the page picture you chose it from, for example `page-3.png`.
+- Choose every `chosen` colour from colours their own file uses: a chosen fill (`keyCard.ground`, `tableHead.ground`) must be a colour their pages actually fill with (a ground, a panel or a measured fill area, never a text colour alone), and every chosen colour must hold our contrast standard (4.5:1, or 3:1 for words of 60 px or more) on every ground and page kind where the engine draws it.
 - Write `house` in `look.json`: at most ten lines, each `<page> | <layout> | <rule>`, and each naming the page of theirs it comes from. The layouts are the ids from `npx zz-deck layouts --template $W/look`.
 - Never change a `read` value, and never change one of their colours or pairs to make a check pass. A read pair under our contrast standard is a note with its ratio on the proof and in `deck check`; a person decides. The standard binds only your `chosen` and our `ours` values.
 - Run `npx zz-deck template check $W/look` until it passes. It names every fault by file and item, and leaves out a layout of ours that does not fit their body box.

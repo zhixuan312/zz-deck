@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { applyAgentPass } from './agent-pass.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const INPUTS = path.join(ROOT, 'checks/samples/inputs');
@@ -15,12 +16,8 @@ const COMPANIES = ['brimmel', 'eskerlune', 'tarvenby', 'hadrevin', 'wrenholt', '
 const LANGS = ['zh-CN', 'en-US'];
 const KINDS = ['brief', 'plain', 'docx', 'pdf', 'notes', 'empty'];
 const INPUT_FILE = { brief: 'brief.md', plain: 'plain.pptx', docx: 'long.docx', pdf: 'long.pdf', notes: 'notes.txt', empty: 'empty.md' };
-const POWERPOINT_LOOKS = new Set(['brimmel', 'eskerlune', 'tarvenby', 'hadrevin']);
-const SKIP_FOR_TEMPLATE_3 = new Set(['wrenholt', 'lumaquill']);
 const NOTES = new Set(['Fill', 'Mark', 'Number', 'Label', 'Contrast note']);
 const CLI_PACKAGE = path.join(ROOT, 'packages/deck');
-const GENERAL_FONT = path.join(ROOT, 'packages/deck/assets/templates/general/fonts/sora-variable.woff2');
-const GENERAL_OFL = path.join(ROOT, 'packages/deck/assets/templates/general/fonts/OFL.txt');
 
 function usage() {
   console.log(`usage:
@@ -107,85 +104,27 @@ function packTarball(dir) {
   return path.join(dir, tgz);
 }
 
-function normName(s) { return s.toLowerCase().replace(/[^a-z0-9]+/g, ''); }
-
-// The same stand-in agent pass that checks/template-proof.mjs uses: chosen items to named defaults and
-// stand-in font files, then a house line; called after `template read` so the look can be sealed and checked.
-function standIn(dir, companyDir) {
-  const lookFile = path.join(dir, 'look.json');
-  const look = JSON.parse(fs.readFileSync(lookFile, 'utf8'));
-  const pages = fs.existsSync(path.join(dir, 'theirs'))
-    ? fs.readdirSync(path.join(dir, 'theirs')).filter((f) => /^page-\d+\.png$/.test(f)).sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]))
-    : [];
-  const page = pages[0] ?? 'page-1.png';
-  const chosen = (value) => ({ value, from: 'chosen', page });
-  const m = look.material;
-  m.parts.keyCard = { ground: chosen('ink'), ink: chosen('white'), rule: chosen('hair'), em: chosen('accent') };
-  m.parts.tableHead = { color: chosen('ink'), ground: chosen('white'), rule: chosen('ink') };
-  m.parts.figureMain = { color: chosen('accent') };
-  m.parts.cornerFactor = chosen(1);
-  m.parts.figureFace = chosen('figure');
-  m.parts.emphasis = { color: chosen('accent') };
-  m.parts.mark = { color: chosen('accent') };
-  m.forms.numbers = chosen('rules');
-  m.forms.sectionMark = chosen('rule');
-  const fontsDir = path.join(dir, 'fonts');
-  fs.mkdirSync(fontsDir, { recursive: true });
-  const pools = [path.join(companyDir, 'fonts'), path.join(companyDir, '..', 'fonts-han')].filter((d) => fs.existsSync(d));
-  const all = pools.flatMap((pool) => fs.readdirSync(pool).map((f) => ({ file: path.join(pool, f), name: f })));
-  const fonts = all.filter((f) => /\.(ttf|otf|woff2?)$/i.test(f.name));
-  const licences = all.filter((f) => /^(ofl|license|licence)/i.test(f.name));
-  for (const face of m.faces ?? []) {
-    const fn = normName(face.family.value);
-    const matches = fonts.filter((f) => {
-      const base = normName(f.name.replace(/\.[^.]+$/, ''));
-      return base.startsWith(fn) || fn.startsWith(base.replace(/[-_](regular|bold|semibold|italic|medium|light)$/i, ''));
-    }).sort((a, b) => a.name.localeCompare(b.name));
-    if (matches.length) {
-      const pick = (weight) => {
-        const w = String(weight);
-        const tag = w === '700' ? /bold|black|heavy|semibold|600/i : /regular|normal|400|500|book/i;
-        return matches.find((f) => tag.test(f.name)) ?? matches.find((f) => f.name === matches[0].name);
-      };
-      const lic = licences.find((l) => normName(l.name).includes(fn) || fn.includes(normName(l.name).replace(/^(ofl|license|licence)/, '').replace(/\.[^.]+$/, '')));
-      const licTarget = lic ? `fonts/${lic.name}` : '';
-      if (lic && !fs.existsSync(path.join(fontsDir, lic.name))) fs.copyFileSync(lic.file, path.join(fontsDir, lic.name));
-      face.standIn = { value: false, from: 'read' };
-      delete face.standsFor;
-      for (const w of face.weights) {
-        const f = pick(w.weight.value) ?? matches[0];
-        if (f && !fs.existsSync(path.join(fontsDir, f.name))) fs.copyFileSync(f.file, path.join(fontsDir, f.name));
-        if (f) w.file = chosen(`fonts/${f.name}`);
-        if (licTarget) w.licence = chosen(licTarget);
-      }
-    } else {
-      const name = face.family.value;
-      face.standIn = chosen(true);
-      face.standsFor = chosen(name);
-      fs.copyFileSync(GENERAL_FONT, path.join(fontsDir, 'sora-variable.woff2'));
-      fs.copyFileSync(GENERAL_OFL, path.join(fontsDir, 'OFL.txt'));
-      for (const w of face.weights) {
-        w.file = chosen('fonts/sora-variable.woff2');
-        w.licence = chosen('fonts/OFL.txt');
-      }
-    }
-  }
-  look.house = [`${page} | * | Keep the look at its own size and keep its required label readable.`];
-  look.source.fingerprint = {};
-  look.source.sealed = { by: '', at: '' };
-  fs.writeFileSync(lookFile, JSON.stringify(look, null, 2) + '\n');
+function sampleLook(companyDir, id) {
+  const all = fs.readdirSync(companyDir).sort();
+  const pptx = all.find((f) => /\.(pptx?|potx)$/i.test(f));
+  if (pptx) return { file: pptx, kind: 'pptx' };
+  const docx = all.find((f) => /\.(docx|dotx)$/i.test(f));
+  if (docx) return { file: docx, kind: 'docx' };
+  const pdf = (id === 'lumaquill' ? all.find((f) => /brand-guidelines\.pdf$/i.test(f)) : undefined)
+    ?? all.find((f) => /\.pdf$/i.test(f) && !/^pages\.pdf$/i.test(f));
+  if (pdf) return { file: pdf, kind: 'pdf' };
+  throw new Error(`no PowerPoint, Word or PDF template found for ${id}`);
 }
 
 function prepareLook(project, id) {
   const companyDir = path.join(ROOT, 'checks/samples/companies', id);
-  const pptx = fs.readdirSync(companyDir).filter((f) => /\.pptx?$/i.test(f)).sort()[0];
-  if (!pptx) throw new Error(`no PowerPoint template found for ${id}`);
+  const sample = sampleLook(companyDir, id);
   const pages = path.join(companyDir, 'pages.pdf');
   const look = path.join(project, 'template');
-  const args = ['template', 'read', path.join(companyDir, pptx), '--out', look];
-  if (fs.existsSync(pages)) args.push('--pages', pages);
+  const args = ['template', 'read', path.join(companyDir, sample.file), '--out', look];
+  if (sample.kind !== 'pdf' && fs.existsSync(pages)) args.push('--pages', pages);
   mustCli(project, args);
-  standIn(look, companyDir);
+  applyAgentPass(look, { companyDir, actualFonts: true });
   mustCli(project, ['template', 'seal', look, '--by', 'zz-deck', '--at', '2026-12-22T00:00:00.000Z']);
   const checked = mustCli(project, ['template', 'check', look]);
   if (!/passes check/.test(`${checked.stdout}${checked.stderr}`)) throw new Error(`template check did not pass for ${id}`);
@@ -339,13 +278,6 @@ async function runTrials(argv) {
         fs.rmSync(runDir, { recursive: true, force: true });
         fs.mkdirSync(runDir, { recursive: true });
         const relDir = path.relative(out, runDir).split(path.sep).join('/');
-        if (SKIP_FOR_TEMPLATE_3.has(company)) {
-          const reason = `${company} uses a Word/PDF template; TEMPLATE-3 has not landed`;
-          const entry = { company, lang, input: kind, run: n, agent: args.agent, dir: relDir, status: 'skipped', reason, seconds: 0, deck: null };
-          summary.runs.push(entry);
-          console.log(`skipped ${company} ${lang} ${kind} run ${n}: ${reason}`);
-          continue;
-        }
         const inputRel = kind === 'empty' ? path.join(lang, INPUT_FILE.empty) : path.join(company, lang, INPUT_FILE[kind]);
         const inputPath = path.join(INPUTS, inputRel);
         if (!fs.existsSync(inputPath)) throw new Error(`missing input fixture ${inputRel}`);
@@ -365,7 +297,6 @@ async function runTrials(argv) {
           mustCli(project, ['skill']);
           const inputName = INPUT_FILE[kind];
           fs.copyFileSync(inputPath, path.join(project, inputName));
-          if (!POWERPOINT_LOOKS.has(company)) throw new Error(`${company} has no PowerPoint look for TEMPLATE-2`);
           const look = prepareLook(project, company);
           const pagesDir = path.join(runDir, 'company-pages');
           const theirs = path.join(look, 'theirs');
