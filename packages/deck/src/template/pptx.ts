@@ -340,6 +340,28 @@ export class Pptx {
     return sheet;
   }
 
+  /** The series fill colours of the first chart on the sample slides, in the order the chart draws them. */
+  chartSeriesColours(): string[] {
+    for (const part of this.slideParts) {
+      const root = this.xml(part);
+      const rels = this.rels(part);
+      for (const ref of descendants(root, 'chart')) {
+        const rid = attr(ref, 'id');
+        const chartPart = rid ? rels[rid] : undefined;
+        if (!chartPart || !/^ppt\/charts\/chart\d+\.xml$/.test(chartPart) || !this.entries.has(chartPart)) continue;
+        const chart = this.xml(chartPart);
+        const out: string[] = [];
+        for (const ser of descendants(chart, 'ser')) {
+          const spPr = child(ser, 'spPr');
+          const fill = spPr ? this.colourNode(spPr) : null;
+          if (fill && /^#[0-9A-Fa-f]{6}/.test(fill)) out.push(fill.slice(0, 7));
+        }
+        if (out.length) return out;
+      }
+    }
+    return [];
+  }
+
   /** The first table in the sample slides: header fill, header ink, borders and banding. */
   tableSample(): { headFill: string | null; headInk: string | null; vertical: boolean; horizontal: boolean; band: boolean; cellFill: string | null } | null {
     for (const part of this.slideParts) {

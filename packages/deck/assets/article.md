@@ -35,7 +35,7 @@ Use the parts the argument needs, in this order. A short talk may need five of t
 ## Writing
 
 - Use the audience's language. One idea a paragraph, with the idea in its first sentence.
-- Write headings as statements where you can, such as "Readers arrive after closing". The outline alone should tell the story.
+- Every section heading states what the section shows, such as "Readers arrive after closing", never a bare label like "Summary" or "Proposal": a slide's source line names the section it links to, so the heading is read on the slide as the source. The outline alone should tell the story.
 - Use a table for records a reader compares, a list for parallel items, and prose for reasoning.
 - Write as long as the argument needs. A ten-minute talk usually rests on 800 to 1,500 words.
 - Put pictures beside the article and name them by a relative path. Each needs alt text.

@@ -89,7 +89,7 @@ columns(d,W,H){
   const vc=fit(d.items.filter(i=>i[1]!=null).map(i=>num(i[1],d.unit)),band-8,'v',1);
   let s=line(0,top+ph,W,top+ph,'axis');
   d.items.forEach(([name,v,on],k)=>{
-    const x=band*(k+.5),fill=on?'deep':'mid';
+    const x=band*(k+.5),fill=(on?'deep':'mid')+' s1';
     if(v<0)throw Error('Use bars for signed values.');
     if(v==null)s+=text(x,top+ph-18,d.none||missing,tone(c),'middle');
     else {
@@ -111,7 +111,7 @@ bars(d,W,H){
   if(run<=0)throw Error('Shorten the bar labels or use a full-width chart.');
   let s=signed?line(origin,0,origin,H,'axis'):'';
   items.forEach(([name,v,on],k)=>{
-    const y=band*(k+.5),c=on?'s':'q',fill=on?'deep':'mid';
+    const y=band*(k+.5),c=on?'s':'q',fill=(on?'deep':'mid')+' s1';
     s+=block(0,y,wrap(name,lw-20,c),c);
     if(v==null){s+=mid(origin+18,y,d.none||missing,'q');return}
     const w=run*Math.abs(v)/max;
@@ -126,7 +126,7 @@ grouped(d,W,H){
   const m=d.series.length,band=W/d.items.length,g=6,w=Math.min((band*.74-g*(m-1))/m,96),max=axisMax(d,d.items.flatMap(i=>i[1]));
   const c=fit(d.items.map(i=>i[0]),band-14),lab=d.items.map(i=>wrap(i[0],band-14,c)),foot=18+lead(c)*Math.max(...lab.map(l=>l.length)),top=92,ph=H-foot-top;
   const vc=fit(d.items.flatMap(i=>i[1]).filter(v=>v!=null).map(v=>num(v,d.unit)),w+g-4,'v',1);
-  const fill=k=>k===d.focus?'deep':['mid','pale'][(k-(k>d.focus?1:0))%2];
+  const fill=k=>(k===d.focus?'deep':['mid','pale'][(k-(k>d.focus?1:0))%2])+' s'+(k+1);
   let s='',lx=0;d.series.forEach((q,k)=>{s+=dot(lx+9,11,fill(k),9)+text(lx+28,17,q,k===d.focus?'l s':'l');lx+=width(q,'l s')+64});
   d.items.forEach((i,k)=>{const x0=band*k+(band-(w*m+g*(m-1)))/2;
     i[1].forEach((v,j)=>{const h=v==null?0:ph*v/max,x=x0+j*(w+g);if(v<0)throw Error('Use bars for signed values.');
@@ -140,7 +140,7 @@ stacked(d,W,H){
     if(!sum||i[1].length>4||i[1].some(v=>!Number.isFinite(v)||v<0))throw Error('Stacked charts need complete, nonnegative parts and a positive total.');
     i[1].forEach((v,j)=>{const w=pw*v/sum;
       if(w<Math.max(width(num(v,d.unit),'v'),width(d.series[j],'l'))+16||h<86)throw Error('The part "'+d.series[j]+'" of "'+i[0]+'" is too narrow for its label. Shorten the series names, or use a table.');
-      s+=rect(x+3,y,w-6,h,RB,'part-'+(j+1))+text(x+w/2,y+h/2-8,d.series[j],'l','middle')+text(x+w/2,y+h/2+24,num(v,d.unit),'v','middle');x+=w})});
+      s+=rect(x+3,y,w-6,h,RB,'part-'+(j+1))+text(x+w/2,y+h/2-8,d.series[j],'l p'+(j+1),'middle')+text(x+w/2,y+h/2+24,num(v,d.unit),'v p'+(j+1),'middle');x+=w})});
   return s;
 },
 waterfall(d,W,H){
@@ -163,14 +163,15 @@ line(d,W,H,o={}){
   axisMax(d,all);
   const ends=[];
   for(const q of [...d.series].sort((a,b)=>Number(!!a.focus)-Number(!!b.focus))){
+    const k=d.series.indexOf(q)+1;
     let path='',points='';
     q.values.forEach((v,i)=>{
       if(v==null)return;
       const x=X(i),y=Y(v),start=q.values[i-1]==null,stop=q.values[i+1]==null;
       path+=(start?'M':'L')+f(x)+' '+f(y);
-      if(start||stop)points+=dot(x,y,q.focus?'deep':'mid',q.focus?8:6);
+      if(start||stop)points+=dot(x,y,(q.focus?'deep':'mid')+' s'+k,q.focus?8:6);
     });
-    if(path)s+=`<path class="ln ${q.focus?'on':''} ${q.dash?'dash':''}" d="${path}"/>`+points;
+    if(path)s+=`<path class="ln ${q.focus?'on':''} ${q.dash?'dash':''} s${k}" d="${path}"/>`+points;
     const end=q.values.at(-1);
     ends.push({q,x:X(n-1)+22,y:end==null?top+ph/2:Y(end),end});
   }
@@ -197,7 +198,7 @@ radar(d,W,H,o={}){
   if(R<60)throw Error('Shorten the axis names or use a full-width chart.');
   [.25,.5,.75,1].forEach(k=>s+=`<polygon class="grid" fill="none" points="${poly(d.axes.map(()=>k))}"/>`);
   d.axes.forEach((a,i)=>{const[x,y]=pt(i,1),u=cx+(R+22)*Math.sin(i*2*Math.PI/n),v=cy-(R+22)*Math.cos(i*2*Math.PI/n);s+=line(cx,cy,x,y,'grid')+mid(u,v,a,c,Math.abs(u-cx)<20?'middle':u>cx?'start':'end')});
-  [...d.series].sort((a,b)=>(a.focus?1:0)-(b.focus?1:0)).forEach(q=>{const v=q.values.map(k=>k/d.max);s+=q.focus?`<polygon class="area" points="${poly(v)}"/>`:`<polygon class="ln dash" points="${poly(v)}"/>`;if(q.focus)v.forEach((k,i)=>{const p=pt(i,k);s+=dot(p[0],p[1],'deep',8)})});
+  [...d.series].sort((a,b)=>(a.focus?1:0)-(b.focus?1:0)).forEach(q=>{const si=d.series.indexOf(q)+1,v=q.values.map(k=>k/d.max);s+=q.focus?`<polygon class="area s${si}" points="${poly(v)}"/>`:`<polygon class="ln dash s${si}" points="${poly(v)}"/>`;if(q.focus)v.forEach((k,i)=>{const p=pt(i,k);s+=dot(p[0],p[1],'deep s'+si,8)})});
   return s;
 },
 heat(d,W,H,o={}){
@@ -301,7 +302,7 @@ function rows(items,W,o){
   const track=W-vw,origin=signed?track/2:0,run=signed?track/2:track;let y=o.top||0,s='';const top=y;
   items.forEach(([name,v,on],k)=>{const c=tone('',on),ls=wrap(name,W,c);
     s+=lines(0,y+sizeOf(c),ls,c);y+=ls.length*lead(c)+6;
-    const cy=y+BAR/2,fill=on?'deep':'mid',w=v==null?0:run*Math.abs(v)/o.max;
+    const cy=y+BAR/2,fill=(on?'deep':'mid')+(o.s1?' s1':''),w=v==null?0:run*Math.abs(v)/o.max;
     if(v==null)s+=mid(0,cy,o.none||missing,'q');
     else{
       s+=v===0?dot(origin+(signed?0:7),cy,fill):v<0?`<g transform="translate(${f(2*origin)} 0) scale(-1 1)">${bar(origin,y,w,BAR,fill)}</g>`:bar(origin,y,w,BAR,fill);
@@ -314,14 +315,14 @@ const SIDE={r:'b',l:'t',t:'l',b:'r'};
 const D={
 columns(d,W){
   if(d.items.some(i=>i[1]<0))throw Error('Use bars for signed values.');
-  const max=axisMax(d,[...d.items.map(i=>i[1]),d.target?.value]),[s,h,track]=rows(d.items,W,{max,unit:d.unit,none:d.none,top:d.target?40:0});
+  const max=axisMax(d,[...d.items.map(i=>i[1]),d.target?.value]),[s,h,track]=rows(d.items,W,{max,unit:d.unit,none:d.none,top:d.target?40:0,s1:true});
   // A reference value is a dotted line down the page behind the bars, named above them.
   return [(d.target?line(track*d.target.value/max,34,track*d.target.value/max,h,'axis dash')+line(1,12,37,12,'axis dash')+text(48,19,d.target.label,'l'):'')+s,h];
 },
-bars(d,W){const items=[...d.items].sort((a,b)=>(b[1]??-Infinity)-(a[1]??-Infinity));return rows(items,W,{max:axisMax(d,items.map(i=>i[1])),unit:d.unit,none:d.none})},
+bars(d,W){const items=[...d.items].sort((a,b)=>(b[1]??-Infinity)-(a[1]??-Infinity));return rows(items,W,{max:axisMax(d,items.map(i=>i[1])),unit:d.unit,none:d.none,s1:true})},
 funnel(d,W){return rows(d.items.map((i,k)=>[i[0],i[1],k===d.focus]),W,{max:d.items[0][1],unit:d.unit})},
 grouped(d,W){
-  const max=axisMax(d,d.items.flatMap(i=>i[1])),fill=k=>k===d.focus?'deep':['mid','pale'][(k-(k>d.focus?1:0))%2],h=20;let s='',y=0;
+  const max=axisMax(d,d.items.flatMap(i=>i[1])),fill=k=>(k===d.focus?'deep':['mid','pale'][(k-(k>d.focus?1:0))%2])+' s'+(k+1),h=20;let s='',y=0;
   const vw=Math.max(...d.items.flatMap(i=>i[1]).map(v=>width(v==null?missing:num(v,d.unit),'v')))+14,track=W-vw;
   (d.series||[]).forEach((q,k)=>{s+=dot(9,y+12,fill(k),9)+text(28,y+19,q,k===d.focus?'l s':'l');y+=30});if(y)y+=14;
   d.items.forEach(i=>{const ls=wrap(i[0],W,'s');s+=lines(0,y+sizeOf('s'),ls,'s');y+=ls.length*lead('s')+6;
@@ -353,8 +354,8 @@ waterfall(d,W){
 },
 line(d,W,o){
   let s='',y=0;o.says=true;
-  [...d.series].sort((a,b)=>Number(!!b.focus)-Number(!!a.focus)).forEach(q=>{const end=q.values.at(-1),c=q.focus?'s':'q';
-    const h=q.focus?48:36;s+=dot(8,y+h/2,q.focus?'deep':'mid',q.focus?8:6)+mid(26,y+h/2,q.name,c)+mid(W,y+h/2,end==null?missing:num(end,d.unit),q.focus?'vv e':'v','end');y+=h});
+  [...d.series].sort((a,b)=>Number(!!b.focus)-Number(!!a.focus)).forEach((q,k)=>{const end=q.values.at(-1),c=q.focus?'s':'q';
+    const h=q.focus?48:36;s+=dot(8,y+h/2,(q.focus?'deep':'mid')+' s'+(d.series.indexOf(q)+1),q.focus?8:6)+mid(26,y+h/2,q.name,c)+mid(W,y+h/2,end==null?missing:num(end,d.unit),q.focus?'vv e':'v','end');y+=h});
   const H=Math.round(W*.58);return [s+`<g transform="translate(0 ${y+6})">${T.line(d,W,H,{ends:false})}</g>`,y+6+H];
 },
 scatter(d,W,o){const H=Math.round(W*.84);return [T.scatter(d,W,H,o),H]},

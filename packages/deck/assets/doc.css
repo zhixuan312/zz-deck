@@ -367,7 +367,7 @@ mark.note:is(:hover,.open,:focus-visible){background:var(--doc-pale);outline:non
  html.doc #doc .sec-head{position:static;display:block;margin:0 0 6pt}
  html.doc #doc .sec-head :is(h1,h2,h3,h4,h5,h6){font-size:15pt;line-height:1.3}
  html.doc #doc .doc-tile{display:block;margin:0 0 18pt;padding:0;border-radius:0;background:none;color:inherit}
- html.doc #doc .doc-tile :is(h1,.h){font-size:24pt;line-height:1.2;margin:0}
+ html.doc #doc .doc-tile :is(h1,.h){font-size:24pt;line-height:1.5;margin:0}
  html.doc #doc .doc-tile .lede{font-size:12pt;line-height:1.5;color:inherit;max-width:none}
  html.doc #doc .doc-tile a{color:inherit}
  html.doc #doc .doc-tile :is(.facts,.doc-kicker){display:none}

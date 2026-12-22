@@ -191,7 +191,7 @@ p{text-wrap:pretty}
    a hairline for a grid and an outline, 2 for an axis and a link, 5 for the one that matters. */
 .fig{position:relative;min-width:0;min-height:0;width:100%;height:100%}
 .fig svg{position:absolute;inset:0;display:block;overflow:visible}
-.fig text{font-family:var(--fig-font);fill:var(--fg);font-size:24px;font-variant-numeric:tabular-nums}
+.fig text{font-family:var(--fig-font);fill:var(--body,var(--fg));font-size:24px;font-variant-numeric:tabular-nums}
 .fig .l{font-size:18px;font-weight:500}.fig .l:not(.s,.v,.e,.w){fill:var(--sub)}
 .fig .h{font-size:28px}.fig .vv{font-size:34px}
 /* On a screen the same four reach the eye as 12, 15, 19 and 23. */
@@ -201,7 +201,7 @@ p{text-wrap:pretty}
 .fig .halo{paint-order:stroke;stroke:var(--bg);stroke-width:8px;stroke-linejoin:round}
 .fig .deep{fill:var(--fig-main)}.fig .mid{fill:var(--mid)}.fig .pale{fill:var(--pale)}.fig .bg{fill:var(--bg)}.fig .rail{fill:var(--way)}
 .fig .hole{fill:var(--bg);stroke:var(--mid);stroke-width:2}
-.fig .axis{stroke:var(--fg);stroke-width:2}.fig .axis.inv{stroke:var(--on-deep-axis)}.fig .grid{stroke:var(--rule);stroke-width:1.5}
+.fig .axis{stroke:var(--body,var(--fg));stroke-width:2}.fig .axis.inv{stroke:var(--on-deep-axis)}.fig .grid{stroke:var(--rule);stroke-width:1.5}
 .fig .ln{fill:none;stroke:var(--mid);stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
 .fig .ln.on{stroke:var(--fig-main)}
 .fig .dash{stroke-dasharray:2 9;stroke-linecap:round}

@@ -338,6 +338,19 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   }
   if (deck.theme.slots['lt1']) material.colors['on-deep'] = { value: deck.theme.slots['lt1']!, from: 'read' };
   if (deck.theme.slots['accent1']) material.colors['emphasis'] = { value: deck.theme.slots['accent1']!, from: 'read' };
+  // Chart series colours, in the order their first chart draws them; without a chart, the theme accents in order.
+  const chartSeries = deck.chartSeriesColours();
+  const themeAccents = ['accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6']
+    .map((slot) => deck.theme.slots[slot]).filter((x): x is string => Boolean(x));
+  const seenSeries = new Set<string>();
+  const series: string[] = [];
+  for (const hex of [...chartSeries, ...themeAccents]) {
+    const up = hex.slice(0, 7).toUpperCase();
+    if (!seenSeries.has(up)) { seenSeries.add(up); series.push(up); }
+  }
+  for (let i = 0; i < 4; i++) {
+    if (series[i]) material.colors[`part-${i + 1}`] = { value: series[i]!, from: 'read' };
+  }
   material.theme = {
     name: { value: deck.theme.name, from: 'read' },
     colourScheme: { value: deck.theme.colourScheme, from: 'read' },

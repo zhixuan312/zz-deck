@@ -13,6 +13,15 @@ import { KIND_NAMES } from './types.ts';
 
 export const htmlEsc = htmlAttr;
 const kebab = (s: string): string => s.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
+function colourLuminance(hex: string): number {
+  const h = hex.replace('#', '').slice(0, 6);
+  const c = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+}
+function colourContrast(a: string, b: string): number {
+  const x = colourLuminance(a), y = colourLuminance(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
 
 export function stackValue(m: MaterialJson, id: string): string {
   const s = m.stacks[id];
@@ -142,6 +151,25 @@ function variables(m: MaterialJson, f: FrameJson): string {
       const sel = kindName === 'content' ? '.slide:not(:has(.cover)):not(:has(.section)):not([data-ground=night])' : kindSelector(kindName);
       rules.push(`${sel} .tpl-sign-light{display:none!important}${sel} .tpl-sign-dark{display:contents!important}`);
     }
+  }
+
+  // A look read from their file draws figure series in the chart colours their own pages use, in order.
+  if (m.theme) {
+    const readParts = ['part-1', 'part-2', 'part-3', 'part-4'].some((k) => m.colors[k]?.from === 'read');
+    const palette = readParts ? ['part-1', 'part-2', 'part-3', 'part-4'] : ['accent', 'deep', 'mid', 'pale'];
+    const white = m.colors['white']?.value, ink = m.colors['ink']?.value;
+    palette.forEach((name, i) => {
+      const ref = `var(--${cssCustomName(name)})`;
+      rules.push(`.fig .s${i + 1},.fig .part-${i + 1}{fill:${ref}}`);
+      rules.push(`.fig .ln.s${i + 1}{fill:none;stroke:${ref}}`);
+      rules.push(`.fig .area.s${i + 1}{fill:${ref};stroke:${ref}}`);
+      const bg = m.colors[name]?.value;
+      let text = 'var(--ink)';
+      if (white && ink && bg && isHexColour(white) && isHexColour(ink) && isHexColour(bg)) {
+        text = colourContrast(bg, white) > colourContrast(bg, ink) ? 'var(--white)' : 'var(--ink)';
+      }
+      rules.push(`.fig text.p${i + 1},.fig text.p${i + 1}.l{fill:${text}}`);
+    });
   }
 
   // Material names that drive figure drawing.
