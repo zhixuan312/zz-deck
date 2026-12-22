@@ -63,6 +63,15 @@ export function writePayload(): void {
   fs.rmSync(PAYLOAD, { recursive: true, force: true });
   fs.mkdirSync(path.join(PAYLOAD, 'agents'), { recursive: true });
   fs.cpSync(path.join(assets, 'templates'), path.join(PAYLOAD, 'templates'), { recursive: true });
+  // pdf.js: its two built files and licence, copied from the pinned dev dependency into the payload.
+  const pdfjs = path.resolve(PACKAGE_ROOT, '../../node_modules/pdfjs-dist');
+  const pdfOut = path.join(PAYLOAD, 'pdfjs');
+  fs.mkdirSync(pdfOut, { recursive: true });
+  for (const [from, to] of [['build/pdf.min.mjs', 'pdf.min.mjs'], ['build/pdf.worker.min.mjs', 'pdf.worker.min.mjs'], ['LICENSE', 'LICENSE']] as const) {
+    const src = path.join(pdfjs, from);
+    if (!fs.existsSync(src)) throw new Error(`pdfjs-dist is not installed at ${pdfjs}`);
+    fs.copyFileSync(src, path.join(pdfOut, to));
+  }
   fs.writeFileSync(path.join(PAYLOAD, 'deck-chassis.html'), chassisTemplate);
   fs.copyFileSync(path.join(assets, 'openai.yaml'), path.join(PAYLOAD, 'agents', 'openai.yaml'));
   // A finished example for each story and language: its brief, its article, its slides, and the template it uses.

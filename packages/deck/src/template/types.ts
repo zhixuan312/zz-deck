@@ -75,12 +75,19 @@ export interface MaterialJson {
     doc: Record<string, Value<string>>;
   };
   logos: { light: Value<LogoValue>; dark: Value<LogoValue> };
+  theme?: {
+    name: Value<string>;
+    colourScheme: Value<string>;
+    slots: Record<string, Value<string>>;
+    custom: { name: Value<string>; value: Value<string> }[];
+  };
 }
 
 export interface FrameShape {
   rect: BoxValue;
   fill: Value<string>;
   radius?: Value<string>;
+  ellipse?: Value<boolean>;
 }
 
 export interface FramePicture {
@@ -101,6 +108,7 @@ export interface FrameKind {
   source: BoxValue;
   shapes: FrameShape[];
   pictures: FramePicture[];
+  fixed?: { box: BoxValue; text: Value<string> }[];
 }
 
 export interface FrameJson {

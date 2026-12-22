@@ -110,7 +110,61 @@ out="$(zz-deck deck build "$S/checks/samples/plain.html" --doc "$S/checks/sample
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'template check refused' && [ ! -f "$V/injection.html" ]; then echo "ok    deck build refuses a template that template check refuses"; else echo "FAIL  deck build template check: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 # A read pair under the standard passes with a note, and does not refuse.
 out="$(zz-deck template check "$T/contrast-read" 2>&1)"; rc=$?; keep "$out"
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check' && printf '%s' "$out" | grep -q 'note look.json: textPairs.content.title: 3.20:1 is below 4.5:1'; then echo "ok    a read contrast pair under 4.5:1 passes with a note"; else echo "FAIL  read contrast pair: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check' && printf '%s' "$out" | grep -q 'note look.json: textPairs.content.title: 3.20:1'; then echo "ok    a read contrast pair under 4.5:1 passes with a note"; else echo "FAIL  read contrast pair: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+# template read: hostile files, refusals, pages and the valid fixture.
+T="$S/checks/samples/templates"
+readref() { # name file expected
+  out="$(zz-deck template read "$2" --out "$V/r-out" 2>&1)"; rc=$?; keep "$out"
+  if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q -- "$3"; then echo "ok    $1"; else echo "FAIL  $1: exit $rc, wanted \"$3\", got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+  rm -rf "$V/r-out"
+}
+readref "read refuses a zip entry that is not a safe path" "$T/hostile-zip-path.pptx" "not a safe relative path"
+[ ! -e "$V/escape.txt" ] && [ ! -e "$S/checks/samples/escape.txt" ] || { echo "FAIL  read wrote outside --out"; bad=$((bad+1)); }
+echo "ok    read writes nothing outside --out for a hostile path"
+readref "read refuses a zip with too many entries" "$T/hostile-entries.pptx" "more than the 1000 allowed"
+readref "read refuses a zip entry over its size cap" "$T/hostile-entry-size.pptx" "larger than the 33554432 bytes allowed"
+readref "read refuses a zip over its total size cap" "$T/hostile-total-size.pptx" "past the 100663296 byte total allowed"
+readref "read refuses a zip entry with too high a compression ratio" "$T/hostile-ratio.pptx" "compression ratio over 100:1"
+readref "read refuses XML with a DTD or entity declaration" "$T/hostile-dtd.pptx" "DTD or entity declarations is refused"
+readref "read refuses a file carrying a macro" "$T/hostile-macro.pptx" "macro or executable part"
+readref "read refuses a file it cannot open" "$T/hostile-not-zip.pptx" "not a zip archive"
+readref "read refuses a master with no title or body placeholder" "$T/hostile-no-title.pptx" "no title or no body placeholder"
+readref "read refuses several masters" "$T/hostile-two-masters.pptx" "2 slide masters"
+readref "read refuses a slide size that is not 16:9" "$T/hostile-size.pptx" "not 16:9"
+printf 'not a word file' > "$V/fake.docx"; printf '%%PDF-1.4' > "$V/fake.pdf"
+out="$(zz-deck template read "$V/fake.docx" --out "$V/r-out" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'later version'; then echo "ok    read refuses a docx as coming in a later version"; else echo "FAIL  read docx: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(zz-deck template read "$V/fake.pdf" --out "$V/r-out" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'later version'; then echo "ok    read refuses a pdf as coming in a later version"; else echo "FAIL  read pdf: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
+mkdir -p "$V/nonempty"; touch "$V/nonempty/keep"
+out="$(zz-deck template read "$T/read-sample.pptx" --out "$V/nonempty" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'must be new or empty'; then echo "ok    read refuses a non-empty --out"; else echo "FAIL  read non-empty out: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(zz-deck template read "$T/read-sample.pptx" --pages "$T/read-one-page.pdf" --out "$V/r-look" 2>&1)"; rc=$?; keep "$out"
+want "template read writes a look from a PowerPoint file" "$out" "template read-sample read"
+if [ -f "$V/r-look/look.json" ] && [ -f "$V/r-look/theirs/page-1.png" ]; then echo "ok    read writes look.json and their page picture"; else echo "FAIL  read output files missing"; bad=$((bad+1)); fi
+# Hostile strings in a PowerPoint file: typefaces are left out, theme names stay data, and --font is allow-listed.
+rm -rf "$V/r-hostile"
+out="$(zz-deck template read "$T/hostile-read.pptx" --out "$V/r-hostile" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'a typeface name with characters a look cannot carry was left out'; then echo "ok    read leaves out hostile theme typeface names"; else echo "FAIL  read hostile typefaces: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+if [ -f "$V/r-hostile/look.json" ] && node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); const faces=d.material.faces||[]; if (faces.length) process.exit(1);' "$V/r-hostile/look.json"; then echo "ok    read writes no face from a hostile typeface name"; else echo "FAIL  read hostile face written"; bad=$((bad+1)); fi
+out="$(zz-deck template check "$V/r-hostile" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && [ ! -e "$V/r-hostile/escape.txt" ]; then echo "ok    template check refuses a look read from a hostile file"; else echo "FAIL  check hostile read: exit $rc"; bad=$((bad+1)); fi
+rm -rf "$V/r-font"
+out="$(zz-deck template read "$T/hostile-read.pptx" --font '</style><script>window.PWNED=1</script>=x.woff2@400' --out "$V/r-font" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'plain face' && [ ! -e "$V/r-font/look.json" ]; then echo "ok    read refuses a --font face name a writer cannot take"; else echo "FAIL  read hostile --font: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(zz-deck template read "$T/read-sample.pptx" --pages "$T/read-two-pages.pdf" --out "$V/r-bad" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'PDF has 2 pages' && [ ! -e "$V/r-bad/look.json" ]; then echo "ok    read refuses a page count that differs from the slide count"; else echo "FAIL  read page count: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
+# template proof works on a sealed look, in both languages.
+out="$(zz-deck template proof "$V/product.en-US/template" --lang en-US --out "$V/proof-en.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'proof for dockline' && [ -s "$V/proof-en.html" ]; then echo "ok    template proof writes an en-US proof"; else echo "FAIL  template proof en: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(zz-deck template proof "$V/product.en-US/template" --lang zh-CN --out "$V/proof-zh.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && [ -s "$V/proof-zh.html" ]; then echo "ok    template proof writes a zh-CN proof"; else echo "FAIL  template proof zh: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+# layouts --template leaves out a layout that does not fit.
+out="$(zz-deck layouts --template "$T/frame-body" 2>&1)"; keep "$out"
+want "layouts --template names a left-out layout" "$out" "Left out for this look:"
+if printf '%s' "$out" | grep -q '^  finding '; then echo "FAIL  layouts --template lists a left-out layout"; bad=$((bad+1)); else echo "ok    layouts --template does not list a left-out layout"; fi
+out="$(zz-deck layouts finding --template "$T/frame-body" 2>&1)"; rc=$?
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'left out for this look'; then echo "ok    layouts <id> --template refuses a left-out layout"; else echo "FAIL  layouts find --template: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
 # The dark test template: passes check, builds a deck, and the deck passes check.
 out="$(zz-deck template check "$T/dark" 2>&1)"; keep "$out"
 want "the dark test template passes check" "$out" "passes check"
@@ -145,6 +199,8 @@ want "layouts <name> prints a layout's markup" "$out" "data-slide-id"
 out="$(zz-deck --help 2>&1)"; keep "$out"
 want "help names the new command surface" "$out" "npx zz-deck deck start"
 want "help names template check" "$out" "npx zz-deck template check"
+want "help names template read" "$out" "npx zz-deck template read"
+want "help names template proof" "$out" "npx zz-deck template proof"
 out="$(zz-deck deck --help 2>&1)"; keep "$out"
 want "deck help names the deck steps" "$out" "npx zz-deck deck build"
 if printf '%s' "$allout" | grep -qE 'npx zz-deck (start|outline|draft|build|check|list|show)( |$)'; then echo "FAIL  no command output names an old top-level command form: $(printf '%s' "$allout" | grep -E 'npx zz-deck (start|outline|draft|build|check|list|show)( |$)' | head -1 | cut -c1-300)"; bad=$((bad+1)); else echo "ok    no command output names an old top-level command form"; fi
@@ -155,10 +211,6 @@ out="$(zz-deck deck build "$V/talk.en-US/slides.html" --brand "$V/brand.json" --
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'unrecognized arguments: --brand'; then echo "ok    --brand is refused"; else echo "FAIL  --brand: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(zz-deck deck build "$V/talk.en-US/slides.html" --product wish --out "$V/product.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'unrecognized arguments: --product'; then echo "ok    --product is refused"; else echo "FAIL  --product: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
-out="$(zz-deck template read 2>&1)"; rc=$?
-if [ "$rc" -ne 0 ] && [ "$(printf '%s\n' "$out" | grep -c .)" -eq 1 ] && printf '%s' "$out" | grep -q 'later version'; then echo "ok    template read is reserved and exits non-zero"; else echo "FAIL  template read: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
-out="$(zz-deck template proof 2>&1)"; rc=$?
-if [ "$rc" -ne 0 ] && [ "$(printf '%s\n' "$out" | grep -c .)" -eq 1 ] && printf '%s' "$out" | grep -q 'later version'; then echo "ok    template proof is reserved and exits non-zero"; else echo "FAIL  template proof: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(zz-deck template 2>&1)"; rc=$?
 if [ "$rc" -ne 0 ] && [ "$(printf '%s\n' "$out" | grep -c .)" -eq 1 ] && printf '%s' "$out" | grep -q 'later version'; then echo "ok    template says it comes in a later version and exits non-zero"; else echo "FAIL  template: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 if printf '%s' "$allout" | grep -q 'python3'; then echo "FAIL  no command output names python3: $(printf '%s' "$allout" | grep 'python3' | head -1 | cut -c1-300)"; bad=$((bad+1)); else echo "ok    no command output names python3"; fi

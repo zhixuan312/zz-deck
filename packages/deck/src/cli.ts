@@ -11,6 +11,10 @@ import { Document } from './markdown.ts';
 import { pyResolve } from './py.ts';
 import { meta, PAYLOAD, VERSION } from './config.ts';
 import { checkTemplate, sealTemplate } from './template/check.ts';
+import { readTemplate } from './template/read.ts';
+import { writeProof } from './template/proof.ts';
+import { resolveTemplate } from './template/load.ts';
+import { excludedLayouts, layoutNeed } from './template/fit.ts';
 
 const DECK_STEP_LINES = `  npx zz-deck deck start --out <dir>
       Begin a talk: a work folder with brief.md, five lines to fill first.
@@ -36,10 +40,14 @@ ${DECK_STEP_LINES}
       A finished example to read: brief, article, slides.
   npx zz-deck skill [--global]
       Install the agent skill in this project, or with --global in your home folder.
+  npx zz-deck template read <their.pptx> [--pages <their.pdf>] [--font "<face>=<file>@<weight>"]... --out <folder>
+      Learn a look from a company's PowerPoint file into a new folder.
   npx zz-deck template check <folder>
       Check a template folder: schema, frame, contrast, fonts and house rules.
   npx zz-deck template seal <folder>
-      Write the fingerprints and the sealing line into look.json.
+      Write the fingerprints, the frame hash and the sealing line into look.json.
+  npx zz-deck template proof <folder> --lang <zh-CN|en-US> --out <file>
+      Build a proof page: their pages beside ours, the document page and the phone page.
   npx zz-deck template
       Reserved: comes in a later version.
 
@@ -50,11 +58,12 @@ function argFail(message: string): never {
   throw new CliExit('', 2);
 }
 
-type Spec = Record<string, 'value' | 'bool'>;
-interface Parsed { values: Record<string, string | boolean>; pos: string[]; help: boolean }
+type Spec = Record<string, 'value' | 'bool' | 'list'>;
+interface Parsed { values: Record<string, string | boolean>; lists: Record<string, string[]>; pos: string[]; help: boolean }
 
 function parseArgs(argv: string[], specs: Spec): Parsed {
   const values: Record<string, string | boolean> = {};
+  const lists: Record<string, string[]> = {};
   const pos: string[] = [];
   let help = false;
   for (let i = 0; i < argv.length; i++) {
@@ -75,13 +84,14 @@ function parseArgs(argv: string[], specs: Spec): Parsed {
           if (i + 1 >= argv.length) argFail(`error: argument ${name}: expected one argument`);
           val = argv[++i]!;
         }
-        values[name] = val;
+        if (kind === 'list') (lists[name] ??= []).push(val);
+        else values[name] = val;
       }
     } else if (a.startsWith('-') && a.length > 1) {
       argFail(`error: unrecognized arguments: ${a}`);
     } else pos.push(a);
   }
-  return { values, pos, help };
+  return { values, lists, pos, help };
 }
 
 function requirePos(pos: string[], count: number, what: string): void {
@@ -195,12 +205,23 @@ function commandExample(story: string, lang: string, out: string): void {
     + `  npx zz-deck deck build ${slides} --doc ${article} --lang ${lang}${template} --out ${talk}`);
 }
 
-function commandList(): void {
+function templateFit(template?: string): { excluded: Set<string>; body: [number, number, number, number] } | null {
+  if (!template) return null;
+  let rt;
+  try { rt = resolveTemplate(template); } catch (e) { fail(`Cannot read the template ${template}. ${e instanceof Error ? e.message : String(e)}`); }
+  const body = rt.frame.kinds.content.body.box;
+  const excluded = excludedLayouts(guide().slides.map((s) => s.id), body);
+  return { excluded: new Set(excluded.map((x) => x.id)), body };
+}
+
+function commandList(template?: string): void {
   const { slides } = guide();
+  const fit = templateFit(template);
   let chapter: string | null = null;
   const order = [...new Set(slides.map((s) => s.chapter))];
   const sorted = [...slides].sort((a, b) => order.indexOf(a.chapter) - order.indexOf(b.chapter));
   for (const s of sorted) {
+    if (fit?.excluded.has(s.id)) continue;
     if (s.chapter !== chapter) {
       chapter = s.chapter;
       console.log(`\n${chapter}`);
@@ -208,15 +229,27 @@ function commandList(): void {
     const draws = meta().layoutFigure[s.id];
     console.log(`  ${s.id.padEnd(15)} ${s.layout}. ${s.use} Limits: ${s.limits}` + (draws ? ` Figure type: ${draws}.` : ''));
   }
+  if (fit) {
+    for (const s of sorted) {
+      if (!fit.excluded.has(s.id)) continue;
+      const need = layoutNeed(s.id);
+      console.log(`Left out for this look: ${s.id} — it needs a body box of at least ${need.w} x ${need.h}, and this look's body box is ${fit.body[2]} x ${fit.body[3]}.`);
+    }
+  }
 }
 
-function commandShow(ids: string[]): void {
+function commandShow(ids: string[], template?: string): void {
   const { slides, sections } = guide();
+  const fit = templateFit(template);
   const byId = new Map<string, [typeof slides[number], string]>();
   slides.forEach((s, k) => byId.set(s.id, [s, sections[k] ?? '']));
   for (const raw of ids) {
     const id = byId.has(raw) ? raw : (meta().figureLayout[raw] ?? raw);
     if (!byId.has(id)) fail(`No layout or figure type "${id}". Run: npx zz-deck layouts`);
+    if (fit?.excluded.has(id)) {
+      const need = layoutNeed(id);
+      fail(`The layout "${id}" is left out for this look: it needs a body box of at least ${need.w} x ${need.h}, and this look's body box is ${fit.body[2]} x ${fit.body[3]}.`);
+    }
     const [s, sec] = byId.get(id)!;
     const x = sec.replace(/<svg viewBox=.*?<\/svg>/gs, '<img src="picture.jpg" alt="What the picture shows">');
     console.log(`<!-- Layout ${s.id}: ${s.layout}. Use it when: ${s.use} Choose another when: ${s.avoid} Limits: ${s.limits} -->\n${x}\n`);
@@ -287,7 +320,7 @@ function deckCommand(rest: string[]): void {
   throw new CliExit('', 1);
 }
 
-function main(argv: string[]): void {
+async function main(argv: string[]): Promise<void> {
   if (!argv.length) { console.log(HELP); throw new CliExit('', 1); }
   if (argv[0] === '--version' || argv[0] === '-v') { console.log(VERSION); return; }
   if (argv[0] === '--help' || argv[0] === '-h') { console.log(HELP); return; }
@@ -299,10 +332,11 @@ function main(argv: string[]): void {
     return;
   }
   if (command === 'layouts') {
-    const a = parseArgs(rest, {});
-    if (a.help) { console.log('usage: zz-deck layouts [-h] [name ...]'); return; }
-    if (!a.pos.length) commandList();
-    else commandShow(a.pos);
+    const a = parseArgs(rest, { '--template': 'value' });
+    if (a.help) { console.log('usage: zz-deck layouts [-h] [--template DIR] [name ...]'); return; }
+    const template = a.values['--template'] as string | undefined;
+    if (!a.pos.length) commandList(template);
+    else commandShow(a.pos, template);
     return;
   }
   if (command === 'example') {
@@ -327,6 +361,24 @@ function main(argv: string[]): void {
   }
   if (command === 'template') {
     const sub = rest[0];
+    if (sub === 'read') {
+      const a = parseArgs(rest.slice(1), { '--out': 'value', '--pages': 'value', '--font': 'list' });
+      if (a.help) { console.log('usage: zz-deck template read [-h] [--pages PDF] [--font "FACE=FILE@WEIGHT"]... --out DIR their.pptx'); return; }
+      requirePos(a.pos, 1, 'their.pptx'); required(a.values, ['--out']);
+      await readTemplate(a.pos[0]!, a.values['--out'] as string, a.values['--pages'] as string | undefined, a.lists['--font'] ?? []);
+      return;
+    }
+    if (sub === 'proof') {
+      const a = parseArgs(rest.slice(1), { '--lang': 'value', '--out': 'value' });
+      if (a.help) { console.log('usage: zz-deck template proof [-h] [--lang zh-CN|en-US] --out FILE folder'); return; }
+      requirePos(a.pos, 1, 'folder'); required(a.values, ['--out', '--lang']);
+      const lang = a.values['--lang'] as string;
+      if (!['zh-CN', 'en-US'].includes(lang)) argFail(`error: argument --lang: invalid choice: '${lang}' (choose from 'zh-CN', 'en-US')`);
+      const out = a.values['--out'] as string;
+      const folder = a.pos[0]!;
+      writeProof(folder, lang as 'zh-CN' | 'en-US', out);
+      return;
+    }
     if (sub === 'check' || sub === 'seal') {
       const a = parseArgs(rest.slice(1), sub === 'seal' ? { '--by': 'value', '--at': 'value' } : {});
       if (a.help) { console.log(`usage: zz-deck template ${sub} [-h]${sub === 'seal' ? ' [--by NAME] [--at ISO]' : ''} folder`); return; }
@@ -335,7 +387,7 @@ function main(argv: string[]): void {
       else sealTemplate(a.pos[0]!, { by: a.values['--by'] as string | undefined, at: a.values['--at'] as string | undefined });
       return;
     }
-    if (sub === undefined || sub === 'read' || sub === 'proof') {
+    if (sub === undefined) {
       console.log(sub ? `zz-deck template ${sub} comes in a later version.` : 'zz-deck template comes in a later version.');
       throw new CliExit('', 1);
     }
@@ -346,13 +398,11 @@ function main(argv: string[]): void {
   throw new CliExit('', 1);
 }
 
-try {
-  main(process.argv.slice(2));
-} catch (e) {
+main(process.argv.slice(2)).catch((e: unknown) => {
   if (e instanceof CliExit) {
     if (e.message) console.error(e.message);
     process.exitCode = e.code;
   } else {
     throw e;
   }
-}
+});

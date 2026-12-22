@@ -451,6 +451,9 @@
                           },
                           "radius": {
                             "$ref": "#/$defs/value"
+                          },
+                          "ellipse": {
+                            "$ref": "#/$defs/value"
                           }
                         }
                       }
@@ -476,6 +479,26 @@
                           }
                         }
                       }
+                    },
+                    "fixed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "box",
+                          "text"
+                        ],
+                        "properties": {
+                          "box": {
+                            "$ref": "#/$defs/boxValue"
+                          },
+                          "text": {
+                            "$ref": "#/$defs/stringValue"
+                          }
+                        }
+                      },
+                      "description": "Fixed words a layout writes itself, drawn by the engine in the look's body ink and the engine's type scale."
                     }
                   }
                 }
@@ -1047,6 +1070,50 @@
                 },
                 "page": {
                   "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "theme": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "colourScheme",
+            "slots",
+            "custom"
+          ],
+          "description": "The theme's own slot names and colours as read from their file, with any custom colour names.",
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/stringValue"
+            },
+            "colourScheme": {
+              "$ref": "#/$defs/stringValue"
+            },
+            "slots": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/stringValue"
+              }
+            },
+            "custom": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "value"
+                ],
+                "properties": {
+                  "name": {
+                    "$ref": "#/$defs/stringValue"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/stringValue"
+                  }
                 }
               }
             }

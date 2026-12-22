@@ -226,6 +226,55 @@ try {
     console.log(`template writers fuzz: ${occ.length} strings x ${payloads.length} payloads = ${total} cases: ${refused} refused by check, ${safe} built and drawn-safe; licence file: ${fileRefused} refused, ${fileSafe} built and drawn-safe; PWNED ${pwned}`);
     ok('template writers fuzz writes every look string safely', pwned === 0 && !failures.length, failures.slice(0, 3).join(' | '));
   });
+  // --- TEMPLATE-2: hostile strings in a PowerPoint file are read as data, never as markup ---
+  await step('hostile read template', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const { readTemplate } = await import(pathToFileURL(path.join(R, 'packages/deck/dist/template/read.js')).href);
+    const { templateIssues } = await import(pathToFileURL(path.join(R, 'packages/deck/dist/template/check.js')).href);
+    const { build } = await import(pathToFileURL(path.join(R, 'packages/deck/dist/assemble.js')).href);
+    const payloads = ['</style><script>window.PWNED=1</script>', '</script><script>window.PWNED=1</script>', '"><img src=x onerror=window.PWNED=1>'];
+    const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zz-deck-hread-')));
+    const dir = path.join(tmp, 'look');
+    const gen = path.join(R, 'packages/deck/assets/templates/general/fonts');
+    const oldLog = console.log;
+    try { console.log = () => {}; await readTemplate(path.join(R, 'checks/samples/templates/hostile-read.pptx'), dir, undefined, ['Sora=' + path.join(gen, 'sora-variable.woff2') + '@400']); }
+    finally { console.log = oldLog; }
+    const lf = path.join(dir, 'look.json');
+    const look = JSON.parse(fs.readFileSync(lf, 'utf8'));
+    const page = 'page-1.png', c = (v) => ({ value: v, from: 'chosen', page });
+    const m = look.material;
+    m.parts.keyCard = { ground: c('ink'), ink: c('white'), rule: c('hair'), em: c('accent') };
+    m.parts.tableHead = { color: c('ink'), ground: c('white'), rule: c('ink') };
+    m.parts.figureMain = { color: c('accent') };
+    m.parts.cornerFactor = c(1); m.parts.figureFace = c('figure'); m.parts.emphasis = { color: c('accent') }; m.parts.mark = { color: c('accent') };
+    m.forms.numbers = c('rules'); m.forms.sectionMark = c('rule');
+    m.faces[0].weights[0].licence = c('fonts/OFL.txt');
+    fs.mkdirSync(path.join(dir, 'theirs'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'theirs', page), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAAxB5AAAAAElFTkSuQmCC', 'base64'));
+    fs.copyFileSync(path.join(gen, 'OFL.txt'), path.join(dir, 'fonts', 'OFL.txt'));
+    look.house = [`${page} | * | Keep the look at its own size and keep its required label readable.`];
+    look.source.fingerprint = {}; look.source.sealed = { by: '', at: '' };
+    fs.writeFileSync(lf, JSON.stringify(look, null, 2) + '\n');
+    const facesOk = (m.faces ?? []).every((f) => !payloads.some((x) => f.family.value.includes(x) || (f.weights ?? []).some((w) => w.weight.value.includes(x) || w.style.value.includes(x))));
+    const issues = templateIssues(dir);
+    ok('hostile PowerPoint typefaces are left out and the look passes check', facesOk && issues.length === 0, JSON.stringify(issues));
+    const slides = path.join(tmp, 'slides.html'), out = path.join(tmp, 'deck.html');
+    fs.writeFileSync(slides, '<section class="slide" data-slide-id="cover" data-chapter="C" data-ground="paper" aria-label="Cover"><div class="stage"><div class="cover"><p class="eyebrow" data-sign></p><h1>Cover</h1></div></div></section>\n<section class="slide" data-slide-id="c" data-chapter="C" aria-label="Content"><header class="head"><h2>Content</h2></header><div class="stage"><div class="copy"><p>One.</p></div></div><p class="source">Source: test</p></section>\n');
+    try { console.log = () => {}; build({ slides, lang: 'en', template: dir, out }); } finally { console.log = oldLog; }
+    const html = fs.readFileSync(out, 'utf8');
+    const raw = payloads.filter((x) => html.includes(x));
+    errs = []; net = [];
+    await p.goto('about:blank'); await p.goto(pathToFileURL(out).href); await p.waitForTimeout(250);
+    const info = await p.evaluate(() => ({ pwned: window.PWNED, label: [...document.querySelectorAll('.slide .tpl-label, .slide .tpl-fixed')].map((e) => e.textContent).join(' ') }));
+    ok('hostile PowerPoint strings stay escaped and inert in Chromium', raw.length === 0 && info.pwned === undefined && !errs.length && !net.length, JSON.stringify({ raw, pwned: info.pwned, errs, net }));
+    ok('hostile PowerPoint label text is drawn as words', payloads.some((x) => info.label.includes(x)), info.label.slice(0, 120));
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+  // --- end TEMPLATE-2 ---
   // --- end TEMPLATE-1 ---
   await desk.close();
 

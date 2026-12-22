@@ -89,6 +89,7 @@ function variables(m: MaterialJson, f: FrameJson): string {
   const rules: string[] = [];
   const colorDecl = Object.entries(m.colors).map(([k, v]) => `--${cssCustomName(k)}:${cssColor(v.value)}`).join(';');
   const color = (name: string): string => {
+    if (name.startsWith('#')) return name;
     if (!(name in m.colors)) throw new Error(`A template names colour "${name}", which it does not set.`);
     return `var(--${cssCustomName(name)})`;
   };
@@ -113,17 +114,18 @@ function variables(m: MaterialJson, f: FrameJson): string {
   }
   rules.push(`:root{${colorDecl};${stackDecl};--sans:${stackValue(m, 'sans')};--display:${stackValue(m, 'display')};--doc-sans:${stackValue(m, 'doc')};--mono:${stackValue(m, 'mono')};--fig-font:${figFace};${cornerDecl};--card-radius:var(--corner-card);--r1:var(--card-radius);--r2:var(--corner-r2);--r3:var(--corner-r3);${parts};${shell.join(';')}}`);
   rules.push(`.tpl-label{position:absolute;margin:0;display:flex;align-items:center;font:var(--label-weight) 18px/1.3 var(--label-face);color:var(--label-color);z-index:1;pointer-events:none;white-space:nowrap;overflow:hidden}`);
+  rules.push(`.slide .lede{color:var(--body,inherit)}`);
   rules.push(`.tpl-title-mark{position:absolute;display:block;background:var(--mark);z-index:1;pointer-events:none}`);
   rules.push(`.tpl-logo{position:absolute;display:flex;align-items:center;z-index:1;pointer-events:none}`);
   rules.push(`.tpl-logo>img{display:block;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;object-position:left center}`);
   rules.push(`.tpl-logo>svg{display:block;max-width:100%;max-height:100%;width:auto;height:auto}`);
   rules.push(`.tpl-shape{position:absolute;display:block;z-index:-1;pointer-events:none}`);
   rules.push(`.tpl-picture{position:absolute;display:block;z-index:-1;object-fit:cover}`);
+  rules.push(`.tpl-fixed{position:absolute;display:flex;align-items:center;z-index:1;pointer-events:none;white-space:nowrap;overflow:hidden;color:var(--body);font:400 18px/1.3 var(--sans)}`);
   rules.push(`html.reading .slide .tpl-label{position:static;order:9;align-self:flex-start;white-space:normal;height:auto;overflow:visible;margin-top:4px}`);
   rules.push(`html.reading .slide .tpl-title-mark{position:static;order:-1;width:44px;height:6px;margin:0 0 4px}`);
   rules.push(`html.reading .slide .tpl-logo{position:static;order:-1;width:auto;height:calc(var(--logo-h,40px) * .8);max-width:60%;margin:0 0 4px}`);
   rules.push(`html.reading .slide .tpl-shape,html.reading .slide .tpl-picture{display:none}`);
-  rules.push(`html.reading .slide>.foot .no{display:block;margin-top:6px}`);
   rules.push(`.tpl-doc-frame{display:flex;align-items:center;gap:12px;margin-top:24px;font:var(--label-weight) 12px/16px var(--label-face);color:var(--doc-quiet)}`);
   rules.push(`.tpl-doc-frame .tpl-doc-logo img,.tpl-doc-frame .tpl-doc-logo svg{display:block;max-height:24px;width:auto}`);
   rules.push(`.tpl-doc-frame .tpl-doc-title-mark{display:block;width:44px;height:6px;background:var(--mark)}`);
@@ -146,6 +148,14 @@ function variables(m: MaterialJson, f: FrameJson): string {
   for (const kindName of KIND_NAMES) {
     const k = f.kinds[kindName];
     const sel = kindSelector(kindName);
+    const pair = m.textPairs[kindName];
+    const ink = (name: string): string => name.startsWith('#') ? cssColor(name) : color(name);
+    const inkVars = `--bg:${ink(k.ground.value)};background:${ink(k.ground.value)};--fg:${ink(pair.title.color.value)};--sub:${ink(pair.footer.color.value)};--body:${ink(pair.body.color.value)}${k.dark.value ? ';--rule:var(--on-deep-rule);--em:var(--on-deep)' : ''}`;
+    rules.push(`${sel}{${inkVars}}`);
+    if (k.label.text.value) {
+      rules.push(`${sel} .tpl-label{color:${ink(pair.footer.color.value)}}`);
+      rules.push(`@media screen{html:not(.reading) ${sel} .foot .source{position:absolute;left:${cssPx(k.source.box[0])};top:${cssPx(k.source.box[1])};width:${cssPx(k.source.box[2])};white-space:nowrap;overflow:hidden;text-overflow:ellipsis}html:not(.reading) ${sel} .foot .no{margin-left:auto}}`);
+    }
     const titleY = k.title.box[1];
     const pageBottom = 810 - (k.page.box[1] + k.page.box[3]);
     const gap = Math.max(0, k.page.box[1] - (k.body.box[1] + k.body.box[3]));
@@ -169,7 +179,7 @@ function variables(m: MaterialJson, f: FrameJson): string {
       rules.push(`${sel} .tpl-logo-${kindName}-${i}{${boxCss(slot.box)}}`);
     });
     k.shapes.forEach((shape, i) => {
-      const radius = shape.radius
+      const radius = shape.ellipse?.value ? 'border-radius:50%;' : shape.radius
         ? (isLengthValue(shape.radius.value) ? `border-radius:${cssLength(shape.radius.value)};`
           : (CORNER_NAMES as readonly string[]).includes(shape.radius.value) ? `border-radius:var(--corner-${cssCustomName(shape.radius.value)});`
             : (() => { throw new Error('A shape radius is not a length or a corner name.'); })())
@@ -180,6 +190,9 @@ function variables(m: MaterialJson, f: FrameJson): string {
       const fit = pic.fit?.value ?? 'cover';
       if (fit !== 'cover' && fit !== 'contain') throw new Error('A picture fit is cover or contain.');
       rules.push(`${sel} .tpl-picture-${kindName}-${i}{${boxCss(pic.box.box)};object-fit:${fit}}`);
+    });
+    (k.fixed ?? []).forEach((item, i) => {
+      rules.push(`${sel} .tpl-fixed-${kindName}-${i}{${boxCss(item.box.box)}}`);
     });
   }
   // The cover logo slot sizes the product sign.
@@ -259,6 +272,7 @@ function frameElements(kind: KindName, k: FrameKind, rt: ResolvedTemplate, hasSi
     const mime = ext === '.svg' ? 'image/svg+xml' : ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
     out.push(`<img class="tpl-picture tpl-picture-${kind}-${i}" alt="" src="${dataUrl(file, mime)}">`);
   });
+  (k.fixed ?? []).forEach((item, i) => out.push(`<span class="tpl-fixed tpl-fixed-${kind}-${i}">${htmlText(item.text.value)}</span>`));
   void openTag; void inner;
   return out.join('');
 }
@@ -295,5 +309,23 @@ export function injectDocument(html: string, rt: ResolvedTemplate): string {
 
 export function templateMetaTags(rt: ResolvedTemplate): string {
   const seal = rt.source.sealed.by && rt.source.sealed.at ? `${rt.source.sealed.by} ${rt.source.sealed.at}` : '';
-  return `<meta name="zz-template" content="${htmlAttr(rt.source.id)}">\n<meta name="zz-template-seal" content="${htmlAttr(seal)}">`;
+  // The built deck carries which text pairs are theirs (read or measured on both words and ground) so deck check can note them.
+  const hexOf = (name: string): string => {
+    const v = name.startsWith('#') ? name : (rt.material.colors[name]?.value ?? '');
+    return isColourValue(v) ? v.slice(0, 7).toLowerCase() : '';
+  };
+  const pairs: Record<string, Record<string, { c: string; g: string; t: boolean }>> = {};
+  for (const kind of KIND_NAMES) {
+    const k = rt.material.textPairs[kind];
+    pairs[kind] = {};
+    for (const role of ['title', 'body', 'footer'] as const) {
+      const p = k[role];
+      const theirs = (p.from === 'read' || p.from === 'measured')
+        && (p.color.from === 'read' || p.color.from === 'measured')
+        && (p.ground.from === 'read' || p.ground.from === 'measured');
+      pairs[kind]![role] = { c: hexOf(p.color.value), g: hexOf(p.ground.value), t: theirs };
+    }
+  }
+  const json = JSON.stringify(pairs).replace(/</g, '\\u003c');
+  return `<meta name="zz-template" content="${htmlAttr(rt.source.id)}">\n<meta name="zz-template-seal" content="${htmlAttr(seal)}">\n<script type="application/json" id="zz-template-pairs">${json}</script>`;
 }

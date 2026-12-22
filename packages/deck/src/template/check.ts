@@ -10,6 +10,8 @@ import {
   SHELL_BAR_NAMES, SHELL_DOC_NAMES, SHELL_DOOR_NAMES, SOURCE_KEYS, STACK_NAMES,
 } from './schema.ts';
 import { KIND_NAMES } from './types.ts';
+import { excludedLayouts, layoutOfSection } from './fit.ts';
+import { build, guide } from '../assemble.ts';
 import { isColourValue, isFamilyName, isHexColour, isLengthValue, isStackValue, isStyleValue, isWeightValue } from './writers.ts';
 import type { FrameJson, LookJson, LookSource, MaterialJson } from './types.ts';
 
@@ -88,14 +90,17 @@ function readForCheck(dir: string): { raw: Raw; issues: Issue[] } {
   return { raw: { dir: abs, baseDir, materialOnly, look, material: look?.material ?? null, frame }, issues };
 }
 
-function knownLayouts(): Set<string> {
-  const ids = new Set<string>();
+function knownIds(): string[] {
   try {
     const text = fs.readFileSync(path.join(PAYLOAD, 'deck-guidebook.html'), 'utf8');
     const m = /<script id="deck-manifest"[^>]*>(.*?)<\/script>/s.exec(text);
-    if (m) for (const s of (JSON.parse(m[1]!) as { slides: { id: string }[] }).slides) ids.add(s.id);
+    if (m) return (JSON.parse(m[1]!) as { slides: { id: string }[] }).slides.map((s) => s.id);
   } catch { /* the guidebook is not built here */ }
-  return ids;
+  return [];
+}
+
+function knownLayouts(): Set<string> {
+  return new Set<string>(knownIds());
 }
 
 function walk(value: unknown, where: string[], on: (obj: Record<string, unknown>, at: string) => void): void {
@@ -201,15 +206,24 @@ function checkSource(s: LookSource, raw: Raw, look: LookJson, issues: Issue[]): 
 
 function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string[]): void {
   const F = LOOK_FILE, P = 'material';
-  const allowed = ['colors', 'faces', 'stacks', 'parts', 'forms', 'textPairs', 'corners', 'shell', 'logos'];
+  const allowed = ['colors', 'faces', 'stacks', 'parts', 'forms', 'textPairs', 'corners', 'shell', 'logos', 'theme'];
   for (const k of Object.keys(m as unknown as Record<string, unknown>)) if (!allowed.includes(k)) issues.push({ file: F, item: `${P}.${k}`, message: `the name "${k}" is not in the schema` });
   const colors = m.colors ?? {};
   for (const k of Object.keys(colors)) if (!(COLOR_NAMES as readonly string[]).includes(k)) issues.push({ file: F, item: `${P}.colors.${k}`, message: `the name "${k}" is not in the schema` });
   for (const k of COLOR_NAMES) if (!(k in colors)) issues.push({ file: F, item: `${P}.colors.${k}`, message: 'the colour is missing' });
-  const colorOf = (name: string): string | undefined => colors[name]?.value;
+  const colorOf = (name: string): string | undefined => name.startsWith('#') ? name : colors[name]?.value;
   for (const [k, v] of Object.entries(colors)) {
     if (v && typeof v.value !== 'string') issues.push({ file: F, item: `${P}.colors.${k}`, message: 'a colour is written as a string' });
     else if (v && !isColourValue(v.value)) issues.push({ file: F, item: `${P}.colors.${k}`, message: 'the colour value is not a hex colour or transparent' });
+  }
+  if (m.theme) {
+    const th = m.theme as unknown as Record<string, unknown>;
+    for (const k of Object.keys(th)) if (!['name', 'colourScheme', 'slots', 'custom'].includes(k)) issues.push({ file: F, item: `${P}.theme.${k}`, message: `the name "${k}" is not in the schema` });
+    const slots = (th.slots ?? {}) as Record<string, { value?: unknown }>;
+    for (const [k, v] of Object.entries(slots)) if (!isColourValue(v?.value)) issues.push({ file: F, item: `${P}.theme.slots.${k}`, message: 'a theme slot is not a hex colour' });
+    const custom = (th.custom ?? []) as { name?: { value?: unknown }; value?: { value?: unknown } }[];
+    if (!Array.isArray(custom)) issues.push({ file: F, item: `${P}.theme.custom`, message: 'theme.custom must be a list' });
+    else custom.forEach((c, i) => { if (!isColourValue(c?.value?.value)) issues.push({ file: F, item: `${P}.theme.custom.${i}`, message: 'a custom theme colour is not a hex colour' }); });
   }
   // Faces and their files.
   if (!Array.isArray(m.faces)) issues.push({ file: F, item: `${P}.faces`, message: 'faces must be a list' });
@@ -257,7 +271,7 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
   for (const k of STACK_NAMES) if (!m.stacks?.[k]) issues.push({ file: F, item: `${P}.stacks.${k}`, message: 'the stack is missing' });
   for (const k of Object.keys(m.parts ?? {})) if (!(PART_NAMES as readonly string[]).includes(k)) issues.push({ file: F, item: `${P}.parts.${k}`, message: `the name "${k}" is not in the schema` });
   for (const k of PART_NAMES) if (!m.parts || !(k in m.parts)) issues.push({ file: F, item: `${P}.parts.${k}`, message: 'the part is missing' });
-  const refColor = (item: string, name: string | undefined): void => { if (name && !(name in colors)) issues.push({ file: F, item, message: `the colour "${name}" is not named in colors` }); };
+  const refColor = (item: string, name: string | undefined): void => { if (name && !name.startsWith('#') && !(name in colors)) issues.push({ file: F, item, message: `the colour "${name}" is not named in colors` }); };
   const refStack = (item: string, name: string | undefined): void => { if (name && !(name in (m.stacks ?? {}))) issues.push({ file: F, item, message: `the stack "${name}" is not named in stacks` }); };
   if (m.parts) {
     const need = (item: string, v: unknown): void => {
@@ -337,8 +351,8 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
       const pair = k[part];
       if (!pair) { issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair is missing' }); continue; }
       for (const key of Object.keys(pair)) if (!['color', 'ground', 'from', 'page'].includes(key)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}.${key}`, message: `the name "${key}" is not in the schema` });
-      if (!pair.color?.value || !(pair.color.value in colors)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair needs a colour named in colors' });
-      if (!pair.ground?.value || !(pair.ground.value in colors)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair needs a ground named in colors' });
+      if (!pair.color?.value || !(pair.color.value.startsWith('#') || pair.color.value in colors)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair needs a colour named in colors' });
+      if (!pair.ground?.value || !(pair.ground.value.startsWith('#') || pair.ground.value in colors)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair needs a ground named in colors' });
       if (!['read', 'measured', 'chosen', 'ours'].includes(String(pair.from))) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair has no from (read, measured, chosen or ours)' });
       if (pair.color?.value && !(pair.color.value in colors) && !isHexColour(pair.color.value)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair colour is not a colour name or hex value' });
       if (pair.ground?.value && !(pair.ground.value in colors) && !isHexColour(pair.ground.value)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair ground is not a colour name or hex value' });
@@ -353,13 +367,15 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
     const c = contrast(fg, bg);
     if (c === null) continue;
     const min = partName === 'title' && (TITLE_PX[kName] ?? 0) >= 60 ? 3 : 4.5;
-    if (c + 1e-9 >= min) continue;
     const theirs = (pair.from === 'read' || pair.from === 'measured')
       && (pair.color?.from === 'read' || pair.color?.from === 'measured')
       && (pair.ground?.from === 'read' || pair.ground?.from === 'measured');
-    const text = `textPairs.${kName}.${partName}: ${c.toFixed(2)}:1 is below ${min}:1`;
-    if (theirs) notes.push(`note ${LOOK_FILE}: ${text} (a read pair; a person decides)`);
-    else issues.push({ file: F, item: `${P}.textPairs.${kName}.${partName}`, message: `${c.toFixed(2)}:1 is below ${min}:1` });
+    if (theirs) {
+      if (c + 1e-9 < 4.5) notes.push(`note ${LOOK_FILE}: textPairs.${kName}.${partName}: ${c.toFixed(2)}:1 (${pair.color?.value} on ${pair.ground?.value}; a read pair; a person decides)`);
+      continue;
+    }
+    if (c + 1e-9 >= min) continue;
+    issues.push({ file: F, item: `${P}.textPairs.${kName}.${partName}`, message: `${c.toFixed(2)}:1 is below ${min}:1` });
   }
   if (raw.frame?.kinds) {
     const name = (role: string, color: string | undefined, bg: string | undefined, min: number): void => {
@@ -409,13 +425,13 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
     const k = kinds[kindName];
     if (!k) { issues.push({ file: F, item: `${P}.kinds.${kindName}`, message: 'the kind is missing' }); continue; }
     for (const key of Object.keys(k)) if (!(KIND_KEYS as readonly string[]).includes(key)) issues.push({ file: F, item: `${P}.${kindName}.${key}`, message: `the name "${key}" is not in the schema` });
-    if (!k.ground?.value || !(k.ground.value in colors) && !isHexColour(String(k.ground.value))) issues.push({ file: F, item: `${P}.${kindName}.ground`, message: 'the colour is not a hex colour or a name in material' });
+    if (!k.ground?.value || (!(k.ground.value in colors) && !isHexColour(String(k.ground.value)))) issues.push({ file: F, item: `${P}.${kindName}.ground`, message: 'the colour is not a hex colour or a name in material' });
     if (k.title) checkBox(`${P}.${kindName}.title`, k.title.box, issues);
     else issues.push({ file: F, item: `${P}.${kindName}.title`, message: 'the title is missing' });
     if (k.body) {
       const ok = checkBox(`${P}.${kindName}.body`, k.body.box, issues);
       const [, , w, h] = k.body.box ?? [0, 0, 0, 0];
-      if (ok && (w! < MIN_BODY.width || h! < MIN_BODY.height)) issues.push({ file: F, item: `${P}.${kindName}.body`, message: `the body box is smaller than the smallest box the engine's layouts need (${MIN_BODY.width} x ${MIN_BODY.height})` });
+      if (ok && kindName === 'content' && (w! < MIN_BODY.width || h! < MIN_BODY.height)) issues.push({ file: F, item: `${P}.${kindName}.body`, message: `the body box is smaller than the smallest box the engine's layouts need (${MIN_BODY.width} x ${MIN_BODY.height})` });
     } else issues.push({ file: F, item: `${P}.${kindName}.body`, message: 'the body box is missing' });
     for (const [key, value] of [['page', k.page], ['source', k.source], ['label', k.label], ['titleMark', k.titleMark]] as const) {
       if (value === null && key === 'titleMark') continue;
@@ -430,6 +446,7 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
       if (!fill || (!(fill in colors) && !isHexColour(String(fill)))) issues.push({ file: F, item: `${P}.${kindName}.shapes.${i}.fill`, message: 'the colour is not a hex colour or a name in material' });
       if (s.radius && !isLengthValue(s.radius.value) && !(CORNER_NAMES as readonly string[]).includes(s.radius.value)) issues.push({ file: F, item: `${P}.${kindName}.shapes.${i}.radius`, message: 'the radius is not a corner name or a CSS length' });
     });
+    (k.fixed ?? []).forEach((item, i) => checkBox(`${P}.${kindName}.fixed.${i}`, item.box?.box, issues));
     (k.pictures ?? []).forEach((p, i) => {
       checkBox(`${P}.${kindName}.pictures.${i}`, p.box?.box, issues);
       const f = inside(raw.dir, p.file?.value);
@@ -484,6 +501,10 @@ export function templateReport(dir: string): { issues: Issue[]; notes: string[] 
       walkValues(raw.material, 'material', raw.dir, issues);
     } else issues.push({ file: LOOK_FILE, item: 'material', message: 'the material section is missing' });
     checkHouse(look.house, raw, issues);
+    if (raw.frame?.kinds?.content?.body?.box) {
+      const left = excludedLayouts(knownIds(), raw.frame.kinds.content.body.box);
+      if (left.length > 8) notes.push(`note ${LOOK_FILE}: ${left.length} layouts of ours do not fit the body box ${raw.frame.kinds.content.body.box.join(', ')}; they are left out for this look.`);
+    }
     if (look.source?.learnedFrom) {
       const dirTheirs = path.join(raw.dir, 'theirs');
       const pics = templateFiles(dirTheirs).filter((f) => /\.(png|jpe?g|webp|svg|gif)$/i.test(f));
@@ -520,6 +541,27 @@ export function sealTemplate(dir: string, options: { by?: string; at?: string } 
   const at = options.at ?? new Date().toISOString();
   const source: LookSource = { ...look.source, frameHash: look.source.materialOnly ? null : frameHash(look.frame), fingerprint: {}, sealed: { by, at } };
   const withSource: LookJson = { ...look, source };
+  // Build the sample deck beside look.json, then stamp it with the new sealing line before fingerprinting.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-deck-seal-'));
+  const sampleFile = path.join(abs, 'sample.html');
+  try {
+    const { slides, sections } = guide();
+    const body = rt.frame.kinds.content.body.box;
+    const left = new Set(excludedLayouts(slides.map((s) => s.id), body).map((x) => x.id));
+    const gs = slides.map((s, k) => ({ id: s.id, html: sections[k] ?? '' }));
+    const parts = sections.filter((sec) => {
+      const id = layoutOfSection(sec, gs);
+      return !id || !left.has(id);
+    });
+    const slidesFile = path.join(tmp, 'slides.html');
+    fs.writeFileSync(slidesFile, parts.join('\n') + '\n', 'utf8');
+    build({ slides: slidesFile, lang: 'en', template: abs, out: sampleFile, quiet: true });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  const sealLine = `${by} ${at}`.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const sample = fs.readFileSync(sampleFile, 'utf8');
+  fs.writeFileSync(sampleFile, sample.replace(/<meta name="zz-template-seal" content="[^"]*">/, `<meta name="zz-template-seal" content="${sealLine}">`));
   const fp: Record<string, string> = { [LOOK_FILE]: lookSelfHash(withSource) };
   for (const rel of templateFiles(abs)) {
     if (rel === LOOK_FILE) continue;

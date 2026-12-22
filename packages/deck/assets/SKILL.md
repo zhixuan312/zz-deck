@@ -112,13 +112,32 @@ A layout has slots, and some slots need a fact: the option you recommend, an own
 
 ## Choose the template
 
-The look of a deck comes from a template folder: its colours, faces, corners, forms and the positions of its frame. There is no free CSS in a template, and the engine carries no look of its own. Run `npx zz-deck template check <folder>` to check a template and `npx zz-deck template seal <folder>` to write its fingerprints and seal.
+The look of a deck comes from a template folder: its colours, faces, corners, forms and the positions of its frame. There is no free CSS in a template, and the engine carries no look of its own. Run `npx zz-deck template check <folder>` to check a template and `npx zz-deck template seal <folder>` to write its fingerprints, frame hash, seal and sample deck.
 
 - **Our look.** Omit `--template`, and leave the brief's Template line empty. It uses Azurite, with no product mark. Use the `cover` layout, or `cover-picture` when a real picture shows the subject.
 - **A company or product.** Pass its template folder as `--template <folder>`, and write the same folder in the brief's Template line. Never invent a logo or a look for an existing product. When the material has only a brand profile, ask for a template learned from it; never write one yourself in free CSS.
 - **An example template.** The product example includes a material-only template folder, `template/`, converted from a brand profile. Copy it only to see the folder's shape.
 
-Keep a single `<p class="eyebrow" data-sign></p>` or `<div data-sign></div>` where the template's logo should stand, and check logo legibility and brand requirements by eye. The template's own house lines in its `look.json` say how that company lays out a deck.
+### Learn a look from their PowerPoint file
+
+When the person gives you their PowerPoint template, ask them for a PDF exported from the same file by their own software (PowerPoint or Keynote). Reading a `.docx` or `.pdf` directly comes in a later version. Then:
+
+```sh
+npx zz-deck template read <their.pptx> --pages <their-export.pdf> --out $W/look
+```
+
+`template read` fills everything it can read from the file: the theme's colours and slots, faces and weights, the title, body and footer boxes, logos, pictures, text pairs, the table form, and the source of every value (`read` or `ours`). It writes `look.json`, `fonts/`, `pictures/` and `theirs/` (one PNG for each page of their PDF, page n for slide n). Add `--font "<their face>=<file>@<weight>"` for a font file you are given; without one, a face is left for `template check` to refuse until you supply a face or a stand-in that names the face it stands in for.
+
+Then make the `chosen` items and write the house lines yourself:
+
+- Look at every picture in `theirs/`. For each item whose `from` is `chosen` (the drawing forms, which named values the remaining parts take), set its `value` and its `page` to the page picture you chose it from, for example `page-3.png`.
+- Write `house` in `look.json`: at most ten lines, each `<page> | <layout> | <rule>`, and each naming the page of theirs it comes from. The layouts are the ids from `npx zz-deck layouts --template $W/look`.
+- Never change a `read` value, and never change one of their colours or pairs to make a check pass. A read pair under our contrast standard is a note with its ratio on the proof and in `deck check`; a person decides. The standard binds only your `chosen` and our `ours` values.
+- Run `npx zz-deck template check $W/look` until it passes. It names every fault by file and item, and leaves out a layout of ours that does not fit their body box.
+- Run `npx zz-deck template proof $W/look --lang en-US --out $W/proof-en.html` (and `zh-CN`) and look at every page: their page beside ours for cover, section, content and dark, the document page, the phone page, the source of every item and every note. Fix the `chosen` items and house lines where the proof is not good-looking, professional, recognisably theirs and better than theirs.
+- Run `npx zz-deck template seal $W/look --by <name> --at <time>` last. Without pictures in `theirs/` it refuses.
+
+Keep a single `<p class="eyebrow" data-sign></p>` or `<div data-sign></div>` where the template's logo should stand, and check logo legibility and brand requirements by eye. The look's own house lines in its `look.json` say how that company lays out a deck.
 
 ## 5. Build
 
@@ -134,7 +153,7 @@ Produce only the requested deliverables. Add `--audience-out` when the audience 
 
 ## 6. Check
 
-`deck check` opens the built file without a window, in a Chrome, Chromium, Edge or Brave already on the machine, and prints what the file's own checks found on each slide: text that leaves its box, a large number that runs past one line, a statement past four lines, type under 18, low contrast, a figure that could not be drawn, whose labels touch or whose numbers do not add up, a missing source. It then prints notes, which do not fail the check: a stage that is mostly empty, a table or chart with nothing marked, and each number that `deck build` did not find in the section its slide cites. It also draws the document's figures and names one that fails. With `--shots` it saves a picture of every slide at full size and sheets of nine. For a file with a document it adds `opening.png`, `document.png` (the top of the document view) and `handout.pdf`, the whole handout as it prints.
+`deck check` opens the built file without a window, in a Chrome, Chromium, Edge or Brave already on the machine, and prints what the file's own checks found on each slide: text that leaves its box, a large number that runs past one line, a statement past four lines, type under 18, low contrast, a figure that could not be drawn, whose labels touch or whose numbers do not add up, a missing source. It then prints notes, which do not fail the check: a stage that is mostly empty, a table or chart with nothing marked, and each number that `deck build` did not find in the section its slide cites, and each read pair from the template that is under our contrast standard, with its ratio (never change their value to make a check pass; a note is for the person). It also draws the document's figures and names one that fails. With `--shots` it saves a picture of every slide at full size and sheets of nine. For a file with a document it adds `opening.png`, `document.png` (the top of the document view) and `handout.pdf`, the whole handout as it prints.
 
 - Fix each flagged slide, build again and check again until all pass. Read each note and decide it: mark the value the claim rests on, or leave it when the table or chart is there to be read whole. For a number, change the slide or the document until they agree, or cite the section that holds it.
 - Open every sheet and look at it. Read chart labels, source lines, long titles and crops at full size, and look for words that touch a line or a neighbour. Read the document pages of `handout.pdf` for a list, table or figure drawn wrong. The check cannot judge the argument, a crop or whether a number is right, and it passes some slides that only an eye finds crowded.

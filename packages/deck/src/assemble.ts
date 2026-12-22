@@ -13,6 +13,7 @@ import { agree, labelAgree, type Finding } from './agree.ts';
 import { resolveTemplate } from './template/load.ts';
 import { templateIssues } from './template/check.ts';
 import { injectDocument, injectFrame, renderCss, renderFonts, signMarkup, templateMetaTags } from './template/render.ts';
+import { excludedLayouts, layoutOfSection, slideSections } from './template/fit.ts';
 import { htmlAttr } from './template/writers.ts';
 
 export interface BuildArgs {
@@ -24,6 +25,8 @@ export interface BuildArgs {
   template?: string;
   doc?: string;
   docLang?: string;
+  quiet?: boolean;
+  ignoreMissingPages?: boolean;
 }
 
 export interface GuideSlide {
@@ -173,6 +176,7 @@ function guessType(file: string): string {
 }
 
 export function build(args: BuildArgs): void {
+  const log = (...v: unknown[]): void => { if (!args.quiet) console.log(...v); };
   const source = args.slides;
   let pages = fs.readFileSync(source, 'utf8').replace(/<!--.*?-->/gs, '').trim();
   const wrong: string[] = [];
@@ -190,11 +194,27 @@ export function build(args: BuildArgs): void {
   } catch (e) {
     fail(`Cannot read the template ${args.template ?? 'ours'}. ${e instanceof Error ? e.message : String(e)}`);
   }
-  const lookIssues = templateIssues(lookDir);
+  const lookIssues = templateIssues(lookDir).filter((x) => !(args.ignoreMissingPages && x.file === 'theirs/'));
   if (lookIssues.length) {
     fail(`Not built.\n- template check refused ${lookDir}:\n${lookIssues.map((x) => `  - ${x.file}: ${x.item}: ${x.message}`).join('\n')}`);
   }
   if (new Set(paths).size !== paths.length) fail('Use separate paths for input files, presentation and audience copy.');
+  // Layouts that do not fit this look's body box are left out: build refuses a slide that uses one.
+  {
+    const body = rt.frame.kinds.content.body.box;
+    const excluded = new Set(excludedLayouts(guide().slides.map((s) => s.id), body).map((x) => x.id));
+    if (excluded.size) {
+      const gs = guide().slides.map((s, k) => ({ id: s.id, html: guide().sections[k] ?? '' }));
+      const sections = slideSections(pages);
+      sections.forEach((sec, i) => {
+        const id = layoutOfSection(sec, gs);
+        if (!id || !excluded.has(id)) return;
+        const need = excludedLayouts([id], body)[0]!.need;
+        const label = /aria-label="([^"]*)"/.exec(sec)?.[1] ?? '';
+        wrong.push(`Slide ${i + 1}${label ? ` ("${label}")` : ''} uses the layout "${id}", which is left out for this look: it needs a body box of at least ${need.w} x ${need.h}, and the body box is ${body[2]} x ${body[3]}.`);
+      });
+    }
+  }
   pages = pages.replace(/(<(?:img|source|video|audio)\b[^>]*?\s(?:src|poster)\s*=\s*)(["'])(.*?)\2/gi, (match, head: string, _quote: string, raw: string) => {
     const target = htmlUnescape(raw);
     if (/^(data:|https?:|#)/.test(target)) {
@@ -261,17 +281,17 @@ export function build(args: BuildArgs): void {
     const tail = audience
       ? `without their ${notes} notes. Everything else is in it${document ? ', the whole document included' : ''}: read it before it is sent.`
       : `${notes} notes.`;
-    console.log(`${pyResolve(outPath)}  ${entries.length} slides, ${tail}`);
+    log(`${pyResolve(outPath)}  ${entries.length} slides, ${tail}`);
   };
   write(args.out, injectFrame(pages, rt), false);
   if (args.audienceOut) write(args.audienceOut, injectFrame(parsed.audience(), rt), true);
   if (document) {
     const countWord = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-    console.log(`Whole document included in each file: ${path.basename(document.path)}, ${countWord(document.headings.length, 'heading')}, ${countWord(document.tables, 'table')}, `
+    log(`Whole document included in each file: ${path.basename(document.path)}, ${countWord(document.headings.length, 'heading')}, ${countWord(document.tables, 'table')}, `
       + `${countWord(document.code, 'code block')}, ${countWord(document.figures, 'figure')}, ${countWord(document.pictures, 'picture')}. The file opens on a page that offers both.`);
-    console.log(document.report().join('\n'));
-    console.log(said.join('\n'));
-    if (labelSaid.length) console.log(labelSaid.join('\n'));
+    log(document.report().join('\n'));
+    log(said.join('\n'));
+    if (labelSaid.length) log(labelSaid.join('\n'));
   }
-  console.log(`Then: npx zz-deck deck check ${args.out} --shots ${path.join(path.dirname(args.out), 'shots')}`);
+  log(`Then: npx zz-deck deck check ${args.out} --shots ${path.join(path.dirname(args.out), 'shots')}`);
 }

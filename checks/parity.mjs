@@ -11,7 +11,7 @@
 //    has no filter; in SKILL.md's opening the Python, folder and Node wording is replaced by the Node 22.18 and npx
 //    wording; and the template wording (the description, `templates/` for `presets.json`, the brief's Template line
 //    and table row, the product example's template, the old brand/preset section and sentence replaced by the
-//    template section and sentence, and the build command's removed `--brand`) is canonicalised on both sides.
+//    template section and sentence, the build command's removed `--brand`, and the template contrast note added to the check's notes sentence) is canonicalised on both sides.
 // 3. Next-step hints: in stdout and stderr of both runs, `python3 assemble.py` is replaced by `npx zz-deck`, and
 //    `Use deck-chassis.html from the same package as assemble.py.` by `Use deck-chassis.html from the same package as
 //    this command.`, because the package must name the new command. These exact strings only.
@@ -25,7 +25,7 @@
 // 6. Viewer files for WORDS: the viewer's copied-in CSS and scripts (deck.js, door.js, remarks.js, forms.js,
 //    figures.js, deck.css, viewer.css, doc.css) are left out of the HTML comparison: the one plain <style> and the
 //    plain <script> blocks become fixed placeholders in both runs.
-// 7. Template markup: a built file's `<meta name="zz-template">` and `<meta name="zz-template-seal">` lines are
+// 7. Template markup: a built file's `<meta name="zz-template">`, `<meta name="zz-template-seal">` and `zz-template-pairs` lines are
 //    removed, and the `<html data-product="...">` value is canonicalised to <TEMPLATE>, because a template replaces
 //    the old product and brand flags; the template CSS now inside the plain <style> is already covered by 6.
 // 8. Template guide wording: the Kit's colour page limit sentence changed from the old brand flags to `--template`,
@@ -149,6 +149,7 @@ function withoutTemplateMarkup(text) {
   return text
     .replace(/<meta name="zz-template"[^>]*>\n?/g, '')
     .replace(/<meta name="zz-template-seal"[^>]*>\n?/g, '')
+    .replace(/<script type="application\/json" id="zz-template-pairs">[^<]*<\/script>\n?/g, '')
     .replace(/data-product="[^"]*"/g, 'data-product="<TEMPLATE>"');
 }
 
@@ -205,7 +206,8 @@ function skillTemplate(text) {
     .replace(/## (?:Match the identity to the brief|Choose the template)\n[\s\S]*?(?=## 5\. Build)/, '## TEMPLATE-SECTION\n\n')
     .split(' --brand $W/brand.json').join('')
     .split('Omit `--brand` for a general deck or replace it with the chosen family preset.').join('<TEMPLATE-BUILD-RULE>')
-    .split('Add `--template <folder>` when the brief names a template; left out, it is our own look.').join('<TEMPLATE-BUILD-RULE>');
+    .split('Add `--template <folder>` when the brief names a template; left out, it is our own look.').join('<TEMPLATE-BUILD-RULE>')
+    .split(', and each read pair from the template that is under our contrast standard, with its ratio (never change their value to make a check pass; a note is for the person)').join('');
   return out;
 }
 

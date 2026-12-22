@@ -89,7 +89,7 @@ export function check(args: { file: string; shots?: string }): void {
     const found = /<script[^>]*id="deck-report"[^>]*>(.*?)<\/script>/s.exec(stdout);
     if (!found) notRun(`${path.basename(exe)} opened the file and it gave no report. Build the file again with this package, then check it.`);
     const report = JSON.parse(htmlUnescape(found![1]!)) as Report;
-    const notes = ['Fill', 'Mark', 'Number', 'Label'];
+    const notes = ['Fill', 'Mark', 'Number', 'Label', 'Contrast note'];
     const slides = report.slides;
     const flagged = slides.filter((s) => s.bad.some(([name]) => !notes.includes(name)));
     const sections = (report.sections ?? []).map((s) => ({ ...s, bad: s.bad.filter(([name]) => !notes.includes(name)) })).filter((s) => s.bad.length);

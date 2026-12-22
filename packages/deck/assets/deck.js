@@ -83,7 +83,7 @@ function labels(g){
   const p=4*k;outer:for(let i=0;i<t.length;i++)for(let j=i+1;j<t.length;j++){const a=t[i][1],b=t[j][1];if(Math.min(a.right,b.right)-Math.max(a.left,b.left)>p&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>a.height*.32){out.push(`Two labels touch: "${t[i][0].textContent}" and "${t[j][0].textContent}".`);break outer}}
   return out;
 }
-function check(s){
+function check(s){const tpl=JSON.parse($('#zz-template-pairs')?.textContent||'{}');const pairOf=e=>{const k=s.querySelector('.cover')?'cover':s.querySelector('.section')?'section':s.getAttribute('data-ground')==='night'?'dark':'content',r=e.closest('.foot,.tpl-label,.talk,.cover>.meta')?'footer':e.closest('h1,h2,h3,blockquote,.head')?'title':'body';return tpl[k]?.[r]};
   const bad=[],box=s.getBoundingClientRect(),k=box.width/1440,st=$('.stage',s),sb=st.getBoundingClientRect(),texts=textRects(s);
   if(!$('h1,h2,h3,blockquote',s))bad.push(['Title','The slide has no heading.']);
   for(const img of $$('img',s))if(img.complete&&!img.naturalWidth)bad.push(['Image','An embedded picture could not be displayed.']);
@@ -101,7 +101,7 @@ function check(s){
     if(!bs.length){if(!$('.fig',st))bad.push(['Stage','The stage is empty. Give the slide a layout.'])}
     else if((bot-top)/sb.height<($('.steps,.metrics[data-rows="1"]',st)?.45:.6))bad.push(['Fill','The content uses '+Math.round((bot-top)/sb.height*100)+'% of the stage height. Add what is missing, or take a layout made for fewer points.']);
   }
-  for(const [e] of texts){const bg=ground(e),c=rgb(getComputedStyle(e).color),fg=c.slice(0,3).map((v,i)=>v*c[3]+bg[i]*(1-c[3])),a=lum(fg),b=lum(bg),r=(Math.max(a,b)+.05)/(Math.min(a,b)+.05);if(!e.closest('.visual')&&r<4.5){bad.push(['Contrast',`Words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under 4.5:1: "${e.textContent.trim().slice(0,40)}".`]);break}}
+  for(const [e] of texts){const bg=ground(e),c=rgb(getComputedStyle(e).color),fg=c.slice(0,3).map((v,i)=>v*c[3]+bg[i]*(1-c[3])),a=lum(fg),b=lum(bg),r=(Math.max(a,b)+.05)/(Math.min(a,b)+.05);if(!e.closest('.visual')&&r<4.5){const tp=pairOf(e),theirs=tp?.t&&tp.c===hex(fg)&&tp.g===hex(bg);if(theirs)bad.push(['Contrast note',`Their pair: words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under 4.5:1: "${e.textContent.trim().slice(0,40)}" (read from their file; a person decides).`]);else{bad.push(['Contrast',`Words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under 4.5:1: "${e.textContent.trim().slice(0,40)}".`]);break}}}
   for(const g of $$('.fig',s)){
     if(g._bad||!$('svg',g)){bad.push(['Figure','The figure could not be drawn: '+(g._bad||'no data')+'.']);continue}
     if(!g.getAttribute('aria-label'))bad.push(['Figure','The figure needs an aria-label that says what it shows, with its numbers.']);

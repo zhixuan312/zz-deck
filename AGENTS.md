@@ -34,9 +34,12 @@ The packaged commands (`node packages/deck/dist/cli.js <command>` or `npx zz-dec
 - `zz-deck layouts <layout or figure type>` prints the markup of a layout, or of the layout that draws a figure type.
 - `zz-deck example <talk|product> --lang <zh-CN|en-US> --out $W/example` writes a finished example.
 - `zz-deck skill [--global]` installs the agent skill in this project, or with `--global` in the home folder.
-- `zz-deck template check <folder>` checks a template folder and refuses each fault by file and item.
-- `zz-deck template seal <folder>` writes the fingerprints, frame hash and sealing line into `look.json`.
-- `zz-deck template`, `template read` and `template proof` are reserved and print that they come in a later version, then exit non-zero.
+- `zz-deck template read <their.pptx> [--pages <their.pdf>] [--font "<face>=<file>@<weight>"]... --out <folder>` learns a look from a PowerPoint file (and draws their PDF pages with pdf.js in the browser found for `deck check`).
+- `zz-deck template check <folder>` checks a template folder and refuses each fault by file and item, including unsafe values, paths, symlinks and bad image or SVG files; `deck build` runs it first.
+- `zz-deck template proof <folder> --lang <zh-CN|en-US> --out <file>` builds a proof page: their pages beside ours for each kind, the document page and the phone page, every source and note.
+- `zz-deck template seal <folder>` writes the fingerprints, frame hash, sealing line and a sample deck showing every layout into the look folder.
+- `zz-deck layouts --template <folder>` lists the layouts that fit that look's body box, and names each one left out and why.
+- `zz-deck template` alone is reserved and prints that it comes in a later version, then exits non-zero.
 - `zz-deck --help`, `zz-deck deck --help` and `zz-deck --version`.
 
 ## Look and feel, and capabilities
@@ -53,7 +56,9 @@ The full statement, with R4 and the one list of capabilities, is in `docs/spec.m
 - `node checks/verify.mjs out <chromium|webkit>`: what a release must do, in one browser engine: every sample opens offline with no script error, every slide passes the file's own checks in that engine, every figure is drawn by every way in, the opening page, the slides and the document lead to each other, a remark is kept, the audience copy holds no notes, a phone gets its column, and paper gets its pages.
 - `node checks/parity.mjs`: builds the 2.5.1 reference from commit `a369df4` and runs the same sequence with the new `zz-deck`, comparing messages, exit codes and every file written; prints `same` or `DIFF <file or command>` per comparison and a total.
 - `node checks/baseline.mjs`: builds every sample at `28103d9` and with this tree (ours and each preset as templates) and compares in Chromium a picture of every slide, the opening page and the document page, pixel for pixel; prints `same` or `DIFF <deck> <view>` and a total. Run it through `browser-slot.mjs`.
-- `sh checks/install.sh`: packs `packages/deck` with `npm pack`, installs the tarball into an empty temp project, and runs `example` (talk and product, the product one with its template), `template check`/`template seal`, `deck build`, `deck check` and `skill` from the installed package.
+- `node checks/template-read.mjs`: reads each company PPTX twice, compares every file except `theirs/*.png` byte for byte, and matches theme slots, faces and title/body boxes against each sample's `facts.md`.
+- `node checks/template-proof.mjs`: reads each company sample, runs the stand-in agent pass, seals and checks it, and writes `out/proofs/<id>/proof-en-US.html` and `proof-zh-CN.html` (opens the browser for screenshots; run through `browser-slot.mjs`).
+- `sh checks/install.sh`: packs `packages/deck` with `npm pack`, installs the tarball into an empty temp project, and runs `example` (talk and product, the product one with its template), `template read`/`proof`/`check`/`seal`, `deck build`, `deck check` and `skill` from the installed package.
 - `node checks/stress.mjs <out.html> <en|zh> <zh source file>`: writes slides that hold every figure and list at the largest size its layout's limits allow. The Chinese words are read from the skill's own zh-CN example, so this file holds none.
 - `node checks/census.mjs <deck.html>`: every distinct type size, corner and line weight drawn on the slides, with where each is used.
 - `node checks/phonecensus.mjs <deck.html> <width> [engine]`: every figure in a phone's column: the corners, line weights, key marks and type sizes it draws, with the slides that use each.

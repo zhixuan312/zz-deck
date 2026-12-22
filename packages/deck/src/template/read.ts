@@ -1,0 +1,645 @@
+// template read: learn a look from a company's PowerPoint file into a new folder.
+import fs from 'node:fs';
+import path from 'node:path';
+import { CliExit } from '../fail.ts';
+import { OURS_DIR, resolveTemplate, sha256, stableJson, frameHash, LOOK_FILE } from './load.ts';
+import { excludedLayouts } from './fit.ts';
+import { PAYLOAD } from '../config.ts';
+import { isFamilyName, isWeightValue } from './writers.ts';
+import { Pptx, CANVAS_H, CANVAS_W, isDarkColour, luminance, type PptxHolder, type PptxShape, type PptxSheet } from './pptx.ts';
+import { attr, child, descendants } from './xml.ts';
+import { ZipRefusal } from './zip.ts';
+import { renderPdfPages } from './pages.ts';
+import type { Box, BoxValue, FrameJson, FrameKind, FrameShape, KindName, LookJson, MaterialJson, Value } from './types.ts';
+import { KIND_NAMES } from './types.ts';
+
+const SLOT_ROLE: Record<string, string> = {
+  dk1: 'ink', lt1: 'white', dk2: 'quiet', lt2: 'paper', accent1: 'accent', accent2: 'deep',
+  accent3: 'mid', accent4: 'pale', accent5: 'mist', accent6: 'whisper', hlink: 'focus', folHlink: 'press',
+};
+const ROLE_ORDER = ['ink', 'white', 'quiet', 'paper', 'accent', 'deep', 'mid', 'pale', 'mist', 'whisper', 'focus', 'press'];
+
+function slugName(file: string): string {
+  let base = path.basename(file).replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  base = base.replace(/-template$/, '');
+  return base || 'their-look';
+}
+function titleCase(id: string): string {
+  return id.split('-').map((w) => w ? w[0]!.toUpperCase() + w.slice(1) : w).join(' ');
+}
+function quoteFamily(name: string): string {
+  return /^[A-Za-z][\w-]*$/.test(name) ? name : `"${name.replace(/"/g, '')}"`;
+}
+
+interface Ctx {
+  deck: Pptx;
+  refName: (hex: string) => string | null;
+  refOf: (hex: string) => string;
+  material: MaterialJson;
+  pictures: Map<string, Buffer>;
+  logos: Map<string, { light: boolean; dark: boolean }>;
+  notDrawn: string[];
+}
+
+function refNameFor(deck: Pptx, hex: string): string | null {
+  const up = hex.slice(0, 7).toUpperCase();
+  for (const role of ROLE_ORDER) {
+    const slot = Object.entries(SLOT_ROLE).find(([, r]) => r === role);
+    if (slot && deck.theme.slots[slot[0]]?.toUpperCase() === up) return role;
+  }
+  return null;
+}
+
+function insideBox(inner: Box, outer: Box): boolean {
+  return inner[0] >= outer[0] && inner[1] >= outer[1] && inner[0] + inner[2] <= outer[0] + outer[2] && inner[1] + inner[3] <= outer[1] + outer[3];
+}
+
+function groundUnder(sheets: PptxSheet[], box: Box | null | undefined, fallback: string): string {
+  if (!box) return fallback;
+  let found = fallback;
+  for (const sheet of sheets) {
+    for (const s of sheet.shapes) {
+      if ((s.kind === 'rect' || s.kind === 'ellipse') && s.fill && insideBox(box, s.box)) found = s.fill;
+    }
+  }
+  return found;
+}
+
+function clipBox(b: Box): Box | null {
+  const x = Math.max(0, b[0]), y = Math.max(0, b[1]);
+  const x2 = Math.min(CANVAS_W, b[0] + b[2]), y2 = Math.min(CANVAS_H, b[1] + b[3]);
+  if (x2 <= x || y2 <= y) return null;
+  return [x, y, x2 - x, y2 - y];
+}
+
+function validBox(b: Box | null): Box {
+  if (!b) return [0, CANVAS_H, 0, 0];
+  const x = Math.max(0, Math.min(CANVAS_W, b[0])), y = Math.max(0, Math.min(CANVAS_H, b[1]));
+  const w = Math.max(0, Math.min(CANVAS_W - x, b[2])), h = Math.max(0, Math.min(CANVAS_H - y, b[3]));
+  return [x, y, w, h];
+}
+
+function mergeHolder(base: PptxHolder | undefined, over: PptxHolder | undefined): PptxHolder | undefined {
+  if (!base) return over;
+  if (!over) return base;
+  const nonEmpty = <K extends keyof PptxHolder>(k: K): PptxHolder[K] => {
+    const v = over[k];
+    return (v === null || v === undefined || v === '' || v === false) ? base[k] : v;
+  };
+  return {
+    type: over.type || base.type, idx: over.idx ?? base.idx, box: over.box ?? base.box, anchor: over.anchor !== 'top' ? over.anchor : base.anchor,
+    align: over.align !== 'left' ? over.align : base.align, sizePx: nonEmpty('sizePx'), bold: Boolean(over.bold || base.bold),
+    caps: Boolean(over.caps || base.caps), colour: nonEmpty('colour'), fill: nonEmpty('fill'), geom: nonEmpty('geom'),
+    text: over.text || base.text,
+  };
+}
+
+function pickHolder(list: PptxHolder[] | undefined, base?: PptxHolder): PptxHolder | undefined {
+  if (!list?.length) return base;
+  const ordered = [...list].sort((a, b) => (a.idx ?? 999) - (b.idx ?? 999));
+  const chosen = (base && base.idx !== null ? ordered.find((h) => h.idx === base.idx) : undefined) ?? ordered.find((h) => h.idx === 1) ?? ordered[0];
+  return mergeHolder(base, chosen);
+}
+
+function hold(ctx: Ctx, layout: PptxSheet | null, types: string[], withMaster: boolean): PptxHolder | undefined {
+  for (const type of types) {
+    const base = withMaster ? ctx.deck.master.holders[type]?.[0] : undefined;
+    const merged = pickHolder(layout?.holders[type], base);
+    if (merged) return merged;
+  }
+  return undefined;
+}
+
+function sheetsOf(ctx: Ctx, layout: PptxSheet | null): PptxSheet[] {
+  if (!layout) return [ctx.deck.master];
+  return layout.own ? [layout] : [ctx.deck.master, layout];
+}
+
+function groundOf(ctx: Ctx, layout: PptxSheet | null): string {
+  const g = (layout && layout.ground) ?? ctx.deck.master.ground ?? ctx.deck.theme.slots['lt1'] ?? '#FFFFFF';
+  return g;
+}
+
+function isFullPhoto(layout: PptxSheet): boolean {
+  return layout.shapes.some((s) => s.kind === 'picture' && s.box[2] >= CANVAS_W * 0.95 && s.box[3] >= CANVAS_H * 0.95);
+}
+
+function kindDark(layout: PptxSheet | null, groundHex: string, title: PptxHolder | undefined): boolean {
+  if (layout && isFullPhoto(layout) && title?.colour && luminance(title.colour) > 0.6) return true;
+  return isDarkColour(groundHex);
+}
+
+function logoBySize(part: string, box: Box): boolean {
+  const base = part.split('/').pop() ?? '';
+  if (/logo/i.test(base)) return true;
+  const w = box[2], h = box[3];
+  return h <= CANVAS_H * 0.15 && (w <= CANVAS_W * 0.35 || w / Math.max(1, h) >= 2);
+}
+
+function safeMediaName(part: string): string {
+  const base = (part.split('/').pop() ?? 'image').replace(/[^A-Za-z0-9._-]+/g, '-');
+  return base.replace(/^[-.]+/, '') || 'image';
+}
+
+function addShape(ctx: Ctx, shape: PptxShape, kind: string, shapes: FrameShape[], boxes: Box[], pictures: { file: Value<string>; box: BoxValue; fit?: Value<'cover' | 'contain'> }[], fixed: { box: BoxValue; text: Value<string> }[]): void {
+  if (shape.kind === 'text') {
+    if (shape.text && shape.text.trim()) fixed.push({ box: { box: validBox(shape.box), from: 'read' }, text: { value: shape.text.trim(), from: 'read' } });
+    return;
+  }
+  if (shape.kind === 'picture') {
+    const part = shape.part!;
+    if (logoBySize(part, shape.box)) {
+      const b = validBox(shape.box);
+      if (b[2] > 0 && b[3] > 0) boxes.push(b);
+      const use = ctx.logos.get(part) ?? { light: false, dark: false };
+      if (kind === 'dark' || kind === 'cover') { /* recorded by the caller through kind dark flag */ }
+      ctx.logos.set(part, use);
+      return;
+    }
+    const clipped = clipBox(shape.box) ?? shape.box;
+    const name = `pictures/${safeMediaName(part)}`;
+    if (!ctx.pictures.has(name)) ctx.pictures.set(name, ctx.deck.media(part));
+    const fit: Value<'cover' | 'contain'> = { value: shape.box[2] >= CANVAS_W * 0.3 || shape.box[3] >= CANVAS_H * 0.6 ? 'cover' : 'contain', from: 'read' };
+    pictures.push({ file: { value: name, from: 'read' }, box: { box: validBox(clipped), from: 'read' }, fit });
+    return;
+  }
+  if (shape.kind === 'line') {
+    if (!shape.stroke) { ctx.notDrawn.push('a line without a colour is not drawn'); return; }
+    const t = Math.max(1, Math.round(shape.width ?? 1));
+    const horizontal = shape.box[2] >= shape.box[3] && shape.box[3] <= 3;
+    const vertical = shape.box[3] > shape.box[2] && shape.box[2] <= 3;
+    if (!horizontal && !vertical) { ctx.notDrawn.push('a diagonal line is not drawn'); return; }
+    const box: Box = horizontal ? [shape.box[0], shape.box[1] - Math.floor(t / 2), shape.box[2], t] : [shape.box[0] - Math.floor(t / 2), shape.box[1], t, shape.box[3]];
+    const c = clipBox(box);
+    if (!c) return;
+    shapes.push({ rect: { box: c, from: 'read' }, fill: { value: ctx.refOf(shape.stroke), from: 'read' } });
+    return;
+  }
+  const c = clipBox(shape.box);
+  if (!c) { ctx.notDrawn.push(`a ${shape.kind} shape outside the slide is not drawn`); return; }
+  let fill = shape.fill ?? '#000000';
+  if (shape.kind === 'gradient') {
+    const stop = shape.stops?.[shape.stops.length - 1];
+    if (!stop) return;
+    fill = stop.colour + (stop.alpha < 1 ? Math.round(stop.alpha * 255).toString(16).padStart(2, '0') : '');
+  }
+  const out: FrameShape = { rect: { box: c, from: 'read' }, fill: { value: ctx.refOf(fill), from: 'read' } };
+  if (shape.kind === 'ellipse') out.ellipse = { value: true, from: 'read' };
+  else if (shape.radius) out.radius = { value: `${shape.radius}px`, from: 'read' };
+  shapes.push(out);
+}
+
+interface KindBuild {
+  kind: FrameKind;
+  sheets: PptxSheet[];
+  groundHex: string;
+  dark: boolean;
+  title: PptxHolder | undefined;
+  body: PptxHolder | undefined;
+  footer: PptxHolder | undefined;
+  sub: PptxHolder | undefined;
+}
+
+function pairOf(ctx: Ctx, entry: PptxHolder | undefined, ground: Value<string>, dark: boolean): { color: Value<string>; ground: Value<string>; from: 'read' | 'ours' } {
+  if (entry?.colour) {
+    return { color: { value: ctx.refOf(entry.colour), from: 'read' }, ground: { ...ground }, from: ground.from === 'read' ? 'read' : 'ours' };
+  }
+  const fallback = dark ? 'on-deep' : 'ink';
+  return { color: { value: fallback, from: 'ours' }, ground: { ...ground }, from: 'ours' };
+}
+
+function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withMaster: boolean, fallback: KindBuild | null): KindBuild {
+  const title = hold(ctx, layout, kindName === 'cover' ? ['ctrTitle', 'title'] : ['title'], withMaster);
+  const sub = hold(ctx, layout, kindName === 'cover' ? ['subTitle', 'body'] : ['subTitle', 'body'], withMaster);
+  const footer = hold(ctx, layout, ['ftr'], withMaster);
+  const number = hold(ctx, layout, ['sldNum'], withMaster);
+  const photoDark = Boolean(layout && isFullPhoto(layout) && layout.ground === null && title?.colour && luminance(title.colour) > 0.6 && kindName !== 'cover');
+  const groundHex = photoDark ? (ctx.deck.theme.slots['dk1'] ?? '#1A1A1A') : groundOf(ctx, layout);
+  const dark = photoDark || kindDark(layout, groundHex, title);
+  const gName = ctx.refOf(groundHex);
+  const ground: Value<string> = { value: gName, from: 'read' };
+  const titleBox: Box = validBox(title?.box ?? fallback?.kind.title.box ?? ctx.deck.master.holders['title']?.[0]?.box ?? null);
+  const bodyBox: Box = validBox(
+    kindName === 'content' ? (hold(ctx, layout, ['body'], withMaster)?.box ?? null)
+      : kindName === 'cover' ? (sub?.box ?? title?.box ?? null)
+        : (sub?.box ?? bodyOf(ctx, layout, withMaster)?.box ?? fallback?.kind.body.box ?? title?.box ?? null));
+  const footerBox: Box = validBox(footer?.box ?? fallback?.kind.source.box ?? number?.box ?? bodyBox);
+  const labelBox: Box = validBox(footer?.box ?? fallback?.kind.label.box ?? [bodyBox[0], Math.min(CANVAS_H, bodyBox[1] + bodyBox[3]), bodyBox[2], 24]);
+  const pageBox: Box = validBox(number?.box ?? fallback?.kind.page.box ?? [CANVAS_W - 140, CANVAS_H - 34, 60, 24]);
+  const sheets = sheetsOf(ctx, layout);
+  const shapes: FrameShape[] = [], boxes: Box[] = [], pictures: { file: Value<string>; box: BoxValue; fit?: Value<'cover' | 'contain'> }[] = [], fixed: { box: BoxValue; text: Value<string> }[] = [];
+  for (const sheet of sheets) {
+    for (const shape of sheet.shapes) {
+      if (shape.kind === 'picture' && shape.part && logoBySize(shape.part, shape.box)) {
+        const use = ctx.logos.get(shape.part) ?? { light: false, dark: false };
+        if (dark) use.dark = true; else use.light = true;
+        ctx.logos.set(shape.part, use);
+      }
+      addShape(ctx, shape, kindName, shapes, boxes, pictures, fixed);
+    }
+    for (const s of sheet.skipped) ctx.notDrawn.push(s);
+  }
+  const labelText = footer?.text ?? '';
+  const label: FrameKind['label'] = { box: labelBox, text: { value: labelText, from: labelText ? 'read' : 'ours' }, from: 'read' };
+  let sourceBox: Box = footerBox;
+  if (labelText) {
+    const overlap = !(sourceBox[0] + sourceBox[2] <= labelBox[0] || labelBox[0] + labelBox[2] <= sourceBox[0]);
+    if (overlap) {
+      const above: Box = [bodyBox[0], Math.max(bodyBox[1] + bodyBox[3] + 4, labelBox[1] - 28), bodyBox[2], 24];
+      sourceBox = validBox(above[1] + above[3] <= labelBox[1] ? above : [bodyBox[0], labelBox[1], Math.max(80, labelBox[0] - bodyBox[0] - 16), labelBox[3]]);
+    }
+  }
+  const frame: FrameKind = {
+    ground, dark: { value: dark, from: 'read' }, title: { box: titleBox, from: 'read' }, body: { box: bodyBox, from: 'read' },
+    logos: boxes.map((b) => ({ box: b, from: 'read' })),
+    label,
+    titleMark: null,
+    page: { box: pageBox, from: 'read' }, source: { box: sourceBox, from: 'read' },
+    shapes, pictures,
+    ...(fixed.length ? { fixed } : {}),
+  };
+  return { kind: frame, sheets, groundHex, dark, title, body: hold(ctx, layout, ['body'], withMaster) ?? sub, footer, sub };
+}
+
+function bodyOf(ctx: Ctx, layout: PptxSheet | null, withMaster: boolean): PptxHolder | undefined {
+  return hold(ctx, layout, ['body'], withMaster);
+}
+
+function buildTableForm(deck: Pptx): { form: 'rules' | 'fill' | 'grid' | 'zebra'; head: { fill?: string; ink?: string } } {
+  const t = deck.tableSample();
+  if (!t) return { form: 'rules', head: {} };
+  let form: 'rules' | 'fill' | 'grid' | 'zebra' = 'rules';
+  if (t.headFill && t.vertical) form = 'grid';
+  else if (t.headFill && (t.band || t.cellFill)) form = 'zebra';
+  else if (t.headFill) form = 'fill';
+  else if (t.vertical) form = 'grid';
+  return { form, head: { ...(t.headFill ? { fill: t.headFill } : {}), ...(t.headInk ? { ink: t.headInk } : {}) } };
+}
+
+function collectWeights(deck: Pptx): { major: Set<string>; minor: Set<string> } {
+  const major = new Set<string>(['700']), minor = new Set<string>(['400']);
+  for (const part of [deck.masterPart, ...deck.layoutParts, ...deck.slideParts]) {
+    const root = deck.xml(part);
+    for (const r of [...descendants(root, 'rPr'), ...descendants(root, 'defRPr')]) {
+      const latin = child(r, 'latin');
+      const face = latin ? (attr(latin, 'typeface') ?? '') : '';
+      const bold = attr(r, 'b') === '1';
+      if (face === '+mj-lt') major.add(bold ? '700' : '400');
+      else if (face === '+mn-lt') minor.add(bold ? '700' : '400');
+      else if (face === deck.theme.major && bold) major.add('700');
+      else if (face === deck.theme.minor && bold) minor.add('700');
+    }
+  }
+  return { major, minor };
+}
+
+export interface ReadResult {
+  look: LookJson;
+  pictures: Map<string, Buffer>;
+  summary: string[];
+  notes: string[];
+  slideCount: number;
+}
+
+export function learnPptx(file: string, bytes: Buffer): ReadResult {
+  const deck = new Pptx(path.basename(file), bytes);
+  const general = resolveTemplate(OURS_DIR);
+  const material: MaterialJson = JSON.parse(JSON.stringify(general.material)) as MaterialJson;
+  const refName = (hex: string): string | null => refNameFor(deck, hex);
+  const refOf = (hex: string): string => refName(hex) ?? hex;
+  const notDrawn: string[] = [];
+  const ctx: Ctx = { deck, refName, refOf, material, pictures: new Map(), logos: new Map(), notDrawn };
+
+  // Theme colours: fixed roles read from the theme slots, and the theme's own slot names kept in material.theme.
+  for (const [slot, role] of Object.entries(SLOT_ROLE)) {
+    const hex = deck.theme.slots[slot];
+    if (hex) material.colors[role] = { value: hex, from: 'read' };
+  }
+  if (deck.theme.slots['lt1']) material.colors['on-deep'] = { value: deck.theme.slots['lt1']!, from: 'read' };
+  if (deck.theme.slots['accent1']) material.colors['emphasis'] = { value: deck.theme.slots['accent1']!, from: 'read' };
+  material.theme = {
+    name: { value: deck.theme.name, from: 'read' },
+    colourScheme: { value: deck.theme.colourScheme, from: 'read' },
+    slots: Object.fromEntries(Object.entries(deck.theme.slots).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, { value: v, from: 'read' as const }])),
+    custom: deck.theme.custom.map((c) => ({ name: { value: c.name, from: 'read' as const }, value: { value: c.hex, from: 'read' as const } })),
+  };
+
+  // Faces and weights from the theme font scheme; a name a writer cannot carry is left out with a line.
+  const themeNames = [deck.theme.major, deck.theme.minor, deck.theme.eaMajor, deck.theme.eaMinor];
+  if (themeNames.some((name) => name && !isFamilyName(name))) notDrawn.push('a typeface name with characters a look cannot carry was left out');
+  const majorName = isFamilyName(deck.theme.major) ? deck.theme.major : '';
+  const minorName = isFamilyName(deck.theme.minor) ? deck.theme.minor : '';
+  const eaMajor = isFamilyName(deck.theme.eaMajor) ? deck.theme.eaMajor : '';
+  const eaMinor = isFamilyName(deck.theme.eaMinor) ? deck.theme.eaMinor : '';
+  const families: { family: string; role: 'major' | 'minor' | 'ea' }[] = [];
+  if (majorName) families.push({ family: majorName, role: 'major' });
+  if (minorName && minorName !== majorName) families.push({ family: minorName, role: 'minor' });
+  if (eaMajor && !families.some((f) => f.family === eaMajor)) families.push({ family: eaMajor, role: 'ea' });
+  if (eaMinor && !families.some((f) => f.family === eaMinor)) families.push({ family: eaMinor, role: 'ea' });
+  const weights = collectWeights(deck);
+  material.faces = families.map(({ family, role }) => {
+    const ws = role === 'major' ? [...weights.major] : role === 'minor' ? [...weights.minor] : ['400'];
+    if (role === 'major' && deck.theme.major === deck.theme.minor) for (const w of weights.minor) if (!ws.includes(w)) ws.push(w);
+    const ordered = ws.map((w) => ({ weight: w, style: 'normal', slug: family.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'face' }))
+      .filter((w, i, a) => a.findIndex((x) => x.weight === w.weight) === i);
+    return {
+      family: { value: family, from: 'read' },
+      standIn: { value: false, from: 'read' },
+      weights: ordered.map((w) => ({
+        weight: { value: w.weight, from: 'read' }, style: { value: w.style, from: 'read' },
+        file: { value: `fonts/${w.slug}-${w.weight.replace(/\s+/g, '-')}.woff2`, from: 'read' },
+      })),
+    };
+  });
+  const majorStack = quoteFamily(majorName || minorName || 'sans-serif');
+  const minorStack = quoteFamily(minorName || majorName || 'sans-serif');
+  const tail = ',"Noto Sans SC","PingFang SC",system-ui,sans-serif';
+  material.stacks = {
+    sans: { value: minorStack + tail, from: 'read' },
+    display: { value: majorStack + tail, from: 'read' },
+    figure: { value: majorStack + tail, from: 'read' },
+    doc: { value: minorStack + tail, from: 'read' },
+    mono: { ...general.material.stacks.mono! },
+  };
+  if (general.material.stacks.mono) material.stacks.mono = JSON.parse(JSON.stringify(general.material.stacks.mono)) as Value<string>;
+
+  // Locate layouts and build the four kinds.
+  const layouts = deck.layouts;
+  const plain = layouts.find((l) => l.type === 'obj' && !l.own) ?? layouts.find((l) => l.type === 'obj') ?? layouts[0] ?? null;
+  if (!hold(ctx, plain, ['title'], true) || !bodyOf(ctx, plain, true)) {
+    throw new CliExit(`${file}: the master has no title or no body placeholder; this file cannot give a frame.`, 1);
+  }
+  const content = buildKind(ctx, 'content', plain, true, null);
+  const coverLayout = layouts.find((l) => l.type === 'title' || 'ctrTitle' in l.holders) ?? null;
+  const cover = coverLayout ? buildKind(ctx, 'cover', coverLayout, false, content) : buildKind(ctx, 'cover', plain, true, content);
+  let openerLayout = layouts.find((l) => l.type === 'secHead' && kindDark(l, groundOf(ctx, l), hold(ctx, l, ['title'], false))) ?? null;
+  if (!openerLayout) openerLayout = layouts.find((l) => l.type === 'secHead') ?? null;
+  const section = openerLayout ? buildKind(ctx, 'section', openerLayout, false, content) : buildKind(ctx, 'section', plain, true, content);
+  let darkBuild = section.dark ? section : cover.dark ? cover : content.dark ? content : section;
+  if (!openerLayout && !cover.dark && !content.dark) darkBuild = cover;
+  if (section.dark && openerLayout && !openerLayout.ground) { /* the photograph gives the ground; dk1 is the dark fallback */ }
+
+  // Text pairs per kind: a pair is read only when the words' colour and the ground both came from their file.
+  const pairForKind = (b: KindBuild, titleE: PptxHolder | undefined, bodyE: PptxHolder | undefined, footerE: PptxHolder | undefined) => {
+    const g = (e: PptxHolder | undefined): Value<string> => {
+      const hex = groundUnder(b.sheets, e?.box, b.groundHex);
+      const name = ctx.refOf(hex);
+      return name.startsWith('#') ? { value: name, from: 'read' } : { value: name, from: 'read' };
+    };
+    return {
+      title: pairOf(ctx, titleE, g(titleE), b.dark),
+      body: pairOf(ctx, bodyE, g(bodyE), b.dark),
+      footer: pairOf(ctx, footerE, g(footerE), b.dark),
+    };
+  };
+  const pairs = {
+    content: pairForKind(content, content.title, content.body, content.footer),
+    cover: pairForKind(cover, cover.title, cover.sub ?? cover.body, cover.footer),
+    dark: pairForKind(darkBuild, darkBuild.title, darkBuild.body ?? darkBuild.sub, darkBuild.footer),
+    section: pairForKind(section, section.title, section.sub ?? section.body, section.footer),
+  };
+  material.textPairs = pairs;
+
+  // Parts: what the file states; design choices stay open for the agent as chosen items.
+  const chosenS = (): Value<string> => ({ value: '', from: 'chosen' });
+  const chosenN = (): Value<number> => ({ value: 0, from: 'chosen' });
+  const titleColour = content.title?.colour ? refOf(content.title.colour) : 'ink';
+  const footerColour = content.footer?.colour ? refOf(content.footer.colour) : 'quiet';
+  const table = buildTableForm(deck);
+  material.parts = {
+    title: {
+      color: { value: titleColour, from: 'read' }, face: { value: 'display', from: 'read' },
+      weight: { value: content.title?.bold ? 700 : 700, from: 'read' },
+    },
+    label: {
+      color: { value: footerColour, from: 'read' }, face: { value: 'sans', from: 'read' },
+      weight: { value: content.footer?.bold ? 700 : 400, from: 'read' },
+    },
+    keyCard: { ground: chosenS(), ink: chosenS(), rule: chosenS(), em: chosenS() },
+    tableHead: table.head.fill && table.head.ink
+      ? { color: { value: refOf(table.head.ink), from: 'read' }, ground: { value: refOf(table.head.fill), from: 'read' }, rule: { value: refOf(table.head.fill), from: 'read' } }
+      : { color: chosenS(), ground: chosenS(), rule: chosenS() },
+    figureMain: { color: chosenS() },
+    cornerFactor: chosenN(),
+    figureFace: chosenS(),
+    emphasis: { color: chosenS() },
+    mark: { color: chosenS() },
+  };
+  material.forms = {
+    table: { value: table.form, from: 'read' },
+    numbers: { value: '' as 'rules', from: 'chosen' },
+    sectionMark: { value: '' as 'bar', from: 'chosen' },
+  };
+  // Corners and shell start from our own look; nothing in the file states them.
+  material.corners = JSON.parse(JSON.stringify(general.material.corners)) as MaterialJson['corners'];
+  material.shell = JSON.parse(JSON.stringify(general.material.shell)) as MaterialJson['shell'];
+
+  // Logos: choose the part used on light grounds and the part used on dark grounds.
+  const logoParts = [...ctx.logos.entries()].sort(([a], [b]) => a.localeCompare(b));
+  const ext = (p: string): string => path.extname(p).toLowerCase() || '.png';
+  if (logoParts.length) {
+    const lightPart = logoParts.find(([, u]) => u.light)?.[0] ?? logoParts[0]![0];
+    const darkPart = logoParts.find(([, u]) => u.dark)?.[0] ?? lightPart;
+    const lFile = `pictures/logo-light${ext(lightPart)}`;
+    ctx.pictures.set(lFile, deck.media(lightPart));
+    let lightVal: Value<{ kind: 'img'; file: string }> = { value: { kind: 'img', file: lFile }, from: 'read' };
+    let darkVal: Value<{ kind: 'img'; file: string }> = lightVal;
+    if (darkPart !== lightPart) {
+      const dFile = `pictures/logo-dark${ext(darkPart)}`;
+      ctx.pictures.set(dFile, deck.media(darkPart));
+      darkVal = { value: { kind: 'img', file: dFile }, from: 'read' };
+    }
+    material.logos = { light: lightVal, dark: darkVal };
+  } else {
+    material.logos = { light: { value: { kind: 'none' }, from: 'ours' }, dark: { value: { kind: 'none' }, from: 'ours' } };
+  }
+
+  // Their layouts are named, not learned.
+  const layoutNames = layouts.map((l) => l.name).filter(Boolean);
+  for (const name of layoutNames) notDrawn.push(`their layout ${name}: arranged by our layouts`);
+  if (deck.names.some((n) => /^ppt\/fonts\//.test(n))) notDrawn.push('an embedded font file is not extracted');
+  const not_drawn = [...new Set(notDrawn)].sort();
+  const frame: FrameJson = {
+    canvas: [CANVAS_W, CANVAS_H],
+    kinds: { content: content.kind, cover: cover.kind, dark: darkBuild.kind, section: section.kind },
+    not_drawn,
+  };
+  const id = slugName(file);
+  const look: LookJson = {
+    source: {
+      id, name: titleCase(id), learnedFrom: { name: path.basename(file), sha256: sha256(bytes) },
+      materialOnly: false, frameHash: null, fingerprint: {}, sealed: { by: '', at: '' },
+    },
+    frame, material, house: [],
+  };
+
+  let layoutIds: string[] = [];
+  try {
+    const html = fs.readFileSync(path.join(PAYLOAD, 'deck-guidebook.html'), 'utf8');
+    const mm = /<script id="deck-manifest"[^>]*>([\s\S]*?)<\/script>/.exec(html);
+    if (mm) layoutIds = (JSON.parse(mm[1]!) as { slides: { id: string }[] }).slides.map((x) => x.id);
+  } catch { /* the guidebook is not built here */ }
+  const left = excludedLayouts(layoutIds, frame.kinds.content.body.box);
+  const summary = summaryLines(deck, frame, material, ctx, not_drawn);
+  if (left.length) for (const x of left) summary.push(`Left out for this look: ${x.id} — it needs a body box of at least ${x.need.w} x ${x.need.h}, and this look's body box is ${x.body[2]} x ${x.body[3]}.`);
+  else summary.push('Left out for this look: no layout.');
+  const notes = contrastNotes(material);
+  return { look, pictures: ctx.pictures, summary, notes, slideCount: deck.slideParts.length };
+}
+
+function contrastRatio(a: string, b: string): number | null {
+  const rgb = (hex: string): [number, number, number] | null => {
+    const m = /^#([0-9a-fA-F]{6})/.exec(hex);
+    if (!m) return null;
+    return [0, 2, 4].map((i) => parseInt(m[1]!.slice(i, i + 2), 16)) as [number, number, number];
+  };
+  const la = (c: [number, number, number]): number => {
+    const a2 = c.map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * a2[0]! + 0.7152 * a2[1]! + 0.0722 * a2[2]!;
+  };
+  const ca = rgb(a), cb = rgb(b);
+  if (!ca || !cb) return null;
+  const x = la(ca), y = la(cb);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+function colourHexOf(m: MaterialJson, v: string): string | null {
+  const hit = m.colors[v];
+  return hit ? hit.value : v.startsWith('#') ? v : null;
+}
+
+export function contrastNotes(m: MaterialJson): string[] {
+  const notes: string[] = [];
+  for (const kind of KIND_NAMES) {
+    const p = m.textPairs[kind];
+    for (const part of ['title', 'body', 'footer'] as const) {
+      const pair = p[part];
+      if (pair.from !== 'read' && pair.from !== 'measured') continue;
+      const fg = colourHexOf(m, pair.color.value), bg = colourHexOf(m, pair.ground.value);
+      if (!fg || !bg) continue;
+      const c = contrastRatio(fg, bg);
+      if (c === null) continue;
+      if (c + 1e-9 < 4.5) notes.push(`textPairs.${kind}.${part}: ${c.toFixed(2)}:1 (${pair.color.value} on ${pair.ground.value}; a read pair; a person decides)`);
+    }
+  }
+  return notes;
+}
+
+function summaryLines(deck: Pptx, frame: FrameJson, m: MaterialJson, ctx: Ctx, notDrawn: string[]): string[] {
+  const out: string[] = [];
+  out.push(`Theme: ${deck.theme.name || '(none)'} · colour scheme ${deck.theme.colourScheme || '(none)'}${m.theme ? '' : ''}`);
+  const uses = (name: string): string => {
+    const where: string[] = [];
+    for (const kind of KIND_NAMES) {
+      const k = frame.kinds[kind];
+      if (k.ground.value === name) where.push(`${kind} ground`);
+      const shapes = k.shapes.filter((x) => x.fill.value === name).length;
+      if (shapes) where.push(`${kind} shapes`);
+      for (const role of ['title', 'body', 'footer'] as const) {
+        const pair = m.textPairs[kind][role];
+        if (pair.color.value === name) where.push(`${kind} ${role}`);
+        if (pair.ground.value === name) where.push(`${kind} ${role} ground`);
+      }
+    }
+    const parts: [string, string | undefined][] = [
+      ['title', m.parts.title.color.value], ['label', m.parts.label.color.value], ['keyCard', m.parts.keyCard.ground.value],
+      ['tableHead', m.parts.tableHead.ground.value], ['figureMain', m.parts.figureMain.color.value],
+      ['emphasis', m.parts.emphasis.color.value], ['mark', m.parts.mark.color.value],
+    ];
+    for (const [k, v] of parts) if (v === name) where.push(`part ${k}`);
+    return [...new Set(where)].join(', ');
+  };
+  for (const [slot, hex] of Object.entries(deck.theme.slots)) {
+    const role = ctx.refName(hex) ?? 'not a named role';
+    const u = ctx.refName(hex) ? uses(ctx.refName(hex)!) : '';
+    out.push(`  colour ${slot}: ${hex} (${role})${u ? ` — ${u}` : ''}`);
+  }
+  for (const c of deck.theme.custom) {
+    const role = ctx.refName(c.hex) ?? 'not a named role';
+    const u = ctx.refName(c.hex) ? uses(ctx.refName(c.hex)!) : '';
+    out.push(`  colour ${c.name}: ${c.hex} (${role})${u ? ` — ${u}` : ''}`);
+  }
+  for (const kind of KIND_NAMES) {
+    const k = frame.kinds[kind];
+    out.push(`  ${kind}: ground ${k.ground.value}, title [${k.title.box.join(', ')}], body [${k.body.box.join(', ')}]`);
+  }
+  const faces = m.faces.map((f) => `${f.family.value} (${f.weights.map((w) => w.weight.value).join(', ')})`).join('; ');
+  out.push(`Faces: ${faces || '(none)'}`);
+  out.push(`Not drawn: ${notDrawn.length ? notDrawn.join('; ') : 'none'}`);
+  return out;
+}
+
+export async function readTemplate(file: string, outDir: string, pages: string | undefined, fonts: string[]): Promise<void> {
+  const ext = path.extname(file).toLowerCase();
+  if (ext === '.docx' || ext === '.dotx' || ext === '.pdf') throw new CliExit(`${path.basename(file)}: reading a ${ext.slice(1)} comes in a later version.`, 1);
+  if (ext !== '.pptx' && ext !== '.potx') throw new CliExit(`${path.basename(file)}: template read reads a PowerPoint file (.pptx).`, 1);
+  const absOut = path.resolve(outDir);
+  if (fs.existsSync(absOut)) {
+    if (!fs.statSync(absOut).isDirectory() || fs.readdirSync(absOut).length) throw new CliExit(`template read: --out ${outDir} must be new or empty.`, 1);
+  }
+  let result: ReadResult;
+  try {
+    const bytes = fs.readFileSync(path.resolve(file));
+    result = learnPptx(path.resolve(file), bytes);
+  } catch (e) {
+    if (e instanceof ZipRefusal) throw new CliExit(`template read: refused ${path.basename(file)}: ${e.message}`, 1);
+    if (e instanceof CliExit) throw e;
+    throw new CliExit(`template read: refused ${path.basename(file)}: ${e instanceof Error ? e.message : String(e)}`, 1);
+  }
+  // --font: their face=file@weight adds a file (or stand-in) to a face.
+  for (const spec of fonts) {
+    const m = /^(.+?)=(.+?)@([0-9 ]+)$/.exec(spec);
+    if (!m) throw new CliExit(`template read: --font "${spec}" must be <their face>=<file>@<weight>.`, 1);
+    const [, faceName, fontFile, weight] = m;
+    if (!isFamilyName(faceName) || !isWeightValue(weight!.trim())) throw new CliExit('template read: --font must name a plain face and a weight from 100 to 900 in steps of 100.', 1);
+    const src = path.resolve(fontFile!);
+    if (!fs.existsSync(src)) throw new CliExit(`template read: font file ${fontFile} does not exist.`, 1);
+    const data = fs.readFileSync(src);
+    const fname = path.basename(src);
+    const target = `fonts/${fname}`;
+    result.pictures.set(target, data);
+    let face = result.look.material.faces.find((f) => f.family.value === faceName);
+    if (!face) {
+      face = { family: { value: faceName!, from: 'read' }, standIn: { value: false, from: 'read' }, weights: [] };
+      result.look.material.faces.push(face);
+    }
+    const existing = face.weights.find((w) => w.weight.value === weight!.trim());
+    const wVal: Value<string> = { value: weight!.trim(), from: 'read' };
+    if (existing) existing.file = { value: target, from: 'read' };
+    else face.weights.push({ weight: wVal, style: { value: 'normal', from: 'read' }, file: { value: target, from: 'read' } });
+  }
+  let pageBuffers: Map<string, Buffer> | undefined;
+  if (pages) {
+    const drawn = await renderPdfPages(pages);
+    if (drawn.count !== result.slideCount) {
+      throw new CliExit(`template read: refused ${path.basename(pages)}: the PDF has ${drawn.count} pages but the presentation has ${result.slideCount} slides.`, 1);
+    }
+    pageBuffers = drawn.pages;
+  }
+  writeResult(result, absOut, pageBuffers);
+  console.log(`template ${result.look.source.id} read from ${path.basename(file)}:`);
+  for (const line of result.summary) console.log(line);
+  for (const n of result.notes) console.log(`note ${n}`);
+  if (!pages) console.log('note theirs/: no --pages PDF was given, so no pictures of their pages were written; template proof says what is missing and template seal refuses.');
+}
+
+export function writeResult(result: ReadResult, absOut: string, pageBuffers?: Map<string, Buffer>): void {
+  fs.mkdirSync(absOut, { recursive: true });
+  const look = result.look;
+  look.source.frameHash = frameHash(look.frame);
+  fs.writeFileSync(path.join(absOut, LOOK_FILE), stableJson(look));
+  for (const [rel, data] of [...result.pictures.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const target = path.join(absOut, rel);
+    if (!path.resolve(target).startsWith(absOut + path.sep)) throw new CliExit('template read: refused a path outside --out.', 1);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, data);
+  }
+  if (pageBuffers) {
+    fs.mkdirSync(path.join(absOut, 'theirs'), { recursive: true });
+    for (const [name, data] of [...pageBuffers.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+      const target = path.join(absOut, 'theirs', name);
+      if (!path.resolve(target).startsWith(absOut + path.sep)) throw new CliExit('template read: refused a path outside --out.', 1);
+      fs.writeFileSync(target, data);
+    }
+  }
+}
