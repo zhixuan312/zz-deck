@@ -174,7 +174,7 @@ out="$(zz-deck template read "$T/read-sample.pptx" --pages "$T/many-pages.pdf" -
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'PDF has 1000 pages' && [ ! -e "$V/r-many/look.json" ]; then echo "ok    read refuses a 1000-page PDF on its count before drawing"; else echo "FAIL  read 1000-page count: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
 # template proof works on a sealed look, in both languages.
 out="$(zz-deck template proof "$V/product.en-US/template" --lang en-US --out "$V/proof-en.html" 2>&1)"; rc=$?; keep "$out"
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'proof for dockline' && [ -s "$V/proof-en.html" ]; then echo "ok    template proof writes an en-US proof"; else echo "FAIL  template proof en: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'proof for tessimer' && [ -s "$V/proof-en.html" ]; then echo "ok    template proof writes an en-US proof"; else echo "FAIL  template proof en: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(zz-deck template proof "$V/product.en-US/template" --lang zh-CN --out "$V/proof-zh.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && [ -s "$V/proof-zh.html" ]; then echo "ok    template proof writes a zh-CN proof"; else echo "FAIL  template proof zh: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 fam_accent="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).family.general.pigment' "$S/packages/deck/assets/family.json")"
