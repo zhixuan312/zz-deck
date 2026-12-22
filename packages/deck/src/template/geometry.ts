@@ -349,6 +349,9 @@ export function learnedCss(rt: ResolvedTemplate): string {
     section: `${NR} .slide:has(.section):not(:has(.cover))`,
   };
   const ink = (name: string): string => name.startsWith('#') ? cssColor(name) : colourCss(name);
+  // Their page number stays in its frame box when the chapter line takes the foot: the chapter line is ours.
+  rules.push(`${NR} .slide:has(.section):has(>.talk)>.foot{display:flex}`);
+  rules.push(`${NR} .slide:has(.section):has(>.talk)>.foot>.source{display:none}`);
   // The frame's kind decides the ground and the words' pair; our data-ground does not move theirs.
   for (const kind of KIND_NAMES) {
     const k = f.kinds[kind];
