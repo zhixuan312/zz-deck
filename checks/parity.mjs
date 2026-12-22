@@ -87,7 +87,7 @@ function normalize(text) {
   out = out.replace(/ --brand (\S*?)brand\.json/g, ' --template $1template');
   out = out.split('Fill its lines from the material').join('Fill its five lines from the material');
   out = out.split('article.md, brand.json, brief.md, slides.html').join('<EXAMPLE-FILES>')
-    .split('article.md, brief.md, slides.html, template/house.md, template/material.json, template/template.json').join('<EXAMPLE-FILES>');
+    .split('article.md, brief.md, slides.html, template/look.json').join('<EXAMPLE-FILES>');
   out = guideWording(out);
   for (const root of new Set([ROOT_REF, ROOT_NEW, fs.realpathSync(ROOT_REF), fs.realpathSync(ROOT_NEW)])) out = out.split(root).join('<ROOT>');
   return out;

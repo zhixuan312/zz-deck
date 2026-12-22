@@ -183,7 +183,7 @@ export function build(args: BuildArgs): void {
   }
   let rt;
   try {
-    rt = resolveTemplate(args.template ?? path.join(PAYLOAD, 'templates', 'ours'));
+    rt = resolveTemplate(args.template ?? path.join(PAYLOAD, 'templates', 'general'));
   } catch (e) {
     fail(`Cannot read the template ${args.template ?? 'ours'}. ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -230,7 +230,7 @@ export function build(args: BuildArgs): void {
   }
   if (wrong.length) fail('Not built.\n- ' + [...new Set(wrong)].join('\n- '));
   const sign = signMarkup(rt);
-  const signsJson = pyJsonDumps(sign ? { [rt.template.id]: sign } : {}).replaceAll('<', '\\u003c');
+  const signsJson = pyJsonDumps(sign ? { [rt.source.id]: sign } : {}).replaceAll('<', '\\u003c');
   base = base.replace('/*SIGNS*/{}', () => signsJson)
     .replace('/*TEMPLATE*/', () => renderCss(rt))
     .replace('<!--TEMPLATE_FONTS-->', () => renderFonts(rt))
@@ -246,7 +246,7 @@ export function build(args: BuildArgs): void {
     const manifest = { name: args.title, version: meta().version, slides: entries, audience, ...about };
     const metaJson = pyJsonDumps(manifest, { ensureAscii: false }).replaceAll('<', '\\u003c');
     let deck = base.replace(marker, () => `${body}\n<script id="deck-manifest" type="application/json">${metaJson}</script>`);
-    deck = deck.replace('<html lang="en" data-product="general">', () => `<html lang="${htmlEscape(args.lang)}" data-product="${htmlEscape(rt.template.id)}">`);
+    deck = deck.replace('<html lang="en" data-product="general">', () => `<html lang="${htmlEscape(args.lang)}" data-product="${htmlEscape(rt.source.id)}">`);
     deck = deck.replace('<title>ZZ Deck</title>', () => `<title>${htmlEscape(args.title!)}</title>`);
     fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
     fs.writeFileSync(outPath, deck, 'utf8');

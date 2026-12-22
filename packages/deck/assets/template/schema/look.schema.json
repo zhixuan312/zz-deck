@@ -1,0 +1,1067 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zz-deck/template/look.schema.json",
+  "title": "look.json",
+  "description": "A company's look: its source and seal, the frame of each page kind, the material it draws with, and its house lines. Every design value carries from. Type sizes are the engine's and are not stored.",
+  "$defs": {
+    "from": {
+      "enum": [
+        "read",
+        "measured",
+        "chosen",
+        "ours"
+      ]
+    },
+    "box": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        }
+      ],
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "boxValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "box",
+        "from"
+      ],
+      "properties": {
+        "box": {
+          "$ref": "#/$defs/box"
+        },
+        "from": {
+          "$ref": "#/$defs/from"
+        },
+        "page": {
+          "type": "string",
+          "description": "Required when from is chosen: a picture in theirs/."
+        }
+      }
+    },
+    "value": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "from"
+      ],
+      "properties": {
+        "value": {},
+        "from": {
+          "$ref": "#/$defs/from"
+        },
+        "page": {
+          "type": "string"
+        }
+      }
+    },
+    "stringValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "from"
+      ],
+      "properties": {
+        "value": {
+          "type": "string"
+        },
+        "from": {
+          "$ref": "#/$defs/from"
+        },
+        "page": {
+          "type": "string"
+        }
+      }
+    },
+    "numberValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "from"
+      ],
+      "properties": {
+        "value": {
+          "type": "number"
+        },
+        "from": {
+          "$ref": "#/$defs/from"
+        },
+        "page": {
+          "type": "string"
+        }
+      }
+    },
+    "boolValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "from"
+      ],
+      "properties": {
+        "value": {
+          "type": "boolean"
+        },
+        "from": {
+          "$ref": "#/$defs/from"
+        },
+        "page": {
+          "type": "string"
+        }
+      }
+    },
+    "textPair": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "color",
+        "ground",
+        "from"
+      ],
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/stringValue",
+          "description": "A colour name in colors."
+        },
+        "ground": {
+          "$ref": "#/$defs/stringValue",
+          "description": "A colour name in colors."
+        },
+        "from": {
+          "$ref": "#/$defs/from",
+          "description": "Who states the pair. read or measured with a read colour and ground is theirs: under 4.5:1 it is a note, not a refusal."
+        },
+        "page": {
+          "type": "string"
+        }
+      }
+    },
+    "logo": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "none"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "file"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "img",
+                "svg"
+              ]
+            },
+            "file": {
+              "type": "string"
+            },
+            "alt": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ],
+          "properties": {
+            "kind": {
+              "const": "text"
+            },
+            "text": {
+              "type": "string"
+            },
+            "alt": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "source",
+    "frame",
+    "material",
+    "house"
+  ],
+  "properties": {
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "learnedFrom",
+        "materialOnly",
+        "frameHash",
+        "fingerprint",
+        "sealed"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "learnedFrom": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "sha256"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            }
+          ]
+        },
+        "materialOnly": {
+          "type": "boolean",
+          "description": "True when the look carries material, house and pictures only; it takes our frame and fonts."
+        },
+        "frameHash": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          ],
+          "description": "The sha256 of the canonical frame section; null for a material-only look."
+        },
+        "fingerprint": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "description": "sha256 of every file in the folder, including look.json itself (computed with the fingerprint and sealed fields empty)."
+        },
+        "sealed": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "by",
+            "at"
+          ],
+          "properties": {
+            "by": {
+              "type": "string"
+            },
+            "at": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "frame": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "canvas",
+            "kinds",
+            "not_drawn"
+          ],
+          "properties": {
+            "canvas": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "const": 1440
+                },
+                {
+                  "const": 810
+                }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "kinds": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "content",
+                "cover",
+                "dark",
+                "section"
+              ],
+              "patternProperties": {
+                "^(content|cover|dark|section)$": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ground",
+                    "dark",
+                    "title",
+                    "body",
+                    "logos",
+                    "label",
+                    "titleMark",
+                    "page",
+                    "source",
+                    "shapes",
+                    "pictures"
+                  ],
+                  "properties": {
+                    "ground": {
+                      "$ref": "#/$defs/value",
+                      "description": "A colour name from material."
+                    },
+                    "dark": {
+                      "$ref": "#/$defs/value"
+                    },
+                    "title": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "box",
+                        "from"
+                      ],
+                      "properties": {
+                        "box": {
+                          "$ref": "#/$defs/box"
+                        },
+                        "from": {
+                          "$ref": "#/$defs/from"
+                        },
+                        "page": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "body": {
+                      "$ref": "#/$defs/boxValue"
+                    },
+                    "logos": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/boxValue"
+                      }
+                    },
+                    "label": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "box",
+                        "text",
+                        "from"
+                      ],
+                      "properties": {
+                        "box": {
+                          "$ref": "#/$defs/box"
+                        },
+                        "text": {
+                          "$ref": "#/$defs/value"
+                        },
+                        "from": {
+                          "$ref": "#/$defs/from"
+                        },
+                        "page": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "titleMark": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "$ref": "#/$defs/boxValue"
+                        }
+                      ]
+                    },
+                    "page": {
+                      "$ref": "#/$defs/boxValue"
+                    },
+                    "source": {
+                      "$ref": "#/$defs/boxValue"
+                    },
+                    "shapes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "rect",
+                          "fill"
+                        ],
+                        "properties": {
+                          "rect": {
+                            "$ref": "#/$defs/boxValue"
+                          },
+                          "fill": {
+                            "$ref": "#/$defs/value"
+                          },
+                          "radius": {
+                            "$ref": "#/$defs/value"
+                          }
+                        }
+                      }
+                    },
+                    "pictures": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "file",
+                          "box"
+                        ],
+                        "properties": {
+                          "file": {
+                            "$ref": "#/$defs/value"
+                          },
+                          "box": {
+                            "$ref": "#/$defs/boxValue"
+                          },
+                          "fit": {
+                            "$ref": "#/$defs/value"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "not_drawn": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ],
+      "description": "Null for a material-only look; otherwise the canvas, boxes per kind and not_drawn."
+    },
+    "material": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://zz-deck/template/material.schema.json",
+      "title": "material",
+      "description": "The named colours, faces, parts, forms, text pairs, corners, shell and logos a template draws with. Every value carries from.",
+      "$defs": {
+        "from": {
+          "enum": [
+            "read",
+            "measured",
+            "chosen",
+            "ours"
+          ]
+        },
+        "stringValue": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "from"
+          ],
+          "properties": {
+            "value": {
+              "type": "string"
+            },
+            "from": {
+              "$ref": "#/$defs/from"
+            },
+            "page": {
+              "type": "string"
+            }
+          }
+        },
+        "numberValue": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "from"
+          ],
+          "properties": {
+            "value": {
+              "type": "number"
+            },
+            "from": {
+              "$ref": "#/$defs/from"
+            },
+            "page": {
+              "type": "string"
+            }
+          }
+        },
+        "boolValue": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "from"
+          ],
+          "properties": {
+            "value": {
+              "type": "boolean"
+            },
+            "from": {
+              "$ref": "#/$defs/from"
+            },
+            "page": {
+              "type": "string"
+            }
+          }
+        },
+        "textPair": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "color",
+            "ground",
+            "from"
+          ],
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/stringValue",
+              "description": "A colour name in colors."
+            },
+            "ground": {
+              "$ref": "#/$defs/stringValue",
+              "description": "A colour name in colors."
+            },
+            "from": {
+              "$ref": "#/$defs/from",
+              "description": "Who states the pair. read or measured with a read colour and ground is theirs: under 4.5:1 it is a note, not a refusal."
+            },
+            "page": {
+              "type": "string"
+            }
+          }
+        },
+        "logo": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "none"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "file"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "img",
+                    "svg"
+                  ]
+                },
+                "file": {
+                  "type": "string"
+                },
+                "alt": {
+                  "type": "string"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "text"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "text"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "alt": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "colors",
+        "faces",
+        "stacks",
+        "parts",
+        "forms",
+        "textPairs",
+        "corners",
+        "shell",
+        "logos"
+      ],
+      "properties": {
+        "colors": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/stringValue"
+          },
+          "description": "The fixed colour names: ink, white, shell, paper, quiet, hair, accent, deep, mid, pale, mist, whisper, part-line, part-1 to part-4, focus, press, emphasis, on-deep and its variants, shadows, field-line, presenting, backdrop, disabled, transparent."
+        },
+        "faces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "family",
+              "standIn",
+              "weights"
+            ],
+            "properties": {
+              "family": {
+                "$ref": "#/$defs/stringValue"
+              },
+              "standIn": {
+                "$ref": "#/$defs/boolValue"
+              },
+              "standsFor": {
+                "$ref": "#/$defs/stringValue",
+                "description": "Required when standIn is true: the face this one stands in for."
+              },
+              "weights": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "weight",
+                    "style",
+                    "file"
+                  ],
+                  "properties": {
+                    "weight": {
+                      "$ref": "#/$defs/stringValue"
+                    },
+                    "style": {
+                      "$ref": "#/$defs/stringValue"
+                    },
+                    "file": {
+                      "$ref": "#/$defs/stringValue",
+                      "description": "A font file in fonts/."
+                    },
+                    "licence": {
+                      "$ref": "#/$defs/stringValue",
+                      "description": "A licence file in fonts/."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "stacks": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sans",
+            "display",
+            "figure",
+            "doc",
+            "mono"
+          ],
+          "properties": {
+            "sans": {
+              "$ref": "#/$defs/stringValue"
+            },
+            "display": {
+              "$ref": "#/$defs/stringValue"
+            },
+            "figure": {
+              "$ref": "#/$defs/stringValue"
+            },
+            "doc": {
+              "$ref": "#/$defs/stringValue"
+            },
+            "mono": {
+              "$ref": "#/$defs/stringValue"
+            }
+          }
+        },
+        "parts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "title",
+            "label",
+            "keyCard",
+            "tableHead",
+            "figureMain",
+            "cornerFactor",
+            "figureFace",
+            "emphasis",
+            "mark"
+          ],
+          "properties": {
+            "title": {
+              "type": "object",
+              "properties": {
+                "color": {
+                  "$ref": "#/$defs/stringValue"
+                },
+                "face": {
+                  "$ref": "#/$defs/stringValue"
+                },
+                "weight": {
+                  "$ref": "#/$defs/numberValue"
+                }
+              }
+            },
+            "label": {
+              "type": "object",
+              "properties": {
+                "color": {
+                  "$ref": "#/$defs/stringValue"
+                },
+                "face": {
+                  "$ref": "#/$defs/stringValue"
+                },
+                "weight": {
+                  "$ref": "#/$defs/numberValue"
+                }
+              }
+            },
+            "keyCard": {
+              "type": "object",
+              "properties": {
+                "ground": {
+                  "$ref": "#/$defs/stringValue"
+                },
+                "ink": {
+                  "$ref": "#/$defs/stringValue"
+                },
+                "rule": {
+                  "$ref": "#/$defs/stringValue"
+                },
+                "em": {
+                  "$ref": "#/$defs/stringValue"
+                }
+              }
+            },
+            "tableHead": {
+              "type": "object",
+              "properties": {
+                "color": {
+                  "$ref": "#/$defs/stringValue"
+                },
+                "ground": {
+                  "$ref": "#/$defs/stringValue"
+                },
+                "rule": {
+                  "$ref": "#/$defs/stringValue"
+                }
+              }
+            },
+            "figureMain": {
+              "type": "object",
+              "properties": {
+                "color": {
+                  "$ref": "#/$defs/stringValue"
+                }
+              }
+            },
+            "cornerFactor": {
+              "$ref": "#/$defs/numberValue"
+            },
+            "figureFace": {
+              "$ref": "#/$defs/stringValue"
+            },
+            "emphasis": {
+              "type": "object",
+              "properties": {
+                "color": {
+                  "$ref": "#/$defs/stringValue"
+                }
+              }
+            },
+            "mark": {
+              "type": "object",
+              "properties": {
+                "color": {
+                  "$ref": "#/$defs/stringValue"
+                }
+              }
+            }
+          }
+        },
+        "forms": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "numbers",
+            "table",
+            "sectionMark"
+          ],
+          "properties": {
+            "numbers": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "from"
+              ],
+              "properties": {
+                "value": {
+                  "enum": [
+                    "rules",
+                    "tiles",
+                    "ledger",
+                    "strip"
+                  ]
+                },
+                "from": {
+                  "$ref": "#/$defs/from"
+                },
+                "page": {
+                  "type": "string"
+                }
+              }
+            },
+            "table": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "from"
+              ],
+              "properties": {
+                "value": {
+                  "enum": [
+                    "rules",
+                    "fill",
+                    "grid",
+                    "zebra"
+                  ]
+                },
+                "from": {
+                  "$ref": "#/$defs/from"
+                },
+                "page": {
+                  "type": "string"
+                }
+              }
+            },
+            "sectionMark": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "from"
+              ],
+              "properties": {
+                "value": {
+                  "enum": [
+                    "bar",
+                    "rule"
+                  ]
+                },
+                "from": {
+                  "$ref": "#/$defs/from"
+                },
+                "page": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "textPairs": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "content",
+            "cover",
+            "dark",
+            "section"
+          ],
+          "patternProperties": {
+            "^(content|cover|dark|section)$": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "body",
+                "footer"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/textPair"
+                },
+                "body": {
+                  "$ref": "#/$defs/textPair"
+                },
+                "footer": {
+                  "$ref": "#/$defs/textPair"
+                }
+              }
+            }
+          }
+        },
+        "corners": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/stringValue"
+          },
+          "description": "The fixed corner names: card, r2, r3, control, tile, box, chip, tiny, panel, code, small, sheet, pill, circle, reading, node-end, sheet-top, small-top, r2-top, r2-bottom."
+        },
+        "shell": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "bar",
+            "door",
+            "doc"
+          ],
+          "properties": {
+            "bar": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/stringValue"
+              }
+            },
+            "door": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/stringValue"
+              }
+            },
+            "doc": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/stringValue"
+              }
+            }
+          }
+        },
+        "logos": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "light",
+            "dark"
+          ],
+          "properties": {
+            "light": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "from"
+              ],
+              "properties": {
+                "value": {
+                  "$ref": "#/$defs/logo"
+                },
+                "from": {
+                  "$ref": "#/$defs/from"
+                },
+                "page": {
+                  "type": "string"
+                }
+              }
+            },
+            "dark": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "from"
+              ],
+              "properties": {
+                "value": {
+                  "$ref": "#/$defs/logo"
+                },
+                "from": {
+                  "$ref": "#/$defs/from"
+                },
+                "page": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "house": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "string"
+      },
+      "description": "At most ten lines, each naming a page of theirs: <page> | <layout or *> | <rule>."
+    }
+  }
+}

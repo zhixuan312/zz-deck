@@ -1,3 +1,0 @@
-- ours | * | A dark test template with light words on dark grounds and the viewer's own light shell.
-- ours | finding | Keep the number large and gold on the left.
-- ours | cover | Open on the claim with the light logo at the top right.

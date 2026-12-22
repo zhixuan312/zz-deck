@@ -133,7 +133,7 @@ try {
   }
   // Each family preset, old --product and new material-only template.
   const productWorkOld = path.join(REF, 'work', 'product.en-US'), productWorkNew = path.join(NEW, 'work', 'product.en-US');
-  const presets = fs.readdirSync(path.join(ROOT, 'packages/deck/assets/templates')).filter((d) => d !== 'ours').sort();
+  const presets = fs.readdirSync(path.join(ROOT, 'packages/deck/assets/templates')).filter((d) => d !== 'general').sort();
   for (const key of presets) {
     const oh = path.join(REF, 'out', `preset-${key}.html`), nh = path.join(NEW, 'out', `preset-${key}.html`);
     oldBuild(['deck', 'build', path.join(productWorkOld, 'slides.html'), '--doc', path.join(productWorkOld, 'article.md'), '--lang', 'en-US', '--product', key, '--out', oh]);

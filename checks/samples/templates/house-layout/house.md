@@ -1,1 +1,0 @@
-- ours | no-such-layout | A rule that names a missing layout.

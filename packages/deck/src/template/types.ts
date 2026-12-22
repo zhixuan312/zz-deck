@@ -35,7 +35,7 @@ export type LogoValue =
   | { kind: 'svg'; file: string; alt?: string }
   | { kind: 'text'; text: string; alt?: string };
 
-export interface PartTitle { color: Value<string>; face: Value<string>; weight: Value<number>; size: Value<number> }
+export interface PartTitle { color: Value<string>; face: Value<string>; weight: Value<number> }
 export interface PartLabel { color: Value<string>; face: Value<string>; weight: Value<number> }
 export interface PartKeyCard { ground: Value<string>; ink: Value<string>; rule: Value<string>; em: Value<string> }
 export interface PartTableHead { color: Value<string>; ground: Value<string>; rule: Value<string> }
@@ -93,7 +93,7 @@ export interface FramePicture {
 export interface FrameKind {
   ground: Value<string>;
   dark: Value<boolean>;
-  title: { box: Box; size: Value<number>; from: From; page?: string };
+  title: { box: Box; from: From; page?: string };
   body: BoxValue;
   logos: BoxValue[];
   label: { box: Box; text: Value<string>; from: From; page?: string };
@@ -104,35 +104,37 @@ export interface FrameKind {
   pictures: FramePicture[];
 }
 
-export interface FrameLayout {
-  name: Value<string>;
-  [key: string]: Value<string> | BoxValue;
-}
-
 export interface FrameJson {
   canvas: [number, number];
   kinds: Record<'content' | 'cover' | 'dark' | 'section', FrameKind>;
-  layouts: FrameLayout[];
   not_drawn: string[];
 }
 
-export interface TemplateJson {
+export interface LookSource {
   id: string;
   name: string;
   learnedFrom: { name: string; sha256: string } | null;
   materialOnly: boolean;
+  frameHash: string | null;
   fingerprint: Record<string, string>;
   sealed: { by: string; at: string };
+}
+
+export interface LookJson {
+  source: LookSource;
+  frame: FrameJson | null;
+  material: MaterialJson;
+  house: string[];
 }
 
 export interface ResolvedTemplate {
   dir: string;
   baseDir: string;
   materialOnly: boolean;
-  template: TemplateJson;
+  source: LookSource;
   frame: FrameJson;
   material: MaterialJson;
-  house: string;
+  house: string[];
 }
 
 export const KIND_NAMES = ['content', 'cover', 'dark', 'section'] as const;

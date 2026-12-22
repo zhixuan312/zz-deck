@@ -22,7 +22,7 @@ export function logoMarkup(rt: ResolvedTemplate, logo: LogoValue): string {
   if (logo.kind === 'svg') return fs.readFileSync(file, 'utf8');
   const ext = path.extname(file).toLowerCase();
   const mime = ext === '.svg' ? 'image/svg+xml' : ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-  const alt = htmlEsc(logo.alt ?? rt.template.name);
+  const alt = htmlEsc(logo.alt ?? rt.source.name);
   return `<img alt="${alt}" src="data:${mime};base64,${fs.readFileSync(file).toString('base64')}">`;
 }
 
@@ -77,7 +77,7 @@ function variables(m: MaterialJson, f: FrameJson): string {
   const titleFace = stackValue(m, p.title.face.value);
   const labelFace = stackValue(m, p.label.face.value);
   const parts = [
-    `--title-color:${color(p.title.color.value)}`, `--title-face:${titleFace}`, `--title-weight:${p.title.weight.value}`, `--title-size:${p.title.size.value}px`,
+    `--title-color:${color(p.title.color.value)}`, `--title-face:${titleFace}`, `--title-weight:${p.title.weight.value}`,
     `--label-color:${color(p.label.color.value)}`, `--label-face:${labelFace}`, `--label-weight:${p.label.weight.value}`,
     `--key-ground:${color(p.keyCard.ground.value)}`, `--key-ink:${color(p.keyCard.ink.value)}`, `--key-rule:${color(p.keyCard.rule.value)}`, `--key-em:${color(p.keyCard.em.value)}`,
     `--table-head-color:${color(p.tableHead.color.value)}`, `--table-head-ground:${color(p.tableHead.ground.value)}`, `--table-head-rule:${color(p.tableHead.rule.value)}`,
@@ -128,16 +128,13 @@ function variables(m: MaterialJson, f: FrameJson): string {
     const gap = Math.max(0, k.page.box[1] - (k.body.box[1] + k.body.box[3]));
     rules.push(`${sel}{padding:${titleY}px ${1440 - (k.body.box[0] + k.body.box[2])}px ${pageBottom}px ${k.body.box[0]}px;grid-template-rows:auto minmax(0,1fr) ${k.page.box[3]}px;row-gap:${gap}px;--foot-gap:${Math.max(0, k.page.box[0] - (k.source.box[0] + k.source.box[2]))}px;--page-w:${k.page.box[2]}px;--source-w:${k.source.box[2]}px}`);
     if (kindName === 'content') {
-      rules.push(`${sel} .head h2{max-width:${k.title.box[2]}px;font-size:${k.title.size.value}px}`);
+      rules.push(`${sel} .head h2{max-width:${k.title.box[2]}px}`);
     } else if (kindName === 'cover') {
       rules.push(`${sel} .cover>h1{max-width:${k.title.box[2]}px}`);
-      rules.push(`${sel} .cover>h1:not(.long){font-size:${k.title.size.value}px}`);
     } else if (kindName === 'section') {
       rules.push(`${sel} .section{max-width:${k.title.box[2]}px}`);
-      rules.push(`${sel} .section h1{font-size:${k.title.size.value}px}`);
     } else {
       rules.push(`${sel} .statement{max-width:${k.title.box[2]}px}`);
-      rules.push(`${sel} .statement h1{font-size:${k.title.size.value}px}`);
     }
     if (k.label.text.value) {
       rules.push(`${sel} .tpl-label{${boxCss(k.label.box)}}`);
@@ -266,7 +263,7 @@ export function injectDocument(html: string, rt: ResolvedTemplate): string {
 }
 
 export function templateMetaTags(rt: ResolvedTemplate): string {
-  const seal = rt.template.sealed.by && rt.template.sealed.at ? `${rt.template.sealed.by} ${rt.template.sealed.at}` : '';
-  return `<meta name="zz-template" content="${htmlEsc(rt.template.id)}">\n<meta name="zz-template-seal" content="${htmlEsc(seal)}">`;
+  const seal = rt.source.sealed.by && rt.source.sealed.at ? `${rt.source.sealed.by} ${rt.source.sealed.at}` : '';
+  return `<meta name="zz-template" content="${htmlEsc(rt.source.id)}">\n<meta name="zz-template-seal" content="${htmlEsc(seal)}">`;
 }
 

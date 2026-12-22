@@ -4,7 +4,7 @@
 
 - `packages/deck/`: the `zz-deck` npm package.
   - `src/`: the TypeScript sources: the command line, the build, the document, draft, assemble, check and agree engines, the guide pages, the sample scene, the template schema, loader, renderer and checker, and Python-compatible helpers.
-  - `assets/`: the viewer files in JavaScript (`deck.js`, `door.js`, `figures.js`, `remarks.js`, `forms.js`, the CSS), `templates/` (our look and the material-only family presets), `template/schema/`, `family.json`, `SKILL.md`, `article.md`, `figures.md`, `openai.yaml`, and `locales/`.
+  - `assets/`: the viewer files in JavaScript (`deck.js`, `door.js`, `figures.js`, `remarks.js`, `forms.js`, the CSS), `templates/` (our look `general` and the material-only family presets), `template/schema/`, `family.json`, `SKILL.md`, `article.md`, `figures.md`, `openai.yaml`, and `locales/`.
   - `payload/`: the built payload (templates, chassis, guidebook, metadata, the skill's files, examples, agents settings), written by the package build and never committed.
   - `dist/`: the compiled bin, written by `tsc` and never committed.
   - `package.json`, `tsconfig.json`, `README.md`, `LICENSE`.
@@ -35,7 +35,7 @@ The packaged commands (`node packages/deck/dist/cli.js <command>` or `npx zz-dec
 - `zz-deck example <talk|product> --lang <zh-CN|en-US> --out $W/example` writes a finished example.
 - `zz-deck skill [--global]` installs the agent skill in this project, or with `--global` in the home folder.
 - `zz-deck template check <folder>` checks a template folder and refuses each fault by file and item.
-- `zz-deck template seal <folder>` writes the fingerprints and sealing line into `template.json`.
+- `zz-deck template seal <folder>` writes the fingerprints, frame hash and sealing line into `look.json`.
 - `zz-deck template`, `template read` and `template proof` are reserved and print that they come in a later version, then exit non-zero.
 - `zz-deck --help`, `zz-deck deck --help` and `zz-deck --version`.
 

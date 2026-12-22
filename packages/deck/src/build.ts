@@ -99,7 +99,7 @@ export function writePayload(): void {
 }
 
 export function assemble(pages: (GuidePage & { layout?: string; use?: string; avoid?: string; limits?: string })[], { name, lang = 'en', guide = false, summary = '' }: { name: string; lang?: string; guide?: boolean; summary?: string }): string {
-  const rt = resolveTemplate(path.join(PAYLOAD, 'templates', 'ours'));
+  const rt = resolveTemplate(path.join(PAYLOAD, 'templates', 'general'));
   const man = { name, version: VERSION, summary, guide, slides: pages.map(({ id, chapter, title, layout, job, use, avoid, limits }, i) => ({ number: i + 1, id, chapter, title, layout, job, use, avoid, limits })) };
   const body = pages.map(section).join('\n\n') + `\n<script id="deck-manifest" type="application/json">${JSON.stringify(man, null, 1).replace(/</g, '\\u003c')}</script>`;
   return chassisTemplate
@@ -108,7 +108,7 @@ export function assemble(pages: (GuidePage & { layout?: string; use?: string; av
     .replace('<!--TEMPLATE_META-->', () => templateMetaTags(rt))
     .replace('<!-- ZZ:DOC -->\n', '')
     .replace('<!-- ZZ:CONTENT -->', () => body)
-    .replace('<html lang="en" data-product="general">', `<html lang="${lang}" data-product="${rt.template.id}">`)
+    .replace('<html lang="en" data-product="general">', `<html lang="${lang}" data-product="${rt.source.id}">`)
     .replace('<title>ZZ Deck</title>', `<title>${esc(name)}</title>`);
 }
 

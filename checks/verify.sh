@@ -17,7 +17,7 @@ for l in zh-CN en-US; do for s in talk product; do
   out="$(zz-deck example $s --lang $l --out "$W" 2>&1)"; keep "$out"
   want "$s $l example" "$out" "brief.md"
   tpl=""; if [ "$s" = product ]; then tpl="--template $W/template"; fi
-  if [ "$s" = product ] && { [ ! -f "$W/template/material.json" ] || [ -f "$W/brand.json" ]; }; then echo "FAIL  $s $l example has a template and no brand.json"; bad=$((bad+1)); fi
+  if [ "$s" = product ] && { [ ! -f "$W/template/look.json" ] || [ -f "$W/brand.json" ]; }; then echo "FAIL  $s $l example has a template and no brand.json"; bad=$((bad+1)); fi
   out="$(zz-deck deck outline "$W/article.md" 2>&1)"; keep "$out"
   want "$s $l outline" "$out" "can be included"
   out="$(zz-deck deck draft "$W/article.md" --brief "$W/brief.md" --out "$W/drafted.html" 2>&1)"; keep "$out"
@@ -33,8 +33,8 @@ for l in zh-CN en-US; do for s in talk product; do
   want "$s $l check of the audience copy" "$out" "All [0-9]* pass"
 done; done
 # The built deck records its template and seal.
-out="$(grep -F '<meta name="zz-template" content="ours">' "$V/talk.en-US/talk.html")"; keep "$out"
-want "a deck built with no --template records ours" "$out" 'content="ours"'
+out="$(grep -F '<meta name="zz-template" content="general">' "$V/talk.en-US/talk.html")"; keep "$out"
+want "a deck built with no --template records general" "$out" 'content="general"'
 out="$(grep -F '<meta name="zz-template" content="dockline">' "$V/product.en-US/talk.html")"; keep "$out"
 want "a deck built with --template records its template" "$out" 'content="dockline"'
 out="$(grep -F '<meta name="zz-template-seal"' "$V/product.en-US/talk.html")"; keep "$out"
@@ -54,22 +54,22 @@ out="$(zz-deck template check "$V/product.en-US/template" 2>&1)"; keep "$out"
 want "the product example template passes template check" "$out" "passes check"
 # The refusal rules, each with its sample template.
 T="$S/checks/samples/templates"
-refused "refuses a template.json fingerprint that does not match" "$T/fingerprint" "template.json: fingerprint:"
-refused "refuses a frame.json changed since it was written" "$T/frame-hash" "frame.json: hash:"
-refused "refuses a box outside the canvas" "$T/frame-box" "frame.json: content.title:.*outside the 1440 x 810 canvas"
-refused "refuses a body box smaller than the engine's layouts need" "$T/frame-body" "frame.json: content.body:.*smaller than the smallest box"
-refused "refuses a material name not in the schema" "$T/material-name" "material.json: forms.numbers:.*not in the schema"
-refused "refuses an ours contrast pair below the standard" "$T/contrast" "material.json: textPairs.content.body:.*below 4.5:1"
-refused "refuses a face with no file" "$T/face-file" "material.json: faces.0 .*the face has no file"
-refused "refuses a chosen item that names no page of theirs" "$T/chosen-page" "material.json: parts.title.color:.*names no page of theirs"
-refused "refuses house.md with more than ten lines" "$T/house-lines" "house.md: lines:.*at most ten"
-refused "refuses house.md naming a layout the engine does not have" "$T/house-layout" "house.md: layout:.*no-such-layout"
+refused "refuses a look.json fingerprint that does not match" "$T/fingerprint" "look.json: source.fingerprint:.*does not match"
+refused "refuses a frame changed since it was written" "$T/frame-hash" "look.json: source.frameHash:.*hash differs"
+refused "refuses a box outside the canvas" "$T/frame-box" "look.json: frame.content.title:.*outside the 1440 x 810 canvas"
+refused "refuses a body box smaller than the engine's layouts need" "$T/frame-body" "look.json: frame.content.body:.*smaller than the smallest box"
+refused "refuses a material name not in the schema" "$T/material-name" "look.json: material.forms.numbers:.*not in the schema"
+refused "refuses an ours contrast pair below the standard" "$T/contrast" "look.json: material.textPairs.content.body:.*below 4.5:1"
+refused "refuses a face with no file" "$T/face-file" "look.json: material.faces.0 .*the face has no file"
+refused "refuses a chosen item that names no page of theirs" "$T/chosen-page" "look.json: material.parts.title.color:.*names no page of theirs"
+refused "refuses house with more than ten lines" "$T/house-lines" "look.json: house.lines:.*at most ten"
+refused "refuses house naming a layout the engine does not have" "$T/house-layout" "look.json: house.layout:.*no-such-layout"
 refused "refuses a stand-in face with no face it stands in for" "$T/font-standin" "fonts/: stand-in face Sora"
 refused "refuses a font file with no licence" "$T/font-licence" "fonts/sora-variable.woff2: licence:"
 refused "refuses a learned template with no pictures in theirs/" "$T/theirs-empty" "theirs/: pictures:.*cannot be sealed"
 # A read pair under the standard passes with a note, and does not refuse.
 out="$(zz-deck template check "$T/contrast-read" 2>&1)"; rc=$?; keep "$out"
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check' && printf '%s' "$out" | grep -q 'note material.json: textPairs.content.title: 3.20:1 is below 4.5:1'; then echo "ok    a read contrast pair under 4.5:1 passes with a note"; else echo "FAIL  read contrast pair: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check' && printf '%s' "$out" | grep -q 'note look.json: textPairs.content.title: 3.20:1 is below 4.5:1'; then echo "ok    a read contrast pair under 4.5:1 passes with a note"; else echo "FAIL  read contrast pair: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
 # The dark test template: passes check, builds a deck, and the deck passes check.
 out="$(zz-deck template check "$T/dark" 2>&1)"; keep "$out"
 want "the dark test template passes check" "$out" "passes check"
@@ -81,8 +81,8 @@ want "the dark test deck passes the file's check" "$out" "All [0-9]* pass"
 cp -R "$S/checks/samples/dock" "$V/seal-me"
 out="$(zz-deck template seal "$V/seal-me" --by verify --at 2026-12-22T00:00:00.000Z 2>&1)"; keep "$out"
 want "template seal writes fingerprints and a seal" "$out" "sealed template"
-out="$(grep -F '"by": "verify"' "$V/seal-me/template.json")"; keep "$out"
-want "sealed template.json names who sealed it" "$out" "verify"
+out="$(grep -F '"by": "verify"' "$V/seal-me/look.json")"; keep "$out"
+want "sealed look.json names who sealed it" "$out" "verify"
 out="$(zz-deck template check "$V/seal-me" 2>&1)"; keep "$out"
 want "a sealed template passes check" "$out" "passes check"
 cp -R "$T/contrast" "$V/refuse-seal"

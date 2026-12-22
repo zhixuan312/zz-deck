@@ -1,15 +1,34 @@
-// Reading a template folder: its schema files, the files they point at, and the hash of every file.
+// Reading a look folder: its one look.json, the files it points at, and canonical hashes.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PAYLOAD } from '../config.ts';
-import type { FrameJson, MaterialJson, ResolvedTemplate, TemplateJson } from './types.ts';
+import type { FrameJson, LookJson, ResolvedTemplate } from './types.ts';
 
-export const OURS_DIR = path.join(PAYLOAD, 'templates', 'ours');
+export const OURS_DIR = path.join(PAYLOAD, 'templates', 'general');
 export const TEMPLATES_DIR = path.join(PAYLOAD, 'templates');
+export const LOOK_FILE = 'look.json';
 
 export function sha256(data: Buffer | string): string {
   return crypto.createHash('sha256').update(data).digest('hex');
+}
+
+export function sortDeep(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortDeep);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(value as Record<string, unknown>).sort()) out[k] = sortDeep((value as Record<string, unknown>)[k]);
+    return out;
+  }
+  return value;
+}
+
+export function stableJson(value: unknown): string {
+  return JSON.stringify(sortDeep(value), null, 2) + '\n';
+}
+
+export function frameHash(frame: FrameJson | null): string | null {
+  return frame === null ? null : sha256(JSON.stringify(sortDeep(frame)));
 }
 
 export function templateFiles(dir: string): string[] {
@@ -20,28 +39,28 @@ export function templateFiles(dir: string): string[] {
   }).map((f) => f.split(path.sep).join('/')).sort();
 }
 
-export function fingerprint(dir: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const rel of templateFiles(dir)) {
-    if (rel === 'template.json') continue;
-    out[rel] = sha256(fs.readFileSync(path.join(dir, rel)));
-  }
-  return out;
-}
-
 export function readJson<T>(file: string): T {
   return JSON.parse(fs.readFileSync(file, 'utf8')) as T;
 }
 
+export function readLook(dir: string): LookJson {
+  return readJson<LookJson>(path.join(dir, LOOK_FILE));
+}
+
+/** The hash of look.json with its seal fields empty: the fingerprint a seal records for look.json itself. */
+export function lookSelfHash(look: LookJson): string {
+  const copy: LookJson = { ...look, source: { ...look.source, fingerprint: {}, sealed: { by: '', at: '' } } };
+  return sha256(stableJson(copy));
+}
+
 export function resolveTemplate(dir: string, fallback = OURS_DIR): ResolvedTemplate {
   const abs = path.resolve(dir);
-  const template = readJson<TemplateJson>(path.join(abs, 'template.json'));
-  const materialOnly = template.materialOnly === true;
+  const look = readLook(abs);
+  const materialOnly = look.source.materialOnly === true;
   const baseDir = materialOnly ? fallback : abs;
-  const frame = readJson<FrameJson>(path.join(baseDir, 'frame.json'));
-  const material = readJson<MaterialJson>(path.join(abs, 'material.json'));
-  const house = fs.existsSync(path.join(abs, 'house.md')) ? fs.readFileSync(path.join(abs, 'house.md'), 'utf8') : '';
-  return { dir: abs, baseDir, materialOnly, template, frame, material, house };
+  const frame = materialOnly ? readLook(fallback).frame : look.frame;
+  if (!frame) throw new Error(`The look in ${abs} has no frame.`);
+  return { dir: abs, baseDir, materialOnly, source: look.source, frame, material: look.material, house: look.house };
 }
 
 export function fontPath(rt: ResolvedTemplate, file: string): string {

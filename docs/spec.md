@@ -6,34 +6,35 @@ zz-deck builds one offline HTML file from slides and a Markdown document, and in
 
 The owner's rule (2026-12-22): keep look and feel apart from capabilities and features.
 
-- **R1. A template folder holds look and feel only.** Nothing in a template names, switches, configures or styles a feature. Its fixed files are `template.json`, `frame.json`, `material.json`, `house.md`, `fonts/`, `pictures/` and `theirs/`; material-only templates carry `template.json`, `material.json`, `house.md` and pictures, and take our frame and fonts. There is no free CSS in a template: placement cannot be written at all.
-- **R2. A capability reads the look only through the fixed list of names.** A capability uses the named colours and faces of `material.json`, the positions of `frame.json` and the shell names of `material.json`. A new capability may use only names already on that list, so a template sealed today works with every later version.
+- **R1. A template folder holds look and feel only.** Nothing in a template names, switches, configures or styles a feature. Its fixed files are `look.json`, `fonts/`, `pictures/` and `theirs/`; material-only looks carry `look.json` and pictures, and take our frame and fonts. There is no free CSS in a template: placement cannot be written at all.
+- **R2. A capability reads the look only through the fixed list of names.** A capability uses the named colours and faces of `look.json`'s `material`, the positions of its `frame` and its shell names. A new capability may use only names already on that list, so a template sealed today works with every later version.
 - **R3. A capability never changes a look value.** `deck check` measures and says. A value `read` or `measured` from a company's file stays theirs even where it is under our standard; it is reported as a note with its measurement, never as a finding or a refusal, and a person decides. Our standard (4.5:1 for text, 3:1 for words at 60 px or more on the canvas, and the 18 px floor for type) binds only `ours` and `chosen` values and pairings we make ourselves (one of their colours on a ground they never put it on). A pair counts as theirs only when the words and the ground come from the same place in their file: its `textPairs` entry and both values are `read` or `measured`.
 - **R4. Capabilities are listed in one place and are the same for every template.** The list: keyboard and shortcuts; navigation and the Contents panel; the document behind the slides; search; remarks; the phone's reading column; print; the audience copy without notes; the viewer's language; every check. No template can add, remove, rename or configure one.
 
 ## Template
 
-A template is a folder with a fixed schema. The schema is written here, as JSON Schema files in `packages/deck/assets/template/schema/` (`template.schema.json`, `frame.schema.json`, `material.schema.json`), and as TypeScript types in `packages/deck/src/template/types.ts`.
+A look is a folder with a fixed schema. The folder holds one `look.json` and the folders `fonts/`, `pictures/` and `theirs/`. The schema is written here, as one JSON Schema file `packages/deck/assets/template/schema/look.schema.json`, and as TypeScript types in `packages/deck/src/template/types.ts`.
 
-Every design value in `frame.json` and `material.json` is an object with `value` (or `box` for `[x, y, w, h]`) and `from`: one of `read`, `measured`, `chosen` or `ours`. A `chosen` value also names a `page` file in `theirs/`.
+`look.json` has four sections: `source`, `frame`, `material` and `house`. Every design value in `frame` and `material` is an object with `value` (or `box` for `[x, y, w, h]`) and `from`: one of `read`, `measured`, `chosen` or `ours`. A `chosen` value also names a `page` file in `theirs/`. No type size is stored: the engine's type scale draws every word, and the face, weight, capitals and tracking stay the look's.
 
-### `template.json`
+### `source`
 
 | Field | Meaning |
 |---|---|
-| `id` | Lower-case letters, digits and hyphens. |
-| `name` | The template's name. |
+| `id` | Lower-case letters, digits and hyphens. Our own look is `general`. |
+| `name` | The look's name. |
 | `learnedFrom` | `{ name, sha256 }` of the company's file, or `null` when learned from none. |
-| `materialOnly` | `true` for a material-only template (only material, house and pictures; our frame and fonts). |
-| `fingerprint` | sha256 of every other file in the folder, keyed by relative path; written by `template seal`. |
-| `sealed` | `{ by, at }`, who sealed the template and when; empty strings until sealed. |
+| `materialOnly` | `true` for a material-only look (material, house and pictures only; our frame and fonts; `frame` is `null`). |
+| `frameHash` | sha256 of the canonical `frame` section, so a frame changed after it was written is refused; `null` for a material-only look. |
+| `fingerprint` | sha256 of every file in the folder keyed by relative path, written by `template seal`. `look.json`'s own entry is computed over `look.json` with its fingerprint and sealed fields empty. |
+| `sealed` | `{ by, at }`, who sealed the look and when; empty strings until sealed. |
 
-### `frame.json`
+### `frame`
 
 `canvas` is `[1440, 810]`. `kinds` has four kinds: `content`, `cover`, `dark` (a dark slide) and `section` (a chapter opener). Each kind carries, every value with `from`:
 
-- `ground`: a colour name from `material.json`; `dark`: whether the ground is dark.
-- `title`: `box [x, y, w, h]` and `size` (canvas pixels), the title's place and measure.
+- `ground`: a colour name from `material`; `dark`: whether the ground is dark.
+- `title`: `box [x, y, w, h]`, the title's place; its size comes from the engine's type scale.
 - `body`: `box [x, y, w, h]`, where the slide's layout draws. The body box must be at least 720 x 360 canvas pixels, the smallest box the engine's layouts need.
 - `logos`: zero or more logo slot boxes.
 - `label`: `box` and `text`: the required label, copied word for word; empty when none is required.
@@ -41,37 +42,37 @@ Every design value in `frame.json` and `material.json` is an object with `value`
 - `page`: the page number box; `source`: the source line box.
 - `shapes`: rect shapes `{ rect, fill, radius? }`; `pictures`: `{ file, box, fit? }`.
 
-`layouts` lists the template's own layout boxes, starting with `pair` (a chart beside notes: `main`, `side`) and `twin` (two content: `left`, `right`). `not_drawn` lists in words what was met in their file and not drawn.
+The frame does not hold layouts of the look's own: inside the body area the arrangement is always the engine's, drawn in this look. `not_drawn` lists in words what was met in their file and not drawn, one line each (including a layout of theirs met in the file: `their layout <name>: arranged by our layouts`).
 
-Every box must lie inside the canvas. The engine draws the frame as real elements, never a background picture or CSS `content`: the logo, the required label, the title mark, the page number and the source line are slots placed on the slide, in the phone's reading column, in the document view and in print; the document view draws the template's light logo, title mark and label as real elements when the template has them.
+Every box must lie inside the canvas. The engine draws the frame as real elements, never a background picture or CSS `content`: the logo, the required label, the title mark, the page number and the source line are slots placed on the slide, in the phone's reading column, in the document view and in print; the document view draws the light logo, title mark and label as real elements when the look has them.
 
-### `material.json`
+### `material`
 
 All top-level names are fixed: `colors`, `faces`, `stacks`, `parts`, `forms`, `textPairs`, `corners`, `shell`, `logos`. Any other name is not in the schema.
 
 - **`colors`**: the fixed colour names, each a `{ value, from }`: `ink`, `white`, `shell`, `paper`, `quiet`, `hair`, `accent`, `deep`, `mid`, `pale`, `mist`, `whisper`, `part-line`, `part-1` to `part-4`, `focus`, `press`, `emphasis`, `on-deep` and its variants (`on-deep-rule`, `on-deep-way`, `on-deep-axis`, `on-deep-muted`, `on-deep-lede`, `on-deep-border`, `on-deep-hover`, `on-deep-piece`, `on-deep-hit`), `shadow-slide-1`, `shadow-slide-2`, `shadow-button`, `shadow-frame-1`, `shadow-frame-2`, `shadow-app`, `shadow-pop`, `shadow-keys`, `shadow-doc`, `shadow-keys-edge`, `shadow-chip`, `field-line`, `presenting`, `backdrop`, `disabled`, `transparent`.
 - **`faces`**: the font families. Each has `family`, `standIn`, `standsFor` (required when `standIn` is true: the face it stands in for) and `weights`; each weight has `weight`, `style`, `file` (a file in `fonts/`) and `licence` (a licence file in `fonts/`). Every font file must have a licence, either by its weight's `licence` or a sibling `<file>.license`.
 - **`stacks`**: the five CSS face stacks: `sans`, `display`, `figure`, `doc`, `mono` (code).
-- **`parts`**: which named value each part takes: `title` (colour, face, weight, size), `label` (colour, face, weight), `keyCard` (ground, ink, rule, em), `tableHead` (colour, ground, rule), `figureMain` (colour), `cornerFactor` (number: 1 round, 0 square, scaling every corner a figure draws), `figureFace` (a stack name), `emphasis` (colour), `mark` (colour).
+- **`parts`**: which named value each part takes: `title` (colour, face, weight), `label` (colour, face, weight), `keyCard` (ground, ink, rule, em), `tableHead` (colour, ground, rule), `figureMain` (colour), `cornerFactor` (number: 1 round, 0 square, scaling every corner a figure draws), `figureFace` (a stack name), `emphasis` (colour), `mark` (colour).
 - **`forms`**: closed lists: `numbers` is `rules`, `tiles`, `ledger` or `strip`; `table` is `rules`, `fill`, `grid` or `zebra`; `sectionMark` is `bar` or `rule`.
 - **`textPairs`**: for each kind (`content`, `cover`, `dark`, `section`), the words' colour and their ground for `title`, `body` (subtitle or body) and `footer`, each pair with its own `from` (and `page` when `chosen`). Our contrast standard binds only `ours` and `chosen` pairs and our own pairings; a `read` or `measured` pair whose colour and ground are both `read` or `measured` and which is under the standard is printed as a note with its ratio, never refused.
 - **`corners`**: the fixed corner names (`card`, `r2`, `r3`, `control`, `tile`, `box`, `chip`, `tiny`, `panel`, `code`, `small`, `sheet`, `pill`, `circle`, `reading`, `node-end`, `sheet-top`, `small-top`, `r2-top`, `r2-bottom`, `ctl`), each a CSS length or corner shorthand.
-- **`shell`**: the viewer's own names so a dark template never makes its bar unreadable: `bar` (ground, ink, quiet, disabled, line, press, activeGround, activeInk, activeShadow, activeShadow2, primaryGround, primaryInk, primaryHover, primaryBorder, focus, fieldLine, presenting, backdrop, frameGround, frameShadow1, frameShadow2, pale, mid, mist), `door` (the opening page: ground, ink, muted, lede, piece, border, hover, plateGround, plateInk, wayGround, wayInk, wayHover, focus, lit), `doc` (the document view: ground, ink, quiet, rule, accent, deep, mid, pale, mist, whisper, shell, press, focus, tileGround, tileInk, tileMuted, tileLede, tileHover, tileHit, tileBorder, figureGround, shadow1, shadow2, keysShadowEdge, keysShadow, remarkShadow, popShadow, fieldLine, backdrop).
+- **`shell`**: the viewer's own names so a dark look never makes its bar unreadable: `bar` (ground, ink, quiet, disabled, line, press, activeGround, activeInk, activeShadow, activeShadow2, primaryGround, primaryInk, primaryHover, primaryBorder, focus, fieldLine, presenting, backdrop, frameGround, frameShadow1, frameShadow2, pale, mid, mist), `door` (the opening page: ground, ink, muted, lede, piece, border, hover, plateGround, plateInk, wayGround, wayInk, wayHover, focus, lit), `doc` (the document view: ground, ink, quiet, rule, accent, deep, mid, pale, mist, whisper, shell, press, focus, tileGround, tileInk, tileMuted, tileLede, tileHover, tileHit, tileBorder, figureGround, shadow1, shadow2, keysShadowEdge, keysShadow, remarkShadow, popShadow, fieldLine, backdrop).
 - **`logos`**: two logos, `light` (for a light ground) and `dark` (for a dark ground), each `{ kind: none | img | svg | text, file?, text?, alt? }`.
 
-### `house.md`
+### `house`
 
-At most ten non-empty lines. Each line is `- <page> | <layout> | <rule>`: the page of theirs it comes from (a file in `theirs/`; `ours` when learned from none), the engine layout it applies to (an id from `zz-deck layouts`, `*` for every layout, or `replaced <thing>` for a line replacing a habit of theirs), and the rule.
+An array of at most ten lines. Each line is `<page> | <layout> | <rule>`: the page of theirs it comes from (a file in `theirs/`; `ours` when learned from none), the engine layout it applies to (an id from `zz-deck layouts`, `*` for every layout, or `replaced <thing>` for a line replacing a habit of theirs), and the rule.
 
 ### `fonts/`, `pictures/`, `theirs/`
 
-`fonts/` holds each face file with its licence. `pictures/` holds logos and frame pictures. `theirs/` holds pictures of their pages; a template learned from a file with no pictures in `theirs/` cannot be sealed. Ours, learned from none, is exempt.
+`fonts/` holds each face file with its licence. `pictures/` holds logos and frame pictures. `theirs/` holds pictures of their pages; a look learned from a file with no pictures in `theirs/` cannot be sealed. Ours, learned from none, is exempt.
 
 ### Commands
 
-- `zz-deck deck build ... --template <folder>` draws a deck from a template; with no `--template` it uses our own look in `packages/deck/assets/templates/ours/`. The built file records the template's `id` and seal in its `<meta name="zz-template">` and `<meta name="zz-template-seal">` tags.
-- `zz-deck template check <folder>` checks a template and refuses, naming the file and the item: a missing or changed file against `template.json`'s fingerprint; a `frame.json` changed since written; a box outside the canvas; a body box smaller than 720 x 360; a name not in the schema; low contrast for our or chosen pairs and our own pairings; a face with no file; a chosen item with no page of theirs; `house.md` over ten lines or naming a layout the engine does not have; a stand-in face with no face it stands in for; a font file with no licence; a learned template with no pictures in `theirs/`. A read or measured pair under 4.5:1 (3:1 at 60 px or more) passes with a note giving its ratio.
-- `zz-deck template seal <folder>` writes the fingerprints and the sealing line into `template.json`, and refuses a template `check` refuses.
+- `zz-deck deck build ... --template <folder>` draws a deck in a look; with no `--template` it uses our own look in `packages/deck/assets/templates/general/`. The built file records the look's `id` and seal in its `<meta name="zz-template">` and `<meta name="zz-template-seal">` tags.
+- `zz-deck template check <folder>` checks a look and refuses, naming the file and the item: a missing or changed file against the fingerprint; a frame changed since written; a box outside the canvas; a body box smaller than 720 x 360; a name not in the schema; low contrast for our or chosen pairs and our own pairings; a face with no file; a chosen item with no page of theirs; `house` over ten lines or naming a layout the engine does not have; a stand-in face with no face it stands in for; a font file with no licence; a look learned from a file with no pictures in `theirs/`. A read or measured pair under 4.5:1 (3:1 at 60 px or more) passes with a note giving its ratio.
+- `zz-deck template seal <folder>` writes the fingerprints, the frame hash and the sealing line into `look.json`, and refuses a look `check` refuses.
 - `zz-deck template read` and `zz-deck template proof` are reserved and come in a later version. `zz-deck template` alone prints the same.
 
-The brief has a `Template:` line naming the template folder to build with; empty means ours. `deck start` writes that line. The family presets from `family.json` and the sample brands are material-only templates in the same format: the presets under `packages/deck/assets/templates/`, the product example's under its `template/` folder, and Dockline's under `checks/samples/dock/`.
+The brief has a `Template:` line naming the template folder to build with; empty means our own look (`general`). `deck start` writes that line. The family presets from `family.json` and the sample brands are material-only looks in the same format: the presets under `packages/deck/assets/templates/`, the product example's under its `template/` folder, and Dockline's under `checks/samples/dock/`.

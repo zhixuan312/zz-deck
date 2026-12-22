@@ -118,7 +118,7 @@ The look of a deck comes from a template folder: its colours, faces, corners, fo
 - **A company or product.** Pass its template folder as `--template <folder>`, and write the same folder in the brief's Template line. Never invent a logo or a look for an existing product. When the material has only a brand profile, ask for a template learned from it; never write one yourself in free CSS.
 - **An example template.** The product example includes a material-only template folder, `template/`, converted from a brand profile. Copy it only to see the folder's shape.
 
-Keep a single `<p class="eyebrow" data-sign></p>` or `<div data-sign></div>` where the template's logo should stand, and check logo legibility and brand requirements by eye. The template's own `house.md` says how that company lays out a deck.
+Keep a single `<p class="eyebrow" data-sign></p>` or `<div data-sign></div>` where the template's logo should stand, and check logo legibility and brand requirements by eye. The template's own house lines in its `look.json` say how that company lays out a deck.
 
 ## 5. Build
 
