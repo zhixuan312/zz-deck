@@ -34,7 +34,7 @@ export function readBrief(filePath: string): Brief {
   let text: string;
   try { text = fs.readFileSync(filePath, 'utf8'); }
   catch (e) {
-    fail(`Cannot read the brief ${filePath}. ${pyOsError(e, filePath)}\nMake one with: python3 assemble.py start --out ${path.dirname(filePath)}`);
+    fail(`Cannot read the brief ${filePath}. ${pyOsError(e, filePath)}\nMake one with: npx zz-deck start --out ${path.dirname(filePath)}`);
   }
   text = text.replace(/<!--.*?-->/gs, '');
   const brief: Partial<Brief> & Record<string, unknown> = {};
@@ -308,6 +308,6 @@ export function draft(args: DraftArgs): void {
   console.log('- Add speaker notes where the speaker needs a transition or a qualification.');
   const parent = path.dirname(out);
   const talk = parent === '.' ? 'talk.html' : path.join(parent, 'talk.html');
-  console.log(`Then: python3 assemble.py build ${args.out} --doc ${args.doc} --lang ${brief.Language} --out ${talk}`);
+  console.log(`Then: npx zz-deck build ${args.out} --doc ${args.doc} --lang ${brief.Language} --out ${talk}`);
 }
 

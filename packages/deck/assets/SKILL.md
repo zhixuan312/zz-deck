@@ -5,7 +5,7 @@ description: Create or revise a standalone offline HTML presentation for any pro
 
 # ZZ Deck
 
-Version {{VERSION}}. Run Python 3 from this folder. Keep each talk in a new work folder outside it, and set `W` to that folder's path, such as `W=~/decks/east-depot`: every command below names your files through `$W`. The package needs no repository, network, Node or external Python modules. Read layouts and examples through the commands, to avoid loading the embedded fonts. The commands read `deck-chassis.html`, `deck-guidebook.html`, `presets.json` and `examples/` themselves: do not open them as text. `agents/` holds another host's settings.
+Version {{VERSION}}. Run Node 22.18 or newer with `npx zz-deck`. Keep each talk in a new work folder, and set `W` to that folder's path, such as `W=~/decks/east-depot`: every command below names your files through `$W`. The package needs no repository, network or external modules. Read layouts and examples through the commands, to avoid loading the embedded fonts. The commands read `deck-chassis.html`, `deck-guidebook.html`, `presets.json` and `examples/` themselves: do not open them as text. `agents/` holds another host's settings.
 
 ## One path, seven steps
 

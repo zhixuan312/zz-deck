@@ -2,12 +2,11 @@
 // presets.json, meta.json, the skill's files, examples and agents/openai.yaml.
 import fs from 'node:fs';
 import path from 'node:path';
-import { PACKAGE_ROOT, PAYLOAD } from './config.ts';
+import { PACKAGE_ROOT, PAYLOAD, VERSION } from './config.ts';
 import guidePages, { type GuidePage } from './guide.ts';
 
 const assets = path.join(PACKAGE_ROOT, 'assets');
 const read = (f: string): string => fs.readFileSync(path.join(assets, f), 'utf8');
-export const VERSION = '2.5.1';
 
 interface Pigment {
   pigment: string;

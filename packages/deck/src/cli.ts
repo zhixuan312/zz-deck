@@ -9,11 +9,9 @@ import { draft, BRIEF_FILE } from './draft.ts';
 import { CliExit, fail } from './fail.ts';
 import { Document } from './markdown.ts';
 import { pyResolve } from './py.ts';
-import { meta, PACKAGE_ROOT, PAYLOAD } from './config.ts';
+import { meta, PAYLOAD, VERSION } from './config.ts';
 
-const PACKAGE_VERSION: string = JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT, 'package.json'), 'utf8')).version as string;
-
-const HELP = `zz-deck ${PACKAGE_VERSION}
+const HELP = `zz-deck ${VERSION}
 
   npx zz-deck start --out <dir>
       Begin a talk: a work folder with brief.md, five lines to fill first.
@@ -163,8 +161,8 @@ function commandStart(out: string): void {
   fs.writeFileSync(brief, BRIEF_FILE, 'utf8');
   console.log(`${pyResolve(brief)}\nFill its five lines from the material, and ask the user for a line the material does not give.\n`
     + `Then write ${article}, or take the document the user supplied as it is, and run these two in order:\n`
-    + `  python3 assemble.py outline ${article}\n`
-    + `  python3 assemble.py draft ${article} --brief ${brief} --out ${slides}`);
+    + `  npx zz-deck outline ${article}\n`
+    + `  npx zz-deck draft ${article} --brief ${brief} --out ${slides}`);
 }
 
 function commandExample(story: string, lang: string, out: string): void {
@@ -180,7 +178,7 @@ function commandExample(story: string, lang: string, out: string): void {
   const brand = files.includes('brand.json') ? ` --brand ${path.join(p, 'brand.json')}` : '';
   const slides = path.join(p, 'slides.html'), article = path.join(p, 'article.md'), talk = path.join(p, 'talk.html');
   console.log(`A finished example in ${pyResolve(p)}: ${files.join(', ')}. It is fictional. Read it for the standard, and copy none of its facts.\n`
-    + `  python3 assemble.py build ${slides} --doc ${article} --lang ${lang}${brand} --out ${talk}`);
+    + `  npx zz-deck build ${slides} --doc ${article} --lang ${lang}${brand} --out ${talk}`);
 }
 
 function commandList(filter: string): void {
@@ -206,7 +204,7 @@ function commandShow(ids: string[]): void {
   slides.forEach((s, k) => byId.set(s.id, [s, sections[k] ?? '']));
   for (const raw of ids) {
     const id = byId.has(raw) ? raw : (meta().figureLayout[raw] ?? raw);
-    if (!byId.has(id)) fail(`No layout or figure type "${id}". Run: python3 assemble.py list`);
+    if (!byId.has(id)) fail(`No layout or figure type "${id}". Run: npx zz-deck list`);
     const [s, sec] = byId.get(id)!;
     const x = sec.replace(/<svg viewBox=.*?<\/svg>/gs, '<img src="picture.jpg" alt="What the picture shows">');
     console.log(`<!-- Layout ${s.id}: ${s.layout}. Use it when: ${s.use} Choose another when: ${s.avoid} Limits: ${s.limits} -->\n${x}\n`);
@@ -228,7 +226,7 @@ function commandSkill(global: boolean): void {
 
 function main(argv: string[]): void {
   if (!argv.length) { console.log(HELP); throw new CliExit('', 1); }
-  if (argv[0] === '--version' || argv[0] === '-v') { console.log(PACKAGE_VERSION); return; }
+  if (argv[0] === '--version' || argv[0] === '-v') { console.log(VERSION); return; }
   if (argv[0] === '--help' || argv[0] === '-h') { console.log(HELP); return; }
   if (argv[0] === '--') argv = argv.slice(1);
   const command = argv[0]!;

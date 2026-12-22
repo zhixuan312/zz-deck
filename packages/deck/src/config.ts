@@ -1,10 +1,11 @@
-// The metadata the package build writes into payload/meta.json: the same tables 2.5.1 baked into assemble.py.
+// The metadata the package build writes into payload/meta.json: the same tables the 2.5.1 engine baked in.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PAYLOAD = path.join(PACKAGE_ROOT, 'payload');
+export const VERSION: string = JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT, 'package.json'), 'utf8')).version as string;
 
 export interface DraftWords { source: string; lq: string; rq: string; start: string; end: string }
 export interface Meta {

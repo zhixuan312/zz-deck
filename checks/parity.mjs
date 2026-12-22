@@ -5,8 +5,18 @@
 // Normalisations (each is only the listed difference, never a behaviour change):
 // 1. Temp paths: each run's own absolute work root is replaced by <ROOT> in stdout and stderr, because the two runs
 //    sit in different temp directories.
-// 2. Docs: SKILL.md, article.md and figures.md are compared after the required command-name replacement
-//    `python3 assemble.py` -> `npx zz-deck`, because the skill documents must name the new commands.
+// 2. Docs: SKILL.md, article.md and figures.md are compared after the required wording updates: `python3 assemble.py`
+//    -> `npx zz-deck` everywhere, and in SKILL.md's opening paragraph the now-false Python, folder and Node wording
+//    (`Run Python 3 from this folder.`, `outside it,` and `, Node or external Python modules`) replaced by the Node
+//    22.18 and npx wording, because the package no longer runs with Python or from a folder.
+// 3. Next-step hints: in stdout and stderr of both runs, `python3 assemble.py` is replaced by `npx zz-deck`, and
+//    `Use deck-chassis.html from the same package as assemble.py.` by `Use deck-chassis.html from the same package as
+//    this command.`, because the task requires the messages to name the new command. These exact strings only.
+// 4. Version stamps: the reference (2.5.1) and the new package (3.0.0-dev, read from packages/deck/package.json) each
+//    stamp their own version in three places parity compares: the chassis comment
+//    `<!-- Offline presentation <version> · 1440 x 810 -->` (deck-chassis.html, deck-guidebook.html, every built deck),
+//    the deck manifest `"version": "<version>"` (deck-guidebook.html, every built deck), and SKILL.md's
+//    `Version <version>.`. Only those exact stamped strings are replaced, each with <VERSION>, never any other text.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,6 +24,8 @@ import { spawnSync, execFileSync } from 'node:child_process';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const REF_COMMIT = 'a369df4';
+const REF_VERSION = '2.5.1';
+const NEW_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'packages/deck/package.json'), 'utf8')).version;
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-deck-parity-'));
 const REF_TREE = path.join(TMP, 'ref');
 const NEW_TREE = path.join(TMP, 'new');
@@ -31,7 +43,9 @@ function run(cmd, args, cwd) {
 }
 
 function normalize(text) {
-  let out = text;
+  let out = text
+    .split('python3 assemble.py').join('npx zz-deck')
+    .split('Use deck-chassis.html from the same package as assemble.py.').join('Use deck-chassis.html from the same package as this command.');
   for (const root of new Set([ROOT_REF, ROOT_NEW, fs.realpathSync(ROOT_REF), fs.realpathSync(ROOT_NEW)])) out = out.split(root).join('<ROOT>');
   return out;
 }
@@ -50,9 +64,26 @@ function filesIn(dir) {
   }).sort();
 }
 
-function compareFile(name, a, b) {
-  const ok = fs.existsSync(a) && fs.existsSync(b) && fs.readFileSync(a).equals(fs.readFileSync(b));
+function compareFile(name, a, b, transform) {
+  const ok = fs.existsSync(a) && fs.existsSync(b)
+    && (transform ? transform(fs.readFileSync(a, 'utf8')) === transform(fs.readFileSync(b, 'utf8'))
+      : fs.readFileSync(a).equals(fs.readFileSync(b)));
   same(name, ok);
+}
+
+// Normalisation 4, only at the three exact stamped sites named in the header comment.
+function versionStamps(text) {
+  let out = text;
+  for (const v of [REF_VERSION, NEW_VERSION]) {
+    out = out.split(`<!-- Offline presentation ${v} · 1440 x 810 -->`).join('<!-- Offline presentation <VERSION> · 1440 x 810 -->')
+      .split(`"version": "${v}"`).join('"version": "<VERSION>"')
+      .split(`Version ${v}.`).join('Version <VERSION>.');
+  }
+  return out;
+}
+
+function compareStampedFile(name, a, b) {
+  compareFile(name, a, b, versionStamps);
 }
 
 function compareTree(label, refDir, newDir, skip = new Set()) {
@@ -87,10 +118,16 @@ try {
 
   // Package build: the assets the commands read, file for file.
   for (const f of ['deck-chassis.html', 'presets.json', 'deck-guidebook.html', 'agents/openai.yaml']) {
-    compareFile(`package ${f}`, path.join(REF_PKG, f), path.join(NEW_PKG, 'payload', f));
+    const [a, b] = [path.join(REF_PKG, f), path.join(NEW_PKG, 'payload', f)];
+    if (f === 'deck-chassis.html' || f === 'deck-guidebook.html') compareStampedFile(`package ${f}`, a, b);
+    else compareFile(`package ${f}`, a, b);
   }
   for (const f of ['SKILL.md', 'article.md', 'figures.md']) {
-    const fix = (p) => fs.readFileSync(p, 'utf8').replaceAll('python3 assemble.py', 'npx zz-deck');
+    const fix = (p) => versionStamps(fs.readFileSync(p, 'utf8'))
+      .replaceAll('python3 assemble.py', 'npx zz-deck')
+      .replaceAll('Run Python 3 from this folder.', 'Run Node 22.18 or newer with `npx zz-deck`.')
+      .replaceAll('Keep each talk in a new work folder outside it,', 'Keep each talk in a new work folder,')
+      .replaceAll('The package needs no repository, network, Node or external Python modules.', 'The package needs no repository, network or external modules.');
     same(`package ${f}`, fix(path.join(REF_PKG, f)) === fix(path.join(NEW_PKG, 'payload', f)));
   }
 
@@ -120,11 +157,11 @@ try {
     // Build without, then with, the audience copy.
     cmd(`${id} build`, ['build', path.join(wr, 'slides.html'), '--doc', path.join(wr, 'article.md'), '--lang', lang, ...brandArgs(wr), '--out', path.join(wr, 'talk.html')],
       ['build', path.join(wn, 'slides.html'), '--doc', path.join(wn, 'article.md'), '--lang', lang, ...brandArgs(wn), '--out', path.join(wn, 'talk.html')]);
-    compareFile(`${id} talk.html`, path.join(wr, 'talk.html'), path.join(wn, 'talk.html'));
+    compareStampedFile(`${id} talk.html`, path.join(wr, 'talk.html'), path.join(wn, 'talk.html'));
     cmd(`${id} build with audience`, ['build', path.join(wr, 'slides.html'), '--doc', path.join(wr, 'article.md'), '--lang', lang, ...brandArgs(wr), '--out', path.join(wr, 'talk-audience.html'), '--audience-out', path.join(wr, 'share.html')],
       ['build', path.join(wn, 'slides.html'), '--doc', path.join(wn, 'article.md'), '--lang', lang, ...brandArgs(wn), '--out', path.join(wn, 'talk-audience.html'), '--audience-out', path.join(wn, 'share.html')]);
-    compareFile(`${id} talk-audience.html`, path.join(wr, 'talk-audience.html'), path.join(wn, 'talk-audience.html'));
-    compareFile(`${id} share.html`, path.join(wr, 'share.html'), path.join(wn, 'share.html'));
+    compareStampedFile(`${id} talk-audience.html`, path.join(wr, 'talk-audience.html'), path.join(wn, 'talk-audience.html'));
+    compareStampedFile(`${id} share.html`, path.join(wr, 'share.html'), path.join(wn, 'share.html'));
     cmd(`${id} check`, ['check', path.join(wr, 'talk.html')], ['check', path.join(wn, 'talk.html')]);
     cmd(`${id} check audience`, ['check', path.join(wr, 'share.html')], ['check', path.join(wn, 'share.html')]);
   }
@@ -140,7 +177,7 @@ try {
     }
     cmd('changed number build', ['build', path.join(wr, 'slides.html'), '--doc', path.join(wr, 'article.md'), '--lang', 'en-US', '--out', path.join(wr, 'changed.html')],
       ['build', path.join(wn, 'slides.html'), '--doc', path.join(wn, 'article.md'), '--lang', 'en-US', '--out', path.join(wn, 'changed.html')]);
-    compareFile('changed number changed.html', path.join(wr, 'changed.html'), path.join(wn, 'changed.html'));
+    compareStampedFile('changed number changed.html', path.join(wr, 'changed.html'), path.join(wn, 'changed.html'));
     cmd('changed number check', ['check', path.join(wr, 'changed.html')], ['check', path.join(wn, 'changed.html')]);
   }
 
@@ -178,21 +215,21 @@ try {
       const rw = path.join(refWork, `product.${lang}`), nw = path.join(newWork, `product.${lang}`);
       cmd(`sample ${name}`, ['build', path.join(rw, 'slides.html'), '--doc', path.join(rw, 'article.md'), '--lang', lang, '--brand', path.join(rw, 'brand.json'), '--out', path.join(ROOT_REF, 'out', `${name}.html`)],
         ['build', path.join(nw, 'slides.html'), '--doc', path.join(nw, 'article.md'), '--lang', lang, '--brand', path.join(nw, 'brand.json'), '--out', path.join(ROOT_NEW, 'out', `${name}.html`)]);
-      compareFile(`sample ${name}.html`, path.join(ROOT_REF, 'out', `${name}.html`), path.join(ROOT_NEW, 'out', `${name}.html`));
+      compareStampedFile(`sample ${name}.html`, path.join(ROOT_REF, 'out', `${name}.html`), path.join(ROOT_NEW, 'out', `${name}.html`));
     };
     fs.mkdirSync(path.join(ROOT_REF, 'out'), { recursive: true }); fs.mkdirSync(path.join(ROOT_NEW, 'out'), { recursive: true });
     build('zh-CN', 'Dockline'); build('en-US', 'Dockline-EN');
     const plain = path.join(samples, 'plain.html');
     cmd('sample Memo', ['build', plain, '--lang', 'en-US', '--doc', path.join(samples, 'memo.md'), '--out', path.join(ROOT_REF, 'out', 'Memo.html')],
       ['build', plain, '--lang', 'en-US', '--doc', path.join(samples, 'memo.md'), '--out', path.join(ROOT_NEW, 'out', 'Memo.html')]);
-    compareFile('sample Memo.html', path.join(ROOT_REF, 'out', 'Memo.html'), path.join(ROOT_NEW, 'out', 'Memo.html'));
+    compareStampedFile('sample Memo.html', path.join(ROOT_REF, 'out', 'Memo.html'), path.join(ROOT_NEW, 'out', 'Memo.html'));
     cmd('sample Big', ['build', plain, '--title', 'Handbook', '--lang', 'en-US', '--doc', path.join(samples, 'big.md'), '--out', path.join(ROOT_REF, 'out', 'Big.html')],
       ['build', plain, '--title', 'Handbook', '--lang', 'en-US', '--doc', path.join(samples, 'big.md'), '--out', path.join(ROOT_NEW, 'out', 'Big.html')]);
-    compareFile('sample Big.html', path.join(ROOT_REF, 'out', 'Big.html'), path.join(ROOT_NEW, 'out', 'Big.html'));
+    compareStampedFile('sample Big.html', path.join(ROOT_REF, 'out', 'Big.html'), path.join(ROOT_NEW, 'out', 'Big.html'));
     cmd('sample SlidesOnly', ['build', plain, '--lang', 'en-US', '--out', path.join(ROOT_REF, 'out', 'SlidesOnly.html')],
       ['build', plain, '--lang', 'en-US', '--out', path.join(ROOT_NEW, 'out', 'SlidesOnly.html')]);
-    compareFile('sample SlidesOnly.html', path.join(ROOT_REF, 'out', 'SlidesOnly.html'), path.join(ROOT_NEW, 'out', 'SlidesOnly.html'));
-    compareFile('sample Guidebook.html', path.join(REF_PKG, 'deck-guidebook.html'), path.join(NEW_PKG, 'payload', 'deck-guidebook.html'));
+    compareStampedFile('sample SlidesOnly.html', path.join(ROOT_REF, 'out', 'SlidesOnly.html'), path.join(ROOT_NEW, 'out', 'SlidesOnly.html'));
+    compareStampedFile('sample Guidebook.html', path.join(REF_PKG, 'deck-guidebook.html'), path.join(NEW_PKG, 'payload', 'deck-guidebook.html'));
   }
   console.log(`total: ${total} comparisons, ${total - diffs} same, ${diffs} DIFF`);
 } finally {

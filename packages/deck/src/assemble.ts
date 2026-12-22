@@ -319,7 +319,7 @@ export function build(args: BuildArgs): void {
   for (const [number, anchor] of parsed.cites) {
     if (!document) wrong.push(`Slide ${number} links to the document. Add --doc with its Markdown file.`);
     else if (anchor && !known.has(anchor)) {
-      wrong.push(`Slide ${number} links to "#/doc/${anchor}", which is not a heading. Run: python3 assemble.py outline ${args.doc}`);
+      wrong.push(`Slide ${number} links to "#/doc/${anchor}", which is not a heading. Run: npx zz-deck outline ${args.doc}`);
     }
   }
   let base = fs.readFileSync(path.join(PAYLOAD, 'deck-chassis.html'), 'utf8');
@@ -328,7 +328,7 @@ export function build(args: BuildArgs): void {
   if (count(base, marker) !== 1) wrong.push('the chassis has been changed: its marker is missing');
   if (args.brand && !parsed.signs) wrong.push('Add <p class="eyebrow" data-sign></p> to the cover for the product name or logo.');
   if (count(base, '/*PROFILE*/') !== 1 || count(base, '/*SIGNS*/{}') !== 1 || count(base, '<!-- ZZ:DOC -->') !== 1) {
-    wrong.push('Use deck-chassis.html from the same package as assemble.py.');
+    wrong.push('Use deck-chassis.html from the same package as this command.');
   }
   if (wrong.length) fail('Not built.\n- ' + [...new Set(wrong)].join('\n- '));
   const signsJson = pyJsonDumps(sign && parsed.signs ? { [product]: sign } : {}).replaceAll('<', '\\u003c');
@@ -360,5 +360,5 @@ export function build(args: BuildArgs): void {
     console.log(document.report().join('\n'));
     console.log(said.join('\n'));
   }
-  console.log(`Then: python3 assemble.py check ${args.out} --shots ${path.join(path.dirname(args.out), 'shots')}`);
+  console.log(`Then: npx zz-deck check ${args.out} --shots ${path.join(path.dirname(args.out), 'shots')}`);
 }
