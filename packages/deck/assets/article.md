@@ -1,10 +1,12 @@
 # Article
 
-The article is the document you write when the user supplies none. It is the whole argument in prose: what a careful reader needs in order to agree or disagree without the speaker in the room. The slides are its summary, and each slide points back to the section that supports it.
+The article is the document behind every deck, whatever the input: a supplied Markdown document taken as it is, a supplied document in another form written into it word for word, or material you write into it yourself. It is the whole argument in prose: what a careful reader needs in order to agree or disagree without the speaker in the room. The slides are its summary, and each slide points back to the section that supports it.
 
-Write it after the brief and before any slide. The brief's point is the article's claim, and its audience decides what the context must explain.
+Write the article after reading whatever the person gave and before the brief. The brief's point is composed from the article's claim, and its audience decides what the context must explain.
 
-Write it from the user's material: notes, data, messages, an outline, a recording's transcript, an earlier deck. Keep their facts and their words. Give them a clear order and a chain from evidence to conclusion.
+Write it from the user's material: notes, data, messages, an outline, a recording's transcript, an earlier deck, a plain deck made presentable, slides in HTML, a spreadsheet, pictures of a whiteboard, or several of these together. Keep their facts and their words. Give them a clear order and a chain from evidence to conclusion. If the material is messy or thin, write the article anyway, give it order, and write "not known" where it is silent. Never invent a fact, a number, a name, a date or a source. A thin article makes a short deck: the slide count follows the material, never padding to the time.
+
+Ask only when no article can be written: the person gave nothing, gave no subject, or gave a subject with nothing of their own to say about it. Then ask once, in one message, for the content, saying what is missing, and stop until it comes. The article is not shown to the person for a separate read before the deck is made: continue to the brief without waiting.
 
 ## Shape
 
@@ -86,6 +88,6 @@ The contents are drawn as a tree, so the structure of the headings is the map a 
 1. Run `npx zz-deck deck outline $W/article.md` and read only the headings. They should make the argument in order. Fix every list it reports as left plain that has a shape, and every link it kept as plain words.
 2. Read each number. Check its unit, period, denominator and source against the user's material.
 3. Trace each conclusion back to its evidence. Remove a conclusion nothing supports, or mark it as an assumption.
-4. Show the user the article when they have time to read it. In the handover, say that you wrote it from their material and name what you could not verify.
+4. Continue to the brief without waiting for the user to read the article. In the handover, say that you wrote it from their material, name what was chosen and name what you could not verify.
 5. Run `deck draft`. A section whose slide is marked TO DO is prose alone: it has a list, a table or a figure hiding in it, it belongs to the section beside it, or the talk does not need it.
 6. After the first build, open the document view as a reader will see it. A section that is one wall of text is two sections, or one of the shapes above.
