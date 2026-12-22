@@ -171,7 +171,7 @@ page('finding', 'Measure', 'A number beside its evidence', 'Thursday leads by 12
 
 /* The kit */
 page('colour', 'The kit', 'Colour', 'One colour, used for the thing that matters', {
-  use: 'Reference. Do not copy it into a deck.', avoid: '', limits: 'Indigo by default. Pass a template folder with --template for any other look; left out, it uses ours.',
+  use: 'Reference. Do not copy it into a deck.', avoid: '', limits: 'Azurite by default. Pass a template folder with --template for any other look; left out, it uses ours.',
   stage: `<div class="swatches">${[['#22242a', 'Ink', 'Every word', '#fff'], ['var(--deep)', 'Deep', 'The finding, the decision', '#fff'], ['var(--mid)', 'Mid', 'What it is compared with', '#22242a'], ['var(--pale)', 'Pale', 'A third part', '#22242a'], ['var(--mist)', 'Mist', 'Panels and layers', '#22242a']].map((c) => `<div style="background:${c[0]};color:${c[3]}"><h3>${c[1]}</h3><p>${c[2]}</p></div>`).join('')}</div>` });
 page('type', 'The kit', 'Type', 'Six sizes carry the text of a page', {
   use: 'Reference. Do not copy it into a deck.', avoid: '', limits: 'Nothing smaller than 18. Weights 400, 500 and 600. Three larger sizes are set by the layouts: 86 for one sentence for the room, 108 for a cover title or a number, 168 for a section number or a number alone. A figure draws its words at 24 and its labels at 18, and takes 18 for a set of names that does not fit at 24.',

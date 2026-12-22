@@ -71,7 +71,7 @@ function run(cmd, args, cwd) {
 }
 
 const OLD_LIMITS = 'Indigo by default. Use --brand with a JSON profile for any product. Use --product only for a family preset.';
-const NEW_LIMITS = 'Indigo by default. Pass a template folder with --template for any other look; left out, it uses ours.';
+const NEW_LIMITS = 'Azurite by default. Pass a template folder with --template for any other look; left out, it uses ours.';
 const guideWording = (text) => text.split(OLD_LIMITS).join('<TEMPLATE-LIMITS>').split(NEW_LIMITS).join('<TEMPLATE-LIMITS>');
 
 // Normalisation 4, in output only: new command names -> the 2.5.1 ones. Exact strings only.

@@ -21,7 +21,7 @@ for (const [file, object] of [['brand', brand], ['data/pigments', pigments]]) {
 const { createElement } = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 const render = (component, props) => renderToStaticMarkup(createElement(component, props));
-const keys = { general: 'indigo', zz: brand.family.pigment, ...Object.fromEntries(Object.entries(brand.apps).map(([id, a]) => [id, a.pigment])) };
+const keys = { general: 'azurite', zz: brand.family.pigment, ...Object.fromEntries(Object.entries(brand.apps).map(([id, a]) => [id, a.pigment])) };
 export const family = Object.fromEntries(Object.entries(keys).map(([k, v]) => [k, pigments[v]]));
 export const signs = { zz: render(FamilyMark, { size: 56, label: 'ZZ' }) };
 for (const [app, a] of Object.entries(brand.apps)) signs[app] = render(Lockup, { app, size: 56, word: app === 'id' ? 'ID' : a.name, label: a.name });

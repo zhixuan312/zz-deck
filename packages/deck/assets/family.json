@@ -1,17 +1,17 @@
 {
   "family": {
     "general": {
-      "pigment": "#666197",
-      "pigment-text": "#625c92",
-      "pigment-soft": "#eae9f2",
-      "pigment-shade": "#121120",
-      "hue": 288,
-      "part-1": "#bcbbd3",
-      "part-2": "#d0cfe1",
-      "part-3": "#dfdeeb",
-      "part-4": "#ececf3",
-      "part-line": "#8481aa",
-      "whisper": "#f3f3f9"
+      "pigment": "#3e6d97",
+      "pigment-text": "#376690",
+      "pigment-soft": "#e5ebf1",
+      "pigment-shade": "#071420",
+      "hue": 248,
+      "part-1": "#adc0d3",
+      "part-2": "#c5d3e1",
+      "part-3": "#d7e1eb",
+      "part-4": "#e8eef3",
+      "part-line": "#688aaa",
+      "whisper": "#eff4f9"
     },
     "zz": {
       "pigment": "#22242a",

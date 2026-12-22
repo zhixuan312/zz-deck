@@ -50,6 +50,29 @@ for d in "$S"/packages/deck/assets/templates/*; do
   out="$(zz-deck template check "$d" 2>&1)"; rc=$?; keep "$out"
   if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check'; then echo "ok    $(basename "$d") passes template check"; else echo "FAIL  $(basename "$d") template check: exit $rc, $(printf '%s' "$out" | head -1)"; bad=$((bad+1)); fi
 done
+# general's accent colours must equal the family snapshot's general entry, so the two cannot drift.
+family_bad="$(node -e '
+const fs = require("fs"), path = require("path");
+const root = process.argv[1];
+const general = JSON.parse(fs.readFileSync(path.join(root, "packages/deck/assets/family.json"), "utf8")).family.general;
+const look = JSON.parse(fs.readFileSync(path.join(root, "packages/deck/assets/templates/general/look.json"), "utf8"));
+const pairs = [
+  ["material.colors.accent", "pigment"], ["material.colors.focus", "pigment-text"], ["material.colors.mist", "pigment-soft"],
+  ["material.colors.part-1", "part-1"], ["material.colors.part-2", "part-2"], ["material.colors.part-3", "part-3"],
+  ["material.colors.part-4", "part-4"], ["material.colors.part-line", "part-line"], ["material.colors.whisper", "whisper"],
+  ["material.shell.bar.focus", "pigment-text"], ["material.shell.bar.mist", "pigment-soft"], ["material.shell.bar.primaryHover", "pigment"],
+  ["material.shell.doc.accent", "pigment"], ["material.shell.doc.focus", "pigment-text"], ["material.shell.doc.mist", "pigment-soft"],
+  ["material.shell.doc.whisper", "whisper"], ["material.shell.door.wayHover", "pigment-soft"]
+];
+const get = (o, p) => p.split(".").reduce((v, k) => v && v[k], o);
+const bad = [];
+for (const [p, k] of pairs) {
+  const value = get(look, p)?.value, want = general[k];
+  if (typeof want !== "string" || String(value).toLowerCase() !== want.toLowerCase()) bad.push(p + " " + value + " != family.general." + k + " " + want);
+}
+console.log(bad.join("; "));
+' "$S")"
+if [ -z "$family_bad" ]; then echo "ok    general's accent colours equal family.json's general entry"; else echo "FAIL  general's accent colours drift from family.json: $(printf '%s' "$family_bad" | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(zz-deck template check "$V/product.en-US/template" 2>&1)"; keep "$out"
 want "the product example template passes template check" "$out" "passes check"
 # The refusal rules, each with its sample template.

@@ -114,7 +114,7 @@ A layout has slots, and some slots need a fact: the option you recommend, an own
 
 The look of a deck comes from a template folder: its colours, faces, corners, forms and the positions of its frame. There is no free CSS in a template, and the engine carries no look of its own. Run `npx zz-deck template check <folder>` to check a template and `npx zz-deck template seal <folder>` to write its fingerprints and seal.
 
-- **Our look.** Omit `--template`, and leave the brief's Template line empty. It uses Indigo, with no product mark. Use the `cover` layout, or `cover-picture` when a real picture shows the subject.
+- **Our look.** Omit `--template`, and leave the brief's Template line empty. It uses Azurite, with no product mark. Use the `cover` layout, or `cover-picture` when a real picture shows the subject.
 - **A company or product.** Pass its template folder as `--template <folder>`, and write the same folder in the brief's Template line. Never invent a logo or a look for an existing product. When the material has only a brand profile, ask for a template learned from it; never write one yourself in free CSS.
 - **An example template.** The product example includes a material-only template folder, `template/`, converted from a brand profile. Copy it only to see the folder's shape.
 
