@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="200" viewBox="0 0 460 100">
+  <rect x="0" y="0" width="100" height="100" fill="#0E1F33"/>
+  <path d="M76 26H30V74H76" fill="none" stroke="#FFFFFF" stroke-width="12" stroke-linejoin="miter"/>
+  <rect x="54" y="38" width="22" height="24" fill="#F5A800"/>
+  <path transform="translate(126 24)" d="M0 0H28M14 0V40" fill="none" stroke="#0E1F33" stroke-width="6.5" stroke-linejoin="miter" stroke-miterlimit="3"/>
+  <path transform="translate(166 24)" d="M0 40L14 0L28 40M6 28H22" fill="none" stroke="#0E1F33" stroke-width="6.5" stroke-linejoin="miter" stroke-miterlimit="3"/>
+  <path transform="translate(206 24)" d="M0 40V0H28V20H0M13 20L28 40" fill="none" stroke="#0E1F33" stroke-width="6.5" stroke-linejoin="miter" stroke-miterlimit="3"/>
+  <path transform="translate(246 24)" d="M0 0L14 40L28 0" fill="none" stroke="#0E1F33" stroke-width="6.5" stroke-linejoin="miter" stroke-miterlimit="3"/>
+  <path transform="translate(286 24)" d="M28 0H0V40H28M0 20H22" fill="none" stroke="#0E1F33" stroke-width="6.5" stroke-linejoin="miter" stroke-miterlimit="3"/>
+  <path transform="translate(326 24)" d="M0 40V0L28 40V0" fill="none" stroke="#0E1F33" stroke-width="6.5" stroke-linejoin="miter" stroke-miterlimit="3"/>
+  <path transform="translate(366 24)" d="M0 40V0H17C24 0 28 4 28 10C28 16 24 20 17 20H0M17 20C25 20 28 24 28 30C28 36 24 40 17 40H0" fill="none" stroke="#0E1F33" stroke-width="6.5" stroke-linejoin="miter" stroke-miterlimit="3"/>
+  <path transform="translate(406 24)" d="M0 0L14 20L28 0M14 20V40" fill="none" stroke="#0E1F33" stroke-width="6.5" stroke-linejoin="miter" stroke-miterlimit="3"/>
+  <rect x="126" y="76" width="30" height="5" fill="#F5A800"/>
+</svg>

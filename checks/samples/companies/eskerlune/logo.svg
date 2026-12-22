@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 445 120" width="445" height="120" role="img" aria-label="Eskerlune">
+  <title>Eskerlune</title>
+  <g fill="none" stroke="#212F2A" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="55" cy="60" r="44" stroke-width="3.4"/>
+    <path d="M46.0,101.5 C89.0,84.0 17.0,77.0 52.0,59.0 C72.0,49.0 48.0,43.0 62.0,33.0" stroke-width="3.4"/>
+    <g stroke-width="8.50" stroke-linecap="square" stroke-linejoin="bevel">
+      <path transform="translate(133.00,40.00) scale(0.4)" d="M50,0 H0 V100 H50 M0,50 H42"/>
+      <path transform="translate(166.60,40.00) scale(0.4)" d="M51,19 C46,7 37,0 26,0 C12,0 2,10 2,25 C2,40 14,46 27,50 C42,54 54,61 54,76 C54,90 43,100 27,100 C15,100 5,93 0,81"/>
+      <path transform="translate(201.80,40.00) scale(0.4)" d="M0,0 V100 M54,0 L0,60 M21,40 L56,100"/>
+      <path transform="translate(237.80,40.00) scale(0.4)" d="M50,0 H0 V100 H50 M0,50 H42"/>
+      <path transform="translate(271.40,40.00) scale(0.4)" d="M0,100 V0 H28 C44,0 52,12 52,27 C52,42 44,54 28,54 H0 M29,54 L54,100"/>
+      <path transform="translate(306.60,40.00) scale(0.4)" d="M0,0 V100 H44"/>
+      <path transform="translate(337.80,40.00) scale(0.4)" d="M0,0 V66 C0,87 12,100 30,100 C48,100 60,87 60,66 V0"/>
+      <path transform="translate(375.40,40.00) scale(0.4)" d="M0,100 V0 L62,100 V0"/>
+      <path transform="translate(413.80,40.00) scale(0.4)" d="M50,0 H0 V100 H50 M0,50 H42"/>
+    </g>
+  </g>
+</svg>

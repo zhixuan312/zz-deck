@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 918 232" width="918" height="232" role="img" aria-label="Brimmel">
+  <title>Brimmel</title>
+  <circle cx="104" cy="124" r="92" fill="#FFFFFF"/>
+  <circle cx="189" cy="44" r="20" fill="#FFCE6B"/>
+  <circle cx="220" cy="17" r="9" fill="#FFCE6B"/>
+  <circle cx="74" cy="108" r="9" fill="#E95F1C"/>
+  <circle cx="134" cy="108" r="9" fill="#E95F1C"/>
+  <path d="M66 138Q104 180 142 138" fill="none" stroke="#E95F1C" stroke-width="13" stroke-linecap="round"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="22" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M262 62V202"/>
+    <circle cx="298" cy="166" r="36"/>
+    <path d="M374 130V202M374 160a30 30 0 0 1 30-30"/>
+    <path d="M438 130V202"/>
+    <path d="M478 130V202M478 158a28 28 0 0 1 56 0V202M534 158a28 28 0 0 1 56 0V202"/>
+    <path d="M630 130V202M630 158a28 28 0 0 1 56 0V202M686 158a28 28 0 0 1 56 0V202"/>
+    <path d="M782 166H854A36 36 0 1 0 836 197.2"/>
+    <path d="M894 62V202"/>
+  </g>
+  <circle cx="438" cy="84" r="15" fill="#FFCE6B"/>
+</svg>

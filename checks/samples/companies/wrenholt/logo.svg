@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 140" width="520" height="140" role="img" aria-label="Wrenholt Private Bank">
+  <title>Wrenholt Private Bank</title>
+  <rect x="0" y="10" width="120" height="120" fill="#17382F"/>
+  <polyline points="22,38 41,106 60,58 79,106 98,38" fill="none" stroke="#F5F0E6" stroke-width="9" stroke-linejoin="miter" stroke-linecap="butt"/>
+  <line x1="18" y1="84" x2="102" y2="84" stroke="#A67C3D" stroke-width="6"/>
+  <text x="152" y="80" font-family="'Tiempos Headline','Iowan Old Style',Georgia,serif" font-size="46" letter-spacing="5" fill="#17382F">WRENHOLT</text>
+  <line x1="154" y1="94" x2="500" y2="94" stroke="#A67C3D" stroke-width="1.5"/>
+  <text x="154" y="118" font-family="'Söhne','Helvetica Neue',sans-serif" font-size="15" letter-spacing="7" fill="#5F6B66">PRIVATE BANK</text>
+</svg>

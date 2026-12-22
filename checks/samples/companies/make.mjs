@@ -1,0 +1,64 @@
+#!/usr/bin/env node
+// Writes every sample company's source file and logos from the data in this folder.
+// Usage: node checks/samples/companies/make.mjs [brimmel eskerlune tarvenby hadrevin wrenholt lumaquill]
+// Node's standard library only; Chrome is used here to rasterise logos and print Lumaquill's PDF.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { zip, screenshot, printPdf } from './lib/ooxml.mjs';
+import { LOGOS } from './lib/logos.mjs';
+
+const here = import.meta.dirname;
+const args = process.argv.slice(2);
+const ids = args.length ? args : ['brimmel', 'eskerlune', 'tarvenby', 'hadrevin', 'wrenholt', 'lumaquill'];
+
+function writeLogos(id) {
+  const dir = path.join(here, id);
+  for (const logo of LOGOS[id] || []) {
+    fs.writeFileSync(path.join(dir, logo.file), logo.svg);
+    const face = logo.font
+      ? `<style>@font-face{font-family:'Space Grotesk';src:url('${pathToFileURL(path.join(dir, 'fonts', logo.font)).href}') format('truetype');font-weight:${logo.weight};font-style:normal}</style>`
+      : '';
+    const html = `<!doctype html><meta charset=utf-8>${face}<style>html,body{margin:0;background:transparent}svg{display:block;width:${logo.w}px;height:${logo.h}px}</style>${logo.svg}`;
+    screenshot(html, logo.w, logo.h, path.join(dir, logo.png));
+    console.log('wrote', path.join(id, logo.file), path.join(id, logo.png));
+  }
+}
+
+async function writePptxLike(id) {
+  const mod = await import(`./lib/${id}.mjs`);
+  const dir = path.join(here, id);
+  const parts = mod.parts();
+  for (const [part, rel] of Object.entries(mod.media)) parts[part] = fs.readFileSync(path.join(dir, rel));
+  fs.writeFileSync(path.join(dir, mod.file), zip(parts));
+  console.log('wrote', path.join(id, mod.file));
+}
+
+async function writeLumaquill() {
+  const mod = await import('./lib/lumaquill.mjs');
+  const dir = path.join(here, 'lumaquill');
+  const font = (f) => pathToFileURL(path.join(dir, 'fonts', f)).href;
+  const html = mod.html({
+    spaceMedium: font('SpaceGrotesk-Medium.ttf'), spaceRegular: font('SpaceGrotesk-Regular.ttf'),
+    serifRegular: font('SourceSerif4-Regular.ttf'), serifItalic: font('SourceSerif4-It.ttf'), serifBold: font('SourceSerif4-Bold.ttf'),
+    monoRegular: font('JetBrainsMono-Regular.ttf'), monoBold: font('JetBrainsMono-Bold.ttf'),
+  });
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-lumaquill-'));
+  try {
+    const page = path.join(tmp, 'lumaquill.html');
+    fs.writeFileSync(page, html);
+    const out = path.join(dir, mod.file);
+    printPdf(page, out);
+    fs.copyFileSync(out, path.join(dir, 'pages.pdf'));
+    console.log('wrote', path.join('lumaquill', mod.file), path.join('lumaquill', 'pages.pdf'));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+for (const id of ids) {
+  writeLogos(id);
+  if (id === 'lumaquill') await writeLumaquill();
+  else await writePptxLike(id);
+}
