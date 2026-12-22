@@ -48,10 +48,14 @@ function coverHtml(lang) {
 function flagsOf(out) {
   const lines = out.split('\n');
   const flagLines = [];
+  let rest = false;
   for (const line of lines) {
+    if (/^Notes\. They do not fail the check/.test(line) || /^The check measures/.test(line)) rest = true;
+    if (rest) continue;
     if (/^\s+\d+\s+\S+\s+(Fill|Mark|Number|Label|Contrast note|Fit note):/.test(line)) continue;
     if (/^\s+\d+\s+\S+\s+\w/.test(line) && !/Their pair:/.test(line)) flagLines.push(line.trim());
     else if (/^The file raised a script error/.test(line)) flagLines.push(line.trim());
+    else if (/^\s+§\s/.test(line)) flagLines.push(line.trim());
   }
   return flagLines;
 }
@@ -84,6 +88,26 @@ for (const dir of companyDirs) {
   const checked = must(['template', 'check', template]);
   if (!/passes check/.test(checked)) throw new Error(`${id}: template check did not pass`);
   looks++;
+  const sampleDeck = path.join(template, 'sample.html');
+  if (fs.existsSync(sampleDeck)) {
+    const r = cli(['deck', 'check', sampleDeck]);
+    const c = countOf(r.out);
+    totalDecks++;
+    if (r.status === 0 && c && c.flagged === 0) { totalPass++; console.log(`${id} sample: pass`); }
+    else {
+      const flags = flagsOf(r.out);
+      if (!c || /^Not run:/m.test(r.out)) {
+        totalNotRun++;
+        console.log(`${id} sample: check did not run`);
+      } else {
+        totalFlagged += c.flagged;
+        console.log(`${id} sample: ${c.flagged} flagged, ${c.pass} pass`);
+      }
+      for (const f of flags) console.log(`    ${f}`);
+      if (!flags.length) console.log(`    ${r.out.trim().split('\n').slice(0, 4).join('\n    ')}`);
+      failures.push(`${id} sample`);
+    }
+  }
   for (const lang of ['en-US', 'zh-CN']) {
     const exDir = path.join(dest, 'examples', lang);
     for (const kind of ['talk', 'product']) {

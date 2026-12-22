@@ -184,6 +184,7 @@ function variables(m: MaterialJson, f: FrameJson): string {
     const white = m.colors['white']?.value, ink = m.colors['ink']?.value;
     palette.forEach((name, i) => {
       const ref = `var(--${cssCustomName(name)})`;
+      rules.push(`:root{--fig-part-${i + 1}:${ref}}`);
       rules.push(`.fig .s${i + 1},.fig .part-${i + 1}{fill:${ref}}`);
       rules.push(`.fig .ln.s${i + 1}{fill:none;stroke:${ref}}`);
       rules.push(`.fig .area.s${i + 1}{fill:${ref};stroke:${ref}}`);

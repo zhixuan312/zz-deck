@@ -56,6 +56,28 @@ export function contrastHex(a: string, b: string): number {
   const la = lum(a), lb = lum(b);
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
+// Words on one of our fills take the look's ink or its light colour, whichever holds the standard on that fill.
+// When neither does, the surface takes another ground from the look on which one of them holds (R2, R3).
+const TEXT_MIN = 4.5;
+const INK_NAME = 'ink';
+const LIGHT_NAME = 'on-deep';
+const GROUND_ORDER = ['deep', 'ink', 'accent', 'paper', 'white', 'mid', 'pale', 'mist', 'whisper', 'quiet'];
+export function textOnFill(m: MaterialJson, fillName: string): { ground: string; fg: string } | null {
+  const ink = hex6(resolveColour(m, INK_NAME)), light = hex6(resolveColour(m, LIGHT_NAME));
+  if (!ink || !light) return null;
+  const fill = hex6(resolveColour(m, fillName));
+  if (fill) {
+    const ci = contrastHex(ink, fill), cl = contrastHex(light, fill);
+    if (ci >= TEXT_MIN || cl >= TEXT_MIN) return { ground: fillName, fg: ci >= cl ? INK_NAME : LIGHT_NAME };
+  }
+  for (const ground of GROUND_ORDER) {
+    const gh = hex6(resolveColour(m, ground));
+    if (!gh) continue;
+    const ci = contrastHex(ink, gh), cl = contrastHex(light, gh);
+    if (ci >= TEXT_MIN || cl >= TEXT_MIN) return { ground, fg: ci >= cl ? INK_NAME : LIGHT_NAME };
+  }
+  return null;
+}
 function overlaps(a: Box, b: Box, pad = 2): boolean {
   return a[0] < b[0] + b[2] - pad && a[0] + a[2] > b[0] + pad && a[1] < b[1] + b[3] - pad && a[1] + a[3] > b[1] + pad;
 }
@@ -300,6 +322,7 @@ export function learnedLayout(rt: ResolvedTemplate): RuntimeLayout {
           const nl = b.box[0] + b.box[2] + 24;
           if (right - nl >= 240) { left = nl; width = right - nl; }
         } else {
+          // A logo at the right end of the title line leaves the title at the frame's left edge and stops it before the logo.
           const stop = b.box[0] - 24 - left;
           if (stop >= 240) width = stop;
         }
@@ -401,6 +424,53 @@ export function learnedCss(rt: ResolvedTemplate): string {
   rules.push(`${P} .slide .stage :is(.panel--deep,.option.on,.layer.on,.quad>.cell.on,.tag--on,.app .line.on) .label{color:inherit}`);
   rules.push(`${P} .slide .stage .app .line.on{background:var(--key-ground);color:var(--key-ink);--sub:var(--key-ink)}`);
   rules.push(`:where(${P} .slide) .fig text{fill:var(--body)}`);
+  // Words on a fill of ours take the look's ink or light colour, or a ground of the look on which one of them holds.
+  const onMist = textOnFill(m, 'mist');
+  if (onMist) {
+    const bg = `var(--${cssCustomName(onMist.ground)})`, fg = `var(--${cssCustomName(onMist.fg)})`;
+    rules.push(`${NR} .slide .table tbody .on{background:${bg};color:${fg}}`);
+    rules.push(`${NR} .slide .table thead .on{background:${bg};color:${fg}}`);
+    rules.push(`${NR} .slide .tag:not(.tag--on):not(.tag--open){background:${bg};color:${fg}}`);
+    rules.push(`${NR} .slide .stage .chips span{background:${bg};color:${fg}}`);
+    rules.push(`${NR} .slide .stage .cell.on .chips span{background:var(--white);color:var(--ink)}`);
+    rules.push(`${NR} .slide .stage .layer:not(.on){background:${bg};color:${fg};--body:${fg};--sub:${fg}}`);
+    rules.push(`${NR} .slide .stage .ring.on{background:${bg};color:${fg};--body:${fg};--sub:${fg}}`);
+  }
+  rules.push(`${P} .fig text.g-ink{fill:var(--ink)}`);
+  rules.push(`${P} .fig text.g-light{fill:var(--on-deep)}`);
+  rules.push(`${P} .fig text.tl{fill:var(--body,var(--fg))}`);
+  // The kit's colour and grounds pages: words take ink or the light colour on each fill; when neither holds they stand below it on the page.
+  const directOn = (fillName: string): string | null => {
+    const fill = hex6(resolveColour(m, fillName)), inkHex = hex6(resolveColour(m, INK_NAME)), lightHex = hex6(resolveColour(m, LIGHT_NAME));
+    if (!fill || !inkHex || !lightHex) return null;
+    const ci = contrastHex(inkHex, fill), cl = contrastHex(lightHex, fill);
+    return ci >= TEXT_MIN || cl >= TEXT_MIN ? (ci >= cl ? INK_NAME : LIGHT_NAME) : null;
+  };
+  const colourSlide = `${NR} .slide[data-slide-id="colour"]`;
+  ['ink', 'deep', 'mid', 'pale', 'mist'].forEach((name, i) => {
+    const pick = directOn(name), v = `var(--${cssCustomName(name)})`, tag = `${colourSlide} .swatches>div:nth-child(${i + 1})`;
+    if (i === 0) rules.push(`${tag}{background:${v}!important;color:var(--${cssCustomName(pick ?? LIGHT_NAME)})!important}`);
+    else if (pick) rules.push(`${tag}{color:var(--${cssCustomName(pick)})!important}`);
+    else rules.push(`${tag}{background:linear-gradient(${v},${v}) top/100% 58% no-repeat!important;background-color:transparent!important;color:var(--body)!important}`);
+  });
+  const groundsSlide = `${NR} .slide[data-slide-id="grounds"]`;
+  ['white', 'paper', 'mist', 'deep'].forEach((name, i) => {
+    if (i === 0) return;
+    const pick = directOn(name), v = `var(--${cssCustomName(name)})`, tag = `${groundsSlide} .shots>figure:nth-child(${i + 1}) .panel`;
+    if (pick) rules.push(`${tag}{color:var(--${cssCustomName(pick)})!important}`);
+    else rules.push(`${tag}{background:linear-gradient(${v},${v}) top/100% 52% no-repeat!important;background-color:transparent!important;color:var(--body)!important;align-content:end}`);
+  });
+  // Tighter spacing of our own so every layout fits the smaller placeholder above the source line (type sizes stay the look's steps).
+  rules.push(`${NR} .slide .stage .option{padding:14px 26px 10px}`);
+  rules.push(`${NR} .slide .stage .option>h3{margin:2px 0 10px}`);
+  rules.push(`${NR} .slide .stage .option>div{padding:6px 0;gap:2px}`);
+  rules.push(`${NR} .slide[data-slide-id="type"] .rows{grid-auto-rows:max-content;height:auto;padding-top:12px}`);
+  rules.push(`${NR} .slide[data-slide-id="type"] .row:first-child{padding:5px 0}`);
+  rules.push(`${NR} .slide .stage .metric{padding-top:26px;gap:10px}`);
+  rules.push(`${NR} .slide .stage .app>header{height:48px;padding:0 20px}`);
+  rules.push(`${NR} .slide .stage .app>div{padding:16px;gap:6px}`);
+  rules.push(`${NR} .slide .stage .app .line{padding:6px 14px}`);
+  rules.push(`${NR} .slide .stage .app .go{padding:8px 18px}`);
   rules.push(`@media print{${P} #doc .doc-tile :is(h1,.h){line-height:1.4}}`);
   rules.push(`${P} .slide .head h2,${P} .slide:has(.cover) .cover>h1,${P} .slide:has(.section) .section h1,${P} .slide[data-ground=night] .statement h1{color:var(--fg)}`);
   // Reading column: their words and logo stand in the flow, never wider than the column.
@@ -409,6 +479,9 @@ export function learnedCss(rt: ResolvedTemplate): string {
   rules.push(`${reading} .slide .tpl-label{width:auto!important;max-width:100%;height:auto!important;white-space:normal}`);
   rules.push(`${reading} .slide .tpl-fixed{position:static;order:10;width:auto!important;max-width:100%;height:auto!important;white-space:normal}`);
   rules.push(`${reading} .slide .stage .no{font-size:var(--s5)!important}`);
+  // A sign with a light and a dark file sits inside spans; it takes the same size as a single-file sign, on the slide and in the phone column.
+  rules.push(`${P} .product-sign>span>img{display:block;max-width:min(100%,var(--logo-w));height:var(--logo-h);object-fit:contain;object-position:left center}`);
+  rules.push(`${P}.reading .slide .stage .product-sign>span>img{height:40px;max-width:min(100%,240px);width:auto}`);
   // The in-flow sign steps aside where the frame draws the logo in its own slot.
   if (f.kinds.cover.logos.length > 0) rules.push(`${P} .slide:has(.cover) .cover>:is(.eyebrow,[data-sign]){display:none}`);
   // Non-reading slide structure: we place our parts in the frame's boxes ourselves.
@@ -432,11 +505,18 @@ export function learnedCss(rt: ResolvedTemplate): string {
       rules.push(`${S} .foot .no{position:absolute;left:${cssPx(k.page.box[0])};top:${cssPx(k.page.box[1])};width:${cssPx(k.page.box[2])};height:${cssPx(k.page.box[3])};margin:0;display:flex;align-items:center;justify-content:${right ? 'flex-end' : 'flex-start'};color:var(--sub);font-weight:500;font-size:var(--t1);line-height:1.3}`);
     }
   }
+  // Cover with a picture stays inside the frame's body box: the words on the left, the picture filling the right.
+  const bleedRules = (S: string, b: Box): void => {
+    const gap = 32, leftW = Math.max(240, Math.round(b[2] * 5 / 11)), rightX = b[0] + leftW + gap, rightW = Math.max(120, b[2] - leftW - gap);
+    rules.push(`${S}.bleed>.stage{position:absolute;left:${cssPx(b[0])};top:${cssPx(b[1])};width:${cssPx(leftW)};height:${cssPx(b[3])};padding:0;align-content:center}`);
+    rules.push(`${S}.bleed>.visual{position:absolute;left:${cssPx(rightX)};top:${cssPx(b[1])};width:${cssPx(rightW)};height:${cssPx(b[3])};margin:0;overflow:hidden}`);
+  };
   if (!layout.boxed) {
     const spec = layout.kinds.content, k = f.kinds.content, S = nsel.content, t = spec.titleFit;
     if (t) {
       rules.push(`${S}{display:block;padding:0}`);
       rules.push(`${S} .stage{position:absolute;left:${cssPx(k.body.box[0])};top:${cssPx(k.body.box[1])};width:${cssPx(k.body.box[2])};height:${cssPx(Math.max(80, k.body.box[3] - SOURCE_H - SOURCE_GAP))}}`);
+      bleedRules(S, [k.body.box[0], k.body.box[1], k.body.box[2], Math.max(80, k.body.box[3] - SOURCE_H - SOURCE_GAP)]);
       const anchor = anchorOf(k);
       if (spec.kickerBody) {
         if (anchor !== 'top') {
@@ -444,6 +524,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
           rules.push(`${S} .head h2{position:static;left:auto;top:auto;width:100%;max-width:none}`);
           rules.push(`${S} .head .kicker{position:absolute;left:0;top:${cssPx(k.body.box[1] - t.top)};width:${cssPx(t.width)};z-index:1;text-align:${titleAlign}}`);
         } else if (t.top >= 34) {
+          // The chapter line goes above the title, as in the other looks, with room between it and the title.
           rules.push(`${S} .head{position:static;display:block}`);
           rules.push(`${S} .head h2{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};max-width:none}`);
           rules.push(`${S} .head .kicker{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top - 30)};width:${cssPx(t.width)};z-index:1;text-align:${titleAlign}}`);
@@ -481,6 +562,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     const t = spec.titleFit!;
     const sb = stageBox(m, k, hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF');
     rules.push(`${S} .stage{position:absolute;left:${cssPx(sb[0])};top:${cssPx(sb[1])};width:${cssPx(sb[2])};height:${cssPx(sb[3])}}`);
+    bleedRules(S, sb);
     const anchor = anchorOf(k);
     if (spec.kickerBody) {
       if (anchor !== 'top') {
@@ -510,7 +592,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
     rules.push(`${S} .cover{display:block;height:auto}`);
     rules.push(`${S} .cover>h1{position:absolute;left:${cssPx(t.left)};top:${cssPx(titleTop)};width:${cssPx(t.width)};max-width:none${titleShift}}`);
-    rules.push(`${S} .cover>.lede{position:absolute;left:${cssPx(l.left)};top:${cssPx(l.top)};width:${cssPx(l.width)};max-width:none;margin:0}`);
+    rules.push(`${S} .cover>.lede{position:absolute;left:${cssPx(l.left)};top:${cssPx(l.top)};width:${cssPx(l.width)};max-width:none;margin:0;text-align:${titleAlign}}`);
     if (spec.meta) {
       const ms = spec.meta;
       rules.push(`${S} .cover>.meta{position:absolute;left:${cssPx(ms.left)};top:${cssPx(ms.top)};width:${cssPx(ms.width)};height:${cssPx(ms.height)};margin:0;display:flex;flex-wrap:wrap;align-content:flex-end;column-gap:40px;row-gap:2px;font-size:var(--t1);line-height:1.3;color:${ms.color}}`);
@@ -535,7 +617,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
     rules.push(`${S} .statement{display:block;max-width:none}`);
     rules.push(`${S} .statement h1{position:absolute;left:${cssPx(t.left)};top:${cssPx(titleTop)};width:${cssPx(t.width)};max-width:none${titleShift}}`);
-    rules.push(`${S} .statement .lede{position:absolute;left:${cssPx(l.left)};top:${cssPx(l.top)};width:${cssPx(l.width)};max-width:none;margin:0}`);
+    rules.push(`${S} .statement .lede{position:absolute;left:${cssPx(l.left)};top:${cssPx(l.top)};width:${cssPx(l.width)};max-width:none;margin:0;text-align:${titleAlign}}`);
   }
   {
     const spec = layout.kinds.section;
@@ -547,6 +629,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     if (anchor === 'bottom') rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:auto;bottom:${cssPx(810 - (kb[1] + kb[3]))};width:${cssPx(z.width)};height:auto;max-width:none;display:grid;align-content:start;gap:20px}`);
     else if (anchor === 'middle') rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(kb[1] + kb[3] / 2)};transform:translateY(-50%);width:${cssPx(z.width)};height:auto;max-width:none;display:grid;align-content:start;gap:20px}`);
     else rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(z.top)};width:${cssPx(z.width)};height:${cssPx(z.height)};max-width:none;display:grid;align-content:start;gap:20px}`);
+    if (titleAlign === 'center') rules.push(`${S} .section .no{text-align:center}`);
     if (spec.talk) {
       const ts = spec.talk;
       rules.push(`${S}>.talk{position:absolute;grid-row:auto;left:${cssPx(ts.left)};top:${cssPx(ts.top)};width:${cssPx(ts.width)};height:auto;z-index:1;color:${ts.color};font-size:var(--t1);line-height:1.2}`);

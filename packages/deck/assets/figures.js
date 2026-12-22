@@ -17,6 +17,29 @@ const lead=c=>Z.lead[step(c)];
 const clean=s=>String(s).replace(/\*$/,'');
 /* Figures are set in columns, each as wide as a zero, so they are measured that way. */
 let FF='sans-serif',CF=1;
+/* In a learned look, words on a fill of ours (a gantt bar, a stacked part) take the look's ink or its light colour,
+   whichever holds the standard on that fill; when neither does they move beside the bar or into a legend under it. */
+const MIN_CONTRAST=4.5;
+let HOST=null;
+const inTpl=()=>document.documentElement.classList.contains('tpl-frame');
+function varRgb(name,depth=0){
+  if(!HOST||depth>6)return null;let v=getComputedStyle(HOST).getPropertyValue(name).trim();
+  const m=/^var\(\s*(--[\w-]+)\s*\)$/.exec(v);
+  if(m)return varRgb(m[1],depth+1);
+  const h=/^#([0-9a-f]{3}|[0-9a-f]{6})(?:[0-9a-f]{2})?$/i.exec(v);
+  if(!h)return null;let s=h[1];if(s.length===3)s=s.replace(/./g,c=>c+c);
+  return [0,2,4].map(i=>parseInt(s.slice(i,i+2),16));
+}
+function relLum(c){const a=c.map(v=>{v/=255;return v<=.03928?v/12.92:((v+.055)/1.055)**2.4});return .2126*a[0]+.7152*a[1]+.0722*a[2]}
+function contrastRgb(a,b){const x=relLum(a),y=relLum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)}
+function onFillPick(fillName){
+  const fill=varRgb(fillName),ink=varRgb('--ink'),light=varRgb('--on-deep');
+  if(!fill||!ink||!light)return null;
+  const ci=contrastRgb(ink,fill),cl=contrastRgb(light,fill);
+  if(ci>=MIN_CONTRAST||cl>=MIN_CONTRAST)return ci>=cl?'g-ink':'g-light';
+  return null;
+}
+
 const width=(s,c='')=>{ctx.font=`${weightOf(c)} ${sizeOf(c)}px ${FF}`;return ctx.measureText(clean(s).replace(/\d/g,'0')).width};
 /* Words that need two lines are shared between them, so no line is left with one word or one character. */
 function wrap(s,max,c=''){
@@ -136,11 +159,35 @@ grouped(d,W,H){
 },
 stacked(d,W,H){
   const n=d.items.length,lw=Math.max(...d.items.map(i=>width(i[0],'s')))+32,band=H/n,h=Math.min(band*.78,144),pw=W-lw;let s='';
+  const tpl=inTpl(),maxParts=Math.max(...d.items.map(i=>i[1].length),0),picks=[];
+  if(tpl)for(let j=0;j<maxParts;j++)picks.push(onFillPick(varRgb('--fig-part-'+(j+1))?'--fig-part-'+(j+1):'--part-'+(j+1)));
+  const legend=tpl&&picks.some(x=>!x);
+  if(legend){
+    // A part that holds neither ink nor light keeps its colour; its name and value stand in a legend under the bar.
+    const leadH=lead('');
+    d.items.forEach((i,k)=>{
+      const sum=i[1].reduce((a,b)=>a+b,0);let x=lw;
+      if(!sum||i[1].length>4||i[1].some(v=>!Number.isFinite(v)||v<0))throw Error('Stacked charts need complete, nonnegative parts and a positive total.');
+      const entries=i[1].map((v,j)=>({j,name:d.series[j],val:num(v,d.unit),w:16+width(d.series[j],'')+12+width(num(v,d.unit),'v')}));
+      const lines=[];let line=[],used=0;
+      for(const e of entries){const add=(line.length?32:0)+e.w;if(line.length&&used+add>pw){lines.push(line);line=[];used=0}
+        used+=(line.length?32:0)+e.w;line.push(e)}
+      if(line.length)lines.push(line);
+      const legH=lines.length*leadH,bh=Math.max(14,Math.min(120,band-legH-28)),top=band*k+Math.max(0,(band-(bh+12+legH))/2);
+      s+=mid(0,top+bh/2,i[0],'s');
+      i[1].forEach((v,j)=>{const w=pw*v/sum;s+=rect(x+3,top,w-6,bh,RB,'part-'+(j+1));x+=w});
+      let ly=top+bh+12;
+      for(const ln of lines){let lx=lw;
+        for(const e of ln){const cy=ly+leadH/2;s+=dot(lx+7,cy,'part-'+(e.j+1),6)+mid(lx+18,cy,e.name,'')+mid(lx+18+width(e.name,'')+12,cy,e.val,'v');lx+=32+e.w}
+        ly+=leadH}
+    });
+    return s;
+  }
   d.items.forEach((i,k)=>{const sum=i[1].reduce((a,b)=>a+b,0),y=band*k+(band-h)/2;let x=lw;s+=mid(0,y+h/2,i[0],'s');
     if(!sum||i[1].length>4||i[1].some(v=>!Number.isFinite(v)||v<0))throw Error('Stacked charts need complete, nonnegative parts and a positive total.');
-    i[1].forEach((v,j)=>{const w=pw*v/sum;
+    i[1].forEach((v,j)=>{const w=pw*v/sum,pk=picks[j]?' '+picks[j]:'';
       if(w<Math.max(width(num(v,d.unit),'v'),width(d.series[j],'l'))+16||h<86)throw Error('The part "'+d.series[j]+'" of "'+i[0]+'" is too narrow for its label. Shorten the series names, or use a table.');
-      s+=rect(x+3,y,w-6,h,RB,'part-'+(j+1))+text(x+w/2,y+h/2-8,d.series[j],'l p'+(j+1),'middle')+text(x+w/2,y+h/2+24,num(v,d.unit),'v p'+(j+1),'middle');x+=w})});
+      s+=rect(x+3,y,w-6,h,RB,'part-'+(j+1))+text(x+w/2,y+h/2-8,d.series[j],'l p'+(j+1)+pk,'middle')+text(x+w/2,y+h/2+24,num(v,d.unit),'v p'+(j+1)+pk,'middle');x+=w})});
   return s;
 },
 waterfall(d,W,H){
@@ -225,10 +272,21 @@ gantt(d,W,H){
   const lw=Math.max(...d.rows.map(r=>width(r[0],'s')))+40,top=48,foot=d.gates?44:0,n=d.cols.length,cw=(W-lw)/n,ch=(H-top-foot)/d.rows.length,h=Math.min(ch*.62,56);let s='';
   const step=Math.ceil(Math.max(...d.cols.map(c=>width(c,'l')))*1.15/cw),gateX=(d.gates||[]).map(g=>lw+cw*g[0]);
   d.cols.forEach((c,i)=>{s+=(i%step?'':text(lw+cw*(i+.5),20,c,'l','middle'))+line(lw+cw*i,top-12,lw+cw*i,H-foot,'grid')});
-  d.rows.forEach((r,k)=>{const y=top+ch*(k+.5),x=lw+cw*r[1],w=cw*r[2],c=r[4]?'s w':'',cr=r[4]?'s':'';
-    const tw=width(r[3],c),ow=width(r[3],cr),cross=(gx,t)=>gateX.some(g=>g>=gx&&g<=gx+t);
-    const inside=tw+40<w&&!cross(x+22,tw),right=x+w+12,rightFits=right+ow<=W,left=x-10;
-    const at=inside?mid(x+22,y,r[3],c):rightFits&&!cross(right,ow)?mid(right,y,r[3],cr):left-ow>=0&&!cross(left-ow,ow)?mid(left,y,r[3],cr,'end'):rightFits?mid(right,y,r[3],cr):mid(left,y,r[3],cr,'end');
+  const tpl=inTpl();
+  d.rows.forEach((r,k)=>{const y=top+ch*(k+.5),x=lw+cw*r[1],w=cw*r[2],c=r[4]?'s w':'',cr=r[4]?'s':'',bc=tpl?'l tl':cr;
+    const tw=width(r[3],c),ow=width(r[3],bc),cross=(gx,t)=>gateX.some(g=>g>=gx&&g<=gx+t);
+    let inside=tw+40<w&&!cross(x+22,tw),cls=c;
+    if(tpl&&inside){const pick=onFillPick(r[4]?'--fig-main':'--pale');if(pick)cls=r[4]?'s '+pick:pick;else inside=false}
+    const right=x+w+12,rightFits=right+ow<=W,left=x-10;let at;
+    if(inside)at=mid(x+22,y,r[3],cls);
+    else if(rightFits&&!cross(right,ow))at=mid(right,y,r[3],bc);
+    else if(left-ow>=0&&!cross(left-ow,ow))at=mid(left,y,r[3],bc,'end');
+    else if(tpl){
+      const room=W-right,ls=room>=48?wrap(r[3],room,bc):[],wmax=ls.length?Math.max(...ls.map(q=>width(q,bc))):0;
+      if(ls.length&&ls.length<=2&&!cross(right,wmax))at=block(right,y,ls,bc);
+      else if(rightFits)at=mid(right,y,r[3],bc);
+      else at=mid(left,y,r[3],bc,'end');
+    } else at=rightFits?mid(right,y,r[3],cr):mid(left,y,r[3],cr,'end');
     s+=mid(0,y,r[0],r[4]?'s':'q')+rect(x+3,y-h/2,w-6,h,RB,r[4]?'deep':'pale')+at});
   (d.gates||[]).forEach((g,i)=>{const x=gateX[i];s+=line(x,top-12,x,H-foot+8,'axis')+text(x,H-6,g[1],'l s',x>W-120?'end':'middle')});
   return s;
@@ -433,7 +491,7 @@ let uid=0;
 function draw(host,opt={}){
   const src=host.querySelector('script[type="application/json"]');if(!src)return;const W=opt.w||host.clientWidth,k='fig'+(++uid),o={},old=host.querySelector('svg');
   let H=opt.h||host.clientHeight,body;host._bad=null;host._says=false;const screen=!!(opt.screen||opt.down);Z=screen?SCREEN:SLIDE;
-  const cs=getComputedStyle(host),cv=parseFloat(cs.getPropertyValue('--fig-corner'));CF=Number.isFinite(cv)?cv:1;FF=cs.getPropertyValue('--fig-font').trim()||cs.fontFamily||'sans-serif';
+  const cs=getComputedStyle(host),cv=parseFloat(cs.getPropertyValue('--fig-corner'));CF=Number.isFinite(cv)?cv:1;FF=cs.getPropertyValue('--fig-font').trim()||cs.fontFamily||'sans-serif';HOST=host;
   try{const d=JSON.parse(src.textContent),type=host.dataset.fig;
     if(opt.down)[body,H]=D[type](d,W,o);
     else{if(!W||!H)throw new Error('the figure has no size to draw in');body=T[type](d,W,H,o)}
