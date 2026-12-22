@@ -115,7 +115,7 @@ const INTENDED_WORDS = [
   // article step
   ["4. Show the user the article when they have time to read it. In the handover, say that you wrote it from their material and name what you could not verify.", "4. Continue to the brief without waiting for the user to read the article. In the handover, say that you wrote it from their material, name what was chosen and name what you could not verify."],
   // article figure types
-  ["The word after `figure` is the figure's type: `columns`, `bars`, `line`, `stacked`, `grouped`, `waterfall`, `heat`, `scatter`, `radar`, `dots` or `funnel`.", "The word after `figure` is the figure's type: `columns`, `bars`, `grouped`, `stacked`, `line`, `heat`, `waterfall`, `dots`, `scatter`, `funnel`, `radar`, `gantt`, `sequence` or `venn`."],
+  ["The word after `figure` is the figure's type: `columns`, `bars`, `line`, `stacked`, `grouped`, `waterfall`, `heat`, `scatter`, `radar`, `dots` or `funnel`. The first lines are one sentence that says what the figure shows, with its numbers. It is drawn above the chart and read aloud by a screen reader.", "The word after `figure` is the figure's type: `columns`, `bars`, `grouped`, `stacked`, `line`, `heat`, `waterfall`, `dots`, `scatter`, `funnel`, `radar`, `gantt`, `sequence`, `loop`, `venn` or `map`. The first lines are one sentence that says what the figure shows, with its numbers. It is drawn above the chart only when the chart does not write its own numbers, and a screen reader reads it always."],
 ];
 function intendedWords(text) {
   let out = text;

@@ -80,7 +80,18 @@ function labels(g){
   const pic=$('svg',g),out=[];if(!pic)return out;
   const gb=pic.getBoundingClientRect(),k=gb.width/pic.viewBox.baseVal.width,t=$$('text',pic).filter(x=>x.textContent).map(x=>[x,x.getBoundingClientRect()]);
   const o=t.find(([,b])=>b.left<gb.left-4*k||b.right>gb.right+4*k||b.top<gb.top-6*k||b.bottom>gb.bottom+6*k);if(o)out.push('A label leaves the figure: "'+o[0].textContent+'".');
-  const p=4*k;outer:for(let i=0;i<t.length;i++)for(let j=i+1;j<t.length;j++){const a=t[i][1],b=t[j][1];if(Math.min(a.right,b.right)-Math.max(a.left,b.left)>p&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>a.height*.32){out.push(`Two labels touch: "${t[i][0].textContent}" and "${t[j][0].textContent}".`);break outer}}
+  const p=4*k;
+  const crosses=(ln,b)=>{
+    const m=ln.getScreenCTM();if(!m)return false;
+    const q=pic.createSVGPoint();q.x=ln.x1.baseVal.value;q.y=ln.y1.baseVal.value;const a=q.matrixTransform(m);
+    q.x=ln.x2.baseVal.value;q.y=ln.y2.baseVal.value;const c=q.matrixTransform(m);
+    let t0=0,t1=1,dx=c.x-a.x,dy=c.y-a.y;const ps=[-dx,dx,-dy,dy],qs=[a.x-b.left,b.right-a.x,a.y-b.top,b.bottom-a.y];
+    for(let i=0;i<4;i++){if(ps[i]===0){if(qs[i]<0)return false}else{const u=qs[i]/ps[i];if(ps[i]<0){if(u>t1)return false;if(u>t0)t0=u}else{if(u<t0)return false;if(u<t1)t1=u}}}
+    return true;
+  };
+  const lines=$$('line',pic).filter(ln=>!ln.classList.contains('grid'));
+  outer:for(const [el,b] of t)for(const ln of lines)if(crosses(ln,b)){out.push(`A line crosses the label: "${el.textContent}".`);break outer}
+  outer2:for(let i=0;i<t.length;i++)for(let j=i+1;j<t.length;j++){const a=t[i][1],b=t[j][1];if(Math.min(a.right,b.right)-Math.max(a.left,b.left)>p&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>a.height*.32){out.push(`Two labels touch: "${t[i][0].textContent}" and "${t[j][0].textContent}".`);break outer2}}
   return out;
 }
 function check(s){const tpl=JSON.parse($('#zz-template-pairs')?.textContent||'{}');const roleOf=e=>e.closest('.foot,.tpl-label,.talk,.cover>.meta')?'footer':e.closest('h1,h2,h3,blockquote,.head')?'title':'body',pairOf=e=>{const k=s.querySelector('.cover')?'cover':s.querySelector('.section')?'section':s.getAttribute('data-ground')==='night'?'dark':'content';return tpl[k]?.[roleOf(e)]};

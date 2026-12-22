@@ -357,7 +357,7 @@ try {
       return path.join(outDir, name + '.html');
     };
     try {
-      build('over-title', ['--lang', 'en-US']); build('fig-contrast', ['--lang', 'en-US']); build('fig-contrast-large', ['--lang', 'en-US']);
+      build('over-title', ['--lang', 'en-US']); build('fig-contrast', ['--lang', 'en-US']); build('fig-contrast-large', ['--lang', 'en-US']); build('fig-line-cross', ['--lang', 'en-US']);
       build('read-pair-cover', ['--lang', 'en-US', '--template', path.join(src, 'templates/contrast-read')]);
       build('css-content', ['--lang', 'en-US']); build('italic-han', ['--lang', 'zh-CN']); build('phone-overflow', ['--lang', 'en-US']);
       build('phone-overlap', ['--lang', 'en-US']); build('cover-long', ['--lang', 'en-US']); build('print-slides', ['--lang', 'en-US']);
@@ -376,6 +376,7 @@ try {
       let r = await one('over-title'); ok('check: a mark or label over a title is flagged', slideBad(r, 'Overlap').some((w) => /A mark or label sits over the title/.test(w)), JSON.stringify(slideBad(r, 'Overlap')));
       r = await one('fig-contrast'); ok('check: figure words under 4.5:1 are flagged with both colours and the ratio', slideBad(r, 'Contrast').some((w) => /Words in the figure are #8c8c8c on #ffffff, 3\.4:1, under 4\.5:1/.test(w)), JSON.stringify(slideBad(r, 'Contrast')));
       r = await one('fig-contrast-large'); ok('check: figure words at 60 px or more need only 3:1', !slideBad(r, 'Contrast').length, JSON.stringify(slideBad(r, 'Contrast')));
+      r = await one('fig-line-cross'); ok('check: a line crossing a figure label is flagged', slideBad(r, 'Figure').some((w) => /A line crosses the label: "Count only, reject nothing"/.test(w)), JSON.stringify(slideBad(r, 'Figure')));
       r = await one('read-pair-cover'); { const cn = slideBad(r, 'Contrast note'); ok('check: a read cover title at 60 px or more needs only 3:1, while its subtitle and footer are noted', cn.some((w) => /"Subtitle words"/.test(w)) && cn.some((w) => /"Footer words"/.test(w)) && !cn.some((w) => /"Cover title"/.test(w)) && !slideBad(r, 'Contrast').length, JSON.stringify(cn)); }
       r = await one('css-content'); ok('check: a label written by CSS content is flagged', slideBad(r, 'Content').some((w) => /A label is written by CSS content, which the check cannot read/.test(w)), JSON.stringify(slideBad(r, 'Content')));
       r = await one('italic-han'); ok('check: italic Chinese is flagged', slideBad(r, 'Italic').some((w) => /Chinese text is set in italic/.test(w)), JSON.stringify(slideBad(r, 'Italic')));

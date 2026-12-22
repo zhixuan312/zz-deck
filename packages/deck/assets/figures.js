@@ -222,11 +222,14 @@ funnel(d,W,H){
 },
 gantt(d,W,H){
   const lw=Math.max(...d.rows.map(r=>width(r[0],'s')))+40,top=48,foot=d.gates?44:0,n=d.cols.length,cw=(W-lw)/n,ch=(H-top-foot)/d.rows.length,h=Math.min(ch*.62,56);let s='';
-  const step=Math.ceil(Math.max(...d.cols.map(c=>width(c,'l')))*1.15/cw);
+  const step=Math.ceil(Math.max(...d.cols.map(c=>width(c,'l')))*1.15/cw),gateX=(d.gates||[]).map(g=>lw+cw*g[0]);
   d.cols.forEach((c,i)=>{s+=(i%step?'':text(lw+cw*(i+.5),20,c,'l','middle'))+line(lw+cw*i,top-12,lw+cw*i,H-foot,'grid')});
-  d.rows.forEach((r,k)=>{const y=top+ch*(k+.5),x=lw+cw*r[1],w=cw*r[2],c=r[4]?'s w':'';
-    s+=mid(0,y,r[0],r[4]?'s':'q')+rect(x+3,y-h/2,w-6,h,RB,r[4]?'deep':'pale')+(width(r[3],c)+40<w?mid(x+22,y,r[3],c):x+w+12+width(r[3],r[4]?'s':'')<=W?mid(x+w+12,y,r[3],r[4]?'s':''):mid(x-10,y,r[3],r[4]?'s':'','end'))});
-  (d.gates||[]).forEach(g=>{const x=lw+cw*g[0];s+=line(x,top-12,x,H-foot+8,'axis')+text(x,H-6,g[1],'l s',x>W-120?'end':'middle')});
+  d.rows.forEach((r,k)=>{const y=top+ch*(k+.5),x=lw+cw*r[1],w=cw*r[2],c=r[4]?'s w':'',cr=r[4]?'s':'';
+    const tw=width(r[3],c),ow=width(r[3],cr),cross=(gx,t)=>gateX.some(g=>g>=gx&&g<=gx+t);
+    const inside=tw+40<w&&!cross(x+22,tw),right=x+w+12,rightFits=right+ow<=W,left=x-10;
+    const at=inside?mid(x+22,y,r[3],c):rightFits&&!cross(right,ow)?mid(right,y,r[3],cr):left-ow>=0&&!cross(left-ow,ow)?mid(left,y,r[3],cr,'end'):rightFits?mid(right,y,r[3],cr):mid(left,y,r[3],cr,'end');
+    s+=mid(0,y,r[0],r[4]?'s':'q')+rect(x+3,y-h/2,w-6,h,RB,r[4]?'deep':'pale')+at});
+  (d.gates||[]).forEach((g,i)=>{const x=gateX[i];s+=line(x,top-12,x,H-foot+8,'axis')+text(x,H-6,g[1],'l s',x>W-120?'end':'middle')});
   return s;
 },
 /* Who says what to whom, read like a table: a name heads each column, and each message is a row. */
