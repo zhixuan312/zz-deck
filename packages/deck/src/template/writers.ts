@@ -30,12 +30,12 @@ export function isCustomName(v: unknown): v is string {
   return typeof v === 'string' && /^[a-z][a-z0-9-]*$/.test(v);
 }
 
-// Text from their file for the terminal: control characters shown as \xNN so no escape reaches the console.
+// Text for the terminal: control characters shown as \xNN so no escape reaches the console; newlines stay.
 export function terminalText(v: unknown): string {
   let out = '';
   for (const ch of String(v)) {
     const code = ch.codePointAt(0)!;
-    if (code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f)) out += `\\x${code.toString(16).padStart(2, '0')}`;
+    if ((code < 0x20 && code !== 0x0a) || code === 0x7f || (code >= 0x80 && code <= 0x9f)) out += `\\x${code.toString(16).padStart(2, '0')}`;
     else out += ch;
   }
   return out;

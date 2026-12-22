@@ -15,6 +15,16 @@ import { readTemplate } from './template/read.ts';
 import { writeProof } from './template/proof.ts';
 import { resolveTemplate } from './template/load.ts';
 import { excludedLayouts, layoutNeed } from './template/fit.ts';
+import { terminalText } from './template/writers.ts';
+
+// Every string the command prints passes the terminal-text writer at the process boundary.
+const rawLog = console.log.bind(console), rawError = console.error.bind(console);
+function cliLog(...args: unknown[]): void {
+  rawLog(...args.map((a) => (typeof a === 'string' ? terminalText(a) : a)));
+}
+function cliError(...args: unknown[]): void {
+  rawError(...args.map((a) => (typeof a === 'string' ? terminalText(a) : a)));
+}
 
 const DECK_STEP_LINES = `  npx zz-deck deck start --out <dir>
       Begin a talk: a work folder with brief.md, five lines to fill first.
@@ -54,7 +64,7 @@ ${DECK_STEP_LINES}
   zz-deck --version`;
 
 function argFail(message: string): never {
-  console.error(message);
+  cliError(message);
   throw new CliExit('', 2);
 }
 
@@ -161,10 +171,10 @@ function installSkill(root: string): void {
 
 function commandOutline(docPath: string): void {
   const document = new Document(docPath);
-  for (const [level, text, anchor] of document.headings) console.log(`${'  '.repeat(level - 1)}${text}   #/doc/${anchor}`);
-  console.log(document.report().join('\n'));
+  for (const [level, text, anchor] of document.headings) cliLog(`${'  '.repeat(level - 1)}${text}   #/doc/${anchor}`);
+  cliLog(document.report().join('\n'));
   if (document.errors.length) fail(`Cannot be included yet.\n- ${document.errors.join('\n- ')}`);
-  console.log('It can be included as it is.' + (document.plain.length || document.lost.length || document.long.length
+  cliLog('It can be included as it is.' + (document.plain.length || document.lost.length || document.long.length
     ? ' Look at each plain list, long paragraph and link named above: fix the ones that are a mistake, and leave the rest.'
     : ' Nothing to fix.'));
 }
@@ -180,7 +190,7 @@ function commandStart(out: string): void {
   fs.mkdirSync(p, { recursive: true });
   const brief = path.join(p, 'brief.md'), article = path.join(p, 'article.md'), slides = path.join(p, 'slides.html');
   fs.writeFileSync(brief, BRIEF_WITH_TEMPLATE, 'utf8');
-  console.log(`${pyResolve(brief)}\nFill its lines from the material, and ask the user for a line the material does not give.\n`
+  cliLog(`${pyResolve(brief)}\nFill its lines from the material, and ask the user for a line the material does not give.\n`
     + `Then write ${article}, or take the document the user supplied as it is, and run these two in order:\n`
     + `  npx zz-deck deck outline ${article}\n`
     + `  npx zz-deck deck draft ${article} --brief ${brief} --out ${slides}`);
@@ -201,7 +211,7 @@ function commandExample(story: string, lang: string, out: string): void {
   }
   const template = files.some((f) => f.startsWith('template/')) ? ` --template ${path.join(p, 'template')}` : '';
   const slides = path.join(p, 'slides.html'), article = path.join(p, 'article.md'), talk = path.join(p, 'talk.html');
-  console.log(`A finished example in ${pyResolve(p)}: ${files.join(', ')}. It is fictional. Read it for the standard, and copy none of its facts.\n`
+  cliLog(`A finished example in ${pyResolve(p)}: ${files.join(', ')}. It is fictional. Read it for the standard, and copy none of its facts.\n`
     + `  npx zz-deck deck build ${slides} --doc ${article} --lang ${lang}${template} --out ${talk}`);
 }
 
@@ -224,16 +234,16 @@ function commandList(template?: string): void {
     if (fit?.excluded.has(s.id)) continue;
     if (s.chapter !== chapter) {
       chapter = s.chapter;
-      console.log(`\n${chapter}`);
+      cliLog(`\n${chapter}`);
     }
     const draws = meta().layoutFigure[s.id];
-    console.log(`  ${s.id.padEnd(15)} ${s.layout}. ${s.use} Limits: ${s.limits}` + (draws ? ` Figure type: ${draws}.` : ''));
+    cliLog(`  ${s.id.padEnd(15)} ${s.layout}. ${s.use} Limits: ${s.limits}` + (draws ? ` Figure type: ${draws}.` : ''));
   }
   if (fit) {
     for (const s of sorted) {
       if (!fit.excluded.has(s.id)) continue;
       const need = layoutNeed(s.id);
-      console.log(`Left out for this look: ${s.id} — it needs a body box of at least ${need.w} x ${need.h}, and this look's body box is ${fit.body[2]} x ${fit.body[3]}.`);
+      cliLog(`Left out for this look: ${s.id} — it needs a body box of at least ${need.w} x ${need.h}, and this look's body box is ${fit.body[2]} x ${fit.body[3]}.`);
     }
   }
 }
@@ -252,9 +262,9 @@ function commandShow(ids: string[], template?: string): void {
     }
     const [s, sec] = byId.get(id)!;
     const x = sec.replace(/<svg viewBox=.*?<\/svg>/gs, '<img src="picture.jpg" alt="What the picture shows">');
-    console.log(`<!-- Layout ${s.id}: ${s.layout}. Use it when: ${s.use} Choose another when: ${s.avoid} Limits: ${s.limits} -->\n${x}\n`);
+    cliLog(`<!-- Layout ${s.id}: ${s.layout}. Use it when: ${s.use} Choose another when: ${s.avoid} Limits: ${s.limits} -->\n${x}\n`);
   }
-  console.log('<!-- Every word and number above is about a fictional library: replace all of it.\n'
+  cliLog('<!-- Every word and number above is about a fictional library: replace all of it.\n'
     + '     After the stage of each slide come its source line and its notes:\n'
     + '     <p class="source">Source: <a href="#/doc/ADDRESS">The heading as the reader sees it</a>, what the numbers are</p>\n'
     + '     <aside class="notes" hidden><p>What the speaker says here.</p></aside> -->');
@@ -263,42 +273,42 @@ function commandShow(ids: string[], template?: string): void {
 function commandSkill(global: boolean): void {
   const root = path.resolve(global ? os.homedir() : process.cwd());
   try { installSkill(root); }
-  catch (e) { console.error(`zz-deck skill: ${e instanceof Error ? e.message : String(e)}`); throw new CliExit('', 1); }
+  catch (e) { cliError(`zz-deck skill: ${e instanceof Error ? e.message : String(e)}`); throw new CliExit('', 1); }
   const skill = path.join(root, '.claude/skills/zz-deck/SKILL.md');
-  console.log(`The zz-deck skill is in ${global ? path.join(os.homedir(), '.agents/skills') + ' and ' + path.join(os.homedir(), '.claude/skills') : '.agents/skills and .claude/skills'}. Codex may need a restart to list it.`);
-  console.log(`To follow it now, read ${skill} and the references beside it: it says how to build what was asked and when it is done.`);
+  cliLog(`The zz-deck skill is in ${global ? path.join(os.homedir(), '.agents/skills') + ' and ' + path.join(os.homedir(), '.claude/skills') : '.agents/skills and .claude/skills'}. Codex may need a restart to list it.`);
+  cliLog(`To follow it now, read ${skill} and the references beside it: it says how to build what was asked and when it is done.`);
 }
 
 function deckCommand(rest: string[]): void {
   if (rest[0] === '--') rest = rest.slice(1);
-  if (!rest.length) { console.log(DECK_HELP); throw new CliExit('', 1); }
-  if (rest[0] === '--help' || rest[0] === '-h') { console.log(DECK_HELP); return; }
+  if (!rest.length) { cliLog(DECK_HELP); throw new CliExit('', 1); }
+  if (rest[0] === '--help' || rest[0] === '-h') { cliLog(DECK_HELP); return; }
   const step = rest[0]!;
   const args = rest.slice(1);
   if (step === 'start') {
     const a = parseArgs(args, { '--out': 'value' });
-    if (a.help) { console.log('usage: zz-deck deck start [-h] --out DIR'); return; }
+    if (a.help) { cliLog('usage: zz-deck deck start [-h] --out DIR'); return; }
     requirePos(a.pos, 0, ''); required(a.values, ['--out']);
     commandStart(a.values['--out'] as string);
     return;
   }
   if (step === 'outline') {
     const a = parseArgs(args, {});
-    if (a.help) { console.log('usage: zz-deck deck outline [-h] doc'); return; }
+    if (a.help) { cliLog('usage: zz-deck deck outline [-h] doc'); return; }
     requirePos(a.pos, 1, 'doc');
     commandOutline(a.pos[0]!);
     return;
   }
   if (step === 'draft') {
     const a = parseArgs(args, { '--brief': 'value', '--out': 'value' });
-    if (a.help) { console.log('usage: zz-deck deck draft [-h] doc --brief FILE --out FILE'); return; }
+    if (a.help) { cliLog('usage: zz-deck deck draft [-h] doc --brief FILE --out FILE'); return; }
     requirePos(a.pos, 1, 'doc'); required(a.values, ['--brief', '--out']);
     draft({ doc: a.pos[0]!, brief: a.values['--brief'] as string, out: a.values['--out'] as string });
     return;
   }
   if (step === 'build') {
     const a = parseArgs(args, { '--title': 'value', '--out': 'value', '--audience-out': 'value', '--lang': 'value', '--template': 'value', '--doc': 'value', '--doc-lang': 'value' });
-    if (a.help) { console.log(BUILD_HELP); return; }
+    if (a.help) { cliLog(BUILD_HELP); return; }
     requirePos(a.pos, 1, 'slides');
     required(a.values, ['--out']);
     build({
@@ -311,19 +321,19 @@ function deckCommand(rest: string[]): void {
   }
   if (step === 'check') {
     const a = parseArgs(args, { '--shots': 'value' });
-    if (a.help) { console.log('usage: zz-deck deck check [-h] [--shots DIR] file'); return; }
+    if (a.help) { cliLog('usage: zz-deck deck check [-h] [--shots DIR] file'); return; }
     requirePos(a.pos, 1, 'file');
     check({ file: a.pos[0]!, shots: a.values['--shots'] as string | undefined });
     return;
   }
-  console.error(`zz-deck: unknown command "deck ${step}"\n\n${DECK_HELP}`);
+  cliError(`zz-deck: unknown command "deck ${step}"\n\n${DECK_HELP}`);
   throw new CliExit('', 1);
 }
 
 async function main(argv: string[]): Promise<void> {
-  if (!argv.length) { console.log(HELP); throw new CliExit('', 1); }
-  if (argv[0] === '--version' || argv[0] === '-v') { console.log(VERSION); return; }
-  if (argv[0] === '--help' || argv[0] === '-h') { console.log(HELP); return; }
+  if (!argv.length) { cliLog(HELP); throw new CliExit('', 1); }
+  if (argv[0] === '--version' || argv[0] === '-v') { cliLog(VERSION); return; }
+  if (argv[0] === '--help' || argv[0] === '-h') { cliLog(HELP); return; }
   if (argv[0] === '--') argv = argv.slice(1);
   const command = argv[0]!;
   const rest = argv.slice(1);
@@ -333,7 +343,7 @@ async function main(argv: string[]): Promise<void> {
   }
   if (command === 'layouts') {
     const a = parseArgs(rest, { '--template': 'value' });
-    if (a.help) { console.log('usage: zz-deck layouts [-h] [--template DIR] [name ...]'); return; }
+    if (a.help) { cliLog('usage: zz-deck layouts [-h] [--template DIR] [name ...]'); return; }
     const template = a.values['--template'] as string | undefined;
     if (!a.pos.length) commandList(template);
     else commandShow(a.pos, template);
@@ -341,7 +351,7 @@ async function main(argv: string[]): Promise<void> {
   }
   if (command === 'example') {
     const a = parseArgs(rest, { '--lang': 'value', '--out': 'value' });
-    if (a.help) { console.log('usage: zz-deck example [-h] [--lang {zh-CN,en-US}] --out DIR story'); return; }
+    if (a.help) { cliLog('usage: zz-deck example [-h] [--lang {zh-CN,en-US}] --out DIR story'); return; }
     requirePos(a.pos, 1, 'story');
     const story = a.pos[0]!;
     const stories = [...new Set(Object.keys(meta().stories).map((k) => k.split('.')[0]!))].sort();
@@ -354,7 +364,7 @@ async function main(argv: string[]): Promise<void> {
   }
   if (command === 'skill') {
     const a = parseArgs(rest, { '--global': 'bool' });
-    if (a.help) { console.log('usage: zz-deck skill [-h] [--global]'); return; }
+    if (a.help) { cliLog('usage: zz-deck skill [-h] [--global]'); return; }
     requirePos(a.pos, 0, '');
     commandSkill(Boolean(a.values['--global']));
     return;
@@ -363,14 +373,14 @@ async function main(argv: string[]): Promise<void> {
     const sub = rest[0];
     if (sub === 'read') {
       const a = parseArgs(rest.slice(1), { '--out': 'value', '--pages': 'value', '--font': 'list' });
-      if (a.help) { console.log('usage: zz-deck template read [-h] [--pages PDF] [--font "FACE=FILE@WEIGHT"]... --out DIR their.pptx'); return; }
+      if (a.help) { cliLog('usage: zz-deck template read [-h] [--pages PDF] [--font "FACE=FILE@WEIGHT"]... --out DIR their.pptx'); return; }
       requirePos(a.pos, 1, 'their.pptx'); required(a.values, ['--out']);
       await readTemplate(a.pos[0]!, a.values['--out'] as string, a.values['--pages'] as string | undefined, a.lists['--font'] ?? []);
       return;
     }
     if (sub === 'proof') {
       const a = parseArgs(rest.slice(1), { '--lang': 'value', '--out': 'value' });
-      if (a.help) { console.log('usage: zz-deck template proof [-h] [--lang zh-CN|en-US] --out FILE folder'); return; }
+      if (a.help) { cliLog('usage: zz-deck template proof [-h] [--lang zh-CN|en-US] --out FILE folder'); return; }
       requirePos(a.pos, 1, 'folder'); required(a.values, ['--out', '--lang']);
       const lang = a.values['--lang'] as string;
       if (!['zh-CN', 'en-US'].includes(lang)) argFail(`error: argument --lang: invalid choice: '${lang}' (choose from 'zh-CN', 'en-US')`);
@@ -381,26 +391,26 @@ async function main(argv: string[]): Promise<void> {
     }
     if (sub === 'check' || sub === 'seal') {
       const a = parseArgs(rest.slice(1), sub === 'seal' ? { '--by': 'value', '--at': 'value' } : {});
-      if (a.help) { console.log(`usage: zz-deck template ${sub} [-h]${sub === 'seal' ? ' [--by NAME] [--at ISO]' : ''} folder`); return; }
+      if (a.help) { cliLog(`usage: zz-deck template ${sub} [-h]${sub === 'seal' ? ' [--by NAME] [--at ISO]' : ''} folder`); return; }
       requirePos(a.pos, 1, 'folder');
       if (sub === 'check') checkTemplate(a.pos[0]!);
       else sealTemplate(a.pos[0]!, { by: a.values['--by'] as string | undefined, at: a.values['--at'] as string | undefined });
       return;
     }
     if (sub === undefined) {
-      console.log(sub ? `zz-deck template ${sub} comes in a later version.` : 'zz-deck template comes in a later version.');
+      cliLog(sub ? `zz-deck template ${sub} comes in a later version.` : 'zz-deck template comes in a later version.');
       throw new CliExit('', 1);
     }
-    console.error(`zz-deck: unknown command "template ${sub}"\n\n${HELP}`);
+    cliError(`zz-deck: unknown command "template ${sub}"\n\n${HELP}`);
     throw new CliExit('', 1);
   }
-  console.error(`zz-deck: unknown command "${command}"\n\n${HELP}`);
+  cliError(`zz-deck: unknown command "${command}"\n\n${HELP}`);
   throw new CliExit('', 1);
 }
 
 main(process.argv.slice(2)).catch((e: unknown) => {
   if (e instanceof CliExit) {
-    if (e.message) console.error(e.message);
+    if (e.message) cliError(e.message);
     process.exitCode = e.code;
   } else {
     throw e;
