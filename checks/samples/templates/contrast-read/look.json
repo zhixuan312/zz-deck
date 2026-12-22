@@ -322,7 +322,7 @@
       },
       "mid": {
         "from": "read",
-        "value": "#878eb5"
+        "value": "#7f86ad"
       },
       "mist": {
         "from": "ours",
@@ -1040,34 +1040,34 @@
       "cover": {
         "body": {
           "color": {
-            "from": "ours",
-            "value": "ink"
+            "from": "read",
+            "value": "mid"
           },
-          "from": "ours",
+          "from": "read",
           "ground": {
-            "from": "ours",
+            "from": "read",
             "value": "paper"
           }
         },
         "footer": {
           "color": {
-            "from": "ours",
-            "value": "quiet"
+            "from": "read",
+            "value": "mid"
           },
-          "from": "ours",
+          "from": "read",
           "ground": {
-            "from": "ours",
+            "from": "read",
             "value": "paper"
           }
         },
         "title": {
           "color": {
-            "from": "ours",
-            "value": "ink"
+            "from": "read",
+            "value": "mid"
           },
-          "from": "ours",
+          "from": "read",
           "ground": {
-            "from": "ours",
+            "from": "read",
             "value": "paper"
           }
         }
@@ -1148,7 +1148,7 @@
     "fingerprint": {
       "fonts/OFL.txt": "13d760128ca7a4fa72e200e7756a0eaab00bf0ccebd1afc977913ec7ef424241",
       "fonts/sora-variable.woff2": "fa26406eeda9a3c6ec3d9ea8813c3045d6dc755e30c716d5c094e8ef43be5a7f",
-      "look.json": "81d21106d2d92864444b33a3bd27cb006d145d79e8832d317bb2357e2258506e"
+      "look.json": "85fe3f5b7eae16a85ba6728365dea56d409e6e8c347547052a523a56d9d64a86"
     },
     "frameHash": "795d1d25030de2ff50d7216136328d290569c49e384e60ae24246eb57c3a88dd",
     "id": "contrast-read",

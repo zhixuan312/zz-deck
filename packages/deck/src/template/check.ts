@@ -9,7 +9,7 @@ import {
   COLOR_NAMES, CORNER_NAMES, FORM_MARK, FORM_NUMBERS, FORM_TABLE, FRAME_KEYS, KIND_KEYS, LOOK_KEYS, MIN_BODY, PART_NAMES,
   SHELL_BAR_NAMES, SHELL_DOC_NAMES, SHELL_DOOR_NAMES, SOURCE_KEYS, STACK_NAMES,
 } from './schema.ts';
-import { KIND_NAMES } from './types.ts';
+import { KIND_NAMES, TITLE_PX } from './types.ts';
 import { excludedLayouts, layoutOfSection } from './fit.ts';
 import { build, guide } from '../assemble.ts';
 import { isColourValue, isFamilyName, isHexColour, isLengthValue, isStackValue, isStyleValue, isWeightValue, terminalText } from './writers.ts';
@@ -17,9 +17,6 @@ import type { FrameJson, LookJson, LookSource, MaterialJson } from './types.ts';
 
 interface Issue { file: string; item: string; message: string }
 interface Raw { dir: string; baseDir: string; materialOnly: boolean; look: LookJson | null; material: MaterialJson | null; frame: FrameJson | null }
-
-// The engine's own type scale is fixed; these are the title sizes each kind draws, used only for the 60 px contrast rule.
-const TITLE_PX: Record<string, number> = { content: 44, cover: 108, dark: 86, section: 69 };
 
 function existsFile(p: string): boolean { return fs.existsSync(p) && fs.statSync(p).isFile(); }
 function inside(root: string, rel: unknown): string | null {
@@ -378,7 +375,7 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
       && (pair.color?.from === 'read' || pair.color?.from === 'measured')
       && (pair.ground?.from === 'read' || pair.ground?.from === 'measured');
     if (theirs) {
-      if (c + 1e-9 < 4.5) notes.push(`note ${LOOK_FILE}: textPairs.${kName}.${partName}: ${c.toFixed(2)}:1 (${pair.color?.value} on ${pair.ground?.value}; a read pair; a person decides)`);
+      if (c + 1e-9 < min) notes.push(`note ${LOOK_FILE}: textPairs.${kName}.${partName}: ${c.toFixed(2)}:1 (${pair.color?.value} on ${pair.ground?.value}; a read pair; a person decides)`);
       continue;
     }
     if (c + 1e-9 >= min) continue;

@@ -146,3 +146,6 @@ export interface ResolvedTemplate {
 
 export const KIND_NAMES = ['content', 'cover', 'dark', 'section'] as const;
 export type KindName = typeof KIND_NAMES[number];
+
+// The engine's own type scale is fixed; these are the title sizes each kind draws, used only for the 60 px contrast rule.
+export const TITLE_PX: Record<string, number> = { content: 44, cover: 108, dark: 86, section: 69 };

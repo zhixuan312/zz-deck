@@ -115,9 +115,9 @@ refused "refuses an SVG with a quoted attribute directly followed by onload (not
 out="$(zz-deck template check "$T/hostile-svg-e" 2>&1)"; want "an SVG with entity-forged comment text and a script passes check as an inert image" "$out" "passes check"
 out="$(zz-deck deck build "$S/checks/samples/plain.html" --doc "$S/checks/samples/memo.md" --lang en-US --template "$T/value-format" --out "$V/injection.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'template check refused' && [ ! -f "$V/injection.html" ]; then echo "ok    deck build refuses a template that template check refuses"; else echo "FAIL  deck build template check: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
-# A read pair under the standard passes with a note, and does not refuse.
+# A read pair under the standard passes with a note, and does not refuse; a read cover title at 3.29:1 needs only 3:1.
 out="$(zz-deck template check "$T/contrast-read" 2>&1)"; rc=$?; keep "$out"
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check' && printf '%s' "$out" | grep -q 'note look.json: textPairs.content.title: 3.20:1'; then echo "ok    a read contrast pair under 4.5:1 passes with a note"; else echo "FAIL  read contrast pair: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check' && printf '%s' "$out" | grep -q 'note look.json: textPairs.content.title: 3.55:1' && printf '%s' "$out" | grep -q 'note look.json: textPairs.cover.body: 3.29:1' && printf '%s' "$out" | grep -q 'note look.json: textPairs.cover.footer: 3.29:1' && ! printf '%s' "$out" | grep -q 'note look.json: textPairs.cover.title'; then echo "ok    read pairs under the standard pass with a note, and a 60 px cover title needs only 3:1"; else echo "FAIL  read contrast pair: exit $rc, got: $(printf '%s' "$out" | head -5 | cut -c1-300)"; bad=$((bad+1)); fi
 # template read: hostile files, refusals, pages and the valid fixture.
 T="$S/checks/samples/templates"
 readref() { # name file expected

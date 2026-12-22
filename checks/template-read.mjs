@@ -116,6 +116,10 @@ for (const dir of dirs) {
       const got = look.material?.theme?.slots?.[slot]?.value?.toUpperCase();
       if (expected) check(got === expected, `colour ${slot}`, `got ${got ?? 'none'}, facts ${expected}`);
     }
+    if (id === 'brimmel') {
+      const out = `${ra.stdout || ''}${ra.stderr || ''}`;
+      check(/note textPairs\.cover\.body:/.test(out) && /note textPairs\.cover\.footer:/.test(out) && /note textPairs\.dark\.body:/.test(out) && /note textPairs\.dark\.footer:/.test(out) && !/note textPairs\.(cover|dark)\.title:/.test(out), 'read notes: a 60 px title at 3.43:1 is not noted, its body and footer are');
+    }
     const factsText = fs.existsSync(factsPath) ? fs.readFileSync(factsPath, 'utf8') : '';
     for (const face of look.material?.faces ?? []) {
       const name = face.family.value;

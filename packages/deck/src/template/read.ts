@@ -11,7 +11,7 @@ import { attr, child, descendants } from './xml.ts';
 import { ZipRefusal } from './zip.ts';
 import { renderPdfPages } from './pages.ts';
 import type { Box, BoxValue, FrameJson, FrameKind, FrameShape, KindName, LookJson, MaterialJson, Value } from './types.ts';
-import { KIND_NAMES } from './types.ts';
+import { KIND_NAMES, TITLE_PX } from './types.ts';
 
 const SLOT_ROLE: Record<string, string> = {
   dk1: 'ink', lt1: 'white', dk2: 'quiet', lt2: 'paper', accent1: 'accent', accent2: 'deep',
@@ -538,7 +538,8 @@ export function contrastNotes(m: MaterialJson): string[] {
       if (!fg || !bg) continue;
       const c = contrastRatio(fg, bg);
       if (c === null) continue;
-      if (c + 1e-9 < 4.5) notes.push(`textPairs.${kind}.${part}: ${c.toFixed(2)}:1 (${pair.color.value} on ${pair.ground.value}; a read pair; a person decides)`);
+      const min = part === 'title' && (TITLE_PX[kind] ?? 0) >= 60 ? 3 : 4.5;
+      if (c + 1e-9 < min) notes.push(`textPairs.${kind}.${part}: ${c.toFixed(2)}:1 (${pair.color.value} on ${pair.ground.value}; a read pair; a person decides)`);
     }
   }
   return notes;
