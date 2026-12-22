@@ -6,6 +6,7 @@ import { PACKAGE_ROOT, PAYLOAD, VERSION } from './config.ts';
 import guidePages, { type GuidePage } from './guide.ts';
 import { resolveTemplate } from './template/load.ts';
 import { renderCss, renderFonts, templateMetaTags } from './template/render.ts';
+import { htmlAttr } from './template/writers.ts';
 
 const assets = path.join(PACKAGE_ROOT, 'assets');
 const read = (f: string): string => fs.readFileSync(path.join(assets, f), 'utf8');
@@ -108,7 +109,7 @@ export function assemble(pages: (GuidePage & { layout?: string; use?: string; av
     .replace('<!--TEMPLATE_META-->', () => templateMetaTags(rt))
     .replace('<!-- ZZ:DOC -->\n', '')
     .replace('<!-- ZZ:CONTENT -->', () => body)
-    .replace('<html lang="en" data-product="general">', `<html lang="${lang}" data-product="${rt.source.id}">`)
+    .replace('<html lang="en" data-product="general">', `<html lang="${lang}" data-product="${htmlAttr(rt.source.id)}">`)
     .replace('<title>ZZ Deck</title>', `<title>${esc(name)}</title>`);
 }
 

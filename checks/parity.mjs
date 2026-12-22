@@ -46,6 +46,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 
+// 12. Offline font block: the `<style id="zz-offline-fonts">` and its licence script are removed from both builds,
+//    because font faces and licence text now go through the named writers (quoted family, base64 licences).
 const ROOT = path.resolve(import.meta.dirname, '..');
 const REF_COMMIT = 'a369df4';
 const REF_VERSION = '2.5.1';
@@ -142,8 +144,13 @@ function withoutTemplateMarkup(text) {
     .replace(/data-product="[^"]*"/g, 'data-product="<TEMPLATE>"');
 }
 
+function withoutOfflineFonts(text) {
+  return text.replace(/<style id="zz-offline-fonts">[\s\S]*?<\/style>\n?/g, '')
+    .replace(/<script[^>]*id="zz-font-licenses"[^>]*>[\s\S]*?<\/script>\n?/g, '');
+}
+
 function builtPage(text) {
-  return guideWording(withoutTemplateMarkup(versionStamps(withoutViewerFiles(text))));
+  return guideWording(withoutTemplateMarkup(versionStamps(withoutViewerFiles(withoutOfflineFonts(text)))));
 }
 
 function compareBuiltPage(name, a, b) {
@@ -152,10 +159,9 @@ function compareBuiltPage(name, a, b) {
 
 // Normalisation 11, for the package deck-chassis.html skeleton only.
 function chassisPage(text) {
-  return withoutTemplateMarkup(versionStamps(withoutViewerFiles(text)
-    .replace(/<style id="zz-offline-fonts">[\s\S]*?<\/style>\n?<script type="text\/plain" id="zz-font-licenses">[\s\S]*?<\/script>/g, '')
+  return withoutTemplateMarkup(versionStamps(withoutViewerFiles(withoutOfflineFonts(text)
     .replace(/<!--TEMPLATE_FONTS-->\n?/g, '')
-    .replace(/<!--TEMPLATE_META-->\n?/g, '').replace(/\n+<\/head>/g, '\n</head>')));
+    .replace(/<!--TEMPLATE_META-->\n?/g, '').replace(/\n+<\/head>/g, '\n</head>'))));
 }
 
 // Normalisation 2, docs part: canonical command tokens for comparing old and new docs.

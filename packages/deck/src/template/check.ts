@@ -10,6 +10,7 @@ import {
   SHELL_BAR_NAMES, SHELL_DOC_NAMES, SHELL_DOOR_NAMES, SOURCE_KEYS, STACK_NAMES,
 } from './schema.ts';
 import { KIND_NAMES } from './types.ts';
+import { isColourValue, isFamilyName, isHexColour, isLengthValue, isStackValue, isStyleValue, isWeightValue } from './writers.ts';
 import type { FrameJson, LookJson, LookSource, MaterialJson } from './types.ts';
 
 interface Issue { file: string; item: string; message: string }
@@ -22,10 +23,6 @@ function existsFile(p: string): boolean { return fs.existsSync(p) && fs.statSync
 function inside(root: string, rel: unknown): string | null {
   return typeof rel === 'string' ? resolveInside(root, rel) : null;
 }
-function isHexColour(v: string): boolean { return /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v); }
-function isColourValue(v: unknown): v is string { return typeof v === 'string' && (v === 'transparent' || isHexColour(v)); }
-function isSafeStack(v: unknown): boolean { return typeof v === 'string' && v.trim().length > 0 && /^[\p{L}\p{N} _,"'().-]+$/u.test(v); }
-function isSafeLength(v: unknown): boolean { return typeof v === 'string' && /^[0-9a-zA-Z.%()/\s,+-]+$/.test(v); }
 function wellFormedSvg(text: string): boolean {
   const t = text.trim();
   if (!/^<svg[\s>]/i.test(t)) return false;
@@ -174,7 +171,7 @@ function checkSource(s: LookSource, raw: Raw, look: LookJson, issues: Issue[]): 
   if (s.materialOnly) {
     if (s.frameHash !== null) issues.push({ file: LOOK_FILE, item: 'source.frameHash', message: 'a material-only look takes our frame and records frameHash null' });
   } else {
-    const actual = frameHash(look.frame);
+    const actual = look.frame && typeof look.frame === 'object' ? frameHash(look.frame as FrameJson) : null;
     if (typeof s.frameHash !== 'string') issues.push({ file: LOOK_FILE, item: 'source.frameHash', message: 'frameHash must be the hash of the frame section' });
     else if (actual !== null && s.frameHash !== actual) issues.push({ file: LOOK_FILE, item: 'source.frameHash', message: 'the frame has changed since it was written (its hash differs from the one recorded)' });
   }
@@ -221,12 +218,15 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
       if (!face || typeof face !== 'object') { issues.push({ file: F, item: `${P}.faces.${fi}`, message: 'a face is an object' }); continue; }
       for (const k of Object.keys(face)) if (!['family', 'standIn', 'standsFor', 'weights'].includes(k)) issues.push({ file: F, item: `${P}.faces.${fi}.${k}`, message: `the name "${k}" is not in the schema` });
       const fam = face.family?.value ?? '';
+      if (!isFamilyName(fam)) issues.push({ file: F, item: `${P}.faces.${fi}.family`, message: 'the family name must be letters, digits, spaces and hyphens, at most 64 characters' });
       if (face.standIn?.value === true && !(face.standsFor?.value ?? '').trim()) {
         issues.push({ file: 'fonts/', item: `stand-in face ${fam}`, message: 'a stand-in face must say which face it stands in for (standsFor)' });
       }
       if (!Array.isArray(face.weights) || !face.weights.length) { issues.push({ file: F, item: `${P}.faces.${fi}.weights`, message: 'a face needs at least one weight' }); continue; }
       for (const [wi, w] of face.weights.entries()) {
         for (const k of Object.keys(w)) if (!['weight', 'style', 'file', 'licence'].includes(k)) issues.push({ file: F, item: `${P}.faces.${fi}.weights.${wi}.${k}`, message: `the name "${k}" is not in the schema` });
+        if (!isWeightValue(w.weight?.value)) issues.push({ file: F, item: `${P}.faces.${fi}.weights.${wi}.weight`, message: 'the weight must be 100 to 900 in steps of 100' });
+        if (!isStyleValue(w.style?.value)) issues.push({ file: F, item: `${P}.faces.${fi}.weights.${wi}.style`, message: 'the style must be normal or italic' });
         const file = w.file?.value ?? '';
         const filePath = Boolean(file) ? inside(raw.baseDir, file) : null;
         const hasFile = Boolean(filePath) && existsFile(filePath!);
@@ -260,18 +260,33 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
   const refColor = (item: string, name: string | undefined): void => { if (name && !(name in colors)) issues.push({ file: F, item, message: `the colour "${name}" is not named in colors` }); };
   const refStack = (item: string, name: string | undefined): void => { if (name && !(name in (m.stacks ?? {}))) issues.push({ file: F, item, message: `the stack "${name}" is not named in stacks` }); };
   if (m.parts) {
+    const need = (item: string, v: unknown): void => {
+      const val = v as { value?: unknown; from?: unknown } | undefined;
+      if (!val || typeof val !== 'object') { issues.push({ file: F, item: `${P}.parts.${item}`, message: 'the part value is missing' }); return; }
+      if (!('value' in val)) issues.push({ file: F, item: `${P}.parts.${item}`, message: 'the part value is missing its value' });
+    };
+    for (const [k, field] of [['title', 'color'], ['title', 'face'], ['title', 'weight'], ['label', 'color'], ['label', 'face'], ['label', 'weight'],
+      ['keyCard', 'ground'], ['keyCard', 'ink'], ['keyCard', 'rule'], ['keyCard', 'em'],
+      ['tableHead', 'color'], ['tableHead', 'ground'], ['tableHead', 'rule'], ['figureMain', 'color'], ['figureFace', ''],
+      ['emphasis', 'color'], ['mark', 'color']] as const) {
+      const part = (m.parts as unknown as Record<string, Record<string, unknown>>)[k];
+      if (!part) continue;
+      if (field === '') need(k, part);
+      else need(`${k}.${field}`, part[field]);
+    }
     refColor(`${P}.parts.title`, m.parts.title?.color?.value); refStack(`${P}.parts.title`, m.parts.title?.face?.value);
     refColor(`${P}.parts.label`, m.parts.label?.color?.value); refStack(`${P}.parts.label`, m.parts.label?.face?.value);
     refColor(`${P}.parts.keyCard`, m.parts.keyCard?.ground?.value); refColor(`${P}.parts.keyCard`, m.parts.keyCard?.ink?.value); refColor(`${P}.parts.keyCard`, m.parts.keyCard?.rule?.value); refColor(`${P}.parts.keyCard`, m.parts.keyCard?.em?.value);
     refColor(`${P}.parts.tableHead`, m.parts.tableHead?.color?.value); refColor(`${P}.parts.tableHead`, m.parts.tableHead?.ground?.value); refColor(`${P}.parts.tableHead`, m.parts.tableHead?.rule?.value);
     refColor(`${P}.parts.figureMain`, m.parts.figureMain?.color?.value); refStack(`${P}.parts.figureFace`, m.parts.figureFace?.value);
     refColor(`${P}.parts.emphasis`, m.parts.emphasis?.color?.value); refColor(`${P}.parts.mark`, m.parts.mark?.color?.value);
+    if (!m.parts.cornerFactor || typeof m.parts.cornerFactor.value !== 'number') issues.push({ file: F, item: `${P}.parts.cornerFactor`, message: 'the part value is missing' });
   }
   for (const k of Object.keys(m.forms ?? {})) if (!['numbers', 'table', 'sectionMark'].includes(k)) issues.push({ file: F, item: `${P}.forms.${k}`, message: `the name "${k}" is not in the schema` });
   for (const [k, v] of Object.entries(m.parts ?? {})) {
     if (k === 'title' || k === 'label') {
       const w = (v as { weight?: { value?: unknown } }).weight?.value;
-      if (typeof w !== 'number' || !Number.isFinite(w) || w < 100 || w > 900) issues.push({ file: F, item: `${P}.parts.${k}.weight`, message: 'the weight must be a number from 100 to 900' });
+      if (typeof w !== 'number' || !Number.isFinite(w) || w < 100 || w > 900 || w % 100 !== 0) issues.push({ file: F, item: `${P}.parts.${k}.weight`, message: 'the weight must be 100 to 900 in steps of 100' });
     }
     if (k === 'cornerFactor') {
       const cf = (v as { value?: unknown }).value;
@@ -285,8 +300,8 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
   } else issues.push({ file: F, item: `${P}.forms`, message: 'forms is missing' });
   for (const k of Object.keys(m.corners ?? {})) if (!(CORNER_NAMES as readonly string[]).includes(k)) issues.push({ file: F, item: `${P}.corners.${k}`, message: `the name "${k}" is not in the schema` });
   for (const k of CORNER_NAMES) if (!m.corners?.[k]) issues.push({ file: F, item: `${P}.corners.${k}`, message: 'the corner is missing' });
-  for (const [k, v] of Object.entries(m.stacks ?? {})) if (!isSafeStack(v?.value)) issues.push({ file: F, item: `${P}.stacks.${k}`, message: 'the stack is not a plain font-family list' });
-  for (const [k, v] of Object.entries(m.corners ?? {})) if (!isSafeLength(v?.value)) issues.push({ file: F, item: `${P}.corners.${k}`, message: 'the corner is not a CSS length or corner shorthand' });
+  for (const [k, v] of Object.entries(m.stacks ?? {})) if (!isStackValue(v?.value)) issues.push({ file: F, item: `${P}.stacks.${k}`, message: 'the stack is not a plain font-family list' });
+  for (const [k, v] of Object.entries(m.corners ?? {})) if (!isLengthValue(v?.value)) issues.push({ file: F, item: `${P}.corners.${k}`, message: 'the corner is not a CSS length or corner shorthand' });
   for (const [part, names] of [['bar', SHELL_BAR_NAMES], ['door', SHELL_DOOR_NAMES], ['doc', SHELL_DOC_NAMES]] as const) {
     const shell = (m.shell as unknown as Record<string, Record<string, { value?: unknown }>> | undefined)?.[part] ?? {};
     for (const k of Object.keys(shell)) {
@@ -407,12 +422,13 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
       if (!value) { issues.push({ file: F, item: `${P}.${kindName}.${key}`, message: 'the box is missing' }); continue; }
       checkBox(`${P}.${kindName}.${key}`, (value as { box?: unknown }).box, issues);
     }
+    if (k.label && !k.label.text) issues.push({ file: F, item: `${P}.${kindName}.label.text`, message: 'the label text is missing' });
     (k.logos ?? []).forEach((b, i) => checkBox(`${P}.${kindName}.logos.${i}`, b.box, issues));
     (k.shapes ?? []).forEach((s, i) => {
       checkBox(`${P}.${kindName}.shapes.${i}`, s.rect?.box, issues);
       const fill = s.fill?.value;
       if (!fill || (!(fill in colors) && !isHexColour(String(fill)))) issues.push({ file: F, item: `${P}.${kindName}.shapes.${i}.fill`, message: 'the colour is not a hex colour or a name in material' });
-      if (s.radius && !isSafeLength(s.radius.value)) issues.push({ file: F, item: `${P}.${kindName}.shapes.${i}.radius`, message: 'the radius is not a corner name or a CSS length' });
+      if (s.radius && !isLengthValue(s.radius.value) && !(CORNER_NAMES as readonly string[]).includes(s.radius.value)) issues.push({ file: F, item: `${P}.${kindName}.shapes.${i}.radius`, message: 'the radius is not a corner name or a CSS length' });
     });
     (k.pictures ?? []).forEach((p, i) => {
       checkBox(`${P}.${kindName}.pictures.${i}`, p.box?.box, issues);
@@ -433,7 +449,7 @@ function checkHouse(lines: unknown, raw: Raw, issues: Issue[]): void {
   if (!Array.isArray(lines) || lines.some((x) => typeof x !== 'string')) { issues.push({ file: F, item: 'house', message: 'house is a list of lines' }); return; }
   if (lines.length > 10) issues.push({ file: F, item: 'house.lines', message: `house has ${lines.length} lines; at most ten are allowed` });
   const layouts = knownLayouts();
-  const theirs = raw.look?.source.learnedFrom ? new Set(templateFiles(path.join(raw.dir, 'theirs'))) : null;
+  const theirs = raw.look?.source?.learnedFrom ? new Set(templateFiles(path.join(raw.dir, 'theirs'))) : null;
   for (const [i, rawLine] of (lines as string[]).entries()) {
     const line = rawLine.trim().replace(/^- /, '');
     if (!line) continue;

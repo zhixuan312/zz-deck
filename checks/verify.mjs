@@ -151,6 +151,81 @@ try {
       ok('hostile SVG ' + (idx + 1) + ': the logo is still drawn as an image', info.n > 0 && info.drawn > 0, JSON.stringify(info));
     });
   }
+  // --- TEMPLATE-1: CHANGE 6 writers fuzz ---
+  await step('template writers fuzz', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { fileURLToPath, pathToFileURL } = await import('node:url');
+    const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const { templateIssues } = await import(pathToFileURL(path.join(R, 'packages/deck/dist/template/check.js')).href);
+    const { frameHash } = await import(pathToFileURL(path.join(R, 'packages/deck/dist/template/load.js')).href);
+    const { build } = await import(pathToFileURL(path.join(R, 'packages/deck/dist/assemble.js')).href);
+    const SRC = path.join(R, 'checks/samples/templates/dark');
+    const base = JSON.parse(fs.readFileSync(path.join(SRC, 'look.json'), 'utf8'));
+    const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zz-deck-fuzz-')));
+    const lookDir = path.join(tmp, 'look');
+    fs.cpSync(SRC, lookDir, { recursive: true });
+    const slides = path.join(tmp, 'slides.html');
+    fs.writeFileSync(slides, '<section class="slide" data-slide-id="cover" data-chapter="C" data-ground="paper" aria-label="Cover"><div class="stage"><div class="cover"><p class="eyebrow" data-sign></p><h1>Cover</h1></div></div></section>\n<section class="slide" data-slide-id="c" data-chapter="C" aria-label="Content"><header class="head"><h2>Content</h2></header><div class="stage"><div class="copy"><p>One.</p></div></div><p class="source">Source: test</p></section>\n');
+    const payloads = ['</style><script>window.PWNED=1</script>', '</script><script>window.PWNED=1</script>', '"><img src=x onerror=window.PWNED=1>'];
+    const occ = [];
+    (function walk(v, p) {
+      if (typeof v === 'string') { occ.push({ path: p, key: false }); return; }
+      if (Array.isArray(v)) { v.forEach((x, i) => walk(x, [...p, i])); return; }
+      if (v && typeof v === 'object') for (const k of Object.keys(v)) { occ.push({ path: [...p, k], key: true }); walk(v[k], [...p, k]); }
+    })(base, []);
+    const apply = (src, o, payload) => {
+      const look = JSON.parse(JSON.stringify(src));
+      let parent = look;
+      for (let i = 0; i < o.path.length - 1; i++) parent = parent[o.path[i]];
+      const last = o.path[o.path.length - 1];
+      if (o.key) { const val = parent[last]; delete parent[last]; parent[payload] = val; }
+      else parent[last] = payload;
+      if (look.source && typeof look.source === 'object') {
+        look.source.fingerprint = {}; look.source.sealed = { by: '', at: '' };
+        look.source.frameHash = look.frame && typeof look.frame === 'object' ? frameHash(look.frame) : null;
+      }
+      return look;
+    };
+    const out = path.join(tmp, 'deck.html');
+    let total = 0, refused = 0, safe = 0, pwned = 0;
+    const failures = [];
+    const oldLog = console.log;
+    for (const o of occ) for (const payload of payloads) {
+      total++;
+      fs.writeFileSync(path.join(lookDir, 'look.json'), JSON.stringify(apply(base, o, payload), null, 2) + '\n');
+      if (templateIssues(lookDir).length) { refused++; continue; }
+      try { console.log = () => {}; build({ slides, lang: 'en', template: lookDir, out }); }
+      catch (e) { failures.push('build: ' + String(e).slice(0, 120)); continue; }
+      finally { console.log = oldLog; }
+      const html = fs.readFileSync(out, 'utf8');
+      if (html.includes(payload)) failures.push('raw payload in built deck');
+      await p.goto('about:blank'); await p.goto(pathToFileURL(out).href);
+      const hit = await p.evaluate(() => window.PWNED !== undefined);
+      if (hit) { pwned++; failures.push('PWNED at ' + o.path.join('.')); } else safe++;
+    }
+    // File case: the same payloads in fonts/OFL.txt.
+    let fileRefused = 0, fileSafe = 0;
+    for (const payload of payloads) {
+      const look = JSON.parse(JSON.stringify(base));
+      look.source.fingerprint = {}; look.source.sealed = { by: '', at: '' }; look.source.frameHash = frameHash(look.frame);
+      fs.writeFileSync(path.join(lookDir, 'look.json'), JSON.stringify(look, null, 2) + '\n');
+      fs.writeFileSync(path.join(lookDir, 'fonts/OFL.txt'), payload);
+      if (templateIssues(lookDir).length) { fileRefused++; continue; }
+      try { console.log = () => {}; build({ slides, lang: 'en', template: lookDir, out }); }
+      catch (e) { failures.push('licence build: ' + String(e).slice(0, 120)); continue; }
+      finally { console.log = oldLog; }
+      const html = fs.readFileSync(out, 'utf8');
+      if (html.includes(payload)) failures.push('raw licence payload in built deck');
+      await p.goto('about:blank'); await p.goto(pathToFileURL(out).href);
+      const hit = await p.evaluate(() => window.PWNED !== undefined);
+      if (hit) { pwned++; failures.push('PWNED in licence file'); } else fileSafe++;
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+    console.log(`template writers fuzz: ${occ.length} strings x ${payloads.length} payloads = ${total} cases: ${refused} refused by check, ${safe} built and drawn-safe; licence file: ${fileRefused} refused, ${fileSafe} built and drawn-safe; PWNED ${pwned}`);
+    ok('template writers fuzz writes every look string safely', pwned === 0 && !failures.length, failures.slice(0, 3).join(' | '));
+  });
   // --- end TEMPLATE-1 ---
   await desk.close();
 

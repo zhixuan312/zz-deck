@@ -1,27 +1,36 @@
 // Drawing from a template: its material as CSS names, its frame as CSS boxes and real elements.
+// Every look string reaches HTML or CSS through a named writer in writers.ts.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fontPath, templateLogoPath } from './load.ts';
+import { CORNER_NAMES } from './schema.ts';
+import {
+  base64Text, cssColor, cssCustomName, cssFamily, cssLength, cssNumber, cssPx, cssStack, cssStyle, cssWeight,
+  htmlAttr, htmlText, isColourValue, isLengthValue,
+} from './writers.ts';
 import type { FrameJson, FrameKind, KindName, LogoValue, MaterialJson, ResolvedTemplate } from './types.ts';
 import { KIND_NAMES } from './types.ts';
 
-export const htmlEsc = (s: unknown): string => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
+export const htmlEsc = htmlAttr;
 const kebab = (s: string): string => s.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
 
 export function stackValue(m: MaterialJson, id: string): string {
   const s = m.stacks[id];
   if (!s) throw new Error(`The template names no stack "${id}".`);
-  return s.value;
+  return cssStack(s.value);
+}
+
+function dataUrl(file: string, mime: string): string {
+  return `data:${mime};base64,${fs.readFileSync(file).toString('base64')}`;
 }
 
 export function logoMarkup(rt: ResolvedTemplate, logo: LogoValue): string {
   if (logo.kind === 'none') return '';
-  if (logo.kind === 'text') return `<span>${htmlEsc(logo.text)}</span>`;
+  if (logo.kind === 'text') return `<span>${htmlText(logo.text)}</span>`;
   const file = templateLogoPath(rt, logo.file);
   const ext = path.extname(file).toLowerCase();
   const mime = ext === '.svg' ? 'image/svg+xml' : ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-  const alt = htmlEsc(logo.alt ?? rt.source.name);
+  const alt = htmlAttr(logo.alt ?? rt.source.name);
   let data = fs.readFileSync(file);
   // Every picture enters the deck as an img data URL, never as markup. An SVG needs its namespace to load as an image.
   if (mime === 'image/svg+xml') {
@@ -30,7 +39,7 @@ export function logoMarkup(rt: ResolvedTemplate, logo: LogoValue): string {
     if (!/\sxmlns\s*=/.test(rootTag)) text = text.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
     // An SVG drawn as an image does not inherit CSS colour: give currentColor the look's emphasis colour.
     const emphasis = rt.material.colors[rt.material.parts.emphasis.color.value]?.value;
-    if (emphasis && text.includes('currentColor')) text = text.replaceAll('currentColor', emphasis);
+    if (isColourValue(emphasis) && text.includes('currentColor')) text = text.replaceAll('currentColor', emphasis);
     data = Buffer.from(text, 'utf8');
   }
   return `<img alt="${alt}" src="data:${mime};base64,${data.toString('base64')}">`;
@@ -51,52 +60,56 @@ function kindSelector(kind: KindName): string {
 }
 
 function boxCss(b: [number, number, number, number]): string {
-  return `left:${b[0]}px;top:${b[1]}px;width:${b[2]}px;height:${b[3]}px`;
+  return `left:${cssPx(b[0])};top:${cssPx(b[1])};width:${cssPx(b[2])};height:${cssPx(b[3])}`;
 }
 
 export function renderFonts(rt: ResolvedTemplate): string {
   const faces: string[] = [], licences: string[] = [];
   for (const face of rt.material.faces) {
+    const family = cssFamily(face.family.value);
     for (const w of face.weights) {
       const file = fontPath(rt, w.file.value);
       const ext = path.extname(file).toLowerCase();
       const mime = ext === '.woff2' ? 'font/woff2' : ext === '.woff' ? 'font/woff' : ext === '.otf' ? 'font/otf' : 'font/ttf';
       const data = fs.readFileSync(file).toString('base64');
-      const style = w.style.value && w.style.value !== 'normal' ? `;font-style:${w.style.value}` : '';
-      faces.push(`@font-face{font-family:${face.family.value};src:url(data:${mime};base64,${data});font-weight:${w.weight.value}${style};font-display:swap}`);
+      const styleValue = cssStyle(w.style.value);
+      const style = styleValue !== 'normal' ? `;font-style:${styleValue}` : '';
+      faces.push(`@font-face{font-family:${family};src:url(data:${mime};base64,${data});font-weight:${cssWeight(w.weight.value)}${style};font-display:swap}`);
       if (w.licence && w.licence.value) {
-        const lic = fs.readFileSync(fontPath(rt, w.licence.value), 'utf8');
+        const lic = base64Text(fs.readFileSync(fontPath(rt, w.licence.value), 'utf8'));
         if (!licences.includes(lic)) licences.push(lic);
       }
     }
   }
-  return `<style id="zz-offline-fonts">${faces.join('')}</style>\n<script type="text/plain" id="zz-font-licenses">${licences.join('\n')}</script>`;
+  // Licence text is never raw in the document: it is base64 inside a JSON script and decoded where shown.
+  return `<style id="zz-offline-fonts">${faces.join('')}</style>\n<script type="application/json" id="zz-font-licenses" data-encoding="base64">${JSON.stringify(licences).replace(/</g, '\\u003c')}</script>`;
 }
 
 function variables(m: MaterialJson, f: FrameJson): string {
   const rules: string[] = [];
-  const colorDecl = Object.entries(m.colors).map(([k, v]) => `--${k}:${v.value}`).join(';');
+  const colorDecl = Object.entries(m.colors).map(([k, v]) => `--${cssCustomName(k)}:${cssColor(v.value)}`).join(';');
   const color = (name: string): string => {
     if (!(name in m.colors)) throw new Error(`A template names colour "${name}", which it does not set.`);
-    return `var(--${name})`;
+    return `var(--${cssCustomName(name)})`;
   };
-  const cornerDecl = Object.entries(m.corners).map(([k, v]) => `--corner-${k}:${v.value}`).join(';');
-  const stackDecl = Object.entries(m.stacks).map(([k, v]) => `--stack-${k}:${v.value}`).join(';');
+  const colour = (value: string): string => value.startsWith('#') ? cssColor(value) : color(value);
+  const cornerDecl = Object.entries(m.corners).map(([k, v]) => `--corner-${cssCustomName(k)}:${cssLength(v.value)}`).join(';');
+  const stackDecl = Object.entries(m.stacks).map(([k, v]) => `--stack-${cssCustomName(k)}:${cssStack(v.value)}`).join(';');
   const p = m.parts;
   const figFace = stackValue(m, p.figureFace.value);
   const titleFace = stackValue(m, p.title.face.value);
   const labelFace = stackValue(m, p.label.face.value);
   const parts = [
-    `--title-color:${color(p.title.color.value)}`, `--title-face:${titleFace}`, `--title-weight:${p.title.weight.value}`,
-    `--label-color:${color(p.label.color.value)}`, `--label-face:${labelFace}`, `--label-weight:${p.label.weight.value}`,
-    `--key-ground:${color(p.keyCard.ground.value)}`, `--key-ink:${color(p.keyCard.ink.value)}`, `--key-rule:${color(p.keyCard.rule.value)}`, `--key-em:${color(p.keyCard.em.value)}`,
-    `--table-head-color:${color(p.tableHead.color.value)}`, `--table-head-ground:${color(p.tableHead.ground.value)}`, `--table-head-rule:${color(p.tableHead.rule.value)}`,
-    `--fig-main:${color(p.figureMain.color.value)}`, `--fig-corner:${p.cornerFactor.value}`,
+    `--title-color:${color(p.title.color.value)}`, `--title-face:${titleFace}`, `--title-weight:${cssNumber(p.title.weight.value)}`,
+    `--label-color:${color(p.label.color.value)}`, `--label-face:${labelFace}`, `--label-weight:${cssNumber(p.label.weight.value)}`,
+    `--key-ground:${colour(p.keyCard.ground.value)}`, `--key-ink:${colour(p.keyCard.ink.value)}`, `--key-rule:${colour(p.keyCard.rule.value)}`, `--key-em:${colour(p.keyCard.em.value)}`,
+    `--table-head-color:${colour(p.tableHead.color.value)}`, `--table-head-ground:${colour(p.tableHead.ground.value)}`, `--table-head-rule:${colour(p.tableHead.rule.value)}`,
+    `--fig-main:${color(p.figureMain.color.value)}`, `--fig-corner:${cssNumber(p.cornerFactor.value)}`,
     `--emphasis:${color(p.emphasis.color.value)}`, `--mark:${color(p.mark.color.value)}`,
   ].join(';');
   const shell: string[] = [];
   for (const part of ['bar', 'door', 'doc'] as const) {
-    for (const [k, v] of Object.entries(m.shell[part])) shell.push(`--${part}-${kebab(k)}:${v.value}`);
+    for (const [k, v] of Object.entries(m.shell[part])) shell.push(`--${part}-${cssCustomName(kebab(k))}:${cssColor(v.value)}`);
   }
   rules.push(`:root{${colorDecl};${stackDecl};--sans:${stackValue(m, 'sans')};--display:${stackValue(m, 'display')};--doc-sans:${stackValue(m, 'doc')};--mono:${stackValue(m, 'mono')};--fig-font:${figFace};${cornerDecl};--card-radius:var(--corner-card);--r1:var(--card-radius);--r2:var(--corner-r2);--r3:var(--corner-r3);${parts};${shell.join(';')}}`);
   rules.push(`.tpl-label{position:absolute;margin:0;display:flex;align-items:center;font:var(--label-weight) 18px/1.3 var(--label-face);color:var(--label-color);z-index:1;pointer-events:none;white-space:nowrap;overflow:hidden}`);
@@ -136,15 +149,15 @@ function variables(m: MaterialJson, f: FrameJson): string {
     const titleY = k.title.box[1];
     const pageBottom = 810 - (k.page.box[1] + k.page.box[3]);
     const gap = Math.max(0, k.page.box[1] - (k.body.box[1] + k.body.box[3]));
-    rules.push(`${sel}{padding:${titleY}px ${1440 - (k.body.box[0] + k.body.box[2])}px ${pageBottom}px ${k.body.box[0]}px;grid-template-rows:auto minmax(0,1fr) ${k.page.box[3]}px;row-gap:${gap}px;--foot-gap:${Math.max(0, k.page.box[0] - (k.source.box[0] + k.source.box[2]))}px;--page-w:${k.page.box[2]}px;--source-w:${k.source.box[2]}px}`);
+    rules.push(`${sel}{padding:${cssPx(titleY)} ${cssPx(1440 - (k.body.box[0] + k.body.box[2]))} ${cssPx(pageBottom)} ${cssPx(k.body.box[0])};grid-template-rows:auto minmax(0,1fr) ${cssPx(k.page.box[3])};row-gap:${cssPx(gap)};--foot-gap:${cssPx(Math.max(0, k.page.box[0] - (k.source.box[0] + k.source.box[2])))};--page-w:${cssPx(k.page.box[2])};--source-w:${cssPx(k.source.box[2])}}`);
     if (kindName === 'content') {
-      rules.push(`${sel} .head h2{max-width:${k.title.box[2]}px}`);
+      rules.push(`${sel} .head h2{max-width:${cssPx(k.title.box[2])}}`);
     } else if (kindName === 'cover') {
-      rules.push(`${sel} .cover>h1{max-width:${k.title.box[2]}px}`);
+      rules.push(`${sel} .cover>h1{max-width:${cssPx(k.title.box[2])}}`);
     } else if (kindName === 'section') {
-      rules.push(`${sel} .section{max-width:${k.title.box[2]}px}`);
+      rules.push(`${sel} .section{max-width:${cssPx(k.title.box[2])}}`);
     } else {
-      rules.push(`${sel} .statement{max-width:${k.title.box[2]}px}`);
+      rules.push(`${sel} .statement{max-width:${cssPx(k.title.box[2])}}`);
     }
     if (k.label.text.value) {
       rules.push(`${sel} .tpl-label{${boxCss(k.label.box)}}`);
@@ -154,16 +167,22 @@ function variables(m: MaterialJson, f: FrameJson): string {
       rules.push(`${sel} .tpl-logo-${kindName}-${i}{${boxCss(slot.box)}}`);
     });
     k.shapes.forEach((shape, i) => {
-      const r = shape.radius ? `border-radius:var(--corner-${shape.radius.value});` : '';
-      rules.push(`${sel} .tpl-shape-${kindName}-${i}{${boxCss(shape.rect.box)};background:var(--${shape.fill.value});${r}}`);
+      const radius = shape.radius
+        ? (isLengthValue(shape.radius.value) ? `border-radius:${cssLength(shape.radius.value)};`
+          : (CORNER_NAMES as readonly string[]).includes(shape.radius.value) ? `border-radius:var(--corner-${cssCustomName(shape.radius.value)});`
+            : (() => { throw new Error('A shape radius is not a length or a corner name.'); })())
+        : '';
+      rules.push(`${sel} .tpl-shape-${kindName}-${i}{${boxCss(shape.rect.box)};background:${colour(shape.fill.value)};${radius}}`);
     });
     k.pictures.forEach((pic, i) => {
-      rules.push(`${sel} .tpl-picture-${kindName}-${i}{${boxCss(pic.box.box)};object-fit:${pic.fit?.value ?? 'cover'}}`);
+      const fit = pic.fit?.value ?? 'cover';
+      if (fit !== 'cover' && fit !== 'contain') throw new Error('A picture fit is cover or contain.');
+      rules.push(`${sel} .tpl-picture-${kindName}-${i}{${boxCss(pic.box.box)};object-fit:${fit}}`);
     });
   }
   // The cover logo slot sizes the product sign.
   const coverLogo = f.kinds.cover.logos[0];
-  if (coverLogo) rules.push(`:root{--logo-w:${coverLogo.box[2]}px;--logo-h:${coverLogo.box[3]}px}`);
+  if (coverLogo) rules.push(`:root{--logo-w:${cssPx(coverLogo.box[2])};--logo-h:${cssPx(coverLogo.box[3])}}`);
 
   // The parts forms (numbers, table, section mark).
   const forms = m.forms;
@@ -222,7 +241,7 @@ export function kindOfSlide(openTag: string, inner: string): KindName {
 
 function frameElements(kind: KindName, k: FrameKind, rt: ResolvedTemplate, hasSign: boolean, openTag: string, inner: string): string {
   const out: string[] = [];
-  if (k.label.text.value) out.push(`<p class="tpl-label">${htmlEsc(k.label.text.value)}</p>`);
+  if (k.label.text.value) out.push(`<p class="tpl-label">${htmlText(k.label.text.value)}</p>`);
   if (k.titleMark) out.push('<span class="tpl-title-mark" aria-hidden="true"></span>');
   const logos = rt.material.logos;
   if (logos.light.value.kind !== 'none' || logos.dark.value.kind !== 'none') {
@@ -236,7 +255,7 @@ function frameElements(kind: KindName, k: FrameKind, rt: ResolvedTemplate, hasSi
     const file = templateLogoPath(rt, pic.file.value);
     const ext = path.extname(file).toLowerCase();
     const mime = ext === '.svg' ? 'image/svg+xml' : ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-    out.push(`<img class="tpl-picture tpl-picture-${kind}-${i}" alt="" src="data:${mime};base64,${fs.readFileSync(file).toString('base64')}">`);
+    out.push(`<img class="tpl-picture tpl-picture-${kind}-${i}" alt="" src="${dataUrl(file, mime)}">`);
   });
   void openTag; void inner;
   return out.join('');
@@ -267,13 +286,12 @@ export function injectDocument(html: string, rt: ResolvedTemplate): string {
     parts.push(`<span class="tpl-doc-logo" aria-hidden="true">${logoMarkup(rt, logos.light.value)}</span>`);
   }
   if (k.titleMark) parts.push('<span class="tpl-doc-title-mark" aria-hidden="true"></span>');
-  if (k.label.text.value) parts.push(`<span class="tpl-doc-label">${htmlEsc(k.label.text.value)}</span>`);
+  if (k.label.text.value) parts.push(`<span class="tpl-doc-label">${htmlText(k.label.text.value)}</span>`);
   if (!parts.length) return html;
   return html.replace(/<\/article>$/, `<div class="tpl-doc-frame">${parts.join('')}</div>\n</article>`);
 }
 
 export function templateMetaTags(rt: ResolvedTemplate): string {
   const seal = rt.source.sealed.by && rt.source.sealed.at ? `${rt.source.sealed.by} ${rt.source.sealed.at}` : '';
-  return `<meta name="zz-template" content="${htmlEsc(rt.source.id)}">\n<meta name="zz-template-seal" content="${htmlEsc(seal)}">`;
+  return `<meta name="zz-template" content="${htmlAttr(rt.source.id)}">\n<meta name="zz-template-seal" content="${htmlAttr(seal)}">`;
 }
-

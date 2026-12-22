@@ -13,6 +13,7 @@ import { agree, labelAgree, type Finding } from './agree.ts';
 import { resolveTemplate } from './template/load.ts';
 import { templateIssues } from './template/check.ts';
 import { injectDocument, injectFrame, renderCss, renderFonts, signMarkup, templateMetaTags } from './template/render.ts';
+import { htmlAttr } from './template/writers.ts';
 
 export interface BuildArgs {
   slides: string;
@@ -252,7 +253,7 @@ export function build(args: BuildArgs): void {
     const manifest = { name: args.title, version: meta().version, slides: entries, audience, ...about };
     const metaJson = pyJsonDumps(manifest, { ensureAscii: false }).replaceAll('<', '\\u003c');
     let deck = base.replace(marker, () => `${body}\n<script id="deck-manifest" type="application/json">${metaJson}</script>`);
-    deck = deck.replace('<html lang="en" data-product="general">', () => `<html lang="${htmlEscape(args.lang)}" data-product="${htmlEscape(rt.source.id)}">`);
+    deck = deck.replace('<html lang="en" data-product="general">', () => `<html lang="${htmlEscape(args.lang)}" data-product="${htmlAttr(rt.source.id)}">`);
     deck = deck.replace('<title>ZZ Deck</title>', () => `<title>${htmlEscape(args.title!)}</title>`);
     fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
     fs.writeFileSync(outPath, deck, 'utf8');
