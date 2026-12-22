@@ -71,6 +71,25 @@ function wellFormedSvg(text: string): boolean {
   }
   return stack.length === 0;
 }
+function isPngData(bytes: Buffer): boolean {
+  return bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
+}
+function svgHasScript(text: string): boolean {
+  return /<\s*script\b/i.test(text) || /\son[a-z]+\s*=/i.test(text) || /javascript\s*:/i.test(text);
+}
+/** A logo file's safety rule: known type, a PNG that starts as a PNG, a well-formed SVG, and for a given SVG no script. */
+export function logoFileIssue(file: string, bytes: Buffer, options: { given?: boolean } = {}): string | null {
+  const ext = path.extname(file).toLowerCase();
+  if (!['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(ext)) return 'the logo is not a known image type (png, jpg, jpeg, webp or svg)';
+  if (ext === '.png' && !isPngData(bytes)) return 'the logo is not a PNG file';
+  if (ext === '.svg') {
+    const text = bytes.toString('utf8');
+    if (!wellFormedSvg(text)) return 'the logo is not a well-formed SVG';
+    if (options.given && svgHasScript(text)) return 'the given logo SVG contains a script';
+  }
+  return null;
+}
 
 function readForCheck(dir: string): { raw: Raw; issues: Issue[] } {
   const abs = path.resolve(dir);
@@ -119,8 +138,8 @@ function walkValues(value: unknown, prefix: string, dir: string, issues: Issue[]
     if (isValue || isBox) {
       const from = obj.from;
       const item = at ? `${prefix}.${at}` : prefix;
-      if (typeof from !== 'string') { issues.push({ file: LOOK_FILE, item, message: 'the value has no from (read, measured, chosen or ours)' }); return; }
-      if (!['read', 'measured', 'chosen', 'ours'].includes(from)) issues.push({ file: LOOK_FILE, item, message: `from "${from}" is not read, measured, chosen or ours` });
+      if (typeof from !== 'string') { issues.push({ file: LOOK_FILE, item, message: 'the value has no from (read, measured, chosen, ours or given)' }); return; }
+      if (!['read', 'measured', 'chosen', 'ours', 'given'].includes(from)) issues.push({ file: LOOK_FILE, item, message: `from "${from}" is not read, measured, chosen, ours or given` });
       if (from === 'chosen') {
         const page = obj.page;
         if (typeof page !== 'string' || !page.trim()) issues.push({ file: LOOK_FILE, item, message: 'a chosen value names no page of theirs' });
@@ -366,9 +385,8 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
       const f = inside(raw.dir, rel);
       if (!f || !existsFile(f)) issues.push({ file: F, item: `${P}.logos.${side}`, message: `the logo file ${rel || '(none)'} does not exist inside the look folder` });
       else {
-        const ext = path.extname(f).toLowerCase();
-        if (!['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(ext)) issues.push({ file: F, item: `${P}.logos.${side}`, message: 'the logo is not a known image type (png, jpg, jpeg, webp or svg)' });
-        else if (ext === '.svg' && !wellFormedSvg(fs.readFileSync(f, 'utf8'))) issues.push({ file: F, item: `${P}.logos.${side}`, message: 'the logo is not a well-formed SVG' });
+        const issue = logoFileIssue(f, fs.readFileSync(f), { given: (logo as { from?: string } | undefined)?.from === 'given' });
+        if (issue) issues.push({ file: F, item: `${P}.logos.${side}`, message: issue });
       }
     }
   }
@@ -386,7 +404,7 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
       for (const key of Object.keys(pair)) if (!['color', 'ground', 'from', 'page'].includes(key)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}.${key}`, message: `the name "${key}" is not in the schema` });
       if (!pair.color?.value || !(isHexColour(pair.color.value) || pair.color.value in colors)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair needs a colour named in colors or a hex value' });
       if (!pair.ground?.value || !(isHexColour(pair.ground.value) || pair.ground.value in colors)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair needs a ground named in colors or a hex value' });
-      if (!['read', 'measured', 'chosen', 'ours'].includes(String(pair.from))) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair has no from (read, measured, chosen or ours)' });
+      if (!['read', 'measured', 'chosen', 'ours', 'given'].includes(String(pair.from))) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair has no from (read, measured, chosen, ours or given)' });
       if (pair.color?.value && !(pair.color.value in colors) && !isHexColour(pair.color.value)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair colour is not a colour name or hex value' });
       if (pair.ground?.value && !(pair.ground.value in colors) && !isHexColour(pair.ground.value)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair ground is not a colour name or hex value' });
       if (pair.from === 'chosen' && (!pair.page?.trim() || !existsFile(inside(path.join(raw.dir, 'theirs'), pair.page) ?? ''))) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'a chosen pair names no page of theirs' });
@@ -548,7 +566,7 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
         else {
           for (const key of Object.keys(anchor)) if (!['value', 'from'].includes(key)) issues.push({ file: F, item: `${P}.${kindName}.title.anchor.${key}`, message: `the name "${key}" is not in the schema` });
           if (!['top', 'middle', 'bottom'].includes(String(anchor.value))) issues.push({ file: F, item: `${P}.${kindName}.title.anchor`, message: 'the title anchor must be top, middle or bottom' });
-          if (!['read', 'measured', 'chosen', 'ours'].includes(String(anchor.from))) issues.push({ file: F, item: `${P}.${kindName}.title.anchor`, message: 'the title anchor must say where it came from' });
+          if (!['read', 'measured', 'chosen', 'ours', 'given'].includes(String(anchor.from))) issues.push({ file: F, item: `${P}.${kindName}.title.anchor`, message: 'the title anchor must say where it came from' });
         }
       }
     } else issues.push({ file: F, item: `${P}.${kindName}.title`, message: 'the title is missing' });

@@ -265,6 +265,30 @@ rm -rf "$V/r-pdf"
 out="$(zz-deck template read "$T/read-one-page.pdf" --out "$V/r-pdf" 2>&1)"; rc=$?; keep "$out"
 want "template read writes a look from a PDF" "$out" "template read-one-page read"
 if [ -f "$V/r-pdf/look.json" ] && [ -f "$V/r-pdf/theirs/page-1.png" ]; then echo "ok    read writes look.json and the PDF's own page picture"; else echo "FAIL  PDF read output files missing"; bad=$((bad+1)); fi
+# --logo: a given SVG or PNG is copied into the look with from: given, and a bad file is refused.
+printf '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#000"/></svg>' > "$V/good-logo.svg"
+printf 'not a png' > "$V/not-a-png"
+node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,0]))' "$V/good-logo.png"
+rm -rf "$V/r-logo"
+out="$(zz-deck template read "$T/read-one-page.pdf" --logo "$V/good-logo.svg" --out "$V/r-logo" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && [ -f "$V/r-logo/pictures/logo.svg" ] && node -e 'const l=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); const m=l.material.logos; if(m.light.from!=="given"||m.dark.from!=="given") process.exit(1); if(!l.frame.kinds.cover.logos.length) process.exit(1);' "$V/r-logo/look.json"; then echo "ok    --logo copies a given SVG into the look with from: given and a logo slot on the cover"; else echo "FAIL  --logo good SVG: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+printf '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>' > "$V/bad-logo.svg"
+out="$(zz-deck template read "$T/read-one-page.pdf" --logo "$V/bad-logo.svg" --out "$V/r-badlogo" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'the given logo SVG contains a script' && [ ! -e "$V/r-badlogo/look.json" ]; then echo "ok    read refuses a given SVG with a script"; else echo "FAIL  --logo script SVG: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+printf 'not a png' > "$V/bad-logo.png"
+out="$(zz-deck template read "$T/read-one-page.pdf" --logo "$V/bad-logo.png" --out "$V/r-badlogo2" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'the logo is not a PNG file' && [ ! -e "$V/r-badlogo2/look.json" ]; then echo "ok    read refuses a PNG that is not a PNG"; else echo "FAIL  --logo bad PNG: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+cp "$V/not-a-png" "$V/not-a-png.jpg"
+out="$(zz-deck template read "$T/read-one-page.pdf" --logo "$V/not-a-png.jpg" --out "$V/r-badlogo3" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q -- '--logo takes an SVG or a PNG file'; then echo "ok    read refuses a logo that is not an SVG or PNG"; else echo "FAIL  --logo bad type: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+cp "$V/bad-logo.svg" "$V/r-logo/pictures/logo.svg"
+out="$(zz-deck template check "$V/r-logo" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'material.logos.light: the given logo SVG contains a script'; then echo "ok    template check refuses a given logo SVG with a script"; else echo "FAIL  check given script SVG: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+rm -rf "$V/r-logo-png"
+zz-deck template read "$T/read-one-page.pdf" --logo "$V/good-logo.png" --out "$V/r-logo-png" > /dev/null 2>&1
+cp "$V/not-a-png" "$V/r-logo-png/pictures/logo.png"
+out="$(zz-deck template check "$V/r-logo-png" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'material.logos.light: the logo is not a PNG file'; then echo "ok    template check refuses a PNG that is not a PNG"; else echo "FAIL  check bad PNG logo: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 # A PDF with no faces (a text-free page) or only refused face names writes no stand-in font or licence, and passes after the stand-in pass.
 standin() { node -e 'const fs=require("fs"),p=require("path"); const dir=process.argv[1], g=JSON.parse(fs.readFileSync(process.argv[2],"utf8")); const f=p.join(dir,"look.json"), l=JSON.parse(fs.readFileSync(f,"utf8")); l.material.parts=g.material.parts; l.material.forms=g.material.forms; l.house=["page-1.png | * | Keep the look at its own size and keep its required label readable."]; l.source.fingerprint={}; l.source.sealed={by:"",at:""}; fs.writeFileSync(f,JSON.stringify(l,null,2)+"\n");' "$1" "$S/packages/deck/payload/templates/general/look.json"; }
 rm -rf "$V/r-notext"
@@ -436,6 +460,8 @@ want "help names template read's file kinds" "$out" "their.pptx|their.docx|their
 want "help names template proof" "$out" "npx zz-deck template proof"
 out="$(zz-deck template read -h 2>&1)"; keep "$out"
 want "template read help names PowerPoint, Word and PDF files" "$out" 'their\.pptx\|their\.docx\|their\.pdf'
+want "template read help names --logo" "$out" -- '--logo'
+want "help names template read's --logo" "$allout" -- '--logo'
 out="$(zz-deck deck --help 2>&1)"; keep "$out"
 want "deck help names the deck steps" "$out" "npx zz-deck deck build"
 if printf '%s' "$allout" | grep -qE 'npx zz-deck (start|outline|draft|build|check|list|show)( |$)'; then echo "FAIL  no command output names an old top-level command form: $(printf '%s' "$allout" | grep -E 'npx zz-deck (start|outline|draft|build|check|list|show)( |$)' | head -1 | cut -c1-300)"; bad=$((bad+1)); else echo "ok    no command output names an old top-level command form"; fi

@@ -1,5 +1,5 @@
 // The fixed schema of a template folder. Every design value names where it came from.
-export type From = 'read' | 'measured' | 'chosen' | 'ours';
+export type From = 'read' | 'measured' | 'chosen' | 'ours' | 'given';
 
 export interface Measure { [key: string]: number | string }
 export interface Value<T> {

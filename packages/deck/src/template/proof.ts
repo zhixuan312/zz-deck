@@ -74,10 +74,10 @@ function provenance(v: unknown, into: Record<From, number>): void {
   for (const x of Object.values(o)) provenance(x, into);
 }
 function froms(v: unknown): string {
-  const c: Record<From, number> = { read: 0, measured: 0, chosen: 0, ours: 0 };
+  const c: Record<From, number> = { read: 0, measured: 0, chosen: 0, ours: 0, given: 0 };
   provenance(v, c);
   const parts: string[] = [];
-  for (const f of ['read', 'measured', 'chosen', 'ours'] as From[]) if (c[f]) parts.push(`${f} (${c[f]})`);
+  for (const f of ['read', 'measured', 'chosen', 'ours', 'given'] as From[]) if (c[f]) parts.push(`${f} (${c[f]})`);
   return parts.join(', ') || 'none';
 }
 function sourceLines(look: LookJson): string[] {

@@ -9,7 +9,8 @@
         "read",
         "measured",
         "chosen",
-        "ours"
+        "ours",
+        "given"
       ]
     },
     "box": {

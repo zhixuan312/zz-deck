@@ -12,6 +12,7 @@ import { ZipRefusal } from './zip.ts';
 import { renderPdfPages } from './pages.ts';
 import { learnDocx } from './docx.ts';
 import { learnPdf } from './pdf.ts';
+import { logoFileIssue } from './check.ts';
 import type { Box, BoxValue, FrameJson, FrameKind, FrameShape, KindName, LookJson, MaterialJson, Value } from './types.ts';
 import { KIND_NAMES, TITLE_PX } from './types.ts';
 
@@ -635,7 +636,41 @@ function summaryLines(deck: Pptx, frame: FrameJson, m: MaterialJson, ctx: Ctx, n
   return out;
 }
 
-export async function readTemplate(file: string, outDir: string, pages: string | undefined, fonts: string[]): Promise<void> {
+function applyGivenLogo(result: ReadResult, ext: string, bytes: Buffer): void {
+  const look = result.look, m = look.material;
+  const frame = look.frame;
+  if (!frame) return;
+  const oldFiles = new Set<string>();
+  for (const side of ['light', 'dark'] as const) {
+    const v = m.logos?.[side]?.value as { kind?: string; file?: string } | undefined;
+    if (v?.kind === 'img' && v.file) oldFiles.add(v.file);
+  }
+  const used = new Set<string>();
+  for (const kind of KIND_NAMES) for (const pic of frame.kinds[kind].pictures ?? []) used.add(pic.file.value);
+  for (const f of oldFiles) if (!used.has(f) && result.pictures.has(f)) result.pictures.delete(f);
+  let target = `pictures/logo${ext}`;
+  if (result.pictures.has(target)) {
+    target = `pictures/logo-given${ext}`;
+    let n = 2;
+    while (result.pictures.has(target)) target = `pictures/logo-given-${n++}${ext}`;
+  }
+  result.pictures.set(target, bytes);
+  const value = { kind: 'img' as const, file: target };
+  m.logos = { light: { value, from: 'given' }, dark: { value, from: 'given' } };
+  // A look with no logo slot yet takes ours at the frame's left edge, top left, and the cover draws it too.
+  if (!KIND_NAMES.some((k) => frame.kinds[k].logos.length > 0)) {
+    for (const kind of KIND_NAMES) {
+      const k = frame.kinds[kind];
+      const b = k.body.box;
+      k.logos = [{ box: [b[0], 54, Math.min(320, b[2]), 56], from: 'ours' }];
+    }
+  }
+  result.summary = result.summary.filter((line) => !/^Logos?: /.test(line));
+  result.summary.push(`Logo: given (${target}) from --logo`);
+  if (oldFiles.size) result.notes.push('logo: the given file is used; the logo read from their file is left out.');
+}
+
+export async function readTemplate(file: string, outDir: string, pages: string | undefined, fonts: string[], logo?: string): Promise<void> {
   const ext = path.extname(file).toLowerCase();
   const isPptx = ext === '.pptx' || ext === '.potx';
   const isWord = ext === '.docx' || ext === '.dotx';
@@ -644,6 +679,16 @@ export async function readTemplate(file: string, outDir: string, pages: string |
   const absOut = path.resolve(outDir);
   if (fs.existsSync(absOut)) {
     if (!fs.statSync(absOut).isDirectory() || fs.readdirSync(absOut).length) throw new CliExit(`template read: --out ${outDir} must be new or empty.`, 1);
+  }
+  let logoExt = '', logoBytes: Buffer | undefined;
+  if (logo !== undefined) {
+    const src = path.resolve(logo), base = path.basename(src);
+    if (!fs.existsSync(src) || !fs.statSync(src).isFile()) throw new CliExit(terminalText(`template read: refused --logo ${base}: the file does not exist.`), 1);
+    logoExt = path.extname(src).toLowerCase();
+    if (logoExt !== '.svg' && logoExt !== '.png') throw new CliExit(terminalText(`template read: refused --logo ${base}: --logo takes an SVG or a PNG file.`), 1);
+    logoBytes = fs.readFileSync(src);
+    const issue = logoFileIssue(src, logoBytes, { given: true });
+    if (issue) throw new CliExit(terminalText(`template read: refused --logo ${base}: ${issue}.`), 1);
   }
   let result: ReadResult;
   try {
@@ -681,6 +726,7 @@ export async function readTemplate(file: string, outDir: string, pages: string |
     if (existing) existing.file = { value: target, from: 'read' };
     else face.weights.push({ weight: wVal, style: { value: 'normal', from: 'read' }, file: { value: target, from: 'read' } });
   }
+  if (logoBytes && logoExt) applyGivenLogo(result, logoExt, logoBytes);
   let pageBuffers: Map<string, Buffer> | undefined;
   let pageNote: string | undefined;
   const notDrawnNote = (stderrLine: string): string => `note theirs/: the pages were not drawn because Chrome has no usable sandbox here (${stderrLine}); allow user namespaces for this Chrome, or set DECK_BROWSER to a browser that runs; template proof says what is missing and template seal refuses.`;

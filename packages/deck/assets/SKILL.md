@@ -127,7 +127,7 @@ The look of a deck comes from a template folder: its colours, faces, corners, fo
 
 ### Learn a look from their PowerPoint, Word or PDF file
 
-When the person gives you their PowerPoint, Word or PDF file:
+When the person gives you their PowerPoint, Word or PDF file: If the person gave a logo file, pass it with `--logo`.
 
 - **PowerPoint (`.pptx`, `.potx`) or Word (`.docx`, `.dotx`).** Ask the person for a PDF exported from the same file by their own software (PowerPoint, Keynote or Word), then run:
   ```sh
@@ -143,7 +143,7 @@ When the person gives you their PowerPoint, Word or PDF file:
 What `template read` fills depends on the file:
 - PowerPoint: the theme's colours and slots, faces and weights, the title, body and footer boxes, logos, pictures, text pairs and the table form.
 - Word: the theme's 12 colours, each style's face, size, colour, weight, capitals and tracking, the page margins, the border under the title style, the header and footer words, the logo and the table style; it turns the page into slide positions by one fixed rule and records each measurement.
-- PDF: each fill colour and its area with page transforms, the type sizes in use, the embedded face names and the page size; it turns the page into slide positions by the same rule and records each measurement. It does not extract logos, and it does not guess garbled words; a scanned PDF leaves almost every value `ours`.
+- PDF: each fill colour, its area, the pages it appears on and their count, with page transforms, the type sizes in use, the embedded face names and the page size; it turns the page into slide positions by the same rule and records each measurement. It does not extract logos (pass one with `--logo`), and it does not guess garbled words; a scanned PDF leaves almost every value `ours`.
 
 All kinds write `look.json`, `fonts/` and `pictures/` (and page pictures in `theirs/` when there are any), with the source of every value (`read`, `measured` or `ours`). Embedded font files are not extracted from PowerPoint or Word; a PDF's embedded subsets are not usable font files, so it names a stand-in face (ours is Sora) unless you supply one. Add `--font "<their face>=<file>@<weight>"` for a font file you are given; without one, a face is left for `template check` to refuse until you supply a face or a stand-in that names the face it stands in for.
 

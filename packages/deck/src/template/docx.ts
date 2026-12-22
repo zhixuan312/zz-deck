@@ -264,8 +264,6 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   } else {
     material.logos = { light: { value: { kind: 'none' }, from: 'ours' }, dark: { value: { kind: 'none' }, from: 'ours' } };
   }
-  const logoBox: Box = logoCorner.endsWith('right') ? [CANVAS_W - 80 - 320, logoCorner.includes('bottom') ? CANVAS_H - 54 - 56 : 54, 320, 56]
-    : [80, logoCorner.includes('bottom') ? CANVAS_H - 54 - 56 : 54, 320, 56];
 
   // Table style from the first table: header fill and ink, banding.
   const firstTable = descendant(body, 'tbl');
@@ -360,8 +358,10 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
     if (!ruleBorder || kindName !== 'content') return null;
     const px = Math.max(1, Math.min(4, Math.round(ruleBorder.pt * 96 / 72)));
     const y = Math.min(k.title.box[1] + k.title.box[3] + 8, k.body.box[1] - 8);
+    const right = k.body.box[0] + k.body.box[2];
+    const left = k.title.box[0];
     return {
-      rect: { box: [k.title.box[0], Math.max(0, y), k.title.box[2], px], from: 'measured', measure: { border_pt: ruleBorder.pt, border_px: px, style: ruleBorder.styleId } },
+      rect: { box: [left, Math.max(0, y), Math.max(1, right - left), px], from: 'measured', measure: { border_pt: ruleBorder.pt, border_px: px, style: ruleBorder.styleId } },
       fill: { value: refOf(ruleBorder.colour), from: 'read' },
     };
   };
@@ -370,27 +370,30 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
     const k: FrameKind = JSON.parse(JSON.stringify(base)) as FrameKind;
     k.ground = { value: 'white', from: 'ours' };
     k.dark = { value: false, from: 'ours' };
-    k.title = { ...k.title, from: 'ours' };
-    k.body = {
-      box: [insetL, base.body.box[1], CANVAS_W - insetL - insetR, base.body.box[3]],
-      from: 'measured', measure: marginMeasure,
-    };
+    const bodyBox: Box = [insetL, base.body.box[1], CANVAS_W - insetL - insetR, base.body.box[3]];
+    const frameLeft = bodyBox[0], frameRight = frameLeft + bodyBox[2];
+    // Our frame lines up inside their measured margin: title, body, logo, footer and rule share the same edges.
+    k.title = { ...k.title, box: [frameLeft, base.title.box[1], bodyBox[2], base.title.box[3]], from: 'ours' };
+    k.body = { box: bodyBox, from: 'measured', measure: marginMeasure };
+    const slotW = 320, slotH = 56;
+    const alignedLogo: Box = logoCorner.endsWith('right')
+      ? [frameRight - slotW, logoCorner.includes('bottom') ? CANVAS_H - 54 - slotH : 54, slotW, slotH]
+      : [frameLeft, logoCorner.includes('bottom') ? CANVAS_H - 54 - slotH : 54, slotW, slotH];
     k.logos = logoPic && material.logos.light.value.kind === 'img'
-      ? [{ box: logoBox, from: 'measured', measure: { corner: logoCorner, source: logoSource } }]
+      ? [{ box: alignedLogo, from: 'measured', measure: { corner: logoCorner, source: logoSource } }]
       : [];
-    const labelBox = base.label.box;
-    let sourceBox: Box = base.source.box;
+    const labelBox: Box = [frameLeft, base.label.box[1], Math.min(base.label.box[2], bodyBox[2]), base.label.box[3]];
+    let sourceBox: Box = [frameLeft, base.source.box[1], bodyBox[2], base.source.box[3]];
     if (labelText) {
       const overlap = !(sourceBox[0] + sourceBox[2] <= labelBox[0] || labelBox[0] + labelBox[2] <= sourceBox[0]);
       if (overlap) {
-        const bodyBox = k.body.box;
         const above: Box = [bodyBox[0], Math.max(bodyBox[1] + bodyBox[3] + 4, labelBox[1] - 28), bodyBox[2], 24];
         sourceBox = above[1] + above[3] <= labelBox[1] ? above : [bodyBox[0], labelBox[1], Math.max(80, labelBox[0] - bodyBox[0] - 16), labelBox[3]];
       }
     }
     k.label = { box: labelBox, text: { value: labelText, from: labelText ? 'read' : 'ours' }, from: 'ours' };
     k.page = {
-      box: pageSide === 'left' ? [base.source.box[0], base.page.box[1], base.page.box[2], base.page.box[3]] : base.page.box,
+      box: pageSide === 'left' ? [frameLeft, base.page.box[1], base.page.box[2], base.page.box[3]] : [frameRight - base.page.box[2], base.page.box[1], base.page.box[2], base.page.box[3]],
       from: 'measured', measure: { side: pageSide },
     };
     k.source = { box: sourceBox, from: 'ours' };

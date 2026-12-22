@@ -27,6 +27,9 @@ function median(values: number[]): number {
   const s = [...values].sort((a, b) => a - b), m = Math.floor(s.length / 2);
   return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
 }
+// A colour seen on only one page and below one part in a thousand of all coloured fill area is not named as theirs.
+const COLOUR_AREA_SHARE = 0.001;
+function shareText(share: number): string { return `${Number((share * 100).toPrecision(2))}%`; }
 
 export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult> {
   const mod = await pdfjs();
@@ -300,14 +303,22 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
   const pictures = new Map<string, Buffer>();
   const measuredColours: { hex: string; role: string; rec: FillRec }[] = [];
   const roleByHex = new Map<string, string>();
-  const candidates = fillsSorted.filter((f) => f.hex !== '#FFFFFF' && f.alpha >= 0.9 && f.area > 0);
+  const candAll = fillsSorted.filter((f) => f.hex !== '#FFFFFF' && f.alpha >= 0.9 && f.area > 0);
+  const colouredArea = candAll.reduce((sum, f) => sum + f.area, 0);
+  const leftOut = new Map<string, number>();
+  const candidates: FillRec[] = [];
+  for (const f of candAll) {
+    const share = colouredArea > 0 ? f.area / colouredArea : 0;
+    if (f.pages.length === 1 && share < COLOUR_AREA_SHARE) leftOut.set(f.hex, share);
+    else candidates.push(f);
+  }
   const used = new Set<string>();
   const pick = (role: string, rec: FillRec | undefined): void => {
     if (!rec || used.has(rec.hex)) return;
     used.add(rec.hex); roleByHex.set(rec.hex, role);
     material.colors[role] = {
       value: rec.hex, from: 'measured',
-      measure: { area_pt2: Math.round(rec.area * 100) / 100, pages: rec.pages.join(','), transform: `[${rec.transform.join(', ')}]` },
+      measure: { area_pt2: Math.round(rec.area * 100) / 100, pages: rec.pages.join(','), page_count: rec.pages.length, transform: `[${rec.transform.join(', ')}]` },
     };
     measuredColours.push({ hex: rec.hex, role, rec });
   };
@@ -482,25 +493,24 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
     const g = groundValue(kindName).value;
     k.ground = g;
     k.dark = { value: isDarkColour(groundHexOf(g.value)), from: g.from === 'measured' ? 'measured' : 'ours' };
-    k.title = { ...k.title, from: 'ours' };
-    k.body = {
-      box: [inset, base.body.box[1], CANVAS_W - 2 * inset, base.body.box[3]],
-      from: 'measured', measure: marginMeasure,
-    };
+    const bodyBox: Box = [inset, base.body.box[1], CANVAS_W - 2 * inset, base.body.box[3]];
+    const frameLeft = bodyBox[0], frameRight = frameLeft + bodyBox[2];
+    // Our frame lines up inside their measured margin: title, body, logo, footer and rule share the same edges.
+    k.title = { ...k.title, box: [frameLeft, base.title.box[1], bodyBox[2], base.title.box[3]], from: 'ours' };
+    k.body = { box: bodyBox, from: 'measured', measure: marginMeasure };
     k.logos = [];
-    const labelBox = base.label.box;
-    let sourceBox: Box = base.source.box;
+    const labelBox: Box = [frameLeft, base.label.box[1], Math.min(base.label.box[2], bodyBox[2]), base.label.box[3]];
+    let sourceBox: Box = [frameLeft, base.source.box[1], bodyBox[2], base.source.box[3]];
     if (labelText) {
       const overlap = !(sourceBox[0] + sourceBox[2] <= labelBox[0] || labelBox[0] + labelBox[2] <= sourceBox[0]);
       if (overlap) {
-        const bodyBox = k.body.box;
         const above: Box = [bodyBox[0], Math.max(bodyBox[1] + bodyBox[3] + 4, labelBox[1] - 28), bodyBox[2], 24];
         sourceBox = above[1] + above[3] <= labelBox[1] ? above : [bodyBox[0], labelBox[1], Math.max(80, labelBox[0] - bodyBox[0] - 16), labelBox[3]];
       }
     }
     k.label = { box: labelBox, text: { value: labelText, from: labelText ? 'measured' : 'ours' }, from: 'ours' };
     k.page = {
-      box: pageSide === 'left' ? [base.source.box[0], base.page.box[1], base.page.box[2], base.page.box[3]] : base.page.box,
+      box: pageSide === 'left' ? [frameLeft, base.page.box[1], base.page.box[2], base.page.box[3]] : [frameRight - base.page.box[2], base.page.box[1], base.page.box[2], base.page.box[3]],
       from: 'measured', measure: { side: pageSide },
     };
     k.source = { box: sourceBox, from: 'ours' };
@@ -523,11 +533,15 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
 
   const summary: string[] = [];
   summary.push(`PDF: ${numPages} pages, ${pageSizes[0]!.w.toFixed(2)} x ${pageSizes[0]!.h.toFixed(2)} pt`);
-  summary.push(`Fills measured (${fillsSorted.length} colours):`);
+  summary.push(`Fills measured (${fillsSorted.length} colours; ${Math.round(colouredArea)} pt2 of coloured area):`);
   for (const f of fillsSorted) {
-    const share = numPages ? Math.round(100 * f.area / (p1Area * numPages) * 10) / 10 : 0;
+    const share = colouredArea > 0 ? f.area / colouredArea : 0;
+    const pc = f.pages.length;
     const role = roleByHex.get(f.hex);
-    summary.push(`  ${f.hex}: area ${Math.round(f.area)} pt2 (${share}% of the pages), pages ${f.pages.join(', ')}, alpha ${f.alpha}${role ? ` (${role})` : ''}, transform [${f.transform.join(', ')}]`);
+    const outShare = leftOut.get(f.hex);
+    const note = role ? ` (${role})` : outShare !== undefined ? ` (left out: seen once, on page ${f.pages[0]}, ${shareText(outShare)} of the coloured area)` : '';
+    const where = pc === 1 ? `page ${f.pages[0]} (1 page)` : `pages ${f.pages.join(', ')} (${pc} pages)`;
+    summary.push(`  ${f.hex}: area ${Math.round(f.area * 100) / 100} pt2, ${where}, ${shareText(share)} of the coloured area, alpha ${f.alpha}${note}, transform [${f.transform.join(', ')}]`);
   }
   const sizes = new Map<number, number>();
   for (const r of runs) if (!r.mark && r.words) { const s = Math.round(r.size * 10) / 10; sizes.set(s, (sizes.get(s) ?? 0) + 1); }
@@ -549,6 +563,10 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
   summary.push(`Logos: none (a PDF logo picture is not extracted in this version)`);
   summary.push(`Not drawn: ${not_drawn.length ? not_drawn.join('; ') : 'none'}`);
   const notes = contrastNotesPdf(material);
+  for (const [hex, share] of leftOut) {
+    const f = agg.get(hex)!;
+    notes.push(`fill ${hex}: seen once, on page ${f.pages[0]}, ${shareText(share)} of the coloured area (area ${Math.round(f.area * 100) / 100} pt2); left out of the named colours`);
+  }
   return { look, pictures, summary: summary.map(cleanTerm), notes: notes.map(cleanTerm), slideCount: numPages };
 }
 

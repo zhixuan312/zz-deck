@@ -202,9 +202,16 @@ for (const dir of dirs) {
         const shape = look.frame.kinds.content.shapes?.[0];
         check(Boolean(shape) && shape.rect.from === 'measured' && shape.rect.measure?.border_pt === 0.75 && shape.rect.box[3] === 1, 'title rule names its border measurement', JSON.stringify(shape));
         check(shape && (shape.fill.value === 'deep' || shape.fill.value === '#A67C3D'), 'title rule is Moor Bronze', shape?.fill?.value);
+        check(Boolean(shape) && shape.rect.box[0] === body.box[0] && shape.rect.box[0] + shape.rect.box[2] === body.box[0] + body.box[2], 'title rule starts at the frame left edge and runs to the content right edge', JSON.stringify(shape?.rect?.box));
         const logo = look.material.logos.light.value;
         check(logo.kind === 'img' && fs.existsSync(path.join(a, logo.file)), 'logo picture written into the look');
         check(look.frame.kinds.content.logos?.[0]?.measure?.corner === 'left top', 'logo corner names its measurement', JSON.stringify(look.frame.kinds.content.logos));
+        for (const kindName of KINDS) {
+          const k = look.frame.kinds[kindName];
+          check(k.title.box[0] === body.box[0] && k.title.box[0] + k.title.box[2] === body.box[0] + body.box[2], `Word ${kindName} title box shares the body's edges`);
+          check(k.logos?.[0]?.box?.[0] === body.box[0] && k.label.box[0] === body.box[0] && k.source.box[0] === body.box[0], `Word ${kindName} logo, footer and source start at the body's left edge`);
+          check(k.page.box[0] + k.page.box[2] === body.box[0] + body.box[2], `Word ${kindName} page number ends at the body's right edge`);
+        }
       }
     } else if (kind === 'pdf') {
       // PDF: the measured fills, the nine palette colours, the margins, the title, the faces.
@@ -218,14 +225,24 @@ for (const dir of dirs) {
           check(values.has(hex), `palette colour ${hex} found among the measured fills`);
           check(fillLines.some((l) => l.startsWith(`  ${hex}: area`)), `fill line for ${hex}`);
         }
+        check(!values.has('#7B5CD6'), 'a colour seen once in a small area (#7B5CD6) is not among the named colours');
+        check(/note fill #7B5CD6: seen once, on page 7, [\d.]+% of the coloured area/.test(out), 'the note says where #7B5CD6 was seen and its share of the coloured area');
       }
       for (const [role, v] of measured) {
         check(v.measure && typeof v.measure.area_pt2 === 'number' && v.measure.area_pt2 > 0 && typeof v.measure.transform === 'string' && v.measure.transform.startsWith('['), `measured colour ${role} records area and transform`);
+        const pageCount = v.measure && typeof v.measure.page_count === 'number' ? String(v.measure.pages).split(',').length : -1;
+        check(v.measure && v.measure.page_count === pageCount && v.measure.page_count > 0, `measured colour ${role} records the number of pages it appears on`);
       }
       const body = look.frame.kinds.content.body;
       const bm = body.measure ?? {};
       check(body.from === 'measured' && typeof bm.margin_left === 'number' && typeof bm.margin_right === 'number' && typeof bm.inset_px === 'number' && bm.inset_px % 8 === 0 && bm.inset_px >= 56 && bm.inset_px <= 144, 'PDF margins measured and rounded', JSON.stringify(bm));
       check(body.box[0] === bm.inset_px && body.box[2] === 1440 - 2 * bm.inset_px, 'PDF body box inset on both sides');
+      for (const kindName of KINDS) {
+        const k = look.frame.kinds[kindName];
+        check(k.title.box[0] === body.box[0] && k.title.box[0] + k.title.box[2] === body.box[0] + body.box[2], `PDF ${kindName} title box shares the body's edges`);
+        check(k.label.box[0] === body.box[0] && k.source.box[0] === body.box[0], `PDF ${kindName} footer and source start at the body's left edge`);
+        check(k.page.box[0] + k.page.box[2] === body.box[0] + body.box[2], `PDF ${kindName} page number ends at the body's right edge`);
+      }
       const title = look.material.parts.title;
       for (const field of ['color', 'face', 'weight', 'align', 'caps']) {
         check(title[field]?.from === 'measured' && title[field]?.measure && Object.keys(title[field].measure).length > 0, `PDF title ${field} names its measurement`);
@@ -250,6 +267,56 @@ for (const dir of dirs) {
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
+// Lumaquill's logo files given with --logo: any input takes a given SVG or PNG; every file is byte-identical between runs.
+const logoDir = path.join(SAMPLES, 'lumaquill');
+const logoPdf = path.join(logoDir, 'lumaquill-brand-guidelines.pdf');
+if (fs.existsSync(logoPdf) && fs.existsSync(path.join(logoDir, 'facts.md'))) {
+  for (const logoName of ['logo.svg', 'logo-light.png']) {
+    const logoFile = path.join(logoDir, logoName);
+    if (!fs.existsSync(logoFile)) continue;
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-read-logo-'));
+    const a = path.join(tmp, 'a'), b = path.join(tmp, 'b');
+    try {
+      const run = (out) => spawnSync(process.execPath, [CLI, 'template', 'read', logoPdf, '--logo', logoFile, '--out', out], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      const ra = run(a), rb = run(b);
+      console.log(`lumaquill --logo ${logoName}: [pdf]`);
+      if (ra.status !== 0 || rb.status !== 0) {
+        console.log('  DIFF read failed');
+        if (ra.stderr) console.log(ra.stderr.trim().split('\n').slice(0, 2).join('\n'));
+        totalDiff++;
+        continue;
+      }
+      const fa = filesUnder(a), fb = filesUnder(b);
+      const diffs = [];
+      for (const f of new Set([...fa, ...fb])) {
+        if (!fa.includes(f) || !fb.includes(f)) { diffs.push(f); continue; }
+        if (/^theirs\/.*\.png$/.test(f)) continue;
+        if (!fs.readFileSync(path.join(a, f)).equals(fs.readFileSync(path.join(b, f)))) diffs.push(f);
+      }
+      if (diffs.length) { for (const f of diffs) console.log(`  DIFF ${f}`); totalDiff++; }
+      else { console.log('  same'); totalSame++; }
+      const look = JSON.parse(fs.readFileSync(path.join(a, 'look.json'), 'utf8'));
+      const out = `${ra.stdout || ''}${ra.stderr || ''}`;
+      const check = (ok, item, detail = '') => {
+        if (ok) { console.log(`  match ${item}`); totalMatch++; }
+        else { console.log(`  MISMATCH ${item}${detail ? ` (${detail})` : ''}`); totalMismatch++; }
+      };
+      const light = look.material?.logos?.light, dark = look.material?.logos?.dark;
+      check(light?.from === 'given' && dark?.from === 'given', 'given logo files are recorded with from: given');
+      check(light?.value?.kind === 'img' && dark?.value?.kind === 'img' && fs.existsSync(path.join(a, light.value.file)), 'given logo is copied into the look folder');
+      check(Boolean(light?.value?.file) && fs.readFileSync(path.join(a, light.value.file)).equals(fs.readFileSync(logoFile)), 'given logo bytes are copied unchanged');
+      for (const kindName of KINDS) {
+        const k = look.frame.kinds[kindName];
+        check(k.logos?.length === 1 && k.logos[0].box?.[0] === k.body.box[0], `given logo has a slot at the frame left edge on ${kindName}`);
+      }
+      check(/Logo: given \(pictures\//.test(out), 'read says the logo is given');
+      const pass = agentPass(a);
+      check(pass.ok, 'given logo look passes template check after the stand-in agent pass', pass.out.trim().split('\n').slice(0, 2).join(' | '));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
   }
 }
 console.log(`total: ${samples} samples, ${totalSame} same, ${totalDiff} DIFF, ${totalMatch} match, ${totalMismatch} MISMATCH`);
