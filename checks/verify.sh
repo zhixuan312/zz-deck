@@ -221,6 +221,58 @@ for l in en-US zh-CN; do
   if [ "$rc" -eq 0 ]; then out="$(zz-deck deck check "$V/doc-table7/$l.html" 2>&1)"; rc=$?; keep "$out"; fi
   if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'All 1 pass' && ! printf '%s' "$out" | grep -q 'Fit:'; then echo "ok    a 7-column document table with long headers passes check in $l"; else echo "FAIL  7-column document table $l: exit $rc, got: $(printf '%s' "$out" | grep -E 'Fit:|flagged|Not run|error|refused' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
 done
+# A source line that runs across other words or is covered by a shape is flagged; a clear source line is not.
+mkdir -p "$V/source-check"
+cat > "$V/source-check/words.html" <<'EOF'
+<section class="slide" data-slide-id="words" data-chapter="Decision" aria-label="The desk stays open later">
+<header class="head"><h2>The desk stays open later</h2></header>
+<div class="stage"><div class="copy"><p class="lede" style="position:absolute;left:80px;top:360px;width:800px;margin:0">Four people, three months to hire</p></div></div>
+<p class="source" style="position:absolute;left:80px;top:360px;width:1100px;margin:0;white-space:nowrap">Source: Three ways to shorten the wait · estimates</p>
+</section>
+EOF
+cat > "$V/source-check/shape.html" <<'EOF'
+<section class="slide" data-slide-id="shape" data-chapter="Decision" aria-label="The desk stays open later">
+<header class="head"><h2>The desk stays open later</h2></header>
+<div class="stage"><div class="copy"><p class="lede">The pickup desk opens at noon and closes at eight.</p><p>Readers who reserved a book can collect it later in the day.</p></div></div>
+<p class="source">Source: Library desk rota · proposed hours</p>
+<div style="position:absolute;left:80px;top:752px;width:500px;height:30px;background:#000000;z-index:2"></div>
+</section>
+EOF
+cat > "$V/source-check/clear.html" <<'EOF'
+<section class="slide" data-slide-id="clear" data-chapter="Decision" aria-label="The desk stays open later">
+<header class="head"><h2>The desk stays open later</h2></header>
+<div class="stage"><div class="copy"><p class="figure-no">12<small>hours</small></p><p class="lede">The pickup desk opens at noon and closes at eight.</p><p>Readers who reserved a book can collect it later in the day.</p></div></div>
+<p class="source">Source: Library desk rota · proposed hours</p>
+</section>
+EOF
+for name in words shape clear; do
+  out="$(zz-deck deck build "$V/source-check/$name.html" --lang en-US --out "$V/source-check/$name-deck.html" 2>&1)"; rc=$?; keep "$out"
+  if [ "$rc" -eq 0 ]; then out="$(zz-deck deck check "$V/source-check/$name-deck.html" 2>&1)"; rc=$?; keep "$out"; fi
+  case "$name" in
+    words) if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF 'the source line overlaps text "Four people, three months to h"' && printf '%s' "$out" | grep -qF 'Source: Three ways to shorten'; then echo "ok    a source line over other words is flagged"; else echo "FAIL  source line over words: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi;;
+    shape) if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF 'the source line is covered by a shape #000000' && printf '%s' "$out" | grep -qF 'Source: Library desk rota'; then echo "ok    a source line covered by a shape is flagged"; else echo "FAIL  source line behind a shape: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi;;
+    clear) if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'All 1 pass' && ! printf '%s' "$out" | grep -q 'source line'; then echo "ok    a clear source line is not flagged"; else echo "FAIL  clear source line: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi;;
+  esac
+done
+# A document table wider than its box, with real scrolling, is a note; hidden overflow and a table cut in print stay flagged.
+mkdir -p "$V/doc-scroll"
+cat > "$V/doc-scroll/slides.html" <<'EOF'
+<section class="slide" data-slide-id="wide" data-chapter="Table" aria-label="Quarterly reliability">
+<header class="head"><h2>Quarterly reliability</h2></header>
+<div class="stage"><div class="copy"><p>Wide numbers, every column can be reached.</p></div></div>
+</section>
+EOF
+node -e 'const fs=require("fs"),file=process.argv[1],n=+process.argv[2],cols=Array.from({length:n},(_,i)=>"C"+(i+1)),vals=Array.from({length:n},(_,i)=>String((i+1)*1111)); fs.writeFileSync(file,"# Wide numbers\n\n## Quarterly reliability\n\nA wide table of numbers.\n\n| "+cols.join(" | ")+" |\n|"+cols.map(()=>"---").join("|")+"|\n| "+vals.join(" | ")+" |\n| "+vals.map(v=>v+"0").join(" | ")+" |\n");' "$V/doc-scroll/article18.md" 18
+out="$(zz-deck deck build "$V/doc-scroll/slides.html" --doc "$V/doc-scroll/article18.md" --lang en-US --out "$V/doc-scroll/scroll.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ]; then out="$(zz-deck deck check "$V/doc-scroll/scroll.html" 2>&1)"; rc=$?; keep "$out"; fi
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'the table scrolls' && printf '%s' "$out" | grep -q 'All 1 pass' && ! printf '%s' "$out" | grep -q 'Fit:'; then echo "ok    a scrolling document table is a note and check exits 0"; else echo "FAIL  scrolling table note: exit $rc, got: $(printf '%s' "$out" | grep -E 'Fit|scrolls|flagged|All |Not run' | head -4 | cut -c1-300)"; bad=$((bad+1)); fi
+sed 's~</head>~<style>#doc .doc-table{overflow:hidden!important}</style></head>~' "$V/doc-scroll/scroll.html" > "$V/doc-scroll/hidden.html"
+out="$(zz-deck deck check "$V/doc-scroll/hidden.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'Fit: In the document at 1180 wide' && ! printf '%s' "$out" | grep -qF 'the table scrolls'; then echo "ok    the same table with hidden overflow is flagged"; else echo "FAIL  hidden-overflow table: exit $rc, got: $(printf '%s' "$out" | grep -E 'Fit|scrolls|flagged|All |Not run' | head -4 | cut -c1-300)"; bad=$((bad+1)); fi
+node -e 'const fs=require("fs"),file=process.argv[1],n=+process.argv[2],cols=Array.from({length:n},(_,i)=>"C"+(i+1)),vals=Array.from({length:n},(_,i)=>String(i+1)); fs.writeFileSync(file,"# Wide numbers\n\n## Quarterly reliability\n\nA wide table of numbers.\n\n| "+cols.join(" | ")+" |\n|"+cols.map(()=>"---").join("|")+"|\n| "+vals.join(" | ")+" |\n");' "$V/doc-scroll/article40.md" 40
+out="$(zz-deck deck build "$V/doc-scroll/slides.html" --doc "$V/doc-scroll/article40.md" --lang en-US --out "$V/doc-scroll/cut.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ]; then out="$(zz-deck deck check "$V/doc-scroll/cut.html" 2>&1)"; rc=$?; keep "$out"; fi
+if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'Fit: In the print handout, text leaves its box'; then echo "ok    a document table cut in print is flagged"; else echo "FAIL  table cut in print: exit $rc, got: $(printf '%s' "$out" | grep -E 'Fit|scrolls|flagged|All |Not run' | head -4 | cut -c1-300)"; bad=$((bad+1)); fi
 # template read: hostile files, refusals, pages and the valid fixture.
 T="$S/checks/samples/templates"
 readref() { # name file expected

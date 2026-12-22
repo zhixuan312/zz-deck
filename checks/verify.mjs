@@ -10,7 +10,7 @@ const [, , dir, engine = 'chromium'] = process.argv; let bad = 0, ran = 0;
 const ok = (name, pass, detail = '') => { ran++; if (!pass) bad++; if (!pass) console.log('FAIL', engine, name, String(detail).slice(0, 400)); };
 const url = (f, tail = '') => pathToFileURL(dir + '/' + f).href + tail;
 const ALL = ['sample.html', 'share.html', 'en.html', 'Tessimer.html', 'Tessimer-EN.html', 'Memo.html', 'Big.html', 'SlidesOnly.html', 'Guidebook.html'];
-const NOTES = ['Fill', 'Mark', 'Number'];
+const NOTES = ['Fill', 'Mark', 'Number', 'Fit note'];
 const b = await pw[engine].launch();
 const step = async (name, run) => { try { await run(); } catch (e) { ok(name + ' (could not run)', false, e.message.split('\n')[0]); } };
 try {
@@ -391,7 +391,7 @@ try {
       r = await one('label-drift'); ok('check: a drifted figure label is kept as a note', slideBad(r, 'Label').some((w) => /"Mon" \(columns figure\)/.test(w)), JSON.stringify(slideBad(r, 'Label')));
       // Every existing sample still passes with no finding on the document or paper surfaces.
       const extra = [];
-      for (const f of ALL) { const q = await report(path.resolve(dir, f)); if ((q.sections || []).length || q.slides.some((s) => s.bad.some(([n]) => !['Fill', 'Mark', 'Number', 'Label'].includes(n)))) extra.push(f); }
+      for (const f of ALL) { const q = await report(path.resolve(dir, f)); if ((q.sections || []).length || q.slides.some((s) => s.bad.some(([n]) => !['Fill', 'Mark', 'Number', 'Label', 'Fit note'].includes(n)))) extra.push(f); }
       ok('every existing sample still passes the checks on every surface', !extra.length, extra.join(' '));
       // The ?qa Check tab shows the same findings, on slides and in the document.
       await dp.goto(pathToFileURL(path.join(outDir, 'over-title.html')).href + '?qa'); await dp.evaluate(() => deck.ready);

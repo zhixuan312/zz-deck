@@ -49,7 +49,7 @@ function flagsOf(out) {
   const lines = out.split('\n');
   const flagLines = [];
   for (const line of lines) {
-    if (/^\s+\d+\s+\S+\s+(Fill|Mark|Number|Label|Contrast note):/.test(line)) continue;
+    if (/^\s+\d+\s+\S+\s+(Fill|Mark|Number|Label|Contrast note|Fit note):/.test(line)) continue;
     if (/^\s+\d+\s+\S+\s+\w/.test(line) && !/Their pair:/.test(line)) flagLines.push(line.trim());
     else if (/^The file raised a script error/.test(line)) flagLines.push(line.trim());
   }

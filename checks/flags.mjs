@@ -1,7 +1,7 @@
 // node flags.mjs <engine> <deck.html>...  Each deck's own findings in one engine, as the check command reads them: the slides it flags, notes left out.
 import { pathToFileURL } from 'node:url';
 import * as pw from '@playwright/test';
-const [, , engine, ...files] = process.argv; const NOTES = ['Fill', 'Mark', 'Number', 'Label'];
+const [, , engine, ...files] = process.argv; const NOTES = ['Fill', 'Mark', 'Number', 'Label', 'Contrast note', 'Fit note'];
 const b = await pw[engine].launch();
 try {
   const p = await b.newPage({ viewport: { width: 1440, height: 810 }, reducedMotion: 'reduce' });

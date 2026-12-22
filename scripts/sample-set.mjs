@@ -130,7 +130,7 @@ try {
     const flags = [];
     const notRunLine = lines.find((l) => /^Not run:/.test(l.trim()));
     if (notRunLine) flags.push(clean(notRunLine.trim()));
-    const noteKinds = new Set(['Fill', 'Mark', 'Number', 'Label', 'Contrast note']);
+    const noteKinds = new Set(['Fill', 'Mark', 'Number', 'Label', 'Contrast note', 'Fit note']);
     let inNotes = false;
     for (const raw of lines) {
       const line = raw.trimEnd();

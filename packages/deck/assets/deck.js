@@ -224,6 +224,7 @@ function check(s){
   }
   if($('.fig:not([data-fig=map],[data-fig=loop],[data-fig=sequence],[data-fig=venn]),.table--data',s)&&!hasSource.has(s))bad.push(['Source','Say where the figures come from in a .source line.']);
   const sl=$('.foot .source',s);if(sl&&hasSource.has(s)&&!$('.cover',s)&&sl.getBoundingClientRect().height/k>parseFloat(getComputedStyle(sl).lineHeight)*1.6)bad.push(['Source','The source line runs past one line. Shorten it.']);
+  for(const f of sourceFindings(s,''))bad.push(f);
   if($$('img',s).some(i=>!i.hasAttribute('alt')))bad.push(['Image','An image has no alt text.']);
   const left=[...s.childNodes].filter(n=>!(n.nodeType===1&&n.matches('style,script'))).map(n=>n.textContent).join(' ').match(/\{\{?[a-z][^{}"]{1,40}\}\}?/i);if(left&&!$('.fig',s))bad.push(['Draft','An authoring field is left: '+left[0]]);
   const lb=cssLabels(s);if(lb)bad.push(['Content',lb]);const allLines=textLines(s,true),it=italicHan(s,allLines);if(it)bad.push(['Italic',it]);
@@ -277,6 +278,71 @@ function textLines(root,svg=false){
 }
 const hits=(a,b,m=2)=>Math.min(a.right,b.right)-Math.max(a.left,b.left)>m&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>m;
 const collide=(a,b)=>{const w=Math.min(a.right,b.right)-Math.max(a.left,b.left),h=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);return w>3&&h>3&&w*h>.1*Math.min(a.width*a.height,b.width*b.height)};
+// A source line is read even where a learned look clips it to its one-line box.
+function sourceTextLines(root){
+  const out=[],w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let n;
+  while(n=w.nextNode()){const p=n.parentElement;if(!p||!n.textContent.trim()||p.closest('script,style,.notes,summary,.sr'))continue;
+    const range=document.createRange();range.selectNodeContents(n);
+    for(const b of range.getClientRects())if(b.width>0&&b.height>0)out.push([p,b,n.textContent.trim()])}
+  return out;
+}
+// Whether a painted box is stacked above the source line in the slide's painting order.
+function paintedAbove(el,src){
+  const cs=getComputedStyle(el),sc=getComputedStyle(src),ez=cs.zIndex==='auto'?null:parseInt(cs.zIndex),sz=sc.zIndex==='auto'?0:parseInt(sc.zIndex)||0;
+  if(ez!==null&&!Number.isNaN(ez)){if(ez<0)return false;if(ez>sz)return true;if(ez<sz)return false}
+  const positioned=n=>{for(let a=n;a&&!a.matches?.('.slide');a=a.parentElement)if(getComputedStyle(a).position!=='static')return a;return null};
+  const pe=positioned(el),ps=positioned(src);
+  if(pe&&!ps)return true;if(!pe&&ps)return false;
+  const ea=pe||el,sa=ps||src;if(ea===sa)return false;
+  return !!(sa.compareDocumentPosition(ea)&Node.DOCUMENT_POSITION_FOLLOWING);
+}
+// What is wrong with a source line: it runs across other words, or a shape covers it or hides it.
+function sourceFindings(root,prefix){
+  const pre=prefix?prefix+', ':'',out=[];let note=null;
+  const slide=root.matches?.('.slide')?root:root.closest?.('.slide');if(!slide)return out;
+  for(const src of $$('.source',slide)){
+    if(!src.textContent.trim()||src.closest('script,style,.notes,details,summary,.sr'))continue;
+    const cs=getComputedStyle(src);if(cs.display==='none'||cs.opacity==='0')continue;
+    if(slide.classList.contains('active')&&cs.visibility==='hidden')continue;
+    const sLines=sourceTextLines(src);if(!sLines.length)continue;
+    const other=textLines(slide).filter(([p])=>!src.contains(p)&&!p.contains(src));
+    if(!note){let hit=null;
+      for(const [,a] of sLines)for(const [,b,tb] of other){
+        const w=Math.min(a.right,b.right)-Math.max(a.left,b.left),h=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);
+        if(w>3&&h>3&&w*h>.1*Math.min(a.width*a.height,b.width*b.height)&&(!hit||w*h>hit.area))hit={area:w*h,w,h,tb};
+      }
+      if(hit)note=['Overlap',`${pre}the source line overlaps text "${hit.tb.slice(0,30)}" by ${Math.round(hit.w)} x ${Math.round(hit.h)} px: "${src.textContent.trim().slice(0,30)}".`];
+    }
+    if(note)break;
+    const srcColor=rgb(cs.color),slideBg=rgb(getComputedStyle(slide).backgroundColor);
+    let covered=null;
+    for(const el of $$('*',slide)){
+      if(el===slide||el===src||el.contains(src)||src.contains(el))continue;
+      if(el.closest('script,style,.notes,details,summary,.sr'))continue;
+      const ecs=getComputedStyle(el),bgc=rgb(ecs.backgroundColor),pic=el.matches('img,svg,canvas,video');
+      const hasBg=bgc[3]>0,hasImage=ecs.backgroundImage!=='none';
+      if(!hasBg&&!hasImage&&!pic)continue;
+      const b=el.getBoundingClientRect();if(!b.width||!b.height)continue;
+      for(const [,a] of sLines){
+        const w=Math.min(a.right,b.right)-Math.max(a.left,b.left),h=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);
+        if(!(w>3&&h>3))continue;
+        const name=hasBg?`shape ${hex(bgc)}`:pic&&el.tagName==='IMG'?'picture':'shape';
+        if(paintedAbove(el,src)){if(!covered||w*h>covered.area)covered={area:w*h,w,h,name};}
+        else if(hasBg&&!el.matches('.tpl-shape,.tpl-picture')){
+          // A content shape below the source can still hide it: compare the source's ink with what sits under that part of the line.
+          const base=slideBg[3]>=1?slideBg.slice(0,3):[255,255,255];
+          const bg=bgc[3]>=1?bgc.slice(0,3):bgc.slice(0,3).map((v,i)=>v*bgc[3]+base[i]*(1-bgc[3]));
+          const fg=srcColor.slice(0,3).map((v,i)=>v*srcColor[3]+bg[i]*(1-srcColor[3]));
+          const la=lum(fg),lb=lum(bg),ratio=(Math.max(la,lb)+.05)/(Math.min(la,lb)+.05);
+          if(ratio+1e-9<4.5&&(!covered||w*h>covered.area))covered={area:w*h,w,h,name};
+        }
+      }
+    }
+    if(covered){out.push(['Overlap',`${pre}the source line is covered by a ${covered.name} by ${Math.round(covered.w)} x ${Math.round(covered.h)} px: "${src.textContent.trim().slice(0,30)}".`]);break}
+  }
+  if(note)out.push(note);
+  return out;
+}
 // A mark or label laid over a title, or text painted over another run of text.
 function overMark(root){
   const titles=$$('.head h2,.cover h1,.statement h1,.section h1,.quote blockquote',root),lines=textLines(root);
@@ -294,17 +360,32 @@ function cssLabels(root){
   return '';
 }
 function italicHan(root,lines){for(const [p,,tx] of lines)if(/[\u3400-\u9fff]/.test(tx)&&/italic|oblique/i.test(getComputedStyle(p).fontStyle))return `Chinese text is set in italic: "${tx.slice(0,40)}".`;return ''}
+// A document table wider than its box is a false fault on screen only when its box really scrolls and can take the keyboard focus.
+function tableScrolls(box,o){
+  if(!box||o.surface==='print')return false;
+  const cs=getComputedStyle(box);
+  if(!/(auto|scroll)/.test(cs.overflowX)||box.scrollWidth<=box.clientWidth+1)return false;
+  if(!(box.tabIndex>=0)||cs.display==='none'||cs.visibility==='hidden'||box.closest('[inert]'))return false;
+  const table=$('table',box);
+  return !!(table&&table.getBoundingClientRect().width>box.clientWidth+.5);
+}
 // What is wrong with one block of a surface: anything leaving its box or overlapping, figure labels, contrast, CSS labels and italic Chinese.
 function surfaceBad(root,prefix,o){
-  const bad=[],box=root.getBoundingClientRect(),lines=textLines(root),say=m=>bad.push(m);
+  const bad=[],box=root.getBoundingClientRect(),lines=textLines(root),say=m=>bad.push(m),scrollBoxes=new Set();
+  if(o.kind==='doc')for(const tb of $$('.doc-table',root))if(tableScrolls(tb,o)){
+    scrollBoxes.add(tb);say(['Fit note',`${prefix}, the table scrolls sideways; every column can be reached.`]);
+  }
   for(const [p,r,tx] of lines){const c=(o.kind==='slide'?p.closest('.panel,.app,.cell,.layer,.core,.step,td,th,.row,.metric,.option,.shot,.quad>.cell,.ring'):p.closest('.callout,.doc-table,.doc-code,.doc-fig,pre,.form-cards>li,.form-rows>li,.form-steps>li'))?.getBoundingClientRect()||box;
-    if(r.left<c.left-2||r.right>c.right+2||r.top<c.top-2||r.bottom>c.bottom+2||r.left<box.left-2||r.right>box.right+2||r.top<box.top-2||r.bottom>box.bottom+2){say(['Fit',`${prefix}, text leaves its box: "${tx.slice(0,50)}".`]);break}}
+    const over=r.left<c.left-2||r.right>c.right+2||r.top<c.top-2||r.bottom>c.bottom+2||r.left<box.left-2||r.right>box.right+2||r.top<box.top-2||r.bottom>box.bottom+2;
+    if(over){const tb=o.kind==='doc'?p.closest('.doc-table'):null;if(tb&&scrollBoxes.has(tb)&&r.top>=c.top-2&&r.bottom<=c.bottom+2&&r.top>=box.top-2&&r.bottom<=box.bottom+2)continue;
+      say(['Fit',`${prefix}, text leaves its box: "${tx.slice(0,50)}".`]);break}}
   for(const el of $$('svg,img',root)){if(el.closest('.notes,details'))continue;const r=el.getBoundingClientRect();if(!r.width||!r.height)continue;const c=el.closest('.doc-fig,.fig,.shot,.panel,.app,.cell')?.getBoundingClientRect()||box;
     if(r.left<c.left-2||r.right>c.right+2||r.top<c.top-2||r.bottom>c.bottom+2){say(['Fit',`${prefix}, a ${el.tagName==='IMG'?'picture':'figure'} leaves its box.`]);break}}
   outer:for(let i=0;i<lines.length;i++)for(let j=i+1;j<lines.length;j++){const [p,a,ta]=lines[i],[q,b,tb]=lines[j];if(p===q)continue;const w=Math.min(a.right,b.right)-Math.max(a.left,b.left),h=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);
     if(w>3&&h>3&&w*h>.25*Math.min(a.width*a.height,b.width*b.height)){say(['Overlap',`${prefix}, two pieces of text overlap: "${ta.slice(0,30)}" and "${tb.slice(0,30)}".`]);break outer}}
   if(!bad.some(x=>x[0]==='Overlap'))outer2:for(const [,a,ta] of lines)for(const el of $$('svg,img',root)){if(el.closest('.notes,details,.tpl-picture')||(o.kind==='slide'&&el.closest('.slide.full>.visual')))continue;const b=el.getBoundingClientRect();if(!b.width||!b.height||!hits(a,b,3))continue;say(['Overlap',`${prefix}, text overlaps a picture or figure: "${ta.slice(0,30)}".`]);break outer2}
   if(o.kind==='slide')for(const f of frameOverlap(root,prefix))if(!bad.some(x=>x[0]===f[0]&&x[1]===f[1]))bad.push(f);
+  if(o.kind==='slide')for(const f of sourceFindings(root,prefix))if(!bad.some(x=>x[0]===f[0]&&x[1]===f[1]))bad.push(f);
   for(const g of $$('.fig,.doc-fig',root)){if(!$('svg',g))continue;const m=labels(g)[0];if(m){say(['Figure',`${prefix}, ${m.charAt(0).toLowerCase()+m.slice(1)}`]);break}}
   let figNote=false;for(const g of $$('.fig,.doc-fig',root)){const c=figContrast(g,o.surface);if(!c)continue;if(c.theirs){if(!figNote){say(['Contrast note',`Their pair: ${prefix.charAt(0).toLowerCase()+prefix.slice(1)}, words in the figure are ${hex(c.fg)} on ${hex(c.bg)}, ${c.r.toFixed(1)}:1, under ${c.need}:1: "${c.text.slice(0,30)}" (read from their file; a person decides).`]);figNote=true}continue}say(['Contrast',`${prefix}, words in the figure are ${hex(c.fg)} on ${hex(c.bg)}, ${c.r.toFixed(1)}:1, under ${c.need}:1: "${c.text.slice(0,30)}".`]);break}
   const lb=cssLabels(root);if(lb)say(['Content',`${prefix}, ${lb.charAt(0).toLowerCase()+lb.slice(1)}`]);

@@ -274,7 +274,7 @@ export async function check(args: { file: string; shots?: string }): Promise<voi
     }
     if (state.retried) console.log(sandboxLine(file));
     const report = JSON.parse(htmlUnescape(run.report)) as Report;
-    const notes = ['Fill', 'Mark', 'Number', 'Label', 'Contrast note'];
+    const notes = ['Fill', 'Mark', 'Number', 'Label', 'Contrast note', 'Fit note'];
     const slides = report.slides;
     const flagged = slides.filter((s) => s.bad.some(([name]) => !notes.includes(name)));
     const sections = (report.sections ?? []).map((s) => ({ ...s, bad: s.bad.filter(([name]) => !notes.includes(name)) })).filter((s) => s.bad.length);
@@ -295,9 +295,12 @@ export async function check(args: { file: string; shots?: string }): Promise<voi
     }
     const noted: [SlideReport, string][] = [];
     for (const s of slides) for (const [name, what] of s.bad) if (notes.includes(name)) noted.push([s, what]);
-    if (noted.length) {
+    const notedSections: [SectionReport, string][] = [];
+    for (const s of report.sections ?? []) for (const [name, what] of s.bad) if (notes.includes(name)) notedSections.push([s, what]);
+    if (noted.length || notedSections.length) {
       console.log('Notes. They do not fail the check: look at each slide and decide.');
       for (const [s, what] of noted) console.log(`  ${String(s.n).padStart(2, '0')}  ${s.id}  ${what}`);
+      for (const [s, what] of notedSections) console.log(`  \u00a7 ${s.name}  ${what}`);
     }
     const broken = report.figures ?? [];
     for (const figure of broken) {

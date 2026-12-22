@@ -16,7 +16,7 @@ const COMPANIES = ['brimmel', 'eskerlune', 'tarvenby', 'hadrevin', 'wrenholt', '
 const LANGS = ['zh-CN', 'en-US'];
 const KINDS = ['brief', 'plain', 'docx', 'pdf', 'notes', 'empty'];
 const INPUT_FILE = { brief: 'brief.md', plain: 'plain.pptx', docx: 'long.docx', pdf: 'long.pdf', notes: 'notes.txt', empty: 'empty.md' };
-const NOTES = new Set(['Fill', 'Mark', 'Number', 'Label', 'Contrast note']);
+const NOTES = new Set(['Fill', 'Mark', 'Number', 'Label', 'Contrast note', 'Fit note']);
 const CLI_PACKAGE = path.join(ROOT, 'packages/deck');
 
 function usage() {
