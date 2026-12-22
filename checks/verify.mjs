@@ -154,7 +154,7 @@ try {
   }
   ok('phone: no script error', !perrs.length, perrs.join(' | '));
 
-  // ==== ENGINE-DEBTS (Worker 2, reason: ENGINE-DEBTS) ====
+  // ==== Checks on every surface, draft and build messages ====
   await step('engine debts', async () => {
     const fs = await import('node:fs');
     const path = await import('node:path');
@@ -165,6 +165,7 @@ try {
     const src = path.join(root, 'checks/samples');
     const outDir = path.resolve(dir, 'debts');
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-deck-verify-'));
+    fs.rmSync(outDir, { recursive: true, force: true });
     fs.mkdirSync(outDir, { recursive: true });
     const run = (args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
     const build = (name, extra = []) => {
@@ -236,7 +237,7 @@ try {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
-  // ==== END ENGINE-DEBTS ====
+  // ==== End checks on every surface, draft and build messages ====
 } finally { await b.close(); }
 console.log(bad ? `${engine}: ${bad} of ${ran} FAILED` : `${engine}: all ${ran} pass`);
 process.exit(bad ? 1 : 0);
