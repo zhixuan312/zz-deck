@@ -105,6 +105,7 @@ refused "refuses a logo that is not a well-formed SVG" "$T/bad-svg" "look.json: 
 refused "refuses a face family a writer cannot take" "$T/bad-face-values" "look.json: material.faces.0.family:.*family name must be letters"
 refused "refuses a face weight a writer cannot take" "$T/bad-face-values" "look.json: material.faces.0.weights.0.weight:.*weight must be 100 to 900"
 refused "refuses a face style a writer cannot take" "$T/bad-face-values" "look.json: material.faces.0.weights.0.style:.*style must be normal or italic"
+refused "refuses a font stack with an unbalanced quote" "$T/bad-stack" "look.json: material.stacks.display: the stack is not a plain font-family list"
 out="$(zz-deck template check "$T/hostile-svg-a" 2>&1)"; want "a well-formed hostile SVG logo passes check (it is inert as an image)" "$out" "passes check"
 refused "refuses an SVG with a quoted attribute directly followed by onload (not well-formed XML)" "$T/hostile-svg-d" "the logo is not a well-formed SVG"
 out="$(zz-deck template check "$T/hostile-svg-e" 2>&1)"; want "an SVG with entity-forged comment text and a script passes check as an inert image" "$out" "passes check"

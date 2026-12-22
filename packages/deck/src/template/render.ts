@@ -81,7 +81,7 @@ export function renderFonts(rt: ResolvedTemplate): string {
       }
     }
   }
-  // Licence text is never raw in the document: it is base64 inside a JSON script and decoded where shown.
+  // Licence text is never raw in the document: it is base64 inside a JSON script; a display decodes it if it shows it.
   return `<style id="zz-offline-fonts">${faces.join('')}</style>\n<script type="application/json" id="zz-font-licenses" data-encoding="base64">${JSON.stringify(licences).replace(/</g, '\\u003c')}</script>`;
 }
 

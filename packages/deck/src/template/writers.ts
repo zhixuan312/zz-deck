@@ -15,7 +15,13 @@ export function isColourValue(v: unknown): v is string {
   return typeof v === 'string' && (v === 'transparent' || isHexColour(v));
 }
 export function isStackValue(v: unknown): v is string {
-  return typeof v === 'string' && v.trim().length > 0 && v.length <= 400 && /^[\p{L}\p{N} ,"'()._-]+$/u.test(v);
+  if (typeof v !== 'string' || v.trim().length === 0 || v.length > 400 || !/^[\p{L}\p{N} ,"'()._-]+$/u.test(v)) return false;
+  let quote = '';
+  for (const ch of v) {
+    if (quote) { if (ch === quote) quote = ''; }
+    else if (ch === '"' || ch === "'") quote = ch;
+  }
+  return quote === '';
 }
 export function isLengthValue(v: unknown): v is string {
   return typeof v === 'string' && v.length <= 120 && /^[0-9a-zA-Z.%()/\s,+-]+$/.test(v);
