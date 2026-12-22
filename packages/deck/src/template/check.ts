@@ -45,9 +45,11 @@ function wellFormedSvg(text: string): boolean {
     const attrs = new Set<string>();
     let self = false, closed = false;
     while (j < t.length) {
-      while (j < t.length && /\s/.test(t[j]!)) j++;
+      let sep = false;
+      while (j < t.length && /\s/.test(t[j]!)) { sep = true; j++; }
       if (t[j] === '>') { j++; closed = true; break; }
       if (t[j] === '/' && t[j + 1] === '>') { self = true; j += 2; closed = true; break; }
+      if (!sep) return false;
       const am = /^[A-Za-z_][\w:.-]*/.exec(t.slice(j));
       if (!am) return false;
       const an = am[0].toLowerCase(); j += an.length;
