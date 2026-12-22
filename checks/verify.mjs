@@ -235,10 +235,10 @@ try {
     const readLook = JSON.parse(fs.readFileSync(path.join(readSrc, 'look.json'), 'utf8'));
     const page = 'page-1.png', c = (v) => ({ value: v, from: 'chosen', page });
     const m = readLook.material;
-    m.parts.keyCard = { ground: c('ink'), ink: c('white'), rule: c('hair'), em: c('accent') };
+    m.parts.keyCard = { ground: c('ink'), ink: c('white'), rule: c('hair'), em: c('on-deep') };
     m.parts.tableHead = { color: c('ink'), ground: c('white'), rule: c('ink') };
     m.parts.figureMain = { color: c('accent') };
-    m.parts.cornerFactor = c(1); m.parts.figureFace = c('figure'); m.parts.emphasis = { color: c('accent') }; m.parts.mark = { color: c('accent') };
+    m.parts.cornerFactor = c(1); m.parts.figureFace = c('figure'); m.parts.emphasis = { color: c('focus') }; m.parts.mark = { color: c('focus') };
     m.forms.numbers = c('rules'); m.forms.sectionMark = c('rule');
     m.faces[0].weights[0].licence = c('fonts/OFL.txt');
     fs.mkdirSync(path.join(readSrc, 'theirs'), { recursive: true });
@@ -274,10 +274,10 @@ try {
     const look = JSON.parse(fs.readFileSync(lf, 'utf8'));
     const page = 'page-1.png', c = (v) => ({ value: v, from: 'chosen', page });
     const m = look.material;
-    m.parts.keyCard = { ground: c('ink'), ink: c('white'), rule: c('hair'), em: c('accent') };
+    m.parts.keyCard = { ground: c('ink'), ink: c('white'), rule: c('hair'), em: c('on-deep') };
     m.parts.tableHead = { color: c('ink'), ground: c('white'), rule: c('ink') };
     m.parts.figureMain = { color: c('accent') };
-    m.parts.cornerFactor = c(1); m.parts.figureFace = c('figure'); m.parts.emphasis = { color: c('accent') }; m.parts.mark = { color: c('accent') };
+    m.parts.cornerFactor = c(1); m.parts.figureFace = c('figure'); m.parts.emphasis = { color: c('focus') }; m.parts.mark = { color: c('focus') };
     m.forms.numbers = c('rules'); m.forms.sectionMark = c('rule');
     m.faces[0].weights[0].licence = c('fonts/OFL.txt');
     fs.mkdirSync(path.join(dir, 'theirs'), { recursive: true });

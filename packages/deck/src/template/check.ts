@@ -403,11 +403,14 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
     const c = colors[name];
     return c && typeof c.value === 'string' && isHexColour(c.value) ? c.value : undefined;
   };
-  const shapeGround = (kind: FrameJson['kinds'][keyof FrameJson['kinds']], box: [number, number, number, number]): string | undefined => {
-    let ground = hexOfName(valOf(kind.ground));
+  const shapeGround = (kind: FrameJson['kinds'][keyof FrameJson['kinds']], box: [number, number, number, number] | undefined): string | undefined => {
+    let ground = hexOfName(valOf(kind?.ground));
+    if (!Array.isArray(box) || box.length < 4) return ground;
     const cx = box[0] + box[2] / 2, cy = box[1] + box[3] / 2;
-    for (const s of kind.shapes ?? []) {
-      const b = s.rect.box;
+    if (!Array.isArray(kind?.shapes)) return ground;
+    for (const s of kind.shapes) {
+      const b = s?.rect?.box;
+      if (!Array.isArray(b) || b.length < 4) continue;
       if (cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3]) {
         const f = hexOfName(valOf(s.fill));
         if (f) ground = f;
@@ -427,7 +430,7 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
     if (chosen(parts.emphasis?.color)) {
       for (const kindName of KIND_NAMES) {
         const k = fk[kindName];
-        if (!k || k.dark.value) continue;
+        if (!k || k.dark?.value) continue;
         const min = kindName === 'section' ? 3 : 4.5;
         partPair('emphasis.color', 'emphasis.color', `${kindName}.ground`, kindName, hexOfName(valOf(parts.emphasis.color)), hexOfName(valOf(k.ground)), min);
       }
@@ -437,14 +440,14 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
         const k = fk[kindName];
         if (!k) continue;
         const size = TITLE_PX[kindName] ?? 0;
-        partPair('title.color', 'title.color', `${kindName}.ground`, kindName, hexOfName(valOf(parts.title.color)), shapeGround(k, k.title.box), size >= 60 ? 3 : 4.5);
+        partPair('title.color', 'title.color', `${kindName}.ground`, kindName, hexOfName(valOf(parts.title.color)), shapeGround(k, k.title?.box), size >= 60 ? 3 : 4.5);
       }
     }
     if (chosen(parts.label?.color)) {
       for (const kindName of KIND_NAMES) {
         const k = fk[kindName];
-        if (!k || !k.label.text.value.trim()) continue;
-        partPair('label.color', 'label.color', `${kindName}.ground`, kindName, hexOfName(valOf(parts.label.color)), shapeGround(k, k.label.box), 4.5);
+        if (!k || !k.label?.text?.value?.trim()) continue;
+        partPair('label.color', 'label.color', `${kindName}.ground`, kindName, hexOfName(valOf(parts.label.color)), shapeGround(k, k.label?.box), 4.5);
       }
     }
     if (parts.keyCard && (chosen(parts.keyCard.ground) || chosen(parts.keyCard.ink))) {
@@ -457,8 +460,9 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
     if (parts.tableHead && (chosen(parts.tableHead.color) || chosen(parts.tableHead.ground))) {
       const gh = valOf(parts.tableHead.ground);
       const transparent = gh === 'transparent';
-      const gname = transparent ? `${fk.content.ground.value}` : 'tableHead.ground';
-      const bg = transparent ? shapeGround(fk.content, fk.content.body.box) : hexOfName(gh);
+      const ck = fk.content;
+      const gname = transparent ? `${ck?.ground?.value ?? ''}` : 'tableHead.ground';
+      const bg = transparent ? shapeGround(ck, ck?.body?.box) : hexOfName(gh);
       partPair('tableHead.color', 'tableHead.color', gname, 'content', hexOfName(valOf(parts.tableHead.color)), bg, 4.5);
     }
     if (parts.figureMain && chosen(parts.figureMain.color)) {
