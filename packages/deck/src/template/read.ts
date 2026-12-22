@@ -10,6 +10,8 @@ import { Pptx, CANVAS_H, CANVAS_W, isDarkColour, luminance, type PptxHolder, typ
 import { attr, child, descendants } from './xml.ts';
 import { ZipRefusal } from './zip.ts';
 import { renderPdfPages } from './pages.ts';
+import { learnDocx } from './docx.ts';
+import { learnPdf } from './pdf.ts';
 import type { Box, BoxValue, FrameJson, FrameKind, FrameShape, KindName, LookJson, MaterialJson, Value } from './types.ts';
 import { KIND_NAMES, TITLE_PX } from './types.ts';
 
@@ -591,8 +593,10 @@ function summaryLines(deck: Pptx, frame: FrameJson, m: MaterialJson, ctx: Ctx, n
 
 export async function readTemplate(file: string, outDir: string, pages: string | undefined, fonts: string[]): Promise<void> {
   const ext = path.extname(file).toLowerCase();
-  if (ext === '.docx' || ext === '.dotx' || ext === '.pdf') throw new CliExit(terminalText(`${path.basename(file)}: reading a ${ext.slice(1)} comes in a later version.`), 1);
-  if (ext !== '.pptx' && ext !== '.potx') throw new CliExit(terminalText(`${path.basename(file)}: template read reads a PowerPoint file (.pptx).`), 1);
+  const isPptx = ext === '.pptx' || ext === '.potx';
+  const isWord = ext === '.docx' || ext === '.dotx';
+  const isPdf = ext === '.pdf';
+  if (!isPptx && !isWord && !isPdf) throw new CliExit(terminalText(`${path.basename(file)}: template read reads a PowerPoint, Word or PDF file.`), 1);
   const absOut = path.resolve(outDir);
   if (fs.existsSync(absOut)) {
     if (!fs.statSync(absOut).isDirectory() || fs.readdirSync(absOut).length) throw new CliExit(`template read: --out ${outDir} must be new or empty.`, 1);
@@ -600,7 +604,7 @@ export async function readTemplate(file: string, outDir: string, pages: string |
   let result: ReadResult;
   try {
     const bytes = fs.readFileSync(path.resolve(file));
-    result = learnPptx(path.resolve(file), bytes);
+    result = isPptx ? learnPptx(path.resolve(file), bytes) : isWord ? learnDocx(path.resolve(file), bytes) : await learnPdf(path.resolve(file), bytes);
   } catch (e) {
     if (e instanceof ZipRefusal) throw new CliExit(terminalText(`template read: refused ${path.basename(file)}: ${e.message}`), 1);
     if (e instanceof CliExit) throw e;
@@ -618,7 +622,12 @@ export async function readTemplate(file: string, outDir: string, pages: string |
     const fname = path.basename(src);
     const target = `fonts/${fname}`;
     result.pictures.set(target, data);
-    let face = result.look.material.faces.find((f) => f.family.value === faceName);
+    let face = result.look.material.faces.find((f) => f.family.value === faceName || f.standsFor?.value === faceName);
+    if (face && face.standsFor?.value === faceName && face.family.value !== faceName && isPdf) {
+      face.family = { value: faceName!, from: 'measured' };
+      face.standIn = { value: false, from: 'measured' };
+      delete face.standsFor;
+    }
     if (!face) {
       face = { family: { value: faceName!, from: 'read' }, standIn: { value: false, from: 'read' }, weights: [] };
       result.look.material.faces.push(face);
@@ -629,9 +638,15 @@ export async function readTemplate(file: string, outDir: string, pages: string |
     else face.weights.push({ weight: wVal, style: { value: 'normal', from: 'read' }, file: { value: target, from: 'read' } });
   }
   let pageBuffers: Map<string, Buffer> | undefined;
-  if (pages) {
-    const drawn = await renderPdfPages(pages, result.slideCount);
+  if (isPdf) {
+    const drawn = await renderPdfPages(path.resolve(file), result.slideCount);
     if (drawn.count !== result.slideCount) {
+      throw new CliExit(`template read: refused ${path.basename(file)}: the PDF has ${drawn.count} pages but its pages count is ${result.slideCount}.`, 1);
+    }
+    pageBuffers = drawn.pages;
+  } else if (pages) {
+    const drawn = await renderPdfPages(pages, isPptx ? result.slideCount : undefined);
+    if (isPptx && drawn.count !== result.slideCount) {
       throw new CliExit(`template read: refused ${path.basename(pages)}: the PDF has ${drawn.count} pages but the presentation has ${result.slideCount} slides.`, 1);
     }
     pageBuffers = drawn.pages;
@@ -640,7 +655,7 @@ export async function readTemplate(file: string, outDir: string, pages: string |
   console.log(terminalText(`template ${result.look.source.id} read from ${path.basename(file)}:`));
   for (const line of result.summary) console.log(terminalText(line));
   for (const n of result.notes) console.log(terminalText(`note ${n}`));
-  if (!pages) console.log('note theirs/: no --pages PDF was given, so no pictures of their pages were written; template proof says what is missing and template seal refuses.');
+  if (!pageBuffers) console.log('note theirs/: no --pages PDF was given, so no pictures of their pages were written; template proof says what is missing and template seal refuses.');
 }
 
 export function writeResult(result: ReadResult, absOut: string, pageBuffers?: Map<string, Buffer>): void {

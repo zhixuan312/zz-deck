@@ -145,11 +145,37 @@ readref "read refuses a file it cannot open" "$T/hostile-not-zip.pptx" "not a zi
 readref "read refuses a master with no title or body placeholder" "$T/hostile-no-title.pptx" "no title or no body placeholder"
 readref "read refuses several masters" "$T/hostile-two-masters.pptx" "2 slide masters"
 readref "read refuses a slide size that is not 16:9" "$T/hostile-size.pptx" "not 16:9"
+# Word and PDF files: the same zip and XML threats, and a PDF that cannot be opened is refused, not guessed.
+readref "read refuses a Word file that is not a zip archive" "$T/hostile-not-zip.docx" "the file is not a zip archive"
+readref "read refuses a Word zip entry that is not a safe path" "$T/hostile-zip-path.docx" "not a safe relative path"
+[ ! -e "$V/escape.txt" ] && [ ! -e "$S/checks/samples/escape.txt" ] || { echo "FAIL  read wrote outside --out for a Word path"; bad=$((bad+1)); }
+readref "read refuses a Word zip with too many entries" "$T/hostile-entries.docx" "more than the 1000 allowed"
+readref "read refuses a Word zip entry over its size cap" "$T/hostile-entry-size.docx" "larger than the 33554432 bytes allowed"
+readref "read refuses a Word zip over its total size cap" "$T/hostile-total-size.docx" "past the 100663296 byte total allowed"
+readref "read refuses a Word zip entry with too high a compression ratio" "$T/hostile-ratio.docx" "compression ratio over 100:1"
+readref "read refuses Word XML with a DTD or entity declaration" "$T/hostile-dtd.docx" "DTD or entity declarations is refused"
+readref "read refuses a Word file carrying a macro" "$T/hostile-macro.docx" "macro or executable part"
+readref "read refuses a PDF that cannot be opened" "$T/hostile-not-pdf.pdf" "refused hostile-not-pdf.pdf"
 printf 'not a word file' > "$V/fake.docx"; printf '%%PDF-1.4' > "$V/fake.pdf"
 out="$(zz-deck template read "$V/fake.docx" --out "$V/r-out" 2>&1)"; rc=$?; keep "$out"
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'later version'; then echo "ok    read refuses a docx as coming in a later version"; else echo "FAIL  read docx: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'not a zip archive'; then echo "ok    read refuses a fake docx as not a zip archive"; else echo "FAIL  read fake docx: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(zz-deck template read "$V/fake.pdf" --out "$V/r-out" 2>&1)"; rc=$?; keep "$out"
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'later version'; then echo "ok    read refuses a pdf as coming in a later version"; else echo "FAIL  read pdf: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'refused fake.pdf'; then echo "ok    read refuses a fake pdf as a file it cannot open"; else echo "FAIL  read fake pdf: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
+rm -rf "$V/r-docx"
+out="$(zz-deck template read "$T/read-sample.docx" --out "$V/r-docx" 2>&1)"; rc=$?; keep "$out"
+want "template read writes a look from a Word file" "$out" "template read-sample read"
+if [ -f "$V/r-docx/look.json" ]; then echo "ok    read writes look.json from a Word file"; else echo "FAIL  Word read look.json missing"; bad=$((bad+1)); fi
+rm -rf "$V/r-pdf"
+out="$(zz-deck template read "$T/read-one-page.pdf" --out "$V/r-pdf" 2>&1)"; rc=$?; keep "$out"
+want "template read writes a look from a PDF" "$out" "template read-one-page read"
+if [ -f "$V/r-pdf/look.json" ] && [ -f "$V/r-pdf/theirs/page-1.png" ]; then echo "ok    read writes look.json and the PDF's own page picture"; else echo "FAIL  PDF read output files missing"; bad=$((bad+1)); fi
+# A hostile Word file of this reader's own kind: payloads in typefaces, style names and header/footer words.
+rm -rf "$V/r-hostile-docx"
+out="$(zz-deck template read "$T/hostile-read.docx" --out "$V/r-hostile-docx" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'a typeface name with characters a look cannot carry was left out'; then echo "ok    read leaves out hostile theme typeface names in a Word file"; else echo "FAIL  read hostile Word typefaces: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+if [ -f "$V/r-hostile-docx/look.json" ] && node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); const faces=d.material.faces||[]; if (faces.length) process.exit(1);' "$V/r-hostile-docx/look.json"; then echo "ok    read writes no face from a hostile Word typeface name"; else echo "FAIL  read hostile Word face written"; bad=$((bad+1)); fi
+out="$(zz-deck template check "$V/r-hostile-docx" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ]; then echo "ok    template check refuses a look read from a hostile Word file"; else echo "FAIL  check hostile Word read: exit $rc"; bad=$((bad+1)); fi
 mkdir -p "$V/nonempty"; touch "$V/nonempty/keep"
 out="$(zz-deck template read "$T/read-sample.pptx" --out "$V/nonempty" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'must be new or empty'; then echo "ok    read refuses a non-empty --out"; else echo "FAIL  read non-empty out: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi

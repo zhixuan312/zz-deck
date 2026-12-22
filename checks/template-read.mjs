@@ -1,5 +1,5 @@
-// template read: each company's PPTX is read twice; every file except theirs/*.png is byte-identical,
-// and the read values match facts.md: every theme colour and slot, every face, and the title and body boxes.
+// template read: each company's PowerPoint, Word or PDF is read twice; every file except theirs/*.png is byte-identical,
+// and the read or measured values match facts.md: theme colours and slots, faces and sizes, margins, title rule and the PDF palette.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 
 const ROOT = process.cwd();
 const CLI = path.join(ROOT, 'packages/deck/dist/cli.js');
+const GENERAL = path.join(ROOT, 'packages/deck/payload/templates/general');
 const SAMPLES = process.env.ZZ_SAMPLES_DIR ? path.resolve(process.env.ZZ_SAMPLES_DIR) : path.join(ROOT, 'checks/samples/companies');
 const SLOTS = ['dk1', 'lt1', 'dk2', 'lt2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'];
 const KINDS = ['content', 'cover', 'section', 'dark'];
@@ -59,9 +60,64 @@ function factsOf(text) {
   return { slots, boxes };
 }
 
+function paletteOf(text) {
+  const start = text.search(/^## Palette/m);
+  if (start < 0) return [];
+  const rest = text.slice(start + 10);
+  const end = rest.search(/^## /m);
+  const section = end < 0 ? rest : rest.slice(0, end);
+  const out = [];
+  for (const m of section.matchAll(/#([0-9A-Fa-f]{6})\b/g)) {
+    const hex = '#' + m[1].toUpperCase();
+    if (!out.includes(hex)) out.push(hex);
+  }
+  return out;
+}
+
 function boxMatches(box, boxes) {
   for (const b of boxes) if (box.every((v, i) => Math.abs(v - b[i]) <= 1.0001)) return true;
   return false;
+}
+
+// The stand-in agent pass: copy our Sora font and licence into the look, name Sora as the stand-in face,
+// and give the chosen items our own choices, so the look passes template check.
+function agentPass(dir) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-read-pass-'));
+  const out = path.join(tmp, 'look');
+  fs.cpSync(dir, out, { recursive: true });
+  const lookPath = path.join(out, 'look.json');
+  const look = JSON.parse(fs.readFileSync(lookPath, 'utf8'));
+  const g = JSON.parse(fs.readFileSync(path.join(GENERAL, 'look.json'), 'utf8'));
+  if (look.material.faces.length) {
+    fs.mkdirSync(path.join(out, 'fonts'), { recursive: true });
+    for (const f of ['sora-variable.woff2', 'OFL.txt']) fs.copyFileSync(path.join(GENERAL, 'fonts', f), path.join(out, 'fonts', f));
+  }
+  for (const face of look.material.faces) {
+    const original = face.family.value;
+    if (face.standIn.value !== true) {
+      face.standsFor = { value: original, from: 'read' };
+      face.standIn = { value: true, from: 'ours' };
+      face.family = { value: 'Sora', from: 'ours' };
+    }
+    for (const w of face.weights) { w.file = { value: 'fonts/sora-variable.woff2', from: 'ours' }; w.licence = { value: 'fonts/OFL.txt', from: 'ours' }; }
+  }
+  for (const k of ['sans', 'display', 'figure', 'doc']) look.material.stacks[k] = { value: 'Sora,sans-serif', from: 'ours' };
+  const m = look.material;
+  if (m.parts.keyCard.ground.from === 'chosen') m.parts.keyCard = {
+    ground: { value: 'ink', from: 'ours' }, ink: { value: 'white', from: 'ours' },
+    rule: { value: 'deep', from: 'ours' }, em: { value: 'accent', from: 'ours' },
+  };
+  if (m.parts.tableHead.ground.from === 'chosen') m.parts.tableHead = JSON.parse(JSON.stringify(g.material.parts.tableHead));
+  if (m.parts.figureMain.color.from === 'chosen') m.parts.figureMain = JSON.parse(JSON.stringify(g.material.parts.figureMain));
+  if (m.parts.cornerFactor.from === 'chosen') m.parts.cornerFactor = JSON.parse(JSON.stringify(g.material.parts.cornerFactor));
+  if (m.parts.figureFace.from === 'chosen') m.parts.figureFace = JSON.parse(JSON.stringify(g.material.parts.figureFace));
+  if (m.parts.emphasis.color.from === 'chosen') m.parts.emphasis = JSON.parse(JSON.stringify(g.material.parts.emphasis));
+  if (m.parts.mark.color.from === 'chosen') m.parts.mark = JSON.parse(JSON.stringify(g.material.parts.mark));
+  for (const k of ['numbers', 'sectionMark', 'table']) if (m.forms[k].from === 'chosen') m.forms[k] = JSON.parse(JSON.stringify(g.material.forms[k]));
+  fs.writeFileSync(lookPath, JSON.stringify(look, null, 2) + '\n');
+  const r = spawnSync(process.execPath, [CLI, 'template', 'check', out], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  fs.rmSync(tmp, { recursive: true, force: true });
+  return { ok: r.status === 0 && /passes check/.test(r.stdout || ''), out: (r.stdout || '') + (r.stderr || '') };
 }
 
 const dirs = fs.existsSync(SAMPLES)
@@ -70,20 +126,25 @@ const dirs = fs.existsSync(SAMPLES)
 let totalSame = 0, totalDiff = 0, totalMatch = 0, totalMismatch = 0, samples = 0;
 for (const dir of dirs) {
   const id = path.basename(dir);
-  const pptx = fs.readdirSync(dir).filter((f) => /\.pptx?$/i.test(f) || /\.potx$/i.test(f)).sort()[0];
-  if (!pptx) continue;
+  const all = fs.readdirSync(dir).sort();
+  const pptx = all.filter((f) => /\.pptx?$/i.test(f) || /\.potx$/i.test(f))[0];
+  const docx = all.filter((f) => /\.docx$/i.test(f) || /\.dotx$/i.test(f))[0];
+  const pdf = (id === 'lumaquill' ? all.find((f) => /brand-guidelines\.pdf$/i.test(f)) : undefined) ?? all.filter((f) => /\.pdf$/i.test(f))[0];
+  if (!pptx && !docx && !pdf) continue;
   samples++;
-  const pages = fs.existsSync(path.join(dir, 'pages.pdf')) ? path.join(dir, 'pages.pdf') : undefined;
+  const sampleFile = pptx ?? docx ?? pdf;
+  const kind = pptx ? 'pptx' : docx ? 'docx' : 'pdf';
+  const pages = kind === 'pdf' ? undefined : (fs.existsSync(path.join(dir, 'pages.pdf')) ? path.join(dir, 'pages.pdf') : undefined);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-read-check-'));
   const a = path.join(tmp, 'a'), b = path.join(tmp, 'b');
   try {
     const run = (out) => {
-      const args = [CLI, 'template', 'read', path.join(dir, pptx), '--out', out];
+      const args = [CLI, 'template', 'read', path.join(dir, sampleFile), '--out', out];
       if (pages) args.push('--pages', pages);
       return spawnSync(process.execPath, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     };
     const ra = run(a), rb = run(b);
-    console.log(`${id}: ${pptx}${pages ? ' + pages.pdf' : ''}`);
+    console.log(`${id}: ${sampleFile}${pages ? ' + pages.pdf' : ''} [${kind}]`);
     if (ra.status !== 0 || rb.status !== 0) {
       console.log('  DIFF read failed');
       if (ra.stderr) console.log(ra.stderr.trim().split('\n').slice(0, 2).join('\n'));
@@ -106,7 +167,9 @@ for (const dir of dirs) {
     }
     const look = JSON.parse(fs.readFileSync(path.join(a, 'look.json'), 'utf8'));
     const factsPath = path.join(dir, 'facts.md');
-    const facts = factsOf(fs.existsSync(factsPath) ? fs.readFileSync(factsPath, 'utf8') : '');
+    const factsText = fs.existsSync(factsPath) ? fs.readFileSync(factsPath, 'utf8') : '';
+    const facts = factsOf(factsText);
+    const out = `${ra.stdout || ''}${ra.stderr || ''}`;
     const check = (ok, item, detail = '') => {
       if (ok) { console.log(`  match ${item}`); totalMatch++; }
       else { console.log(`  MISMATCH ${item}${detail ? ` (${detail})` : ''}`); totalMismatch++; }
@@ -116,22 +179,103 @@ for (const dir of dirs) {
       const got = look.material?.theme?.slots?.[slot]?.value?.toUpperCase();
       if (expected) check(got === expected, `colour ${slot}`, `got ${got ?? 'none'}, facts ${expected}`);
     }
-    if (id === 'brimmel') {
-      const out = `${ra.stdout || ''}${ra.stderr || ''}`;
-      check(/note textPairs\.cover\.body:/.test(out) && /note textPairs\.cover\.footer:/.test(out) && /note textPairs\.dark\.body:/.test(out) && /note textPairs\.dark\.footer:/.test(out) && !/note textPairs\.(cover|dark)\.title:/.test(out), 'read notes: a 60 px title at 3.43:1 is not noted, its body and footer are');
-    }
-    const factsText = fs.existsSync(factsPath) ? fs.readFileSync(factsPath, 'utf8') : '';
-    for (const face of look.material?.faces ?? []) {
-      const name = face.family.value;
-      check(factsText.toLowerCase().includes(name.toLowerCase()), `face ${name}`, 'name not in facts.md');
-    }
-    for (const kind of KINDS) {
-      const k = look.frame?.kinds?.[kind];
-      if (!k) continue;
-      if (facts.boxes.length) {
-        check(boxMatches(k.title.box, facts.boxes), `${kind} title box`, `got [${k.title.box.join(', ')}]`);
-        check(boxMatches(k.body.box, facts.boxes), `${kind} body box`, `got [${k.body.box.join(', ')}]`);
+    if (kind === 'pptx') {
+      if (id === 'brimmel') {
+        check(/note textPairs\.cover\.body:/.test(out) && /note textPairs\.cover\.footer:/.test(out) && /note textPairs\.dark\.body:/.test(out) && /note textPairs\.dark\.footer:/.test(out) && !/note textPairs\.(cover|dark)\.title:/.test(out), 'read notes: a 60 px title at 3.43:1 is not noted, its body and footer are');
       }
+      for (const face of look.material?.faces ?? []) {
+        const name = face.family.value;
+        check(factsText.toLowerCase().includes(name.toLowerCase()), `face ${name}`, 'name not in facts.md');
+      }
+      for (const kindName of KINDS) {
+        const k = look.frame?.kinds?.[kindName];
+        if (!k) continue;
+        if (facts.boxes.length) {
+          check(boxMatches(k.title.box, facts.boxes), `${kindName} title box`, `got [${k.title.box.join(', ')}]`);
+          check(boxMatches(k.body.box, facts.boxes), `${kindName} body box`, `got [${k.body.box.join(', ')}]`);
+        }
+      }
+    } else if (kind === 'docx') {
+      // Word: style faces and sizes, page margins, title rule, logo.
+      for (const face of look.material?.faces ?? []) {
+        const name = face.family.value;
+        check(factsText.toLowerCase().includes(name.toLowerCase()), `face ${name}`, 'name not in facts.md');
+      }
+      if (id === 'wrenholt') {
+        const lines = [
+          'Title: face Tiempos Headline, size 38 pt, colour #17382F (accent), weight 400, caps no, tracking -0.5 pt',
+          'heading 1: face Tiempos Headline, size 22 pt, colour #17382F (accent), weight 400, caps no, tracking 0 pt',
+          'heading 2: face Tiempos Headline, size 15 pt, colour #2E5E4E (mid), weight 400, caps no, tracking 0 pt',
+          'heading 3: face Söhne, size 9.5 pt, colour #A67C3D (deep), weight 700, caps yes, tracking 1 pt',
+          'Normal: face Söhne, size 10 pt, colour #1D2421 (ink), weight 400, caps no, tracking 0 pt',
+          'Body Text: face Söhne, size 10 pt, colour #1D2421 (ink), weight 400, caps no, tracking 0 pt',
+          'caption: face Söhne, size 8.5 pt, colour #5F6B66 (quiet), weight 700, caps no, tracking 0 pt',
+          'Table Text: face Söhne, size 9 pt, colour #1D2421 (ink), weight 400, caps no, tracking 0 pt',
+          'Table Number: face Söhne Mono, size 8.5 pt, colour #1D2421 (ink), weight 400, caps no, tracking 0 pt',
+          'Cover Label: face Söhne, size 7.5 pt, colour #D9C7A0 (whisper), weight 400, caps yes, tracking 1.5 pt',
+          'Cover Value: face Tiempos Headline, size 11 pt, colour #F5F0E6 (paper), weight 400, caps no, tracking 0 pt',
+          'Subtitle: face Söhne, size 14 pt, colour #5F6B66 (quiet), weight 400, caps no, tracking 0 pt',
+          'Eyebrow: face Söhne, size 9.5 pt, colour #A67C3D (deep), weight 700, caps no, tracking 3 pt',
+        ];
+        for (const line of lines) check(out.includes(line), `style line: ${line.split(':')[0]}`, 'line missing from read output');
+        const body = look.frame.kinds.content.body;
+        const m = body.measure ?? {};
+        const near = (x, y) => typeof x === 'number' && Math.abs(x - y) < 1e-4;
+        check(body.from === 'measured' && near(m.margin_left, 1417 / 11906) && near(m.margin_right, 1417 / 11906) && near(m.margin_top, 1701 / 11906) && near(m.margin_bottom, 1587 / 11906), 'margins divided by the page width', JSON.stringify(m));
+        check(m.inset_left_px === 144 && m.inset_right_px === 144 && body.box[0] === 144 && body.box[2] === 1152, 'body box inset from the margins', `box [${body.box.join(', ')}]`);
+        for (const kindName of KINDS) {
+          const k = look.frame.kinds[kindName];
+          check(k.body.from === 'measured' && k.body.measure && typeof k.body.measure.margin_left === 'number', `${kindName} body names its margin measurement`);
+          check(k.page.from === 'measured' && k.page.measure && k.page.measure.side === 'right', `${kindName} page number side is measured`);
+        }
+        const shape = look.frame.kinds.content.shapes?.[0];
+        check(Boolean(shape) && shape.rect.from === 'measured' && shape.rect.measure?.border_pt === 0.75 && shape.rect.box[3] === 1, 'title rule names its border measurement', JSON.stringify(shape));
+        check(shape && (shape.fill.value === 'deep' || shape.fill.value === '#A67C3D'), 'title rule is Moor Bronze', shape?.fill?.value);
+        const logo = look.material.logos.light.value;
+        check(logo.kind === 'img' && fs.existsSync(path.join(a, logo.file)), 'logo picture written into the look');
+        check(look.frame.kinds.content.logos?.[0]?.measure?.corner === 'left top', 'logo corner names its measurement', JSON.stringify(look.frame.kinds.content.logos));
+      }
+    } else if (kind === 'pdf') {
+      // PDF: the measured fills, the nine palette colours, the margins, the title, the faces.
+      const palette = paletteOf(factsText);
+      const measured = Object.entries(look.material.colors).filter(([, v]) => v.from === 'measured');
+      const values = new Set(measured.map(([, v]) => v.value.toUpperCase()));
+      const fillLines = out.split('\n').filter((l) => /^ {2}#[0-9A-F]{6}: area/.test(l));
+      if (id === 'lumaquill') {
+        check(palette.length === 9, 'facts list nine palette colours', `got ${palette.length}`);
+        for (const hex of palette) {
+          check(values.has(hex), `palette colour ${hex} found among the measured fills`);
+          check(fillLines.some((l) => l.startsWith(`  ${hex}: area`)), `fill line for ${hex}`);
+        }
+      }
+      for (const [role, v] of measured) {
+        check(v.measure && typeof v.measure.area_pt2 === 'number' && v.measure.area_pt2 > 0 && typeof v.measure.transform === 'string' && v.measure.transform.startsWith('['), `measured colour ${role} records area and transform`);
+      }
+      const body = look.frame.kinds.content.body;
+      const bm = body.measure ?? {};
+      check(body.from === 'measured' && typeof bm.margin_left === 'number' && typeof bm.margin_right === 'number' && typeof bm.inset_px === 'number' && bm.inset_px % 8 === 0 && bm.inset_px >= 56 && bm.inset_px <= 144, 'PDF margins measured and rounded', JSON.stringify(bm));
+      check(body.box[0] === bm.inset_px && body.box[2] === 1440 - 2 * bm.inset_px, 'PDF body box inset on both sides');
+      const title = look.material.parts.title;
+      for (const field of ['color', 'face', 'weight', 'align', 'caps']) {
+        check(title[field]?.from === 'measured' && title[field]?.measure && Object.keys(title[field].measure).length > 0, `PDF title ${field} names its measurement`);
+      }
+      check(title.tracking?.from === 'ours' && title.tracking?.value === '0', 'PDF title tracking is ours');
+      check(look.frame.kinds.cover.ground.from === 'measured' && look.frame.kinds.cover.ground.measure?.share >= 0.6, 'cover ground measured from page 1', JSON.stringify(look.frame.kinds.cover.ground));
+      if (out.includes('Garbled:')) check(/Garbled: pages [\d, ]+ in font/.test(out), 'garbled runs name their pages and font');
+      const post = ['SpaceGrotesk-Regular', 'SpaceGrotesk-Medium', 'SourceSerif4-Regular', 'SourceSerif4-Bold', 'SourceSerif4-It', 'JetBrainsMono-Regular', 'JetBrainsMono-Bold'];
+      if (id === 'lumaquill') {
+        for (const p of post) check(out.includes(p), `embedded face ${p}`);
+        for (const face of look.material.faces) {
+          check(face.standIn.value === true && Boolean(face.standsFor?.value), `stand-in face for ${face.standsFor?.value}`);
+          for (const w of face.weights) check(w.file.value && fs.existsSync(path.join(a, w.file.value)) && fs.existsSync(path.join(a, w.licence.value)), `stand-in font and licence for ${face.standsFor?.value}`);
+        }
+        const pics = filesUnder(path.join(a, 'theirs')).filter((f) => f.endsWith('.png'));
+        check(pics.length === 7 && pics.includes('page-1.png') && pics.includes('page-7.png'), 'PDF pages written to theirs/', `got ${pics.length}`);
+      }
+    }
+    if (kind !== 'pptx') {
+      const pass = agentPass(a);
+      check(pass.ok, 'passes template check after the stand-in agent pass', pass.out.trim().split('\n').slice(0, 2).join(' | '));
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

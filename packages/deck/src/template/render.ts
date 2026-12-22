@@ -113,6 +113,9 @@ function variables(m: MaterialJson, f: FrameJson): string {
     for (const [k, v] of Object.entries(m.shell[part])) shell.push(`--${part}-${cssCustomName(kebab(k))}:${cssColor(v.value)}`);
   }
   rules.push(`:root{${colorDecl};${stackDecl};--sans:${stackValue(m, 'sans')};--display:${stackValue(m, 'display')};--doc-sans:${stackValue(m, 'doc')};--mono:${stackValue(m, 'mono')};--fig-font:${figFace};${cornerDecl};--card-radius:var(--corner-card);--r1:var(--card-radius);--r2:var(--corner-r2);--r3:var(--corner-r3);${parts};${shell.join(';')}}`);
+  if (p.title.align) rules.push(`.slide .head h2,.slide .cover>h1,.slide .section h1,.slide .statement h1{text-align:${p.title.align.value === 'center' ? 'center' : 'left'}}`);
+  if (p.title.caps?.value === true) rules.push(`.slide .head h2,.slide .cover>h1,.slide .section h1,.slide .statement h1{text-transform:uppercase}`);
+  if (p.title.tracking) rules.push(`.slide .head h2,.slide .cover>h1,.slide .section h1,.slide .statement h1{letter-spacing:${cssLength(p.title.tracking.value)}}`);
   rules.push(`.tpl-label{position:absolute;margin:0;display:flex;align-items:center;font:var(--label-weight) 18px/1.3 var(--label-face);color:var(--label-color);z-index:1;pointer-events:none;white-space:nowrap;overflow:hidden}`);
   rules.push(`.slide :where(.lede){color:var(--body,inherit)}`);
   rules.push(`.tpl-title-mark{position:absolute;display:block;background:var(--mark);z-index:1;pointer-events:none}`);

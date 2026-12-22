@@ -1,0 +1,434 @@
+// Reading a Word document into a look: the rule, header and footer, logo, faces, table style and summary.
+import path from 'node:path';
+import { OURS_DIR, resolveTemplate, sha256 } from './load.ts';
+import { isFamilyName, isStyleValue, isWeightValue } from './writers.ts';
+import { attr, child, descendants, descendant, kids, nodeText, type XmlNode } from './xml.ts';
+import { CANVAS_H, CANVAS_W, isDarkColour } from './pptx.ts';
+import { Docx, type RunInfo } from './docx-file.ts';
+import type { Box, FrameJson, FrameKind, KindName, LookJson, MaterialJson, Value } from './types.ts';
+import { KIND_NAMES } from './types.ts';
+import type { ReadResult } from './read.ts';
+
+const SLOT_ROLE: Record<string, string> = {
+  dk1: 'ink', lt1: 'white', dk2: 'quiet', lt2: 'paper', accent1: 'accent', accent2: 'deep',
+  accent3: 'mid', accent4: 'pale', accent5: 'mist', accent6: 'whisper', hlink: 'focus', folHlink: 'press',
+};
+const ROLE_ORDER = ['ink', 'white', 'quiet', 'paper', 'accent', 'deep', 'mid', 'pale', 'mist', 'whisper', 'focus', 'press'];
+const THEME_COLOR: Record<string, string> = {
+  text1: 'dk1', background1: 'lt1', text2: 'dk2', background2: 'lt2',
+  accent1: 'accent1', accent2: 'accent2', accent3: 'accent3', accent4: 'accent4', accent5: 'accent5', accent6: 'accent6',
+  hyperlink: 'hlink', followedHyperlink: 'folHlink', hlink: 'hlink', folHlink: 'folHlink',
+};
+function slugName(file: string): string {
+  let base = path.basename(file).replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  base = base.replace(/-template$/, '').replace(/-report$/, '');
+  return base || 'their-look';
+}
+function titleCase(id: string): string {
+  return id.split('-').map((w) => w ? w[0]!.toUpperCase() + w.slice(1) : w).join(' ');
+}
+function quoteFamily(name: string): string {
+  return /^[A-Za-z][\w-]*$/.test(name) ? name : `"${name.replace(/"/g, '')}"`;
+}
+function nearest8(v: number): number {
+  return Math.max(56, Math.min(144, Math.round(v / 8) * 8));
+}
+
+
+function refNameFor(deck: Docx, hex: string): string | null {
+  const up = hex.slice(0, 7).toUpperCase();
+  for (const role of ROLE_ORDER) {
+    const slot = Object.entries(SLOT_ROLE).find(([, r]) => r === role);
+    if (slot && deck.theme.slots[slot[0]]?.toUpperCase() === up) return role;
+  }
+  return null;
+}
+
+function contrastRatio(a: string, b: string): number | null {
+  const rgb = (hex: string): [number, number, number] | null => {
+    const m = /^#([0-9a-fA-F]{6})/.exec(hex);
+    if (!m) return null;
+    return [0, 2, 4].map((i) => parseInt(m[1]!.slice(i, i + 2), 16)) as [number, number, number];
+  };
+  const la = (c: [number, number, number]): number => {
+    const a2 = c.map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * a2[0]! + 0.7152 * a2[1]! + 0.0722 * a2[2]!;
+  };
+  const ca = rgb(a), cb = rgb(b);
+  if (!ca || !cb) return null;
+  const x = la(ca), y = la(cb);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+function colourHexOf(m: MaterialJson, v: string): string | null {
+  const hit = m.colors[v];
+  return hit ? hit.value : v.startsWith('#') ? v : null;
+}
+function notesFor(m: MaterialJson): string[] {
+  const notes: string[] = [];
+  for (const kind of KIND_NAMES) {
+    const p = m.textPairs[kind];
+    for (const part of ['title', 'body', 'footer'] as const) {
+      const pair = p[part];
+      if (pair.from !== 'read' && pair.from !== 'measured') continue;
+      const fg = colourHexOf(m, pair.color.value), bg = colourHexOf(m, pair.ground.value);
+      if (!fg || !bg) continue;
+      const c = contrastRatio(fg, bg);
+      if (c === null) continue;
+      if (c + 1e-9 < 4.5) notes.push(`textPairs.${kind}.${part}: ${c.toFixed(2)}:1 (${pair.color.value} on ${pair.ground.value}; a ${pair.from} pair; a person decides)`);
+    }
+  }
+  return notes;
+}
+
+export function learnDocx(file: string, bytes: Buffer): ReadResult {
+  const doc = new Docx(path.basename(file), bytes);
+  const general = resolveTemplate(OURS_DIR);
+  const material: MaterialJson = JSON.parse(JSON.stringify(general.material)) as MaterialJson;
+  const frameBase: FrameJson = JSON.parse(JSON.stringify(general.frame)) as FrameJson;
+  const notDrawn: string[] = [];
+  const pictures = new Map<string, Buffer>();
+  const refName = (hex: string): string | null => refNameFor(doc, hex);
+  const refOf = (hex: string): string => refName(hex) ?? hex;
+
+  // The theme's twelve colours.
+  for (const [slot, role] of Object.entries(SLOT_ROLE)) {
+    const hex = doc.theme.slots[slot];
+    if (hex) material.colors[role] = { value: hex, from: 'read' };
+  }
+  if (doc.theme.slots['lt1']) material.colors['on-deep'] = { value: doc.theme.slots['lt1']!, from: 'read' };
+  if (doc.theme.slots['accent1']) material.colors['emphasis'] = { value: doc.theme.slots['accent1']!, from: 'read' };
+  material.theme = {
+    name: { value: doc.theme.name, from: 'read' },
+    colourScheme: { value: doc.theme.colourScheme, from: 'read' },
+    slots: Object.fromEntries(Object.entries(doc.theme.slots).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, { value: v, from: 'read' as const }])),
+    custom: doc.theme.custom.map((c) => ({ name: { value: c.name, from: 'read' as const }, value: { value: c.hex, from: 'read' as const } })),
+  };
+
+  // Styles: resolve each style's character, and list the faces the document uses.
+  const styleRows: { name: string; id: string; info: RunInfo }[] = [];
+  const themeFonts = [doc.theme.major, doc.theme.minor, doc.theme.eaMajor, doc.theme.eaMinor];
+  if (themeFonts.some((n) => n && !isFamilyName(n))) notDrawn.push('a typeface name with characters a look cannot carry was left out');
+  const faceWeights = new Map<string, { weight: string; style: string }[]>();
+  const addFace = (family: string, weight: number, italic: boolean): void => {
+    if (!family) return;
+    if (!isFamilyName(family)) { notDrawn.push('a typeface name with characters a look cannot carry was left out'); return; }
+    const list = faceWeights.get(family) ?? [];
+    const w = String(isWeightValue(String(weight)) ? weight : 400);
+    const st = isStyleValue(italic ? 'italic' : 'normal') ? (italic ? 'italic' : 'normal') : 'normal';
+    if (!list.some((x) => x.weight === w && x.style === st)) list.push({ weight: w, style: st });
+    faceWeights.set(family, list);
+  };
+  const directFonts = new Set<string>();
+  for (const st of [...doc.styles.values()].sort((a, b) => a.id.localeCompare(b.id))) {
+    if (st.type !== 'paragraph' && st.type !== 'character') continue;
+    const info = doc.runInfo(st.id);
+    if (info.face) {
+      addFace(info.face, info.weight, info.italic);
+      if (!themeFonts.includes(info.face)) directFonts.add(info.face);
+      styleRows.push({ name: st.name, id: st.id, info });
+    }
+  }
+  if (isFamilyName(doc.theme.major)) addFace(doc.theme.major, 400, false);
+  if (isFamilyName(doc.theme.minor)) addFace(doc.theme.minor, 400, false);
+  if (isFamilyName(doc.theme.eaMajor)) addFace(doc.theme.eaMajor, 400, false);
+  if (isFamilyName(doc.theme.eaMinor)) addFace(doc.theme.eaMinor, 400, false);
+  const families = [...faceWeights.keys()];
+  material.faces = families.map((family) => {
+    const ws = [...faceWeights.get(family)!].sort((a, b) => Number(a.weight) - Number(b.weight) || a.style.localeCompare(b.style));
+    const slug = family.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'face';
+    return {
+      family: { value: family, from: 'read' },
+      standIn: { value: false, from: 'read' },
+      weights: ws.map((w) => ({
+        weight: { value: w.weight, from: 'read' }, style: { value: w.style, from: 'read' },
+        file: { value: `fonts/${slug}-${w.weight}${w.style === 'italic' ? '-italic' : ''}.woff2`, from: 'read' },
+      })),
+    };
+  });
+  const majorName = isFamilyName(doc.theme.major) ? doc.theme.major : (isFamilyName(doc.theme.minor) ? doc.theme.minor : 'sans-serif');
+  const minorName = isFamilyName(doc.theme.minor) ? doc.theme.minor : majorName;
+  const tail = ',"Noto Sans SC","PingFang SC",system-ui,sans-serif';
+  const monoFamily = [...directFonts].find((f) => /mono/i.test(f)) ?? null;
+  material.stacks = {
+    sans: { value: quoteFamily(minorName) + tail, from: 'read' },
+    display: { value: quoteFamily(majorName) + tail, from: 'read' },
+    figure: { value: quoteFamily(majorName) + tail, from: 'read' },
+    doc: { value: quoteFamily(minorName) + tail, from: 'read' },
+    mono: monoFamily ? { value: quoteFamily(monoFamily) + ',ui-monospace,monospace', from: 'read' } : JSON.parse(JSON.stringify(general.material.stacks.mono)) as Value<string>,
+  };
+
+  // Page setup: the four margins divided by the page width.
+  const body = child(doc.xml('word/document.xml'), 'body')!;
+  const sectPr = child(body, 'sectPr') ?? descendants(body, 'sectPr').slice(-1)[0];
+  const pgMar = sectPr ? child(sectPr, 'pgMar') : undefined;
+  const pgSz = sectPr ? child(sectPr, 'pgSz') : undefined;
+  const num = (n: XmlNode | undefined, name: string, fallback: number): number => {
+    const v = Number(attr(n, name) ?? fallback);
+    return Number.isFinite(v) && v > 0 ? v : fallback;
+  };
+  const pageW = num(pgSz, 'w', 11906), pageH = num(pgSz, 'h', 16838);
+  const mL = num(pgMar, 'left', 1417), mR = num(pgMar, 'right', 1417), mT = num(pgMar, 'top', 1701), mB = num(pgMar, 'bottom', 1587);
+  const ratioL = mL / pageW, ratioR = mR / pageW, ratioT = mT / pageW, ratioB = mB / pageW;
+  const insetL = nearest8(ratioL * CANVAS_W), insetR = nearest8(ratioR * CANVAS_W);
+  const marginMeasure = {
+    margin_left: ratioL, margin_right: ratioR, margin_top: ratioT, margin_bottom: ratioB,
+    page_width_twips: pageW, page_height_twips: pageH, inset_left_px: insetL, inset_right_px: insetR,
+  };
+
+  // Named styles: the title style and the top heading style.
+  const titleStyle = [...doc.styles.values()].find((s) => s.name.toLowerCase() === 'title' || s.id.toLowerCase() === 'title') ?? null;
+  const headingStyle = [...doc.styles.values()]
+    .filter((s) => s.type === 'paragraph' && child(child(s.node, 'pPr') ?? undefined, 'outlineLvl') && attr(child(child(s.node, 'pPr') ?? undefined, 'outlineLvl')!, 'val') === '0')[0]
+    ?? [...doc.styles.values()].find((s) => /^heading 1$/i.test(s.name)) ?? null;
+  const charStyle = titleStyle ?? headingStyle;
+  const headingId = headingStyle?.id ?? charStyle?.id ?? 'Normal';
+  const titleInfo = doc.runInfo(charStyle?.id ?? 'Normal');
+  const headingInfo = doc.runInfo(headingId);
+  const normalInfo = doc.runInfo('Normal');
+  const border = titleStyle ? doc.borderOf(titleStyle.id) : null;
+  const ruleBorder = border ?? (headingStyle ? doc.borderOf(headingStyle.id) : null);
+
+  // Header and footer parts from the section references.
+  const rels = doc.rels('word/document.xml');
+  const refsOf = (name: string): { type: string; part: string }[] => {
+    const out: { type: string; part: string }[] = [];
+    if (!sectPr) return out;
+    for (const ref of descendants(sectPr, name)) {
+      const rid = attr(ref, 'id');
+      const type = attr(ref, 'type') ?? 'default';
+      const rel = rid ? rels[rid] : undefined;
+      if (rel && doc.names.includes(rel.target)) out.push({ type, part: rel.target });
+    }
+    return out;
+  };
+  const headers = refsOf('headerReference');
+  const footers = refsOf('footerReference');
+  const pick = (list: { type: string; part: string }[], type: string): string | null =>
+    list.find((r) => r.type === type)?.part ?? list[0]?.part ?? null;
+  const headerPart = pick(headers, 'default');
+  const footerPart = pick(footers, 'default') ?? pick(footers, 'first');
+  const headerParas = headerPart ? doc.paragraphs(doc.xml(headerPart)) : [];
+  const footerParas = footerPart ? doc.paragraphs(doc.xml(footerPart)) : [];
+  const cleanText = (s: string): string => s.replace(/\t+/g, ' ').replace(/\s+/g, ' ').trim();
+  const headerWords = headerParas.map((p) => cleanText(p.text)).filter(Boolean).join(' | ');
+  const footerLines = footerParas.map((p) => cleanText(p.text)).filter(Boolean);
+  const labelSource = footerParas.map((p) => p.text.split('\t')[0]!.trim()).find(Boolean) ?? cleanText(footerParas[0]?.text ?? '');
+  const labelText = labelSource || (headerWords ? headerWords.split(' | ')[0]! : '');
+  const footerStyle = footerParas[0]?.styleId ?? 'Normal';
+  const footerColourRun = footerParas[0]?.runs.find((r) => r.text.trim());
+  const footerInfo = footerColourRun ? doc.runInfo(footerColourRun.styleId, footerColourRun.rPr) : doc.runInfo(footerStyle);
+
+  // The page number sits on the side where the footer puts it.
+  let pageSide: 'left' | 'right' = 'right';
+  for (const p of footerParas) {
+    let seenTab = false, seenPage = false;
+    const walk = (node: XmlNode): void => {
+      for (const c of node.children) {
+        const local = c.tag.replace(/^.*:/, '');
+        if (local === 'tab') seenTab = true;
+        else if (local === 'instrText' && /PAGE\b/i.test(nodeText(c))) { if (!seenPage) pageSide = seenTab ? 'right' : 'left'; seenPage = true; }
+        else if (local === 'fldSimple' && /PAGE\b/i.test(attr(c, 'instr') ?? '')) { if (!seenPage) pageSide = seenTab ? 'right' : 'left'; seenPage = true; }
+        else walk(c);
+      }
+    };
+    walk(p.node);
+    if (seenPage) break;
+  }
+
+  // Logo: a picture in the header, footer or on page 1.
+  const headerPics = headerPart ? doc.pictures(headerPart) : [];
+  const footerPics = footerPart ? doc.pictures(footerPart) : [];
+  const bodyPics = doc.pictures('word/document.xml');
+  const firstHeading = descendants(body, 'p').find((p) => /heading/i.test(attr(child(child(p, 'pPr') ?? undefined, 'pStyle') ?? undefined, 'val') ?? ''));
+  const coverPics = firstHeading ? [] : bodyPics.slice(0, 3);
+  const logoPic = headerPics[0] ?? coverPics[0] ?? footerPics[0] ?? null;
+  let logoCorner = 'left top';
+  let logoSource = 'header';
+  if (logoPic) {
+    const side = (logoPic.jc === 'right' || logoPic.jc === 'end') ? 'right' : 'left';
+    const vertical = headerPics[0] ? 'top' : coverPics[0] ? 'top' : 'bottom';
+    logoCorner = `${side} ${vertical}`;
+    logoSource = headerPics[0] ? 'header' : coverPics[0] ? 'page 1' : 'footer';
+    const ext = path.extname(logoPic.part).toLowerCase();
+    const safeExt = ['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(ext) ? ext : '.png';
+    const data = logoPic.bytes;
+    if (safeExt === '.png' || safeExt === '.jpg' || safeExt === '.jpeg' || safeExt === '.webp') {
+      pictures.set(`pictures/logo${safeExt}`, data);
+      material.logos = {
+        light: { value: { kind: 'img', file: `pictures/logo${safeExt}` }, from: 'read' },
+        dark: { value: { kind: 'img', file: `pictures/logo${safeExt}` }, from: 'read' },
+      };
+    } else {
+      notDrawn.push('a logo that is not a known image type was left out');
+    }
+  } else {
+    material.logos = { light: { value: { kind: 'none' }, from: 'ours' }, dark: { value: { kind: 'none' }, from: 'ours' } };
+  }
+  const logoBox: Box = logoCorner.endsWith('right') ? [CANVAS_W - 80 - 320, logoCorner.includes('bottom') ? CANVAS_H - 54 - 56 : 54, 320, 56]
+    : [80, logoCorner.includes('bottom') ? CANVAS_H - 54 - 56 : 54, 320, 56];
+
+  // Table style from the first table: header fill and ink, banding.
+  const firstTable = descendant(body, 'tbl');
+  const tblStyleId = attr(child(child(firstTable, 'tblPr') ?? undefined, 'tblStyle') ?? undefined, 'val') ?? null;
+  const tblStyle = tblStyleId ? doc.styles.get(tblStyleId) : undefined;
+  let tableForm: 'rules' | 'fill' | 'grid' | 'zebra' = 'rules';
+  let tableHead: { color: Value<string>; ground: Value<string>; rule: Value<string> } | null = null;
+  let tableBand: string | null = null;
+  if (tblStyle) {
+    const firstRow = kids(tblStyle.node, 'tblStylePr').find((x) => attr(x, 'type') === 'firstRow');
+    const band = kids(tblStyle.node, 'tblStylePr').find((x) => attr(x, 'type') === 'band2Horz');
+    const tcPr = firstRow ? child(firstRow, 'tcPr') : undefined;
+    const shd = tcPr ? child(tcPr, 'shd') : undefined;
+    const fillRaw = shd ? (attr(shd, 'fill') ?? '') : '';
+    let fill: string | null = null;
+    if (/^[0-9a-fA-F]{6}$/.test(fillRaw)) {
+      const tf = attr(shd, 'themeFill');
+      fill = tf && THEME_COLOR[tf] ? (doc.theme.slots[THEME_COLOR[tf]!] ?? '#' + fillRaw.toUpperCase()) : '#' + fillRaw.toUpperCase();
+    }
+    const rPr = firstRow ? child(firstRow, 'rPr') : undefined;
+    const ink = rPr ? doc.colourOf(rPr) ?? (doc.runInfo('Normal', rPr).colour) : null;
+    const bandShd = band && child(band, 'tcPr') ? child(child(band, 'tcPr')!, 'shd') : undefined;
+    const bandRaw = bandShd ? attr(bandShd, 'fill') ?? '' : '';
+    if (/^[0-9a-fA-F]{6}$/.test(bandRaw)) tableBand = '#' + bandRaw.toUpperCase();
+    if (fill) {
+      tableForm = tableBand ? 'zebra' : 'fill';
+      if (ink) tableHead = {
+        color: { value: refOf(ink), from: 'read' }, ground: { value: refOf(fill), from: 'read' },
+        rule: { value: refOf(fill), from: 'read' },
+      };
+    }
+  }
+
+  const chosenS = (): Value<string> => ({ value: '', from: 'chosen' });
+  const chosenN = (): Value<number> => ({ value: 0, from: 'chosen' });
+  material.parts = {
+    title: {
+      color: { value: titleInfo.colour ? refOf(titleInfo.colour) : 'ink', from: 'read' },
+      face: { value: 'display', from: 'read' },
+      weight: { value: titleInfo.weight, from: 'read' },
+      align: { value: doc.paraInfo(charStyle?.id ?? 'Normal').jc === 'center' ? 'center' : 'left', from: 'read' },
+      caps: { value: titleInfo.caps, from: 'read' },
+      tracking: {
+        value: `${((titleInfo.trackingPt ?? 0) / Math.max(1, titleInfo.sizePt ?? 10)).toFixed(3)}em`,
+        from: 'read',
+      },
+    },
+    label: {
+      color: { value: footerInfo.colour ? refOf(footerInfo.colour) : 'quiet', from: 'read' },
+      face: { value: 'sans', from: 'read' },
+      weight: { value: footerInfo.weight, from: 'read' },
+    },
+    keyCard: { ground: chosenS(), ink: chosenS(), rule: chosenS(), em: chosenS() },
+    tableHead: tableHead ?? { color: chosenS(), ground: chosenS(), rule: chosenS() },
+    figureMain: { color: chosenS() },
+    cornerFactor: chosenN(),
+    figureFace: chosenS(),
+    emphasis: { color: chosenS() },
+    mark: { color: chosenS() },
+  };
+  material.forms = {
+    table: { value: tableForm, from: 'read' },
+    numbers: { value: '' as 'rules', from: 'chosen' },
+    sectionMark: { value: '' as 'bar', from: 'chosen' },
+  };
+  material.corners = JSON.parse(JSON.stringify(general.material.corners)) as MaterialJson['corners'];
+  material.shell = JSON.parse(JSON.stringify(general.material.shell)) as MaterialJson['shell'];
+
+  // Grounds and text pairs. A pair is theirs only when words and ground both come from their file.
+  const whiteGround: Value<string> = { value: 'white', from: 'read' };
+  const groundOfKind = (): Value<string> => ({ ...whiteGround });
+  const pairOf = (colour: string | null): { color: Value<string>; ground: Value<string>; from: 'read' | 'ours' } => {
+    if (colour) return { color: { value: refOf(colour), from: 'read' }, ground: groundOfKind(), from: 'read' };
+    return { color: { value: 'ink', from: 'ours' }, ground: groundOfKind(), from: 'ours' };
+  };
+  const bodyStyleInfo = (() => {
+    const bs = [...doc.styles.values()].find((s) => /^body text$/i.test(s.name)) ?? [...doc.styles.values()].find((s) => s.id === 'Normal');
+    return bs ? doc.runInfo(bs.id) : normalInfo;
+  })();
+  const subtitleStyle = [...doc.styles.values()].find((s) => s.name.toLowerCase() === 'subtitle');
+  const subtitleInfo = subtitleStyle ? doc.runInfo(subtitleStyle.id) : bodyStyleInfo;
+  const pairs = {
+    content: { title: pairOf(headingInfo.colour), body: pairOf(bodyStyleInfo.colour), footer: pairOf(footerInfo.colour) },
+    cover: { title: pairOf(titleInfo.colour), body: pairOf(subtitleInfo.colour), footer: pairOf(footerInfo.colour) },
+    section: { title: pairOf(headingInfo.colour), body: pairOf(bodyStyleInfo.colour), footer: pairOf(footerInfo.colour) },
+    dark: { title: pairOf(titleInfo.colour), body: pairOf(subtitleInfo.colour), footer: pairOf(footerInfo.colour) },
+  };
+  material.textPairs = pairs;
+
+  // Frame kinds: boxes ours except the body box's measured inset; logo and rule from the file.
+  const ruleShape = (kindName: KindName, k: FrameKind): FrameKind['shapes'][number] | null => {
+    if (!ruleBorder || kindName !== 'content') return null;
+    const px = Math.max(1, Math.min(4, Math.round(ruleBorder.pt * 96 / 72)));
+    const y = Math.min(k.title.box[1] + k.title.box[3] + 8, k.body.box[1] - 8);
+    return {
+      rect: { box: [k.title.box[0], Math.max(0, y), k.title.box[2], px], from: 'measured', measure: { border_pt: ruleBorder.pt, border_px: px, style: ruleBorder.styleId } },
+      fill: { value: refOf(ruleBorder.colour), from: 'read' },
+    };
+  };
+  const buildKind = (kindName: KindName): FrameKind => {
+    const base = frameBase.kinds[kindName];
+    const k: FrameKind = JSON.parse(JSON.stringify(base)) as FrameKind;
+    k.ground = { value: (base.ground.value === 'night' ? 'white' : base.ground.value), from: 'ours' };
+    if (k.ground.value === 'night' || !(k.ground.value in material.colors)) k.ground = { value: 'white', from: 'ours' };
+    k.dark = { value: isDarkColour(material.colors[k.ground.value]?.value ?? '#ffffff'), from: 'ours' };
+    k.title = { ...k.title, from: 'ours' };
+    k.body = {
+      box: [insetL, base.body.box[1], CANVAS_W - insetL - insetR, base.body.box[3]],
+      from: 'measured', measure: marginMeasure,
+    };
+    k.logos = logoPic && material.logos.light.value.kind === 'img'
+      ? [{ box: logoBox, from: 'measured', measure: { corner: logoCorner, source: logoSource } }]
+      : [];
+    k.label = { box: base.label.box, text: { value: labelText, from: labelText ? 'read' : 'ours' }, from: 'ours' };
+    k.page = {
+      box: pageSide === 'left' ? [base.source.box[0], base.page.box[1], base.page.box[2], base.page.box[3]] : base.page.box,
+      from: 'measured', measure: { side: pageSide },
+    };
+    k.source = { ...k.source, from: 'ours' };
+    k.pictures = [];
+    const shape = ruleShape(kindName, k);
+    k.shapes = shape ? [shape] : [];
+    delete k.fixed;
+    return k;
+  };
+  const kinds = Object.fromEntries(KIND_NAMES.map((k) => [k, buildKind(k)])) as FrameJson['kinds'];
+
+  // Styles and header/footer lines, for the summary.
+  for (const name of doc.names) {
+    if (/^word\/(header|footer)\d+\.xml$/.test(name) && !['header1', 'footer1'].includes(path.basename(name, '.xml'))) { /* all read through refs */ }
+  }
+  if (doc.names.some((n) => /^word\/fonts\//.test(n))) notDrawn.push('an embedded font file is not extracted');
+  const not_drawn = [...new Set(notDrawn)].sort();
+  const frame: FrameJson = { canvas: [CANVAS_W, CANVAS_H], kinds, not_drawn };
+  const id = slugName(file);
+  const look: LookJson = {
+    source: {
+      id, name: titleCase(id), learnedFrom: { name: path.basename(file), sha256: sha256(bytes) },
+      materialOnly: false, frameHash: null, fingerprint: {}, sealed: { by: '', at: '' },
+    },
+    frame, material, house: [],
+  };
+
+  const summary: string[] = [];
+  summary.push(`Theme: ${doc.theme.name || '(none)'} · colour scheme ${doc.theme.colourScheme || '(none)'}`);
+  for (const [slot, hex] of Object.entries(doc.theme.slots)) summary.push(`  colour ${slot}: ${hex} (${refName(hex) ?? 'not a named role'})`);
+  for (const c of doc.theme.custom) summary.push(`  colour ${c.name}: ${c.hex} (${refName(c.hex) ?? 'not a named role'})`);
+  summary.push(`Styles:`);
+  for (const row of styleRows) {
+    const i = row.info;
+    summary.push(`  ${row.name}: face ${i.face ?? '(theme)'}, size ${i.sizePt ?? '?'} pt, colour ${i.colour ?? '(none)'} (${i.colour ? refName(i.colour) ?? 'not a named role' : 'none'}), weight ${i.weight}, caps ${i.caps ? 'yes' : 'no'}, tracking ${i.trackingPt ?? 0} pt`);
+  }
+  summary.push(`Page: ${pageW} x ${pageH} twips; margins left ${mL}, right ${mR}, top ${mT}, bottom ${mB} twips (${(ratioL * 100).toFixed(1)}% / ${(ratioR * 100).toFixed(1)}% of the page width); body inset ${insetL} px / ${insetR} px`);
+  if (ruleBorder) summary.push(`Title rule: bottom border under style ${ruleBorder.styleId}: ${ruleBorder.colour} (${refName(ruleBorder.colour) ?? 'not a named role'}), ${ruleBorder.pt} pt`);
+  else summary.push('Title rule: no bottom border under the title style');
+  summary.push(`Title style: align ${doc.paraInfo(charStyle?.id ?? 'Normal').jc}, weight ${titleInfo.weight}, caps ${titleInfo.caps ? 'yes' : 'no'}, tracking ${titleInfo.trackingPt ?? 0} pt`);
+  summary.push(`Header words: ${headerWords || '(none)'}`);
+  summary.push(`Footer words: ${footerLines.join(' / ') || '(none)'}`);
+  summary.push(`Logo: ${logoPic ? `${logoCorner} (${logoSource})` : '(none)'}`);
+  summary.push(`Page number side: ${pageSide}`);
+  summary.push(`Faces: ${families.map((f) => `${f} (${faceWeights.get(f)!.map((w) => w.weight + (w.style === 'italic' ? ' italic' : '')).join(', ')})`).join('; ') || '(none)'}`);
+  summary.push(`Not drawn: ${not_drawn.length ? not_drawn.join('; ') : 'none'}`);
+  const notes = notesFor(material);
+  return { look, pictures, summary, notes, slideCount: 0 };
+}
+

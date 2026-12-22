@@ -1,10 +1,12 @@
 // The fixed schema of a template folder. Every design value names where it came from.
 export type From = 'read' | 'measured' | 'chosen' | 'ours';
 
+export interface Measure { [key: string]: number | string }
 export interface Value<T> {
   value: T;
   from: From;
   page?: string;
+  measure?: Measure;
 }
 
 export type Box = [number, number, number, number];
@@ -13,6 +15,7 @@ export interface BoxValue {
   box: Box;
   from: From;
   page?: string;
+  measure?: Measure;
 }
 
 export interface FaceWeight {
@@ -34,7 +37,12 @@ export type LogoValue =
   | { kind: 'img'; file: string; alt?: string }
   | { kind: 'text'; text: string; alt?: string };
 
-export interface PartTitle { color: Value<string>; face: Value<string>; weight: Value<number> }
+export interface PartTitle {
+  color: Value<string>; face: Value<string>; weight: Value<number>;
+  align?: Value<'left' | 'center'>;
+  caps?: Value<boolean>;
+  tracking?: Value<string>;
+}
 export interface PartLabel { color: Value<string>; face: Value<string>; weight: Value<number> }
 export interface PartKeyCard { ground: Value<string>; ink: Value<string>; rule: Value<string>; em: Value<string> }
 export interface PartTableHead { color: Value<string>; ground: Value<string>; rule: Value<string> }

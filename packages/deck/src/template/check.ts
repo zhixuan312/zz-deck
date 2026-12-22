@@ -113,8 +113,8 @@ function walk(value: unknown, where: string[], on: (obj: Record<string, unknown>
 function walkValues(value: unknown, prefix: string, dir: string, issues: Issue[]): void {
   walk(value, [], (obj, at) => {
     const keys = Object.keys(obj);
-    const isValue = 'value' in obj && keys.every((k) => ['value', 'from', 'page'].includes(k));
-    const isBox = Array.isArray(obj.box) && keys.every((k) => ['box', 'from', 'page'].includes(k));
+    const isValue = 'value' in obj && keys.every((k) => ['value', 'from', 'page', 'measure'].includes(k));
+    const isBox = Array.isArray(obj.box) && keys.every((k) => ['box', 'from', 'page', 'measure'].includes(k));
     if (isValue || isBox) {
       const from = obj.from;
       const item = at ? `${prefix}.${at}` : prefix;
@@ -124,6 +124,12 @@ function walkValues(value: unknown, prefix: string, dir: string, issues: Issue[]
         const page = obj.page;
         if (typeof page !== 'string' || !page.trim()) issues.push({ file: LOOK_FILE, item, message: 'a chosen value names no page of theirs' });
         else if (!existsFile(inside(path.join(dir, 'theirs'), page) ?? '')) issues.push({ file: LOOK_FILE, item, message: `the chosen page "${page}" is not in theirs/` });
+      }
+      if ('measure' in obj) {
+        const m = obj.measure;
+        const ok = m && typeof m === 'object' && !Array.isArray(m) && Object.keys(m).length > 0
+          && Object.values(m as Record<string, unknown>).every((v) => (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.trim().length > 0));
+        if (!ok) issues.push({ file: LOOK_FILE, item, message: 'measure is an object of numbers or words' });
       }
     }
   });
@@ -310,6 +316,12 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
       const cf = (v as { value?: unknown }).value;
       if (typeof cf !== 'number' || !Number.isFinite(cf) || cf < 0 || cf > 1) issues.push({ file: F, item: `${P}.parts.cornerFactor`, message: 'the corner factor must be a number from 0 to 1' });
     }
+  }
+  if (m.parts?.title) {
+    const t = m.parts.title as unknown as { align?: { value?: unknown }; caps?: { value?: unknown }; tracking?: { value?: unknown } };
+    if (t.align !== undefined && t.align?.value !== 'left' && t.align?.value !== 'center') issues.push({ file: F, item: `${P}.parts.title.align`, message: 'the title alignment must be left or center' });
+    if (t.caps !== undefined && typeof t.caps?.value !== 'boolean') issues.push({ file: F, item: `${P}.parts.title.caps`, message: 'the title capitals must be true or false' });
+    if (t.tracking !== undefined && !isLengthValue(t.tracking?.value)) issues.push({ file: F, item: `${P}.parts.title.tracking`, message: 'the title tracking must be a CSS length' });
   }
   if (m.forms) {
     if (!(FORM_NUMBERS as readonly string[]).includes(m.forms.numbers?.value)) issues.push({ file: F, item: `${P}.forms.numbers`, message: `the value "${m.forms.numbers?.value}" is not in the schema (rules, tiles, ledger or strip)` });
