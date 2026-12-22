@@ -142,6 +142,43 @@ refused "refuses a chosen part under the standard, naming the part, ground, page
 refused "refuses a chosen part on a section ground at 3:1 for the 168 px section number" "$T/chosen-part" "look.json: material.emphasis.color: part emphasis.color, ground section.ground, page kind section: 1.34:1 is below 3:1"
 out="$(zz-deck template check "$T/part-read" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check' && printf '%s' "$out" | grep -q 'note look.json: material.contrast key card on white: 2.85:1 is below 4.5:1 (read from their file; a person decides)' && printf '%s' "$out" | grep -q 'note look.json: material.contrast table head on white: 2.85:1 is below 4.5:1 (read from their file; a person decides)'; then echo "ok    read key card and table head pairs under the standard pass with notes"; else echo "FAIL  read part pairs: exit $rc, got: $(printf '%s' "$out" | head -5 | cut -c1-300)"; bad=$((bad+1)); fi
+# A table-header pair read from their file is a note; a chosen table-header pair under 4.5:1 stays flagged.
+cat > "$V/table-slide.html" <<'EOF'
+<section class="slide" data-slide-id="records" data-chapter="Decision" aria-label="Five pieces of work, one still open">
+<header class="head"><h2>Five pieces of work, one still open</h2></header>
+<div class="stage"><table class="table table--fill table--data"><thead><tr><th>Work</th><th>Owner</th><th>Ready by</th><th>State</th><th class="n">Hours</th></tr></thead><tbody><tr><th>Evening rota</th><td>Lin</td><td>18 March</td><td>Ready</td><td class="n">6</td></tr><tr><th>Lobby lighting</th><td>Omar</td><td>20 March</td><td>Ready</td><td class="n">3</td></tr><tr><th>Handover list</th><td>Mei</td><td>24 March</td><td>Ready</td><td class="n">4</td></tr><tr><th>Security cover</th><td>Jonas</td><td>27 March</td><td>Open</td><td class="n">2</td></tr><tr><th>Notice to readers</th><td>Ana</td><td>1 April</td><td>Ready</td><td class="n">2</td></tr></tbody></table></div>
+<p class="source">Illustrative figures for a fictional library.</p>
+</section>
+EOF
+table_look() { # dir chosen|read
+  rm -rf "$1"; cp -R "$T/part-read" "$1"
+  node --input-type=module -e '
+    const { readFileSync, writeFileSync } = await import("node:fs");
+    const { frameHash, stableJson } = await import(process.argv[1]);
+    const dir = process.argv[2], mode = process.argv[3];
+    const p = dir + "/look.json"; const l = JSON.parse(readFileSync(p, "utf8")); const m = l.material;
+    m.forms.table = { from: "ours", value: "fill" };
+    m.textPairs.content.title = { color: { from: "ours", value: "ink" }, ground: { from: "ours", value: "white" }, from: "ours" };
+    if (mode === "chosen") {
+      m.parts.tableHead.color = { from: "chosen", value: "#999999", page: "page-1.png" };
+      m.parts.tableHead.ground = { from: "chosen", value: "transparent", page: "page-1.png" };
+      l.frame.kinds.content.shapes.push({ rect: { box: [600, 400, 240, 100], from: "ours" }, fill: { from: "ours", value: "#000000" } });
+    } else {
+      m.parts.tableHead.color = { from: "read", value: "#999999" };
+      m.parts.tableHead.ground = { from: "read", value: "white" };
+    }
+    l.source.frameHash = frameHash(l.frame); l.source.fingerprint = {}; l.source.sealed = { by: "", at: "" };
+    writeFileSync(p, stableJson(l));
+  ' "$S/packages/deck/dist/template/load.js" "$1" "$2"
+}
+table_look "$V/look-read-table" read
+out="$(zz-deck deck build "$V/table-slide.html" --lang en-US --template "$V/look-read-table" --out "$V/read-table.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ]; then out="$(zz-deck deck check "$V/read-table.html" 2>&1)"; rc=$?; keep "$out"; fi
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'Their pair: words are #999999 on #ffffff, 2.8:1, under 4.5:1: "Work" (read from their file; a person decides).' && ! printf '%s' "$out" | grep -q 'Contrast: Words are #999999 on #ffffff'; then echo "ok    a read table-header pair under the standard is a Their pair note, not a flag"; else echo "FAIL  read table-header pair: exit $rc, got: $(printf '%s' "$out" | grep -E 'Contrast|Their pair|flagged|Not run' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+table_look "$V/look-chosen-table" chosen
+out="$(zz-deck deck build "$V/table-slide.html" --lang en-US --template "$V/look-chosen-table" --out "$V/chosen-table.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ]; then out="$(zz-deck deck check "$V/chosen-table.html" 2>&1)"; rc=$?; keep "$out"; fi
+if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF 'Contrast: Words are #999999 on #ffffff, 2.8:1, under 4.5:1: "Work".' && ! printf '%s' "$out" | grep -qF 'Their pair: words are #999999 on #ffffff'; then echo "ok    a chosen table-header pair under the standard is still flagged"; else echo "FAIL  chosen table-header pair: exit $rc, got: $(printf '%s' "$out" | grep -E 'Contrast|Their pair|flagged|Not run|refused' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
 # template read: hostile files, refusals, pages and the valid fixture.
 T="$S/checks/samples/templates"
 readref() { # name file expected

@@ -15,6 +15,7 @@ import { templateIssues } from './template/check.ts';
 import { injectDocument, injectFrame, renderCss, renderFonts, signMarkup, templateMetaTags } from './template/render.ts';
 import { excludedLayouts, layoutOfSection, slideSections } from './template/fit.ts';
 import { htmlAttr } from './template/writers.ts';
+import { KIND_NAMES, type FrameKind, type ResolvedTemplate } from './template/types.ts';
 
 export interface BuildArgs {
   slides: string;
@@ -175,6 +176,81 @@ function guessType(file: string): string {
   return MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
 }
 
+
+/** Pairs the look states with both sides from their file, beyond the page-kind pairs render.ts already embeds. */
+function templateTheirsMeta(rt: ResolvedTemplate): string {
+  const m = rt.material;
+  const hexOf = (name: string): string => {
+    const v = name.startsWith('#') ? name : (m.colors[name]?.value ?? '');
+    return /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v) ? v.slice(0, 7).toLowerCase() : '';
+  };
+  const theirsFrom = (v?: { from?: string }): boolean => v?.from === 'read' || v?.from === 'measured';
+  type Pair = { c: string; g: string; t: boolean };
+  const pair = (fg?: string, bg?: string, fgFrom?: { from?: string }, bgFrom?: { from?: string }): Pair | null => {
+    if (!fg || !bg) return null;
+    const c = hexOf(fg), g = hexOf(bg);
+    if (!c || !g) return null;
+    return { c, g, t: theirsFrom(fgFrom) && theirsFrom(bgFrom) };
+  };
+  const groundAt = (kind: FrameKind, box: [number, number, number, number]): { hex: string; from?: string } => {
+    let hex = hexOf(kind.ground.value), from = kind.ground.from as string | undefined;
+    const cx = box[0] + box[2] / 2, cy = box[1] + box[3] / 2;
+    for (const shape of kind.shapes) {
+      const b = shape.rect.box;
+      if (cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3]) {
+        const fill = hexOf(shape.fill.value);
+        if (fill) { hex = fill; from = shape.fill.from; }
+      }
+    }
+    return { hex, from };
+  };
+  const out: {
+    tableHead?: Pair;
+    keyCard?: { ink?: Pair; em?: Pair };
+    emphasis?: Record<string, Pair>;
+    page?: Record<string, Pair>;
+    fixed?: Record<string, Pair[]>;
+  } = {};
+  let anyTheirs = Object.values(m.textPairs).some((kind) => Object.values(kind).some((p) =>
+    theirsFrom(p) && theirsFrom(p.color) && theirsFrom(p.ground)));
+  const keep = (p: Pair | null | undefined): Pair | null => {
+    if (p?.t) anyTheirs = true;
+    return p ?? null;
+  };
+  const parts = m.parts;
+  if (parts.tableHead) {
+    const c = hexOf(parts.tableHead.color.value), g = hexOf(parts.tableHead.ground.value);
+    if (c) out.tableHead = keep({ c, g, t: Boolean(g) && theirsFrom(parts.tableHead.color) && theirsFrom(parts.tableHead.ground) }) ?? undefined;
+  }
+  const keyCard: { ink?: Pair; em?: Pair } = {};
+  if (parts.keyCard) {
+    const ground = parts.keyCard.ground;
+    const ink = keep(pair(parts.keyCard.ink.value, ground.value, parts.keyCard.ink, ground));
+    const em = keep(parts.keyCard.em ? pair(parts.keyCard.em.value, ground.value, parts.keyCard.em, ground) : null);
+    if (ink) keyCard.ink = ink;
+    if (em) keyCard.em = em;
+  }
+  if (keyCard.ink || keyCard.em) out.keyCard = keyCard;
+  for (const kindName of KIND_NAMES) {
+    const k = rt.frame.kinds[kindName];
+    if (k.pageStyle) {
+      const g = groundAt(k, k.page.box);
+      const p = keep(pair(k.pageStyle.color.value, g.hex, k.pageStyle.color, { from: g.from }));
+      if (p) (out.page ??= {})[kindName] = p;
+    }
+    (k.fixed ?? []).forEach((item) => {
+      if (!item.color) return;
+      const g = groundAt(k, item.box.box);
+      const p = keep(pair(item.color.value, g.hex, item.color, { from: g.from }));
+      if (p) ((out.fixed ??= {})[kindName] ??= []).push(p);
+    });
+    const ep = keep(pair(parts.emphasis?.color?.value, k.ground.value, parts.emphasis?.color, k.ground));
+    if (ep) (out.emphasis ??= {})[kindName] = ep;
+  }
+  if (!anyTheirs) return '';
+  return `\n<script type="application/json" id="zz-template-theirs">${JSON.stringify(out).replace(/</g, '\\u003c')}</script>`;
+}
+
 export function build(args: BuildArgs): void {
   const log = (...v: unknown[]): void => { if (!args.quiet) console.log(...v); };
   const source = args.slides;
@@ -261,7 +337,7 @@ export function build(args: BuildArgs): void {
   base = base.replace('/*SIGNS*/{}', () => signsJson)
     .replace('/*TEMPLATE*/', () => renderCss(rt))
     .replace('<!--TEMPLATE_FONTS-->', () => renderFonts(rt))
-    .replace('<!--TEMPLATE_META-->', () => templateMetaTags(rt))
+    .replace('<!--TEMPLATE_META-->', () => templateMetaTags(rt) + templateTheirsMeta(rt))
     .replace('/*TEMPLATE_FONTS*/', () => '');
   base = base.replace('<!-- ZZ:DOC -->', () => (document ? injectDocument(document.article(args.docLang || args.lang), rt) : ''));
   const about: Record<string, unknown> = document ? { doc: { title: document.title, file: path.basename(document.path) } } : {};

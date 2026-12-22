@@ -31,6 +31,7 @@ const words=zh?{
 };
 const title=s=>s.getAttribute('aria-label')||'',NS='http://www.w3.org/2000/svg';
 const TPL=JSON.parse($('#zz-template-pairs')?.textContent||'{}');
+const TPLX=JSON.parse($('#zz-template-theirs')?.textContent||'{}');
 const slideKind=s=>s.querySelector('.cover')?'cover':s.querySelector('.section')?'section':s.getAttribute('data-ground')==='night'?'dark':'content';
 const viewerIcons=/*ICONS*/{},signs=/*SIGNS*/{},LIGHT=/*LIGHT*/"";
 // The light is drawn once in each place it stands, each drawing with its own names.
@@ -181,7 +182,7 @@ function frameOverlap(root,prefix){
   }
   return out;
 }
-function check(s){const roleOf=e=>e.closest('.foot .no')?'page':e.closest('.foot,.tpl-label,.talk,.cover>.meta')?'footer':e.closest('h1,h2,h3,blockquote,.head')?'title':'body',pairOf=e=>{const role=roleOf(e);return TPL[slideKind(s)]?.[role]||(role==='page'?TPL[slideKind(s)]?.footer:undefined)};
+function check(s){
   const bad=[],box=s.getBoundingClientRect(),k=box.width/1440,st=$('.stage',s),sb=st.getBoundingClientRect(),texts=textRects(s);
   if(!$('h1,h2,h3,blockquote',s))bad.push(['Title','The slide has no heading.']);
   for(const img of $$('img',s))if(img.complete&&!img.naturalWidth)bad.push(['Image','An embedded picture could not be displayed.']);
@@ -200,14 +201,14 @@ function check(s){const roleOf=e=>e.closest('.foot .no')?'page':e.closest('.foot
     if(!bs.length){if(!$('.fig',st))bad.push(['Stage','The stage is empty. Give the slide a layout.'])}
     else if((bot-top)/sb.height<($('.steps,.metrics[data-rows="1"]',st)?.45:.6))bad.push(['Fill','The content uses '+Math.round((bot-top)/sb.height*100)+'% of the stage height. Add what is missing, or take a layout made for fewer points.']);
   }
-  for(const [e,tr] of texts){const css=getComputedStyle(e),bg=ground(e,tr),c=rgb(css.color),fg=c.slice(0,3).map((v,i)=>v*c[3]+bg[i]*(1-c[3])),a=lum(fg),b=lum(bg),r=(Math.max(a,b)+.05)/(Math.min(a,b)+.05),need=roleOf(e)==='title'&&parseFloat(css.fontSize)>=60?3:4.5;if(!e.closest('.visual')&&r+1e-9<need){const tp=pairOf(e),theirs=tp?.t&&tp.c===hex(fg)&&tp.g===hex(bg);if(theirs)bad.push(['Contrast note',`Their pair: words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${e.textContent.trim().slice(0,40)}" (read from their file; a person decides).`]);else{bad.push(['Contrast',`Words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${e.textContent.trim().slice(0,40)}".`]);break}}}
+  for(const [e,tr] of texts){const css=getComputedStyle(e),bg=ground(e,tr),c=rgb(css.color),fg=c.slice(0,3).map((v,i)=>v*c[3]+bg[i]*(1-c[3])),a=lum(fg),b=lum(bg),r=(Math.max(a,b)+.05)/(Math.min(a,b)+.05),need=roleOf(e)==='title'&&parseFloat(css.fontSize)>=60?3:4.5;if(!e.closest('.visual')&&r+1e-9<need){const theirs=pairTheirsAt(e,s,fg,bg);if(theirs)bad.push(['Contrast note',`Their pair: words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${e.textContent.trim().slice(0,40)}" (read from their file; a person decides).`]);else{bad.push(['Contrast',`Words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${e.textContent.trim().slice(0,40)}".`]);break}}}
   // A marked table cell is checked on its own: its fill and its words are our pairing, whatever the row around it holds.
   for(const cell of $$('.table :is(td,th).on,.table tr.on>:is(td,th)',s)){
     let done=false;
     for(const [e,tr] of textRects(cell)){
       const css=getComputedStyle(e),bg=ground(e,tr),c=rgb(css.color),fg=c.slice(0,3).map((v,i)=>v*c[3]+bg[i]*(1-c[3])),a=lum(fg),b=lum(bg),r=(Math.max(a,b)+.05)/(Math.min(a,b)+.05),need=4.5;
       if(r+1e-9>=need)continue;
-      const tp=pairOf(e),theirs=tp?.t&&tp.c===hex(fg)&&tp.g===hex(bg),label=e.textContent.trim().slice(0,40);
+      const theirs=pairTheirsAt(e,s,fg,bg),label=e.textContent.trim().slice(0,40);
       if(theirs)bad.push(['Contrast note',`Their pair in a marked table cell: words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${label}" (read from their file; a person decides).`]);
       else if(!bad.some(x=>x[0]==='Contrast'&&x[1].includes(label)))bad.push(['Contrast',`The marked table cell is ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${label}".`]);
       done=true;break;
@@ -237,7 +238,25 @@ function check(s){const roleOf=e=>e.closest('.foot .no')?'page':e.closest('.foot
 // Checks shared by the slides, the phone's column, the document and paper. They measure layout, not looks.
 const col=c=>{if(!c)return null;c=c.trim();if(c==='none'||c==='transparent')return [0,0,0,0];let m=/^rgba?\(([^)]+)\)$/.exec(c);if(m){const p=m[1].split(/[\s,\/]+/).filter(Boolean).map(x=>x.endsWith('%')?+x.slice(0,-1)*2.55:+x);return [p[0],p[1],p[2],p[3]===undefined?1:p[3]]}m=/^color\(srgb ([^)]+)\)$/.exec(c);if(m){const p=m[1].trim().split(/\s+/).map(Number);return [p[0]*255,p[1]*255,p[2]*255,p[3]===undefined?1:p[3]]}m=/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c);if(m){const h=m[1];return h.length===3?[parseInt(h[0]+h[0],16),parseInt(h[1]+h[1],16),parseInt(h[2]+h[2],16),1]:[parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16),1]}const cv=col.cv||(col.cv=document.createElement('canvas').getContext('2d'));cv.fillStyle='#000';cv.fillStyle=c;const v=cv.fillStyle;if(v!==c)return col(v);return null};
 const bgOf=el=>{const st=[];for(let n=el;n;n=n.parentElement){const c=col(getComputedStyle(n).backgroundColor);if(c&&c[3]>0){st.push(c);if(c[3]===1)break}}let a=[255,255,255];for(const c of st.reverse())a=a.map((v,i)=>c[i]*c[3]+v*(1-c[3]));return a};const hex=c=>'#'+c.slice(0,3).map(v=>Math.round(v).toString(16).padStart(2,'0')).join('');// colour as #rrggbb in a finding
-const pairTheirs=(s,fg,bg)=>{if(!s)return false;const p=TPL[slideKind(s)];if(!p)return false;const F=hex(fg),G=hex(bg);return Object.values(p).some(x=>x.t&&x.c===F&&x.g===G)};
+const roleOf=e=>e.closest('.foot .no')?'page':e.closest('.foot,.tpl-label,.talk,.cover>.meta')?'footer':e.closest('h1,h2,h3,blockquote,.head')?'title':'body';
+const pairMatch=(p,F,G)=>!!(p&&p.c===F&&p.g===G);
+const pairFor=(e,s)=>{const kind=slideKind(s),p=TPL[kind],role=roleOf(e);if(role==='page'&&TPLX.page?.[kind])return TPLX.page[kind];return p?.[role]||(role==='page'?p?.footer:undefined)};
+const KEYCARD='.panel--deep,.metric,.tag--on,.quad>.cell.on,.layer.on,.ring>.core,.app .go,.pin,.choices [aria-pressed=true],.option.on,.table tfoot .on';
+// A pair whose colour and ground are both from their file is a note wherever the engine draws it; a chosen or ours side stays judged.
+const pairTheirsAt=(e,s,fg,bg)=>{
+  const F=hex(fg),G=hex(bg);
+  if(e){
+    const th=e.closest('.table thead th');
+    if(th&&TPLX.tableHead&&TPLX.tableHead.c===F&&(!TPLX.tableHead.g||TPLX.tableHead.g===G))return !!TPLX.tableHead.t;
+    if(e.closest(KEYCARD)){const kc=TPLX.keyCard||{};for(const p of [kc.ink,kc.em])if(p&&p.c===F)return !!p.t}
+    if(e.closest('.tpl-fixed')){for(const p of TPLX.fixed?.[slideKind(s)]||[])if(p.c===F)return !!p.t}
+    if(e.closest('.em')){const p=TPLX.emphasis?.[slideKind(s)];if(p&&p.c===F)return !!p.t}
+  }
+  const p=pairFor(e,s);
+  if(pairMatch(p,F,G))return !!p.t;
+  return false;
+};
+const pairTheirs=(s,fg,bg)=>{if(!s)return false;const F=hex(fg),G=hex(bg),kind=slideKind(s),p=TPL[kind];if(p&&Object.values(p).some(x=>x.t&&pairMatch(x,F,G)))return true;if(pairMatch(TPLX.page?.[kind],F,G))return !!TPLX.page[kind].t;return false};
 function figContrast(g,surface){
   const svg=$('svg',g);if(!svg)return null;const base=bgOf(g),shapes=$$('rect,circle,ellipse,polygon,path',svg).map(e=>{const c=col(getComputedStyle(e).fill);return c&&c[3]?[e,e.getBoundingClientRect(),c,parseFloat(getComputedStyle(e).opacity)||1]:null}).filter(Boolean);
   for(const t of $$('text',svg)){if(!t.textContent.trim())continue;const r=t.getBoundingClientRect();if(!r.width)continue;const cx=r.left+r.width/2,cy=r.top+r.height/2;let bg=base;
