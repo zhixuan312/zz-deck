@@ -1,34 +1,44 @@
 # zz-deck
 
-zz-deck is the zz-deck skill: it creates or revises a standalone offline HTML presentation for any product, company or topic, with the full document behind it in the same file. Use it for product demos, launches, proposals, reviews, spec walkthroughs, pitches and talks, with optional brand assets, speaker notes, reader remarks, a separate audience copy and print-to-PDF support. It includes ZZ Family presets. An agent makes a deck through the skill's commands, one step feeding the next: brief, document, draft, edit, build, check and hand over.
+zz-deck is a TypeScript npm package and agent skill: it creates or revises a standalone offline HTML presentation for any product, company or topic, with the full document behind it in the same file. Use it for product demos, launches, proposals, reviews, spec walkthroughs, pitches and talks, with optional brand assets, speaker notes, reader remarks, a separate audience copy and print-to-PDF support. It includes ZZ Family presets. An agent makes a deck through the skill's commands, one step feeding the next: brief, document, draft, edit, build, check and hand over.
 
-The built package needs no repository, network, Node or external Python modules. Run Python 3 from the package folder, and keep each talk in a new work folder outside it.
+The built deck needs no repository or network. Python is no longer needed.
 
-## Build the package
+## Layout
 
-From the repository root:
+- `packages/deck/`: the `zz-deck` npm package. Its TypeScript sources are in `packages/deck/src/`; `packages/deck/assets/` holds the viewer scripts and styles, fonts, family snapshot, skill documents and example stories; its build writes `packages/deck/payload/` and `packages/deck/dist/`.
+- `checks/`: the check scripts and their samples.
+- `scripts/`: `gen.sh` and the family snapshot script.
+- `out/`: everything a build or check writes. Never committed.
 
-```sh
-node src/build.mjs
-```
+## Build
 
-It writes the package to `out/zz-deck/`, its zip to `out/zz-deck.zip`, and a guidebook copy to `out/ZZ-Deck-Guidebook.html`. `sh scripts/gen.sh` builds the package and every sample into `out/`.
-
-## Run the commands
-
-From the built package folder (`out/zz-deck`), with `W` set to a work folder outside it:
+Requires Node 22.18 or newer. From the repository root:
 
 ```sh
-python3 assemble.py start --out $W
-python3 assemble.py outline $W/article.md
-python3 assemble.py draft $W/article.md --brief $W/brief.md --out $W/slides.html
-python3 assemble.py list
-python3 assemble.py show finding
-python3 assemble.py build $W/slides.html --doc $W/article.md --lang en-US --out $W/talk.html
-python3 assemble.py check $W/talk.html --shots $W/shots
-python3 assemble.py example product --lang en-US --out $W/example
+npm install
+npm run build
+npm run typecheck
 ```
 
-`start` writes `$W/brief.md`, five lines to fill first. `outline` prints every heading with its address and says whether the document can be included. `draft` writes one slide for each section. `list` and `show` give every layout and its markup. `build` puts the document whole into the file, and with `--doc` checks that every number on a slide is found in the sections its source line cites. `check` opens the built file in a Chrome-family browser already on the machine and prints what the file's own checks found. `example` writes a finished example of all of it: two stories, `talk` and `product`, each in `zh-CN` and `en-US`. They are fictional; read one for the standard and copy none of its names, facts or figures.
+`npm run build` compiles the package into `packages/deck/dist/` and builds its payload in `packages/deck/payload/`.
 
-See `src/SKILL.md` for the skill's full guide, `src/article.md` for the shape of a document and `src/figures.md` for figure data and limits.
+## Commands
+
+```sh
+npx zz-deck start --out $W
+npx zz-deck outline $W/article.md
+npx zz-deck draft $W/article.md --brief $W/brief.md --out $W/slides.html
+npx zz-deck list
+npx zz-deck show finding
+npx zz-deck build $W/slides.html --doc $W/article.md --lang en-US --out $W/talk.html
+npx zz-deck check $W/talk.html --shots $W/shots
+npx zz-deck example product --lang en-US --out $W/example
+npx zz-deck skill [--global]
+```
+
+`start` writes `$W/brief.md`, five lines to fill first. `outline` prints every heading with its address and says whether the document can be included. `draft` writes one slide for each section. `list` and `show` give every layout and its markup. `build` puts the document whole into the file, and with `--doc` checks that every number on a slide is found in the sections its source line cites. `check` opens the built file in a Chrome-family browser already on the machine and prints what the file's own checks found. `example` writes a finished example of all of it: two stories, `talk` and `product`, each in `zh-CN` and `en-US`. They are fictional; read one for the standard and copy none of its names, facts or figures. `skill` installs the skill into `.agents/skills/zz-deck` and `.claude/skills/zz-deck`, or with `--global` in the home folder.
+
+From this repository, `npm exec --workspace packages/deck -- zz-deck <command>` runs the built bin, or run `node packages/deck/dist/cli.js <command>`.
+
+See `packages/deck/README.md`, `packages/deck/assets/SKILL.md`, `packages/deck/assets/article.md` and `packages/deck/assets/figures.md` for the full guide.
