@@ -1,4 +1,4 @@
-// A first set of slides from the document, one for each section, ported from draft.py.
+// A first set of slides from the document, one for each section.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fail, pyOsError } from './fail.ts';
@@ -34,7 +34,7 @@ export function readBrief(filePath: string): Brief {
   let text: string;
   try { text = fs.readFileSync(filePath, 'utf8'); }
   catch (e) {
-    fail(`Cannot read the brief ${filePath}. ${pyOsError(e, filePath)}\nMake one with: npx zz-deck start --out ${path.dirname(filePath)}`);
+    fail(`Cannot read the brief ${filePath}. ${pyOsError(e, filePath)}\nMake one with: npx zz-deck deck start --out ${path.dirname(filePath)}`);
   }
   text = text.replace(/<!--.*?-->/gs, '');
   const brief: Partial<Brief> & Record<string, unknown> = {};
@@ -279,7 +279,7 @@ export function draft(args: DraftArgs): void {
   const first = firstIdx >= 0 ? firstIdx : document.parts.length;
   const above = document.parts.slice(0, first).some((p) => p[0] !== 'h');
   if (n <= 2) {
-    console.log('No slide was drafted between the cover and the close: the document has no section a slide could take. Give the article a heading for each claim and draft again, or write the slides yourself with show.');
+    console.log('No slide was drafted between the cover and the close: the document has no section a slide could take. Give the article a heading for each claim and draft again, or write the slides yourself with npx zz-deck layouts.');
   }
   console.log('Still for you, because no command can do them:');
   if (left.length) {
@@ -308,6 +308,6 @@ export function draft(args: DraftArgs): void {
   console.log('- Add speaker notes where the speaker needs a transition or a qualification.');
   const parent = path.dirname(out);
   const talk = parent === '.' ? 'talk.html' : path.join(parent, 'talk.html');
-  console.log(`Then: npx zz-deck build ${args.out} --doc ${args.doc} --lang ${brief.Language} --out ${talk}`);
+  console.log(`Then: npx zz-deck deck build ${args.out} --doc ${args.doc} --lang ${brief.Language} --out ${talk}`);
 }
 

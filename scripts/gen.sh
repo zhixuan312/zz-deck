@@ -7,13 +7,13 @@ cd "$S"; npm run build --workspace packages/deck | tail -1
 rm -rf "$O/work"; mkdir -p "$O/work"
 zd() { node "$ZD" "$@"; }
 for l in zh-CN en-US; do for s in talk product; do zd example $s --lang $l --out "$O/work/$s.$l" >/dev/null; done; done
-zd build "$O/work/talk.zh-CN/slides.html" --doc "$O/work/talk.zh-CN/article.md" --lang zh-CN --out "$O/sample.html" --audience-out "$O/share.html" >/dev/null
-zd build "$O/work/talk.en-US/slides.html" --doc "$O/work/talk.en-US/article.md" --lang en-US --out "$O/en.html" >/dev/null
+zd deck build "$O/work/talk.zh-CN/slides.html" --doc "$O/work/talk.zh-CN/article.md" --lang zh-CN --out "$O/sample.html" --audience-out "$O/share.html" >/dev/null
+zd deck build "$O/work/talk.en-US/slides.html" --doc "$O/work/talk.en-US/article.md" --lang en-US --out "$O/en.html" >/dev/null
 for l in zh-CN en-US; do cp "$M/dock/brand.json" "$M/dock/dockline.svg" "$O/work/product.$l/"; done
-zd build "$O/work/product.zh-CN/slides.html" --doc "$O/work/product.zh-CN/article.md" --lang zh-CN --brand "$O/work/product.zh-CN/brand.json" --out "$O/Dockline.html" >/dev/null
-zd build "$O/work/product.en-US/slides.html" --doc "$O/work/product.en-US/article.md" --lang en-US --brand "$O/work/product.en-US/brand.json" --out "$O/Dockline-EN.html" >/dev/null
-zd build "$M/plain.html" --lang en-US --doc "$M/memo.md" --out "$O/Memo.html" >/dev/null
-zd build "$M/plain.html" --title "Handbook" --lang en-US --doc "$M/big.md" --out "$O/Big.html" >/dev/null
-zd build "$M/plain.html" --lang en-US --out "$O/SlidesOnly.html" >/dev/null
+zd deck build "$O/work/product.zh-CN/slides.html" --doc "$O/work/product.zh-CN/article.md" --lang zh-CN --brand "$O/work/product.zh-CN/brand.json" --out "$O/Dockline.html" >/dev/null
+zd deck build "$O/work/product.en-US/slides.html" --doc "$O/work/product.en-US/article.md" --lang en-US --brand "$O/work/product.en-US/brand.json" --out "$O/Dockline-EN.html" >/dev/null
+zd deck build "$M/plain.html" --lang en-US --doc "$M/memo.md" --out "$O/Memo.html" >/dev/null
+zd deck build "$M/plain.html" --title "Handbook" --lang en-US --doc "$M/big.md" --out "$O/Big.html" >/dev/null
+zd deck build "$M/plain.html" --lang en-US --out "$O/SlidesOnly.html" >/dev/null
 cp "$S/packages/deck/payload/deck-guidebook.html" "$O/Guidebook.html"
 echo generated

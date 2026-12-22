@@ -1,6 +1,6 @@
 # Figures
 
-A figure is drawn from JSON by its **figure type**, the word in `data-fig` on a slide and after `figure` in the document. Each type has a **layout** that shows it on a slide. `npx zz-deck show <figure type or layout>` prints the exact JSON structure. The viewer computes coordinates. Write the title, the labels beside the data and a self-contained description in the audience's language.
+A figure is drawn from JSON by its **figure type**, the word in `data-fig` on a slide and after `figure` in the document. Each type has a **layout** that shows it on a slide. `npx zz-deck layouts <figure type or layout>` prints the exact JSON structure. The viewer computes coordinates. Write the title, the labels beside the data and a self-contained description in the audience's language.
 
 | Figure type | Layout | Data and constraints |
 |---|---|---|
@@ -12,9 +12,9 @@ A figure is drawn from JSON by its **figure type**, the word in `data-fig` on a 
 | `heat` | `heat` | Rows of nonnegative values with one value per column. Null shows a dash. Six tones of the selected palette show relative size. |
 | `waterfall` | `bridge` | Check that the starting total plus every signed movement equals the final total. Use a table for totals below zero. |
 | `dots` | `dots` | One share, counted out: `{"value": 42, "total": 100, "cols": 10}`. `total` is the number of dots and `cols` the dots in a row, so a count such as 29 of 41 can be shown as it is. |
-| `scatter`, `funnel` | The layout of the same name | Run `show` for the explicit scales, denominators and successive stages. Give the audience the exact figures when the picture alone cannot show them. |
+| `scatter`, `funnel` | The layout of the same name | Run `layouts` for the explicit scales, denominators and successive stages. Give the audience the exact figures when the picture alone cannot show them. |
 | `radar` | `profiles` | Two profiles over the same five or six axes, each with an explicit scale. |
-| `gantt`, `sequence`, `loop` | The layout of the same name | Process diagrams. Run `show` for the structure. |
+| `gantt`, `sequence`, `loop` | The layout of the same name | Process diagrams. Run `layouts` for the structure. |
 | `venn` | `overlap` | Two or three circles. Name the overlap. |
 | `map` | `lanes`, `states`, `tree`, `flow`, `entities` | A grid, with each node's `at` field holding a column and row index. Write the nodes in the order a person should read them: a phone shows them as a list in that order. |
 

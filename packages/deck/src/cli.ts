@@ -11,26 +11,32 @@ import { Document } from './markdown.ts';
 import { pyResolve } from './py.ts';
 import { meta, PAYLOAD, VERSION } from './config.ts';
 
+const DECK_STEP_LINES = `  npx zz-deck deck start --out <dir>
+      Begin a talk: a work folder with brief.md, five lines to fill first.
+  npx zz-deck deck outline <doc>
+      The document's headings, each with its address, and its shapes.
+  npx zz-deck deck draft <doc> --brief <file> --out <file>
+      A first set of slides from the document, one for each section.
+  npx zz-deck deck build <slides.html> --doc <article.md> --lang <tag> --out <file> [--audience-out <file>]
+      One offline file from the slides and the document.
+  npx zz-deck deck check <file> [--shots <dir>]
+      Measure every slide of a built file in a browser on this machine.`;
+
+const DECK_HELP = `zz-deck deck ${VERSION}
+
+${DECK_STEP_LINES}`;
+
 const HELP = `zz-deck ${VERSION}
 
-  npx zz-deck start --out <dir>
-      Begin a talk: a work folder with brief.md, five lines to fill first.
-  npx zz-deck outline <doc>
-      The document's headings, each with its address, and its shapes.
-  npx zz-deck draft <doc> --brief <file> --out <file>
-      A first set of slides from the document, one for each section.
-  npx zz-deck build <slides.html> --doc <article.md> --lang <tag> --out <file> [--audience-out <file>]
-      One offline file from the slides and the document.
-  npx zz-deck check <file> [--shots <dir>]
-      Measure every slide of a built file in a browser on this machine.
-  npx zz-deck list [word]
-      Every layout: id, name, when to use it, its limits.
-  npx zz-deck show <id>...
-      The markup of a layout, or of the layout that draws a figure type.
+${DECK_STEP_LINES}
+  npx zz-deck layouts [name]
+      Every layout with its use and limits; with a name, the markup of that layout, or of the layout that draws a figure type.
   npx zz-deck example <talk|product> --lang <zh-CN|en-US> --out <dir>
       A finished example to read: brief, article, slides.
   npx zz-deck skill [--global]
       Install the agent skill in this project, or with --global in your home folder.
+  npx zz-deck template
+      Reserved: comes in a later version.
 
   zz-deck --version`;
 
@@ -83,9 +89,9 @@ function required(values: Record<string, string | boolean>, flags: string[]): vo
   if (missing.length) argFail(`error: the following arguments are required: ${missing.join(', ')}`);
 }
 
-const BUILD_HELP = `usage: zz-deck build [-h] [--title TITLE] --out OUT [--audience-out AUDIENCE_OUT]
-                    [--lang LANG] [--product {${meta().products.join(',')}} | --brand FILE]
-                    [--doc FILE] [--doc-lang DOC_LANG] slides
+const BUILD_HELP = `usage: zz-deck deck build [-h] [--title TITLE] --out OUT [--audience-out AUDIENCE_OUT]
+                         [--lang LANG] [--product {${meta().products.join(',')}} | --brand FILE]
+                         [--doc FILE] [--doc-lang DOC_LANG] slides
 
 One offline file from the slides and the document
 
@@ -161,8 +167,8 @@ function commandStart(out: string): void {
   fs.writeFileSync(brief, BRIEF_FILE, 'utf8');
   console.log(`${pyResolve(brief)}\nFill its five lines from the material, and ask the user for a line the material does not give.\n`
     + `Then write ${article}, or take the document the user supplied as it is, and run these two in order:\n`
-    + `  npx zz-deck outline ${article}\n`
-    + `  npx zz-deck draft ${article} --brief ${brief} --out ${slides}`);
+    + `  npx zz-deck deck outline ${article}\n`
+    + `  npx zz-deck deck draft ${article} --brief ${brief} --out ${slides}`);
 }
 
 function commandExample(story: string, lang: string, out: string): void {
@@ -178,17 +184,15 @@ function commandExample(story: string, lang: string, out: string): void {
   const brand = files.includes('brand.json') ? ` --brand ${path.join(p, 'brand.json')}` : '';
   const slides = path.join(p, 'slides.html'), article = path.join(p, 'article.md'), talk = path.join(p, 'talk.html');
   console.log(`A finished example in ${pyResolve(p)}: ${files.join(', ')}. It is fictional. Read it for the standard, and copy none of its facts.\n`
-    + `  npx zz-deck build ${slides} --doc ${article} --lang ${lang}${brand} --out ${talk}`);
+    + `  npx zz-deck deck build ${slides} --doc ${article} --lang ${lang}${brand} --out ${talk}`);
 }
 
-function commandList(filter: string): void {
+function commandList(): void {
   const { slides } = guide();
   let chapter: string | null = null;
   const order = [...new Set(slides.map((s) => s.chapter))];
   const sorted = [...slides].sort((a, b) => order.indexOf(a.chapter) - order.indexOf(b.chapter));
   for (const s of sorted) {
-    const hay = [s.id, s.chapter, s.layout, s.use].join(' ').toLowerCase();
-    if (!hay.includes(filter.toLowerCase())) continue;
     if (s.chapter !== chapter) {
       chapter = s.chapter;
       console.log(`\n${chapter}`);
@@ -204,7 +208,7 @@ function commandShow(ids: string[]): void {
   slides.forEach((s, k) => byId.set(s.id, [s, sections[k] ?? '']));
   for (const raw of ids) {
     const id = byId.has(raw) ? raw : (meta().figureLayout[raw] ?? raw);
-    if (!byId.has(id)) fail(`No layout or figure type "${id}". Run: npx zz-deck list`);
+    if (!byId.has(id)) fail(`No layout or figure type "${id}". Run: npx zz-deck layouts`);
     const [s, sec] = byId.get(id)!;
     const x = sec.replace(/<svg viewBox=.*?<\/svg>/gs, '<img src="picture.jpg" alt="What the picture shows">');
     console.log(`<!-- Layout ${s.id}: ${s.layout}. Use it when: ${s.use} Choose another when: ${s.avoid} Limits: ${s.limits} -->\n${x}\n`);
@@ -224,36 +228,35 @@ function commandSkill(global: boolean): void {
   console.log(`To follow it now, read ${skill} and the references beside it: it says how to build what was asked and when it is done.`);
 }
 
-function main(argv: string[]): void {
-  if (!argv.length) { console.log(HELP); throw new CliExit('', 1); }
-  if (argv[0] === '--version' || argv[0] === '-v') { console.log(VERSION); return; }
-  if (argv[0] === '--help' || argv[0] === '-h') { console.log(HELP); return; }
-  if (argv[0] === '--') argv = argv.slice(1);
-  const command = argv[0]!;
-  const rest = argv.slice(1);
-  if (command === 'start') {
-    const a = parseArgs(rest, { '--out': 'value' });
-    if (a.help) { console.log('usage: zz-deck start [-h] --out DIR'); return; }
+function deckCommand(rest: string[]): void {
+  if (rest[0] === '--') rest = rest.slice(1);
+  if (!rest.length) { console.log(DECK_HELP); throw new CliExit('', 1); }
+  if (rest[0] === '--help' || rest[0] === '-h') { console.log(DECK_HELP); return; }
+  const step = rest[0]!;
+  const args = rest.slice(1);
+  if (step === 'start') {
+    const a = parseArgs(args, { '--out': 'value' });
+    if (a.help) { console.log('usage: zz-deck deck start [-h] --out DIR'); return; }
     requirePos(a.pos, 0, ''); required(a.values, ['--out']);
     commandStart(a.values['--out'] as string);
     return;
   }
-  if (command === 'outline') {
-    const a = parseArgs(rest, {});
-    if (a.help) { console.log('usage: zz-deck outline [-h] doc'); return; }
+  if (step === 'outline') {
+    const a = parseArgs(args, {});
+    if (a.help) { console.log('usage: zz-deck deck outline [-h] doc'); return; }
     requirePos(a.pos, 1, 'doc');
     commandOutline(a.pos[0]!);
     return;
   }
-  if (command === 'draft') {
-    const a = parseArgs(rest, { '--brief': 'value', '--out': 'value' });
-    if (a.help) { console.log('usage: zz-deck draft [-h] doc --brief FILE --out FILE'); return; }
+  if (step === 'draft') {
+    const a = parseArgs(args, { '--brief': 'value', '--out': 'value' });
+    if (a.help) { console.log('usage: zz-deck deck draft [-h] doc --brief FILE --out FILE'); return; }
     requirePos(a.pos, 1, 'doc'); required(a.values, ['--brief', '--out']);
     draft({ doc: a.pos[0]!, brief: a.values['--brief'] as string, out: a.values['--out'] as string });
     return;
   }
-  if (command === 'build') {
-    const a = parseArgs(rest, { '--title': 'value', '--out': 'value', '--audience-out': 'value', '--lang': 'value', '--product': 'value', '--brand': 'value', '--doc': 'value', '--doc-lang': 'value' });
+  if (step === 'build') {
+    const a = parseArgs(args, { '--title': 'value', '--out': 'value', '--audience-out': 'value', '--lang': 'value', '--product': 'value', '--brand': 'value', '--doc': 'value', '--doc-lang': 'value' });
     if (a.help) { console.log(BUILD_HELP); return; }
     requirePos(a.pos, 1, 'slides');
     if (a.values['--product'] !== undefined && a.values['--brand'] !== undefined) argFail('error: argument --brand: not allowed with argument --product');
@@ -268,25 +271,33 @@ function main(argv: string[]): void {
     });
     return;
   }
-  if (command === 'check') {
-    const a = parseArgs(rest, { '--shots': 'value' });
-    if (a.help) { console.log('usage: zz-deck check [-h] [--shots DIR] file'); return; }
+  if (step === 'check') {
+    const a = parseArgs(args, { '--shots': 'value' });
+    if (a.help) { console.log('usage: zz-deck deck check [-h] [--shots DIR] file'); return; }
     requirePos(a.pos, 1, 'file');
     check({ file: a.pos[0]!, shots: a.values['--shots'] as string | undefined });
     return;
   }
-  if (command === 'list') {
-    const a = parseArgs(rest, {});
-    if (a.help) { console.log('usage: zz-deck list [-h] [filter]'); return; }
-    if (a.pos.length > 1) argFail(`error: unrecognized arguments: ${a.pos.slice(1).join(' ')}`);
-    commandList(a.pos[0] ?? '');
+  console.error(`zz-deck: unknown command "deck ${step}"\n\n${DECK_HELP}`);
+  throw new CliExit('', 1);
+}
+
+function main(argv: string[]): void {
+  if (!argv.length) { console.log(HELP); throw new CliExit('', 1); }
+  if (argv[0] === '--version' || argv[0] === '-v') { console.log(VERSION); return; }
+  if (argv[0] === '--help' || argv[0] === '-h') { console.log(HELP); return; }
+  if (argv[0] === '--') argv = argv.slice(1);
+  const command = argv[0]!;
+  const rest = argv.slice(1);
+  if (command === 'deck') {
+    deckCommand(rest);
     return;
   }
-  if (command === 'show') {
+  if (command === 'layouts') {
     const a = parseArgs(rest, {});
-    if (a.help) { console.log('usage: zz-deck show [-h] ids [ids ...]'); return; }
-    if (!a.pos.length) argFail('error: the following arguments are required: ids');
-    commandShow(a.pos);
+    if (a.help) { console.log('usage: zz-deck layouts [-h] [name ...]'); return; }
+    if (!a.pos.length) commandList();
+    else commandShow(a.pos);
     return;
   }
   if (command === 'example') {
@@ -308,6 +319,10 @@ function main(argv: string[]): void {
     requirePos(a.pos, 0, '');
     commandSkill(Boolean(a.values['--global']));
     return;
+  }
+  if (command === 'template') {
+    console.log('zz-deck template comes in a later version.');
+    throw new CliExit('', 1);
   }
   console.error(`zz-deck: unknown command "${command}"\n\n${HELP}`);
   throw new CliExit('', 1);

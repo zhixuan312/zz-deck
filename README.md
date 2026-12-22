@@ -4,6 +4,8 @@ zz-deck is a TypeScript npm package and agent skill: it creates or revises a sta
 
 The built deck needs no repository or network. Python is no longer needed.
 
+Run directly, without an agent, the commands give you a first draft: fill the brief's five lines yourself; `deck draft` leaves a TO DO slide for each section no layout fits, and `deck build` refuses those until they are settled in the HTML. Turning each slide into one claim is the agent's work.
+
 ## Layout
 
 - `packages/deck/`: the `zz-deck` npm package. Its TypeScript sources are in `packages/deck/src/`; `packages/deck/assets/` holds the viewer scripts and styles, fonts, family snapshot, skill documents and example stories; its build writes `packages/deck/payload/` and `packages/deck/dist/`.
@@ -26,18 +28,19 @@ npm run typecheck
 ## Commands
 
 ```sh
-npx zz-deck start --out $W
-npx zz-deck outline $W/article.md
-npx zz-deck draft $W/article.md --brief $W/brief.md --out $W/slides.html
-npx zz-deck list
-npx zz-deck show finding
-npx zz-deck build $W/slides.html --doc $W/article.md --lang en-US --out $W/talk.html
-npx zz-deck check $W/talk.html --shots $W/shots
+npx zz-deck deck start --out $W
+npx zz-deck deck outline $W/article.md
+npx zz-deck deck draft $W/article.md --brief $W/brief.md --out $W/slides.html
+npx zz-deck layouts
+npx zz-deck layouts finding
+npx zz-deck deck build $W/slides.html --doc $W/article.md --lang en-US --out $W/talk.html
+npx zz-deck deck check $W/talk.html --shots $W/shots
 npx zz-deck example product --lang en-US --out $W/example
 npx zz-deck skill [--global]
+npx zz-deck template
 ```
 
-`start` writes `$W/brief.md`, five lines to fill first. `outline` prints every heading with its address and says whether the document can be included. `draft` writes one slide for each section. `list` and `show` give every layout and its markup. `build` puts the document whole into the file, and with `--doc` checks that every number on a slide is found in the sections its source line cites. `check` opens the built file in a Chrome-family browser already on the machine and prints what the file's own checks found. `example` writes a finished example of all of it: two stories, `talk` and `product`, each in `zh-CN` and `en-US`. They are fictional; read one for the standard and copy none of its names, facts or figures. `skill` installs the skill into `.agents/skills/zz-deck` and `.claude/skills/zz-deck`, or with `--global` in the home folder.
+`deck start` writes `$W/brief.md`, five lines to fill first. `deck outline` prints every heading with its address and says whether the document can be included. `deck draft` writes one slide for each section. `layouts` gives every layout and its markup. `deck build` puts the document whole into the file, and with `--doc` checks that every number on a slide is found in the sections its source line cites. `deck check` opens the built file in a Chrome-family browser already on the machine and prints what the file's own checks found. `example` writes a finished example of all of it: two stories, `talk` and `product`, each in `zh-CN` and `en-US`. They are fictional; read one for the standard and copy none of its names, facts or figures. `skill` installs the skill into `.agents/skills/zz-deck` and `.claude/skills/zz-deck`, or with `--global` in the home folder. `template` is reserved and comes in a later version.
 
 From this repository, `npm exec --workspace packages/deck -- zz-deck <command>` runs the built bin, or run `node packages/deck/dist/cli.js <command>`.
 

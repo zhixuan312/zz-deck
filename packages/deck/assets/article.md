@@ -42,7 +42,7 @@ The build reads headings, paragraphs, nested and task lists, tables, block quote
 
 ## Give each thought its shape
 
-A reader takes in a shape faster than a paragraph. The document view draws each block by the shape you wrote it in, and `draft` gives each section the slide its shape fills. So choose the Markdown that matches what the thought is. Write plain Markdown. Add no HTML and no styling.
+A reader takes in a shape faster than a paragraph. The document view draws each block by the shape you wrote it in, and `deck draft` gives each section the slide its shape fills. So choose the Markdown that matches what the thought is. Write plain Markdown. Add no HTML and no styling.
 
 | The thought is | Write it as | The reader sees |
 |---|---|---|
@@ -70,7 +70,7 @@ Parcels returned unclaimed each week: 212, 198, 224 and 231.
 ```
 ````
 
-The word after `figure` is the figure's type: `columns`, `bars`, `line`, `stacked`, `grouped`, `waterfall`, `heat`, `scatter`, `radar`, `dots` or `funnel`. The first lines are one sentence that says what the figure shows, with its numbers. It is drawn above the chart and read aloud by a screen reader. The JSON follows, in the same structure the slides use: run `npx zz-deck show bars` with a figure type for its structure, and read [Figures](figures.md) for its limits. Every number in a figure also stands in the text or in a table of the same section, with its source. Never draw a number the material does not hold. A sum or a share you work out from the user's own numbers may be shown, with the word "calculated" beside it.
+The word after `figure` is the figure's type: `columns`, `bars`, `line`, `stacked`, `grouped`, `waterfall`, `heat`, `scatter`, `radar`, `dots` or `funnel`. The first lines are one sentence that says what the figure shows, with its numbers. It is drawn above the chart and read aloud by a screen reader. The JSON follows, in the same structure the slides use: run `npx zz-deck layouts bars` with a figure type for its structure, and read [Figures](figures.md) for its limits. Every number in a figure also stands in the text or in a table of the same section, with its source. Never draw a number the material does not hold. A sum or a share you work out from the user's own numbers may be shown, with the word "calculated" beside it.
 
 ### The reader's map
 
@@ -78,14 +78,14 @@ The contents are drawn as a tree, so the structure of the headings is the map a 
 
 - The main line is the second-level headings. Keep them few, and make each one a step of the argument.
 - What explains, qualifies or details a step goes under it as a third-level heading. It then hangs off that step as a branch, and a reader who wants only the main line can pass it.
-- When sections are numbered, write "section 4" in the text to point at one. The document view turns those words into a link and lists, beside each section, what it points to and what points to it. In a document without numbers, link the heading: `[the evidence](#the-evidence)`. `outline` prints each heading's address as `#/doc/the-evidence`: a slide links to that whole address, and the article to the part after `/doc/`, with `#` before it. The address is the heading in lower case, with punctuation removed and spaces as hyphens, so "1,240 sales" becomes `1240-sales`. A link in the article to a heading that does not exist is kept as plain words, and the build says how many there were.
+- When sections are numbered, write "section 4" in the text to point at one. The document view turns those words into a link and lists, beside each section, what it points to and what points to it. In a document without numbers, link the heading: `[the evidence](#the-evidence)`. `deck outline` prints each heading's address as `#/doc/the-evidence`: a slide links to that whole address, and the article to the part after `/doc/`, with `#` before it. The address is the heading in lower case, with punctuation removed and spaces as hyphens, so "1,240 sales" becomes `1240-sales`. A link in the article to a heading that does not exist is kept as plain words, and the build says how many there were.
 - A reader sees how long each section takes. Split a section that runs past ten minutes.
 
 ## Before the slides
 
-1. Run `npx zz-deck outline $W/article.md` and read only the headings. They should make the argument in order. Fix every list it reports as left plain that has a shape, and every link it kept as plain words.
+1. Run `npx zz-deck deck outline $W/article.md` and read only the headings. They should make the argument in order. Fix every list it reports as left plain that has a shape, and every link it kept as plain words.
 2. Read each number. Check its unit, period, denominator and source against the user's material.
 3. Trace each conclusion back to its evidence. Remove a conclusion nothing supports, or mark it as an assumption.
 4. Show the user the article when they have time to read it. In the handover, say that you wrote it from their material and name what you could not verify.
-5. Run `draft`. A section whose slide is marked TO DO is prose alone: it has a list, a table or a figure hiding in it, it belongs to the section beside it, or the talk does not need it.
+5. Run `deck draft`. A section whose slide is marked TO DO is prose alone: it has a list, a table or a figure hiding in it, it belongs to the section beside it, or the talk does not need it.
 6. After the first build, open the document view as a reader will see it. A section that is one wall of text is two sections, or one of the shapes above.

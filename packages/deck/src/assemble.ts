@@ -1,4 +1,4 @@
-// Build one offline file from the slides and the document, and the shared page checks, ported from assemble.py.
+// Build one offline file from the slides and the document, and the shared page checks.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fail, pyOsError } from './fail.ts';
@@ -319,7 +319,7 @@ export function build(args: BuildArgs): void {
   for (const [number, anchor] of parsed.cites) {
     if (!document) wrong.push(`Slide ${number} links to the document. Add --doc with its Markdown file.`);
     else if (anchor && !known.has(anchor)) {
-      wrong.push(`Slide ${number} links to "#/doc/${anchor}", which is not a heading. Run: npx zz-deck outline ${args.doc}`);
+      wrong.push(`Slide ${number} links to "#/doc/${anchor}", which is not a heading. Run: npx zz-deck deck outline ${args.doc}`);
     }
   }
   let base = fs.readFileSync(path.join(PAYLOAD, 'deck-chassis.html'), 'utf8');
@@ -360,5 +360,5 @@ export function build(args: BuildArgs): void {
     console.log(document.report().join('\n'));
     console.log(said.join('\n'));
   }
-  console.log(`Then: npx zz-deck check ${args.out} --shots ${path.join(path.dirname(args.out), 'shots')}`);
+  console.log(`Then: npx zz-deck deck check ${args.out} --shots ${path.join(path.dirname(args.out), 'shots')}`);
 }
