@@ -33,27 +33,70 @@ function decodeEntities(text: string): string {
     .replace(/&(amp|lt|gt|quot|apos|colon|Tab|NewLine);/gi, (_m, e: string) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", colon: ':', tab: '\t', newline: '\n' } as Record<string, string>)[e.toLowerCase()] ?? '');
 }
 const SAFE_SVG_TAGS = new Set(['svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'defs', 'lineargradient', 'radialgradient', 'stop', 'clippath', 'mask', 'use', 'title', 'desc', 'text', 'tspan', 'symbol', 'pattern']);
-function unsafeSvg(text: string): boolean {
-  let t = decodeEntities(text);
-  t = decodeEntities(t);
-  if (/<!\s*(DOCTYPE|ENTITY)\b/i.test(t)) return true;
-  if (/<\s*(script|foreignObject|iframe|object|embed|handler)\b/i.test(t)) return true;
-  if (/[\s/]on[a-z0-9_-]*\s*=/i.test(t)) return true;
-  const tags = [...t.matchAll(/<\s*\/?\s*([A-Za-z_][\w:.-]*)([^>]*)>/g)];
-  if (!tags.length) return true;
-  for (const m of tags) {
-    const name = m[1]!.toLowerCase().replace(/^.*:/, '');
-    if (!SAFE_SVG_TAGS.has(name)) return true;
-    const attrs = m[2] ?? '';
-    if (/\b(?:xlink:)?href\s*=\s*("([^"]*)"|'([^']*)')/i.test(attrs)) {
-      const h = /\b(?:xlink:)?href\s*=\s*("([^"]*)"|'([^']*)')/i.exec(attrs)!;
-      const val = (h[2] ?? h[3] ?? '').trim();
-      if (val && !val.startsWith('#')) return true;
+const SAFE_SVG_ATTRS = new Set(['xmlns', 'xmlns:xlink', 'xml:space', 'viewbox', 'width', 'height', 'role', 'aria-label', 'aria-hidden', 'focusable', 'fill', 'fill-rule', 'fill-opacity', 'clip-rule', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-opacity', 'opacity', 'class', 'id', 'd', 'points', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'transform', 'offset', 'stop-color', 'stop-opacity', 'gradientunits', 'gradienttransform', 'spreadmethod', 'fx', 'fy', 'fr', 'patternunits', 'patterncontentunits', 'patterntransform', 'clippathunits', 'maskunits', 'maskcontentunits', 'preserveaspectratio', 'font-family', 'font-size', 'font-weight', 'font-style', 'letter-spacing', 'text-anchor', 'dominant-baseline', 'dx', 'dy', 'version', 'href', 'xlink:href']);
+interface SvgToken { name: string; closing: boolean; self: boolean; attrs: { name: string; value: string }[] }
+function tokenizeSvg(text: string): SvgToken[] | null {
+  if (/<!(?!\-\-)/.test(text)) return null;
+  const tags: SvgToken[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const lt = text.indexOf('<', i);
+    if (lt < 0) break;
+    if (text.startsWith('<!--', lt)) { const e = text.indexOf('-->', lt + 4); if (e < 0) return null; i = e + 3; continue; }
+    if (text.startsWith('<?', lt)) { const e = text.indexOf('?>', lt + 2); if (e < 0) return null; i = e + 2; continue; }
+    let j = lt + 1, closing = false;
+    if (text[j] === '/') { closing = true; j++; }
+    const nm = /^[A-Za-z_][\w:.-]*/.exec(text.slice(j));
+    if (!nm) return null;
+    const name = nm[0]; j += name.length;
+    const attrs: { name: string; value: string }[] = [];
+    let self = false, closed = false;
+    while (j < text.length) {
+      while (j < text.length && /\s/.test(text[j]!)) j++;
+      if (text[j] === '>') { j++; closed = true; break; }
+      if (text[j] === '/' && text[j + 1] === '>') { self = true; j += 2; closed = true; break; }
+      if (text[j] === '/') return null;
+      const am = /^[A-Za-z_][\w:.-]*/.exec(text.slice(j));
+      if (!am) return null;
+      const an = am[0]; j += an.length;
+      while (j < text.length && /\s/.test(text[j]!)) j++;
+      if (text[j] !== '=') return null;
+      j++;
+      while (j < text.length && /\s/.test(text[j]!)) j++;
+      const q = text[j];
+      if (q !== '"' && q !== "'") return null;
+      j++;
+      const qe = text.indexOf(q, j);
+      if (qe < 0) return null;
+      attrs.push({ name: an, value: text.slice(j, qe) });
+      j = qe + 1;
     }
-    const decodedAttrs = decodeEntities(attrs);
-    if (/(?:javascript|vbscript)\s*:|data\s*:\s*text\/html|expression\s*\(/i.test(decodedAttrs)) return true;
+    if (!closed) return null;
+    tags.push({ name, closing, self, attrs });
+    i = j;
   }
-  return /(?:javascript|vbscript)\s*:|data\s*:\s*text\/html/i.test(t);
+  return tags;
+}
+function unsafeSvg(text: string): boolean {
+  const decoded = decodeEntities(decodeEntities(text));
+  const tags = tokenizeSvg(decoded);
+  if (!tags || !tags.length) return true;
+  let depth = 0, rootSeen = false;
+  for (const t of tags) {
+    const lname = t.name.toLowerCase().replace(/^.*:/, '');
+    if (!SAFE_SVG_TAGS.has(lname)) return true;
+    if (t.closing) { depth--; if (depth < 0) return true; continue; }
+    if (!rootSeen) { if (lname !== 'svg') return true; rootSeen = true; }
+    if (!t.self) depth++;
+    for (const a of t.attrs) {
+      const an = a.name.toLowerCase();
+      if (!SAFE_SVG_ATTRS.has(an)) return true;
+      const val = decodeEntities(a.value);
+      if (/(?:javascript|vbscript)\s*:|data\s*:\s*text\/html|expression\s*\(/i.test(val)) return true;
+      if ((an === 'href' || an === 'xlink:href') && val.trim() && !val.trim().startsWith('#')) return true;
+    }
+  }
+  return depth !== 0 || !rootSeen;
 }
 
 function readForCheck(dir: string): { raw: Raw; issues: Issue[] } {
