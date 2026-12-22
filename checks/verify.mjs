@@ -76,6 +76,13 @@ try {
     await p.keyboard.press('?'); await p.waitForTimeout(150); seen.docList = await held('#keys'); await p.keyboard.press('?'); await p.waitForTimeout(100);
     const found = Object.fromEntries(Object.entries(seen).map(([k, text]) => [k, hits(text)]).filter(([, v]) => v.length));
     ok('on a zh-CN deck the opening page, the bar and the ? list hold no English words of the table', !Object.keys(found).length, JSON.stringify(found));
+    // Previous and Next name the step for the view they are in, and return to the slide words after the document.
+    const arrows = () => p.evaluate(() => ['prev', 'next'].map((a) => { const b = document.querySelector(`#bar [data-do="${a}"]`); return [b.getAttribute('aria-label'), b.title]; }));
+    const slidesWords = [['上一页', '上一页 (←)'], ['下一页', '下一页 (→)']], docWords = [['上一节', '上一节 (←)'], ['下一节', '下一节 (→)']];
+    await go('sample.html'); await p.keyboard.press('Enter'); await p.waitForTimeout(150);
+    const round = [await arrows()];
+    for (let i = 0; i < 3; i++) { await p.keyboard.press('d'); await p.waitForTimeout(250); round.push(await arrows()); }
+    ok('on a zh-CN deck Previous and Next are the slide words again after the document', JSON.stringify(round) === JSON.stringify([slidesWords, docWords, slidesWords, docWords]), JSON.stringify(round));
   });
 
   await step('remarks', async () => {

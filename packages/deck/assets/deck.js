@@ -164,10 +164,11 @@ const copyLabel=(act,name)=>{
   b.innerHTML=face(act,name);
 };
 // Previous and Next name the step in the view they are in: slides or the document.
+// W.prev and W.next stay the slide words; the document view uses its own words instead of overwriting them.
 const stepLabel=v=>{
   for(const a of ['prev','next']){
-    const w=W[a+(v==='doc'?'Doc':'')];if(w===undefined||W[a]===w)continue;
-    W[a]=w;const b=control(a);b.setAttribute('aria-label',w);b.title=`${w} (${keyName(keys[a])})`;
+    const w=v==='doc'?W[a+'Doc']:W[a],b=control(a);
+    b.setAttribute('aria-label',w);b.title=`${w} (${keyName(keys[a])})`;
   }
 };
 let at=0,mode='slide',tab='contents',opener=null,query='',pending=false;
