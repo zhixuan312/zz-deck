@@ -71,6 +71,8 @@ refused "refuses a value that is not a colour" "$T/value-format" "look.json: mat
 refused "refuses a picture path outside the look folder" "$T/path-outside" "look.json: material.logos.light:.*inside the look folder"
 refused "refuses a symbolic link inside the look folder" "$T/path-outside" "look.json: source.files:.*symbolic link"
 refused "refuses an inline SVG logo with a script" "$T/unsafe-svg" "look.json: material.logos.light:.*inline SVG logo"
+refused "refuses an inline SVG logo with an onload attribute" "$T/unsafe-svg-onload" "look.json: material.logos.light:.*inline SVG logo"
+refused "refuses an inline SVG logo with an entity-encoded link" "$T/unsafe-svg-entity" "look.json: material.logos.light:.*inline SVG logo"
 out="$(zz-deck deck build "$S/checks/samples/plain.html" --doc "$S/checks/samples/memo.md" --lang en-US --template "$T/value-format" --out "$V/injection.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'template check refused' && [ ! -f "$V/injection.html" ]; then echo "ok    deck build refuses a template that template check refuses"; else echo "FAIL  deck build template check: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 # A read pair under the standard passes with a note, and does not refuse.

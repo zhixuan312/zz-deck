@@ -26,8 +26,34 @@ function isHexColour(v: string): boolean { return /^#([0-9a-f]{3,4}|[0-9a-f]{6}|
 function isColourValue(v: unknown): v is string { return typeof v === 'string' && (v === 'transparent' || isHexColour(v)); }
 function isSafeStack(v: unknown): boolean { return typeof v === 'string' && v.trim().length > 0 && /^[\p{L}\p{N} _,"'().-]+$/u.test(v); }
 function isSafeLength(v: unknown): boolean { return typeof v === 'string' && /^[0-9a-zA-Z.%()/\s,+-]+$/.test(v); }
+function decodeEntities(text: string): string {
+  return text
+    .replace(/&#x([0-9a-fA-F]+);?/g, (_m, h: string) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);?/g, (_m, d: string) => String.fromCodePoint(Number(d)))
+    .replace(/&(amp|lt|gt|quot|apos|colon|Tab|NewLine);/gi, (_m, e: string) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", colon: ':', tab: '\t', newline: '\n' } as Record<string, string>)[e.toLowerCase()] ?? '');
+}
+const SAFE_SVG_TAGS = new Set(['svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'defs', 'lineargradient', 'radialgradient', 'stop', 'clippath', 'mask', 'use', 'title', 'desc', 'text', 'tspan', 'symbol', 'pattern']);
 function unsafeSvg(text: string): boolean {
-  return /<script\b|<foreignObject\b|\son[a-z]+\s*=|javascript:/i.test(text);
+  let t = decodeEntities(text);
+  t = decodeEntities(t);
+  if (/<!\s*(DOCTYPE|ENTITY)\b/i.test(t)) return true;
+  if (/<\s*(script|foreignObject|iframe|object|embed|handler)\b/i.test(t)) return true;
+  if (/[\s/]on[a-z0-9_-]*\s*=/i.test(t)) return true;
+  const tags = [...t.matchAll(/<\s*\/?\s*([A-Za-z_][\w:.-]*)([^>]*)>/g)];
+  if (!tags.length) return true;
+  for (const m of tags) {
+    const name = m[1]!.toLowerCase().replace(/^.*:/, '');
+    if (!SAFE_SVG_TAGS.has(name)) return true;
+    const attrs = m[2] ?? '';
+    if (/\b(?:xlink:)?href\s*=\s*("([^"]*)"|'([^']*)')/i.test(attrs)) {
+      const h = /\b(?:xlink:)?href\s*=\s*("([^"]*)"|'([^']*)')/i.exec(attrs)!;
+      const val = (h[2] ?? h[3] ?? '').trim();
+      if (val && !val.startsWith('#')) return true;
+    }
+    const decodedAttrs = decodeEntities(attrs);
+    if (/(?:javascript|vbscript)\s*:|data\s*:\s*text\/html|expression\s*\(/i.test(decodedAttrs)) return true;
+  }
+  return /(?:javascript|vbscript)\s*:|data\s*:\s*text\/html/i.test(t);
 }
 
 function readForCheck(dir: string): { raw: Raw; issues: Issue[] } {
@@ -169,7 +195,7 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
   const colorOf = (name: string): string | undefined => colors[name]?.value;
   for (const [k, v] of Object.entries(colors)) {
     if (v && typeof v.value !== 'string') issues.push({ file: F, item: `${P}.colors.${k}`, message: 'a colour is written as a string' });
-    else if (v && !isColourValue(v.value)) issues.push({ file: F, item: `${P}.colors.${k}`, message: `the colour value "${String(v.value).slice(0, 60)}" is not a hex colour or transparent` });
+    else if (v && !isColourValue(v.value)) issues.push({ file: F, item: `${P}.colors.${k}`, message: 'the colour value is not a hex colour or transparent' });
   }
   // Faces and their files.
   if (!Array.isArray(m.faces)) issues.push({ file: F, item: `${P}.faces`, message: 'faces must be a list' });
@@ -260,7 +286,7 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
       const rel = String(val.file ?? '');
       const f = inside(raw.dir, rel);
       if (!f || !existsFile(f)) issues.push({ file: F, item: `${P}.logos.${side}`, message: `the logo file ${rel || '(none)'} does not exist inside the look folder` });
-      else if (val.kind === 'svg' && unsafeSvg(fs.readFileSync(f, 'utf8'))) issues.push({ file: F, item: `${P}.logos.${side}`, message: 'the inline SVG logo contains a script, an event handler, a foreignObject or javascript:' });
+      else if ((val.kind === 'svg' || /\.svg$/i.test(rel)) && unsafeSvg(fs.readFileSync(f, 'utf8'))) issues.push({ file: F, item: `${P}.logos.${side}`, message: 'the inline SVG logo contains a script, an event handler, a foreignObject or javascript:' });
     }
   }
   // Text pairs: each kind's title, body and footer, with the words' colour and their ground.
@@ -347,7 +373,7 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
     const k = kinds[kindName];
     if (!k) { issues.push({ file: F, item: `${P}.kinds.${kindName}`, message: 'the kind is missing' }); continue; }
     for (const key of Object.keys(k)) if (!(KIND_KEYS as readonly string[]).includes(key)) issues.push({ file: F, item: `${P}.${kindName}.${key}`, message: `the name "${key}" is not in the schema` });
-    if (!k.ground?.value || !(k.ground.value in colors) && !isHexColour(String(k.ground.value))) issues.push({ file: F, item: `${P}.${kindName}.ground`, message: `the colour "${k.ground?.value}" is not named in material` });
+    if (!k.ground?.value || !(k.ground.value in colors) && !isHexColour(String(k.ground.value))) issues.push({ file: F, item: `${P}.${kindName}.ground`, message: 'the colour is not a hex colour or a name in material' });
     if (k.title) checkBox(`${P}.${kindName}.title`, k.title.box, issues);
     else issues.push({ file: F, item: `${P}.${kindName}.title`, message: 'the title is missing' });
     if (k.body) {
@@ -364,7 +390,7 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
     (k.shapes ?? []).forEach((s, i) => {
       checkBox(`${P}.${kindName}.shapes.${i}`, s.rect?.box, issues);
       const fill = s.fill?.value;
-      if (!fill || (!(fill in colors) && !isHexColour(String(fill)))) issues.push({ file: F, item: `${P}.${kindName}.shapes.${i}.fill`, message: `the colour "${fill}" is not named in material` });
+      if (!fill || (!(fill in colors) && !isHexColour(String(fill)))) issues.push({ file: F, item: `${P}.${kindName}.shapes.${i}.fill`, message: 'the colour is not a hex colour or a name in material' });
       if (s.radius && !isSafeLength(s.radius.value)) issues.push({ file: F, item: `${P}.${kindName}.shapes.${i}.radius`, message: 'the radius is not a corner name or a CSS length' });
     });
     (k.pictures ?? []).forEach((p, i) => {

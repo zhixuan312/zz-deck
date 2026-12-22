@@ -139,6 +139,12 @@ try {
     const doc = await ratio('#doc');
     ok('dark template: the document view is readable', doc >= 4.5, doc.toFixed(2));
   });
+  await step('hostile svg logo is inert', async () => {
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="window.PWNED=1"><rect width="10" height="10"/></svg>').toString('base64');
+    await p.setContent(`<img src="data:image/svg+xml;base64,${svg}">`);
+    await p.waitForTimeout(200);
+    ok('a hostile SVG logo embedded as an img data URL does not run', await p.evaluate(() => window.PWNED === undefined));
+  });
   // --- end TEMPLATE-1 ---
   await desk.close();
 
