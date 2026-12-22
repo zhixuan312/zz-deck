@@ -1,0 +1,91 @@
+name: release
+
+on:
+  push:
+    branches:
+      - release-deck
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    # The npm environment's deployment branch policy allows only release-deck.
+    environment: npm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.18.0'
+          registry-url: https://registry.npmjs.org
+
+      - name: Check the pushed commit carries its release tag
+        shell: bash
+        run: |
+          VERSION="$(node -p "require('./packages/deck/package.json').version")"
+          TAG="v${VERSION}"
+          if ! git tag --points-at HEAD | grep -Fxq "$TAG"; then
+            echo "::error::HEAD does not carry tag ${TAG}; refusing to release." >&2
+            git tag --points-at HEAD >&2
+            exit 1
+          fi
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "TAG=${TAG}" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        shell: bash
+        run: |
+          npx playwright install --with-deps chromium
+          BROWSER="$(node --input-type=module -e "import { chromium } from '@playwright/test'; console.log(chromium.executablePath())")"
+          echo "DECK_BROWSER=$BROWSER" >> "$GITHUB_ENV"
+
+      - name: Build the package
+        run: npm run build
+
+      - name: Generate the samples
+        run: sh scripts/gen.sh
+
+      - name: Run the command checks
+        run: sh checks/verify.sh
+
+      - name: Run the browser checks
+        run: node checks/verify.mjs out chromium
+
+      - name: Run the packed install checks
+        run: sh checks/install.sh
+
+      - name: Run the parity checks
+        run: node checks/parity.mjs
+
+      - name: Pack once
+        shell: bash
+        run: |
+          TGZ="$(npm pack ./packages/deck --pack-destination "$RUNNER_TEMP" 2>/dev/null | tail -1)"
+          test -f "$RUNNER_TEMP/$TGZ"
+          echo "TGZ=$RUNNER_TEMP/$TGZ" >> "$GITHUB_ENV"
+
+      - name: Publish the tarball under next
+        # Provenance stays off while the repository is private; add --provenance when it goes public.
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish "$TGZ" --tag next --access public
+
+      - name: Create the GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 {on=1; next} on && /^## / {exit} on {print}' packages/deck/CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/release-notes.md"; then
+            echo "::error::packages/deck/CHANGELOG.md has no notes for ${VERSION}." >&2
+            exit 1
+          fi
+          gh release create "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
