@@ -153,6 +153,90 @@ try {
     });
   }
   ok('phone: no script error', !perrs.length, perrs.join(' | '));
+
+  // ==== ENGINE-DEBTS (Worker 2, reason: ENGINE-DEBTS) ====
+  await step('engine debts', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const os = await import('node:os');
+    const { spawnSync } = await import('node:child_process');
+    const root = path.resolve(import.meta.dirname, '..');
+    const cli = path.join(root, 'packages/deck/dist/cli.js');
+    const src = path.join(root, 'checks/samples');
+    const outDir = path.resolve(dir, 'debts');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-deck-verify-'));
+    fs.mkdirSync(outDir, { recursive: true });
+    const run = (args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
+    const build = (name, extra = []) => {
+      const r = run(['deck', 'build', path.join(src, 'check', name + '.html'), ...extra, '--out', path.join(outDir, name + '.html')]);
+      if (r.status !== 0) throw new Error(r.stdout + r.stderr);
+      return path.join(outDir, name + '.html');
+    };
+    try {
+      build('over-title', ['--lang', 'en-US']); build('fig-contrast', ['--lang', 'en-US']); build('fig-contrast-large', ['--lang', 'en-US']);
+      build('css-content', ['--lang', 'en-US']); build('italic-han', ['--lang', 'zh-CN']); build('phone-overflow', ['--lang', 'en-US']);
+      build('phone-overlap', ['--lang', 'en-US']); build('cover-long', ['--lang', 'en-US']); build('print-slides', ['--lang', 'en-US']);
+      build('doc-wide', ['--doc', path.join(src, 'check/doc-wide.md'), '--lang', 'en-US']);
+      const drift = run(['deck', 'build', path.join(src, 'check/label-drift.html'), '--doc', path.join(src, 'check/label-drift.md'), '--lang', 'en-US', '--out', path.join(outDir, 'label-drift.html')]);
+      ok('deck build warns when a figure label differs from the document', drift.status === 0 && /Labels:/.test(drift.stdout) && /"Mon" \(columns figure\)/.test(drift.stdout), drift.stdout);
+      const dctx = await b.newContext({ viewport: { width: 1440, height: 810 }, offline: true, reducedMotion: 'reduce' });
+      const dp = await dctx.newPage(); dp.setDefaultTimeout(15000); const derr = []; dp.on('pageerror', (e) => derr.push(e.message));
+      const report = async (file) => {
+        await dp.goto('about:blank'); await dp.goto(pathToFileURL(file).href + '?report'); await dp.evaluate(() => deck.ready);
+        return JSON.parse(await dp.evaluate(() => document.querySelector('#deck-report').textContent));
+      };
+      const slideBad = (r, name) => r.slides.flatMap((s) => s.bad.filter((x) => x[0] === name).map((x) => x[1]));
+      const secBad = (r, name) => (r.sections || []).flatMap((s) => s.bad.filter((x) => x[0] === name).map((x) => s.name + ' ' + x[1]));
+      const one = async (name) => report(path.join(outDir, name + '.html'));
+      let r = await one('over-title'); ok('check: a mark or label over a title is flagged', slideBad(r, 'Overlap').some((w) => /A mark or label sits over the title/.test(w)), JSON.stringify(slideBad(r, 'Overlap')));
+      r = await one('fig-contrast'); ok('check: figure words under 4.5:1 are flagged', slideBad(r, 'Contrast').some((w) => /Words in the figure are 3\.4:1, under 4\.5:1/.test(w)), JSON.stringify(slideBad(r, 'Contrast')));
+      r = await one('fig-contrast-large'); ok('check: figure words at 60 px or more need only 3:1', !slideBad(r, 'Contrast').length, JSON.stringify(slideBad(r, 'Contrast')));
+      r = await one('css-content'); ok('check: a label written by CSS content is flagged', slideBad(r, 'Content').some((w) => /A label is written by CSS content, which the check cannot read/.test(w)), JSON.stringify(slideBad(r, 'Content')));
+      r = await one('italic-han'); ok('check: italic Chinese is flagged', slideBad(r, 'Italic').some((w) => /Chinese text is set in italic/.test(w)), JSON.stringify(slideBad(r, 'Italic')));
+      r = await one('phone-overflow'); ok('check: text leaving its box in the phone column is flagged', slideBad(r, 'Fit').some((w) => /In the phone column, text leaves its box/.test(w)), JSON.stringify(slideBad(r, 'Fit')));
+      r = await one('phone-overlap'); ok('check: text overlapping in the phone column is flagged', slideBad(r, 'Overlap').some((w) => /In the phone column, two pieces of text overlap/.test(w)), JSON.stringify(slideBad(r, 'Overlap')));
+      r = await one('cover-long'); ok('check: a cover title too long for the cover is refused', slideBad(r, 'Title').some((w) => /The cover title runs to 10 words/.test(w)), JSON.stringify(slideBad(r, 'Title')));
+      r = await one('print-slides'); ok('check: text leaving its box in the printed slides is flagged', slideBad(r, 'Fit').some((w) => /In the printed slides, text leaves its box/.test(w)), JSON.stringify(slideBad(r, 'Fit')));
+      r = await one('doc-wide');
+      ok('check: text leaving its box at 1180 wide in the document is flagged', secBad(r, 'Fit').some((w) => /In the document at 1180 wide, text leaves its box/.test(w)), JSON.stringify(secBad(r, 'Fit')));
+      ok('check: text leaving its box at 820 wide in the document is flagged', secBad(r, 'Fit').some((w) => /In the document at 820 wide, text leaves its box/.test(w)), JSON.stringify(secBad(r, 'Fit')));
+      ok('check: text leaving its box in the print handout is flagged', secBad(r, 'Fit').some((w) => /In the print handout, text leaves its box/.test(w)), JSON.stringify(secBad(r, 'Fit')));
+      r = await one('label-drift'); ok('check: a drifted figure label is kept as a note', slideBad(r, 'Label').some((w) => /"Mon" \(columns figure\)/.test(w)), JSON.stringify(slideBad(r, 'Label')));
+      // Every existing sample still passes with no finding on the document or paper surfaces.
+      const extra = [];
+      for (const f of ALL) { const q = await report(path.resolve(dir, f)); if ((q.sections || []).length || q.slides.some((s) => s.bad.some(([n]) => !['Fill', 'Mark', 'Number', 'Label'].includes(n)))) extra.push(f); }
+      ok('every existing sample still passes the checks on every surface', !extra.length, extra.join(' '));
+      // The ?qa Check tab shows the same findings, on slides and in the document.
+      await dp.goto(pathToFileURL(path.join(outDir, 'over-title.html')).href + '?qa'); await dp.evaluate(() => deck.ready);
+      await dp.waitForFunction(() => /A mark or label sits over the title/.test(document.querySelector('#side')?.textContent || ''), null, { timeout: 10000 }).catch(() => {});
+      ok('the ?qa Check tab shows a finding on a slide', /A mark or label sits over the title/.test(await dp.locator('#side').textContent()), (await dp.locator('#side').textContent()).slice(0, 120));
+      await dp.goto(pathToFileURL(path.join(outDir, 'doc-wide.html')).href + '?qa'); await dp.evaluate(() => deck.ready);
+      await dp.waitForFunction(() => /In the document at 1180 wide/.test(document.querySelector('#side')?.textContent || ''), null, { timeout: 10000 }).catch(() => {});
+      ok('the ?qa Check tab shows a finding in the document', /In the document at 1180 wide/.test(await dp.locator('#side').textContent()), (await dp.locator('#side').textContent()).slice(0, 120));
+      // The terminal check prints the same finding.
+      const term = run(['deck', 'check', path.join(outDir, 'over-title.html')]);
+      ok('deck check prints a new finding in the terminal', term.status !== 0 && /Overlap: A mark or label sits over the title/.test(term.stdout), term.stdout + term.stderr);
+      // Draft: numbering, the two lists and the table with a figure keep a TO DO line, and an existing path is named with what to do.
+      const draft = (name, out) => run(['deck', 'draft', path.join(src, 'draft', name + '.md'), '--brief', path.join(src, 'draft/brief.md'), '--out', out]);
+      const numbered = path.join(outDir, 'numbered.html'); let d = draft('numbered', numbered);
+      ok('deck draft keeps the document numbering 2.1', d.status === 0 && /<h2>2\.1 First point<\/h2>/.test(fs.readFileSync(numbered, 'utf8')), d.stdout + d.stderr);
+      const lists = path.join(outDir, 'two-lists.html'); d = draft('two-lists', lists);
+      ok('deck draft marks a slide with a second list TO DO, naming the list left out', d.status === 0 && /data-todo="its second list \(3 items\) is left out/.test(fs.readFileSync(lists, 'utf8')), d.stdout + d.stderr);
+      const refuse1 = run(['deck', 'build', lists, '--doc', path.join(src, 'draft/two-lists.md'), '--lang', 'en-US', '--out', path.join(outDir, 'two-lists-talk.html')]);
+      ok('deck build refuses the slide when draft left out a second list', refuse1.status !== 0 && /TO DO/.test(refuse1.stdout + refuse1.stderr) && /second list/.test(refuse1.stdout + refuse1.stderr), refuse1.stdout + refuse1.stderr);
+      const tf = path.join(outDir, 'table-figure.html'); d = draft('table-figure', tf);
+      ok('deck draft marks a slide with a table and a figure TO DO, naming the table left out', d.status === 0 && /data-todo="its table \(2 rows and 2 columns\) is left out/.test(fs.readFileSync(tf, 'utf8')), d.stdout + d.stderr);
+      const refuse2 = run(['deck', 'build', tf, '--doc', path.join(src, 'draft/table-figure.md'), '--lang', 'en-US', '--out', path.join(outDir, 'table-figure-talk.html')]);
+      ok('deck build refuses the slide when draft left out a table', refuse2.status !== 0 && /TO DO/.test(refuse2.stdout + refuse2.stderr) && /table \(2 rows and 2 columns\)/.test(refuse2.stdout + refuse2.stderr), refuse2.stdout + refuse2.stderr);
+      d = draft('numbered', numbered);
+      ok('deck draft on an existing path names the file and says what to do', d.status !== 0 && /numbered\.html/.test(d.stdout + d.stderr) && /Delete or move|choose a new path/.test(d.stdout + d.stderr), d.stdout + d.stderr);
+      ok('engine debts samples raised no script error', !derr.length, derr.join(' | '));
+      await dctx.close();
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+  // ==== END ENGINE-DEBTS ====
 } finally { await b.close(); }
 console.log(bad ? `${engine}: ${bad} of ${ran} FAILED` : `${engine}: all ${ran} pass`);
 process.exit(bad ? 1 : 0);

@@ -71,6 +71,7 @@ interface Unit {
   layout?: string;
   stage?: string;
   held?: string;
+  todo?: string;
 }
 
 function units(document: Document): Unit[] {
@@ -97,7 +98,7 @@ function units(document: Document): Unit[] {
 }
 
 function bare(heading: string): string {
-  const out = heading.replace(/^\s*(?:\d+[a-z]?[.)\u3001]|\d+(?:\.\d+)+\.?|[\u7b2c][\d\u4e00-\u9fff]+[\u7ae0\u8282\u90e8\u5206]+)\s*/, '').trim();
+  const out = heading.replace(/^\s*(?:\d+[a-z]?[.)\u3001](?!\d)|[\u7b2c][\d\u4e00-\u9fff]+[\u7ae0\u8282\u90e8\u5206]+)\s*/, '').trim();
   return out || heading;
 }
 
@@ -118,7 +119,7 @@ function rowsOf(items: ListEntry[]): string {
     `<div class="row"><span class="no">${i + 1}</span><h3>${e(name)}</h3>` + (rest ? `<p>${e(briefWords(rest))}</p>` : '') + '</div>').join('') + '</div>';
 }
 
-function choose(unit: Unit): [string, string, string] {
+function choose(unit: Unit): [string, string, string, string] {
   const e = htmlEscape;
   const blocks = unit.blocks;
   const kinds = blocks.map((b) => b[0]);
@@ -127,7 +128,11 @@ function choose(unit: Unit): [string, string, string] {
     const [, kind, say, data] = block;
     const body = `<figure class="fig" data-fig="${kind}" aria-label="${e(say)}"><script type="application/json">`
       + pyJsonDumps(data, { ensureAscii: false }).replaceAll('<', '\\u003c') + '</script></figure>';
-    return [meta().figureLayout[kind] ?? kind, body, ''];
+    const table = blocks.find((b) => b[0] === 'table') as ['table', string[], string[][]] | undefined;
+    const todo = table
+      ? `its table (${table[2].length} row${table[2].length === 1 ? '' : 's'} and ${table[1].length} column${table[1].length === 1 ? '' : 's'}) is left out: a slide holds a figure or a table, not both`
+      : '';
+    return [meta().figureLayout[kind] ?? kind, body, '', todo];
   }
   let held = '';
   for (let i = 0; i < blocks.length; i++) {
@@ -147,10 +152,16 @@ function choose(unit: Unit): [string, string, string] {
         + head.map((c, k) => `<th${n[k]}>${e(c)}</th>`).join('') + '</tr></thead><tbody>'
         + rows.map((r) => '<tr>' + r.map((c, k) => (k ? `<td${n[k]}>${e(c)}</td>` : `<th>${e(c)}</th>`)).join('') + '</tr>').join('')
         + '</tbody></table>';
-      return ['records', body, ''];
+      return ['records', body, '', ''];
     }
     if (block[0] === 'ol' || block[0] === 'ul') {
       let items = block[1];
+      const listBlocks = blocks.map((b, k) => [b, k] as const).filter(([b]) => b[0] === 'ol' || b[0] === 'ul');
+      const others = listBlocks.filter(([, k]) => k !== i).map(([b]) => b as ['ol' | 'ul', ListEntry[]]);
+      const also = !others.length ? ''
+        : others.length === 1
+          ? `its ${['first', 'second', 'third', 'fourth', 'fifth'][listBlocks.findIndex(([, k]) => k === blocks.indexOf(others[0]!))] ?? 'other'} list (${others[0]![1].length} item${others[0]![1].length === 1 ? '' : 's'}) is left out: a slide holds one list, so choose which one`
+          : `its other ${others.length} lists are left out: a slide holds one list, so choose which one`;
       let named = items.every(([name]) => Boolean(name));
       if (block[0] === 'ol' && (named || items.every(([, rest]) => rest.length <= 48))) {
         if (!(items.length >= 3 && items.length <= 5)) {
@@ -160,7 +171,7 @@ function choose(unit: Unit): [string, string, string] {
         const steps = items.map(([name, rest], k) =>
           `<div class="step "><span class="no">${k + 1}</span><div><h3>${e(name || rest)}</h3>`
           + (name && rest ? `<p>${e(briefWords(rest))}</p>` : '') + '</div></div>').join('');
-        return ['process', `<div class="steps">${steps}</div>`, ''];
+        return ['process', `<div class="steps">${steps}</div>`, '', also];
       }
       if (!named && items.every(([, rest]) => cpLen(sentence(rest)) <= 80)) {
         items = items.map(([, rest]) => {
@@ -178,7 +189,7 @@ function choose(unit: Unit): [string, string, string] {
           }
           continue;
         }
-        return ['reasons', rowsOf(items), ''];
+        return ['reasons', rowsOf(items), '', also];
       }
       if (!held) held = 'its list has long items with no name in bold: a slide needs a short name for each point';
     }
@@ -190,10 +201,10 @@ function choose(unit: Unit): [string, string, string] {
         continue;
       }
       const words = stripChars(block[1].trim(), '"\u201c\u201d\u300c\u300d');
-      return ['quote', `<div class="quote"><blockquote>${WORDS.lq}${e(words)}${WORDS.rq}</blockquote><p class="lede">${e(after)}</p></div>`, ''];
+      return ['quote', `<div class="quote"><blockquote>${WORDS.lq}${e(words)}${WORDS.rq}</blockquote><p class="lede">${e(after)}</p></div>`, '', ''];
     }
   }
-  return ['', '', held];
+  return ['', '', held, ''];
 }
 
 export interface DraftArgs { doc: string; brief: string; out: string }
@@ -203,7 +214,7 @@ export function draft(args: DraftArgs): void {
   const document = new Document(args.doc);
   if (document.errors.length) fail(`Not drafted. The document cannot be included yet.\n- ${document.errors.join('\n- ')}`);
   const out = args.out;
-  if (fs.existsSync(out)) fail(`${out} exists. Choose a new path, so an edited file is never written over.`);
+  if (fs.existsSync(out)) fail(`${path.basename(out)} already exists at ${out}. Delete or move it, or choose a new path with --out, so an edited file is never written over.`);
   const e = htmlEscape;
   const zh = brief.Language.toLowerCase().startsWith('zh');
   WORDS = meta().draftWords[zh ? 'zh-CN' : 'en-US']!;
@@ -228,12 +239,13 @@ export function draft(args: DraftArgs): void {
   let todo = 0;
   const shown = new Set<Unit>();
   const allUnits = units(document);
-  for (const unit of allUnits) [unit.layout, unit.stage, unit.held] = choose(unit);
+  for (const unit of allUnits) [unit.layout, unit.stage, unit.held, unit.todo] = choose(unit);
   for (const unit of allUnits) {
     const name = bare(unit.heading), chapter = bare(unit.chapter);
     if (unit.layout) {
-      const quote = unit.layout === 'quote';
-      add(unit.anchor, chapter, name, unit.layout, unit.stage!, unit, !quote, quote ? 'paper' : '');
+      const quote = unit.layout === 'quote', left = unit.todo || '';
+      if (left) todo += 1;
+      add(unit.anchor, chapter, name, unit.layout, unit.stage!, unit, !quote, quote ? 'paper' : '', left, left);
       shown.add(unit);
     } else if (unit.top && !unit.children.some((c) => c.layout)) {
       shown.add(unit);

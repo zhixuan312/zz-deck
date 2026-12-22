@@ -66,7 +66,8 @@ function notRun(reason: string): never {
 
 interface BadItem extends Array<string> { 0: string; 1: string }
 interface SlideReport { n: number; id: string; bad: BadItem[] }
-interface Report { slides: SlideReport[]; errors?: string[]; figures?: { say: string; bad: string }[]; document?: boolean }
+interface SectionReport { name: string; anchor: string | null; bad: BadItem[] }
+interface Report { slides: SlideReport[]; sections?: SectionReport[]; errors?: string[]; figures?: { say: string; bad: string }[]; document?: boolean }
 
 export function check(args: { file: string; shots?: string }): void {
   const file = pyResolve(args.file);
@@ -88,17 +89,25 @@ export function check(args: { file: string; shots?: string }): void {
     const found = /<script[^>]*id="deck-report"[^>]*>(.*?)<\/script>/s.exec(stdout);
     if (!found) notRun(`${path.basename(exe)} opened the file and it gave no report. Build the file again with this package, then check it.`);
     const report = JSON.parse(htmlUnescape(found![1]!)) as Report;
-    const notes = ['Fill', 'Mark', 'Number'];
+    const notes = ['Fill', 'Mark', 'Number', 'Label'];
     const slides = report.slides;
     const flagged = slides.filter((s) => s.bad.some(([name]) => !notes.includes(name)));
+    const sections = (report.sections ?? []).map((s) => ({ ...s, bad: s.bad.filter(([name]) => !notes.includes(name)) })).filter((s) => s.bad.length);
     console.log(`${slides.length} slides measured at 1440 x 810 in ${path.basename(exe)}.`);
     for (const s of flagged) {
       for (const [name, what] of s.bad) {
         if (!notes.includes(name)) console.log(`  ${String(s.n).padStart(2, '0')}  ${s.id}  ${name}: ${what}`);
       }
     }
+    for (const s of sections) {
+      for (const [name, what] of s.bad) console.log(`  \u00a7 ${s.name}  ${name}: ${what}`);
+    }
     for (const error of report.errors ?? []) console.log(`  The file raised a script error: ${error}`);
-    console.log(flagged.length ? `${flagged.length} flagged, ${slides.length - flagged.length} pass.` : `All ${slides.length} pass.`);
+    if (sections.length) {
+      console.log(`${flagged.length} flagged, ${slides.length - flagged.length} pass. ${sections.length} section${sections.length === 1 ? '' : 's'} flagged in the document or on paper.`);
+    } else {
+      console.log(flagged.length ? `${flagged.length} flagged, ${slides.length - flagged.length} pass.` : `All ${slides.length} pass.`);
+    }
     const noted: [SlideReport, string][] = [];
     for (const s of slides) for (const [name, what] of s.bad) if (notes.includes(name)) noted.push([s, what]);
     if (noted.length) {
@@ -154,7 +163,7 @@ export function check(args: { file: string; shots?: string }): void {
       console.log('Look at every sheet, and at full size any slide that looks tight.' + (extra.includes('handout.pdf') ? ' Read the document pages of handout.pdf for a list, table or figure drawn wrong.' : ''));
     }
     console.log('The check measures fit, type size, contrast, figures and sources. It cannot judge the argument, a crop, or whether a number is right: read those yourself.');
-    const bad = flagged.length > 0 || broken.length > 0 || (report.errors?.length ?? 0) > 0;
+    const bad = flagged.length > 0 || sections.length > 0 || broken.length > 0 || (report.errors?.length ?? 0) > 0;
     throw new CliExit('', bad ? 1 : 0);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

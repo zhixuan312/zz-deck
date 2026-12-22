@@ -88,12 +88,13 @@ function check(s){
   if(!$('h1,h2,h3,blockquote',s))bad.push(['Title','The slide has no heading.']);
   for(const img of $$('img',s))if(img.complete&&!img.naturalWidth)bad.push(['Image','An embedded picture could not be displayed.']);
   const h=$('.head h2',s);if(h&&h.getBoundingClientRect().height/k>parseFloat(getComputedStyle(h).lineHeight)*2.3)bad.push(['Title','The title runs past two lines. Shorten it.']);
+  const cov=$('.cover h1',s),cwords=cov?cov.textContent.trim().split(/\s+/).filter(Boolean).length:0;if(cov&&((!zh&&cwords>9)||cov.classList.contains('long')))bad.push(['Title',!zh&&cwords>9?`The cover title runs to ${cwords} words, and a cover holds nine. Shorten it.`:'The cover title runs past three lines. Shorten it.']);
+  const om=overMark(s);if(om)bad.push(['Overlap',om]);
   const tall=(e,n)=>{const c=getComputedStyle(e);return e.getBoundingClientRect().height/k>(parseFloat(c.lineHeight)||parseFloat(c.fontSize)*1.2)*n};
   const big=$$('.figure-no',s).find(e=>tall(e,1.5));if(big)bad.push(['Fit','A large number runs past one line: "'+big.textContent.trim().slice(0,30)+'". Shorten it, or set its unit in <small>.']);
   const say=$('.statement h1',s);if(say&&tall(say,4.4))bad.push(['Fit','The statement runs past four lines. Keep it to 14 words.']);
   const out=texts.filter(([e,b])=>{const c=e.closest('.panel,.app,.cell,.layer,.core,.step,td,th')?.getBoundingClientRect()||box;return b.left<c.left-2*k||b.right>c.right+2*k||b.top<c.top-2*k||b.bottom>c.bottom+2*k||b.bottom>box.bottom-12*k});
-  const inStage=textRects(st).filter(([,b])=>b.bottom>sb.bottom+3*k||b.top<sb.top-3*k);
-  if(out.length||inStage.length)bad.push(['Fit','Text leaves its box: "'+(out[0]||inStage[0])[0].textContent.trim().slice(0,50)+'". Cut words or split the slide.']);
+  const inStage=textRects(st).filter(([,b])=>b.bottom>sb.bottom+3*k||b.top<sb.top-3*k);if(out.length||inStage.length)bad.push(['Fit','Text leaves its box: "'+(out[0]||inStage[0])[0].textContent.trim().slice(0,50)+'". Cut words or split the slide.']);
   const small=texts.filter(([e])=>parseFloat(getComputedStyle(e).fontSize)<18);if(small.length)bad.push(['Size','Text is under 18: "'+small[0][0].textContent.trim().slice(0,40)+'".']);
   if(!$('.cover,.statement,.section,.quote',s)&&!s.matches('.bleed,.full')){
     const bs=[...textRects(st).map(x=>x[1]),...$$('svg,img,.panel,.cell,.layer,.ring,.app,.step,.swatches>div',st).map(e=>e.getBoundingClientRect())],top=Math.min(...bs.map(b=>b.top)),bot=Math.max(...bs.map(b=>b.bottom));
@@ -106,19 +107,113 @@ function check(s){
     if(!g.getAttribute('aria-label'))bad.push(['Figure','The figure needs an aria-label that says what it shows, with its numbers.']);
     if(/(?:NaN|Infinity)/.test($('svg',g).innerHTML))bad.push(['Figure','A chart value has no valid position.']);
     for(const m of labels(g))bad.push(['Figure',m]);
+    const fc=figContrast(g,'canvas');if(fc&&!bad.some(x=>x[0]==='Contrast'&&x[1].startsWith('Words in the figure')))bad.push(['Contrast',`Words in the figure are ${fc.r.toFixed(1)}:1, under ${fc.need}:1: "${fc.text.slice(0,30)}".`]);
   }
   if($('.fig:not([data-fig=map],[data-fig=loop],[data-fig=sequence],[data-fig=venn]),.table--data',s)&&!hasSource.has(s))bad.push(['Source','Say where the figures come from in a .source line.']);
   const sl=$('.foot .source',s);if(sl&&hasSource.has(s)&&!$('.cover',s)&&sl.getBoundingClientRect().height/k>parseFloat(getComputedStyle(sl).lineHeight)*1.6)bad.push(['Source','The source line runs past one line. Shorten it.']);
   if($$('img',s).some(i=>!i.hasAttribute('alt')))bad.push(['Image','An image has no alt text.']);
-  const left=s.textContent.match(/\{\{?[a-z][^{}"]{1,40}\}\}?/i);if(left&&!$('.fig',s))bad.push(['Draft','An authoring field is left: '+left[0]]);
-  // Notes, which a person judges: they do not fail the check.
-  const marked=$('.on,.em,.panel--deep,.tag--on,.row--on',s)||$$('.fig script',s).some(x=>/,\s*1\s*\]|"focus"|"on"/.test(x.textContent));
+  const left=[...s.childNodes].filter(n=>!(n.nodeType===1&&n.matches('style,script'))).map(n=>n.textContent).join(' ').match(/\{\{?[a-z][^{}"]{1,40}\}\}?/i);if(left&&!$('.fig',s))bad.push(['Draft','An authoring field is left: '+left[0]]);
+  const lb=cssLabels(s);if(lb)bad.push(['Content',lb]);const allLines=textLines(s,true),it=italicHan(s,allLines);if(it)bad.push(['Italic',it]);
+  const marked=$('.on,.em,.panel--deep,.tag--on,.row--on',s)||$$('.fig script',s).some(x=>/,\s*1\s*\]|"focus"|"on"/.test(x.textContent));// notes do not fail the check
   if(!marked&&!$('.figure-no',st)&&$('.table,.fig[data-fig=columns],.fig[data-fig=bars],.fig[data-fig=line]',st))bad.push(['Mark','Nothing in the table or chart is marked. When the claim rests on one row, cell, bar or line, mark it.']);
   // What the build found when it looked for this slide's numbers in the sections it cites.
   for(const f of man.numbers||[])if(f.id===s.dataset.slideId)bad.push(['Number',f.say]);
+  for(const f of man.labels||[])if(f.id===s.dataset.slideId)bad.push(['Label',f.say]);
   return bad;
 }
 
+// Checks shared by the slides, the phone's column, the document and paper. They measure layout, not looks.
+const col=c=>{if(!c)return null;c=c.trim();if(c==='none'||c==='transparent')return [0,0,0,0];let m=/^rgba?\(([^)]+)\)$/.exec(c);if(m){const p=m[1].split(/[\s,\/]+/).filter(Boolean).map(x=>x.endsWith('%')?+x.slice(0,-1)*2.55:+x);return [p[0],p[1],p[2],p[3]===undefined?1:p[3]]}m=/^color\(srgb ([^)]+)\)$/.exec(c);if(m){const p=m[1].trim().split(/\s+/).map(Number);return [p[0]*255,p[1]*255,p[2]*255,p[3]===undefined?1:p[3]]}m=/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c);if(m){const h=m[1];return h.length===3?[parseInt(h[0]+h[0],16),parseInt(h[1]+h[1],16),parseInt(h[2]+h[2],16),1]:[parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16),1]}const cv=col.cv||(col.cv=document.createElement('canvas').getContext('2d'));cv.fillStyle='#000';cv.fillStyle=c;const v=cv.fillStyle;if(v!==c)return col(v);return null};
+const bgOf=el=>{const st=[];for(let n=el;n;n=n.parentElement){const c=col(getComputedStyle(n).backgroundColor);if(c&&c[3]>0){st.push(c);if(c[3]===1)break}}let a=[255,255,255];for(const c of st.reverse())a=a.map((v,i)=>c[i]*c[3]+v*(1-c[3]));return a};
+function figContrast(g,surface){
+  const svg=$('svg',g);if(!svg)return null;const base=bgOf(g),shapes=$$('rect,circle,ellipse,polygon,path',svg).map(e=>{const c=col(getComputedStyle(e).fill);return c&&c[3]?[e,e.getBoundingClientRect(),c,parseFloat(getComputedStyle(e).opacity)||1]:null}).filter(Boolean);
+  for(const t of $$('text',svg)){if(!t.textContent.trim())continue;const r=t.getBoundingClientRect();if(!r.width)continue;const cx=r.left+r.width/2,cy=r.top+r.height/2;let bg=base;
+    for(const [e,b,c,op] of shapes){if(!(e.compareDocumentPosition(t)&Node.DOCUMENT_POSITION_FOLLOWING))continue;if(cx<Math.min(b.left,b.right)||cx>Math.max(b.left,b.right)||cy<Math.min(b.top,b.bottom)||cy>Math.max(b.top,b.bottom))continue;const cc=[c[0],c[1],c[2],c[3]*op];bg=bg.map((v,i)=>cc[i]*cc[3]+v*(1-cc[3]))}
+    const tc=col(getComputedStyle(t).fill);if(!tc)continue;const fg=tc.slice(0,3).map((v,i)=>v*tc[3]+bg[i]*(1-tc[3])),a=lum(fg),b=lum(bg),ratio=(Math.max(a,b)+.05)/(Math.min(a,b)+.05),need=surface==='canvas'&&parseFloat(getComputedStyle(t).fontSize)>=60?3:4.5;
+    if(ratio<need)return {r:ratio,need,text:t.textContent.trim()}}
+  return null;
+}
+// One line of text with its parent and the rectangle it actually paints in.
+function textLines(root,svg=false){
+  const out=[],w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let n;
+  while(n=w.nextNode()){const p=n.parentElement;if(!p||!n.textContent.trim()||p.closest('script,style,.notes,summary,.sr'))continue;
+    if(!svg&&p.closest('svg'))continue;if(p.closest('thead')&&getComputedStyle(p.closest('thead')).position==='absolute')continue;
+    let cut=false;for(let a=p;a&&a!==root;a=a.parentElement)if(getComputedStyle(a).clipPath!=='none'){cut=true;break}if(cut)continue;
+    const range=document.createRange();range.selectNodeContents(n);
+    for(const b of range.getClientRects())if(b.width>0&&b.height>0)out.push([p,b,n.textContent.trim()])}
+  return out;
+}
+const hits=(a,b,m=2)=>Math.min(a.right,b.right)-Math.max(a.left,b.left)>m&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>m;
+const collide=(a,b)=>{const w=Math.min(a.right,b.right)-Math.max(a.left,b.left),h=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);return w>3&&h>3&&w*h>.1*Math.min(a.width*a.height,b.width*b.height)};
+// A mark or label laid over a title, or text painted over another run of text.
+function overMark(root){
+  const titles=$$('.head h2,.cover h1,.statement h1,.section h1,.quote blockquote',root),lines=textLines(root);
+  for(const t of titles){const tr=textLines(t).map(x=>x[1]),tt=t.textContent.trim();if(!tr.length)continue;
+    for(const [p,b,tx] of lines)if(!t.contains(p)&&!p.contains(t)&&tr.some(a=>collide(a,b)))return `A mark or label sits over the title "${tt.slice(0,40)}": "${tx.slice(0,30)}".`;
+    for(const el of $$('svg,img,.tag,.pin,.figure-no,.kicker,.chip,.chips span',root)){if(t.contains(el)||el.contains(t)||el.closest('.visual'))continue;const b=el.getBoundingClientRect();if(b.width&&b.height&&tr.some(a=>collide(a,b)))return `A mark or label sits over the title "${tt.slice(0,40)}"${el.textContent.trim()?': "'+el.textContent.trim().slice(0,30)+'"':''}.`}}
+  return '';
+}
+// CSS content writes a label where the check cannot read it: only the deck's own style sheets are at fault; the engine's labels are known.
+const engineStyle=$$('head style').find(s=>s.id!=='zz-offline-fonts');
+function cssLabels(root){
+  for(const sheet of document.styleSheets){if(sheet.ownerNode===engineStyle||['zz-offline-fonts','zz-print-check'].includes(sheet.ownerNode?.id))continue;
+    const rules=[];try{const walk=rs=>{for(const r of rs){if(r.type===4)walk(r.cssRules);else if(r.type===1&&r.style&&r.style.content)rules.push(r)}};walk(sheet.cssRules)}catch{continue}
+    for(const r of rules){const c=r.style.content.trim();if(!c||['none','normal','""',"''"].includes(c))continue;const sel=r.selectorText.replace(/::?(?:before|after)\b/gi,'').trim();if(!sel)continue;try{if(root.querySelector(sel))return `A label is written by CSS content, which the check cannot read: "${c.replace(/^["']|["']$/g,'').slice(0,40)}".`}catch{}}}
+  return '';
+}
+function italicHan(root,lines){for(const [p,,tx] of lines)if(/[\u3400-\u9fff]/.test(tx)&&/italic|oblique/i.test(getComputedStyle(p).fontStyle))return `Chinese text is set in italic: "${tx.slice(0,40)}".`;return ''}
+// What is wrong with one block of a surface: anything leaving its box or overlapping, figure labels, contrast, CSS labels and italic Chinese.
+function surfaceBad(root,prefix,o){
+  const bad=[],box=root.getBoundingClientRect(),lines=textLines(root),say=m=>bad.push(m);
+  for(const [p,r,tx] of lines){const c=(o.kind==='slide'?p.closest('.panel,.app,.cell,.layer,.core,.step,td,th,.row,.metric,.option,.shot,.quad>.cell,.ring'):p.closest('.callout,.doc-table,.doc-code,.doc-fig,pre,.form-cards>li,.form-rows>li,.form-steps>li'))?.getBoundingClientRect()||box;
+    if(r.left<c.left-2||r.right>c.right+2||r.top<c.top-2||r.bottom>c.bottom+2||r.left<box.left-2||r.right>box.right+2||r.top<box.top-2||r.bottom>box.bottom+2){say(['Fit',`${prefix}, text leaves its box: "${tx.slice(0,50)}".`]);break}}
+  for(const el of $$('svg,img',root)){if(el.closest('.notes,details'))continue;const r=el.getBoundingClientRect();if(!r.width||!r.height)continue;const c=el.closest('.doc-fig,.fig,.shot,.panel,.app,.cell')?.getBoundingClientRect()||box;
+    if(r.left<c.left-2||r.right>c.right+2||r.top<c.top-2||r.bottom>c.bottom+2){say(['Fit',`${prefix}, a ${el.tagName==='IMG'?'picture':'figure'} leaves its box.`]);break}}
+  outer:for(let i=0;i<lines.length;i++)for(let j=i+1;j<lines.length;j++){const [p,a,ta]=lines[i],[q,b,tb]=lines[j];if(p===q)continue;const w=Math.min(a.right,b.right)-Math.max(a.left,b.left),h=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);
+    if(w>3&&h>3&&w*h>.25*Math.min(a.width*a.height,b.width*b.height)){say(['Overlap',`${prefix}, two pieces of text overlap: "${ta.slice(0,30)}" and "${tb.slice(0,30)}".`]);break outer}}
+  if(!bad.some(x=>x[0]==='Overlap'))outer2:for(const [,a,ta] of lines)for(const el of $$('svg,img',root)){if(el.closest('.notes,details')||(o.kind==='slide'&&el.closest('.slide.full>.visual')))continue;const b=el.getBoundingClientRect();if(!b.width||!b.height||!hits(a,b,3))continue;say(['Overlap',`${prefix}, text overlaps a picture or figure: "${ta.slice(0,30)}".`]);break outer2}
+  for(const g of $$('.fig,.doc-fig',root)){if(!$('svg',g))continue;const m=labels(g)[0];if(m){say(['Figure',`${prefix}, ${m.charAt(0).toLowerCase()+m.slice(1)}`]);break}}
+  for(const g of $$('.fig,.doc-fig',root)){const c=figContrast(g,o.surface);if(c){say(['Contrast',`${prefix}, words in the figure are ${c.r.toFixed(1)}:1, under ${c.need}:1: "${c.text.slice(0,30)}".`]);break}}
+  const lb=cssLabels(root);if(lb)say(['Content',`${prefix}, ${lb.charAt(0).toLowerCase()+lb.slice(1)}`]);
+  const it=italicHan(root,lines.concat(textLines(root,true)));if(it)say(['Italic',`${prefix}, ${it}`]);
+  return bad;
+}
+const SURF={canvas:{w:1440,h:810},phone:{w:390,h:844},doc1180:{w:1180,h:1000},doc820:{w:820,h:1000},printHandout:{w:680,h:1000},printSlides:{w:1440,h:810}};
+const secInfo=r=>{const h=r.matches('.doc-tile')?null:$(':scope>.sec-head :is(h1,h2,h3,h4,h5,h6)',r)||$('h1,h2,h3,h4,h5,h6',r),hc=h?h.cloneNode(true):null;hc?.querySelectorAll('.cite').forEach(x=>x.remove());return {name:hc?hc.textContent.trim():(doc?.dataset.title||man.doc?.title||man.name),anchor:h&&h.id&&h.id.startsWith('doc-')?h.id.slice(4):null}};
+function printCss(on){
+  let s=$('#zz-print-check');if(!on){s?.remove();return}if(s)return;let css='';const walk=rs=>{for(const r of rs)if(r.type===4&&/print/i.test(r.media.mediaText))for(const x of r.cssRules)css+=x.cssText+'\n'};
+  for(const sh of document.styleSheets){if(sh.ownerNode?.id==='zz-print-check')continue;try{walk(sh.cssRules)}catch{}}
+  s=document.createElement('style');s.id='zz-print-check';s.textContent=css;document.body.append(s);
+}
+function runSurface(id){
+  const out={deckSurface:id,slides:[],sections:[]},rows=()=>slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:[]}));
+  if(id==='canvas'){if(view!=='deck')open(slideHash());if(mode!=='slide')setMode('slide');out.slides=slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:check(s)}));return out}
+  if(id==='phone'){if(view!=='deck')open(slideHash());setMode('reading',0);out.slides=slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:surfaceBad(s,'In the phone column',{kind:'slide',surface:'phone'})}));return out}
+  if(id==='doc1180'||id==='doc820'){if(!doc)return out;if(view!=='doc')open('#/doc');const label=`In the document at ${SURF[id].w} wide`;for(const r of $$('#doc>.doc-tile,#doc>.sec',doc)){const bad=surfaceBad(r,label,{kind:'doc',surface:'doc'});if(bad.length)out.sections.push({...secInfo(r),bad})}return out}
+  if(id==='printSlides'){if(view!=='deck')open(slideHash());if(mode!=='slide')setMode('slide');printCss(true);drawFigures();out.slides=slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:surfaceBad(s,'In the printed slides',{kind:'slide',surface:'print'})}));printCss(false);return out}
+  if(id==='printHandout'){if(!doc)return out;if(view!=='doc')open('#/doc');printCss(true);drawFigures();D.figures(true);out.slides=slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:surfaceBad(s,'In the print handout',{kind:'slide',surface:'print'})}));for(const r of $$('#doc>.doc-tile,#doc>.sec',doc)){const bad=surfaceBad(r,'In the print handout',{kind:'doc',surface:'print'});if(bad.length)out.sections.push({...secInfo(r),bad})}printCss(false);return out}
+  return out;
+}
+const surfaceCache=new Map();
+function surfaceResults(){
+  if(surfaceCache.has('all'))return surfaceCache.get('all');const ids=Object.keys(SURF).filter(id=>doc||!['doc1180','doc820','printHandout'].includes(id));
+  const p=new Promise(resolve=>{
+    const got={},list=[];let left=ids.length;
+    const on=e=>{const d=e.data;if(!d||typeof d!=='object'||!d.deckSurface||!ids.includes(d.deckSurface)||got[d.deckSurface])return;got[d.deckSurface]=d;if(--left===0){removeEventListener('message',on);for(const f of list)f.remove();resolve(got)}};
+    addEventListener('message',on);const u=new URL(location.href);u.hash='';
+    for(const id of ids){const s=SURF[id];u.search='?surface='+id;const f=document.createElement('iframe');f.setAttribute('aria-hidden','true');f.tabIndex=-1;f.style.cssText=`position:fixed;left:-20000px;top:0;border:0;pointer-events:none;opacity:0;width:${s.w}px;height:${s.h}px`;f.src=u.href;document.body.append(f);list.push(f)}
+  });
+  surfaceCache.set('all',p);return p;
+}
+let checkPromise=null;
+function checkResults(){
+  if(checkPromise)return checkPromise;
+  return checkPromise=surfaceResults().then(surfs=>{const rows=surfs.canvas.slides.map((s,i)=>({i,bad:[...s.bad]}));
+    for(const id of ['phone','printHandout','printSlides'])for(const sl of surfs[id]?.slides||[])for(const x of sl.bad||[]){const t=rows[sl.n-1];if(t&&!t.bad.some(y=>y[0]===x[0]&&y[1]===x[1]))t.bad.push(x)}
+    const sections=[],map=new Map();
+    for(const id of ['doc1180','doc820','printHandout'])for(const sec of surfs[id]?.sections||[]){const k=sec.anchor||sec.name;let e=map.get(k);if(!e){e={name:sec.name,anchor:sec.anchor,bad:[]};map.set(k,e);sections.push(e)}for(const x of sec.bad)if(!e.bad.some(y=>y[0]===x[0]&&y[1]===x[1]))e.bad.push(x)}
+    return {slides:rows,sections}});
+}
 const W=words;
 if(man.guide)W.overview='Layouts';
 const frames=slides.map(s=>s.parentElement), last=slides.length-1;
@@ -171,7 +266,7 @@ const stepLabel=v=>{
     b.setAttribute('aria-label',w);b.title=`${w} (${keyName(keys[a])})`;
   }
 };
-let at=0,mode='slide',tab='contents',opener=null,query='',pending=false;
+let at=0,mode='slide',tab='contents',opener=null,query='',pending=false,measured=false;
 // A panel opened by a key takes the focus and gives it back when it closes. One opened by a pointer does neither.
 let keyed=false;
 addEventListener('keydown',()=>{keyed=true},true);addEventListener('pointerdown',()=>{keyed=false},true);
@@ -264,7 +359,7 @@ function readingIndex(){
 // While the browser lays the page out for paper it resizes and scrolls it. None of that is the reader moving, so nothing follows it.
 let printing=false,printed=0;
 // Paper takes the slide's own figures, and the document's at the width of a page.
-addEventListener('beforeprint',()=>{printing=true;clearTimeout(printed);drawFigures();if(doc)D.figures(true)});
+addEventListener('beforeprint',()=>{if(!measured)return;printing=true;clearTimeout(printed);drawFigures();if(doc)D.figures(true)});
 addEventListener('afterprint',()=>{printed=setTimeout(()=>{printing=false;drawFigures();if(doc&&view==='doc')D.figures()},600)});
 addEventListener('scroll',()=>{
   if(printing||(mode!=='reading'&&view!=='doc')||pending)return;
@@ -291,6 +386,7 @@ function close(){
    down the page. Where that form cannot be drawn in the column, or its labels would touch, the figure's sentence stands alone. */
 const figs=$$('.fig',stage);
 function drawFigures(){
+  if(!measured)return;
   const down=narrow()&&mode==='reading'&&view==='deck'&&!printing;
   for(const g of figs){
     if(!g._box)continue;
@@ -383,8 +479,15 @@ function panel(name){
     $('pre',b).textContent=markup.get(s);
   }
   if(name==='check'){
-    const all=slides.map((x,i)=>[i,check(x)]).filter(x=>x[1].length);
-    b.innerHTML=all.length?all.map(([i,v])=>`<button class="item" data-to="${i}"><span>${i+1}</span><span>${v.map(x=>`<b>${x[0]}</b> ${esc(x[1])}`).join('<br>')}</span></button>`).join(''):`<p>${W.ok}</p>`;
+    const draw=res=>{
+      if(!side.contains(b)||tab!=='check')return;
+      const flagged=res.slides.filter(x=>x.bad.length),secs=res.sections||[];
+      b.innerHTML=flagged.length||secs.length
+        ? flagged.map(({i,bad})=>`<button class="item" data-to="${i}"><span>${i+1}</span><span>${bad.map(x=>`<b>${x[0]}</b> ${esc(x[1])}`).join('<br>')}</span></button>`).join('')
+          +secs.map(sec=>`<div class="item"><span></span><span><b>${esc(sec.name)}</b><br>${sec.bad.map(x=>`<b>${x[0]}</b> ${esc(x[1])}`).join('<br>')}</span></div>`).join('')
+        :`<p>${W.ok}</p>`;
+    };
+    b.innerHTML='';checkResults().then(draw).catch(()=>{});
   }
 }
 function toggle(t,source,find){
@@ -551,15 +654,16 @@ addEventListener('resize',()=>{
   const widthChanged=previousWidth!==innerWidth;previousWidth=innerWidth;
   if(widthChanged&&view==='deck'&&mode==='slide'&&upright()&&!presenting())setMode('reading',at);
   fit();if(widthChanged&&mode!=='slide')reveal();
-  if(widthChanged){clearTimeout(redraw);redraw=setTimeout(()=>{drawFigures();if(doc&&view==='doc')D.figures()},120)}
+  if(widthChanged){clearTimeout(redraw);redraw=setTimeout(()=>{if(!measured)return;drawFigures();if(doc&&view==='doc')D.figures()},120)}
 });
-addEventListener('hashchange',()=>{if(doc)route();else{const i=hashIndex();if(i>=0)show(i,false)}});
+addEventListener('hashchange',()=>{if(!measured)return;if(doc)route();else{const i=hashIndex();if(i>=0)show(i,false)}});
 
 fit();mark(Math.max(0,hashIndex()),false);
-if(doc&&!qa&&!probe)route();
-entered=view==='deck';
-const ready=Promise.all([...['400','500','600'].flatMap(weight=>['Sora','Han'].map(face=>document.fonts.load(weight+' 20px '+face,'Ab永'))),
+// Every face the file declares is loaded before anything is measured, so no figure or line is laid out in a fallback face.
+const ready=Promise.all([...[...document.fonts].map(f=>f.load().catch(()=>{})),
   ...$$('img',stage).map(i=>i.decode().catch(()=>{}))]).then(()=>{
+  measured=true;
+  if(doc&&!qa&&!probe){route();entered=view==='deck';}
   if(view==='doc')D.figures();
   // A chart reads its box. While the opening page or the document hides the stage, it is laid out, out of sight, for the drawing.
   const laid=stage.offsetWidth>0;
@@ -573,14 +677,23 @@ const ready=Promise.all([...['400','500','600'].flatMap(weight=>['Sora','Han'].m
   for(const line of $$('.talk',stage))line.classList.toggle('close',$$('b',line).some(b=>b.scrollWidth>b.parentElement.clientWidth+1));
   for(const h of $$('.cover>h1',stage))h.classList.toggle('long',h.offsetHeight>parseFloat(getComputedStyle(h).lineHeight)*3.2);
   if(!laid){stage.style.removeProperty('display');stage.style.visibility=''}
+  if(asked.has('surface')){const res=runSurface(asked.get('surface'));parent.postMessage(res,'*');return}
   if(probe){
     // What the check command reads: every slide's own findings, and a slide alone on the screen for its picture.
     const what=asked.get('shot');
     if(what==='door'||what==='doc'){if(doc)open(what==='doc'?'#/doc':'#/')}
     else if(asked.has('shot')){root.requestFullscreen=null;present(true);show(Math.max(0,Math.min(last,(+what||1)-1)),false)}
-    else{const r=document.createElement('script');r.type='application/json';r.id='deck-report';// The slides are measured as they stand. The document's figures are drawn in its own view, where they have their size.
-      const found=slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:check(s)}));if(doc)open('#/doc');
-      r.textContent=JSON.stringify({version:man.version,errors:window.deckErrors||[],document:!!doc,figures:doc?$$('.doc-fig',doc).filter(g=>g._bad).map(g=>({say:g.getAttribute('aria-label'),bad:g._bad})):[],slides:found}).replace(/</g,'\\u003c');document.body.append(r)}
+    else{
+      if(doc)open('#/doc');
+      return surfaceResults().then(surfs=>{
+        const found=surfs.canvas.slides.map(s=>({n:s.n,id:s.id,title:s.title,bad:[...s.bad]}));
+        for(const id of ['phone','printHandout','printSlides'])for(const sl of surfs[id]?.slides||[])for(const x of sl.bad||[]){const t=found[sl.n-1];if(t&&!t.bad.some(y=>y[0]===x[0]&&y[1]===x[1]))t.bad.push(x)}
+        const sections=[],map=new Map();
+        for(const id of ['doc1180','doc820','printHandout'])for(const sec of surfs[id]?.sections||[]){const k=sec.anchor||sec.name;let e=map.get(k);if(!e){e={name:sec.name,anchor:sec.anchor,bad:[]};map.set(k,e);sections.push(e)}for(const x of sec.bad)if(!e.bad.some(y=>y[0]===x[0]&&y[1]===x[1]))e.bad.push(x)}
+        const r=document.createElement('script');r.type='application/json';r.id='deck-report';
+        r.textContent=JSON.stringify({version:man.version,errors:window.deckErrors||[],document:!!doc,figures:doc?$$('.doc-fig',doc).filter(g=>g._bad).map(g=>({say:g.getAttribute('aria-label'),bad:g._bad})):[],sections,slides:found}).replace(/</g,'\\u003c');document.body.append(r);
+      });
+    }
   }else if(qa)toggle('check');else if(view==='deck'&&upright()&&mode==='slide'&&!presenting()&&side.hidden)setMode('reading',at);
 });
 window.deck={slides,show,present,setMode,check,ready,open,view:()=>view};
