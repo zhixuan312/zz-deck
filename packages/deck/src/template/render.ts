@@ -114,7 +114,7 @@ function variables(m: MaterialJson, f: FrameJson): string {
   }
   rules.push(`:root{${colorDecl};${stackDecl};--sans:${stackValue(m, 'sans')};--display:${stackValue(m, 'display')};--doc-sans:${stackValue(m, 'doc')};--mono:${stackValue(m, 'mono')};--fig-font:${figFace};${cornerDecl};--card-radius:var(--corner-card);--r1:var(--card-radius);--r2:var(--corner-r2);--r3:var(--corner-r3);${parts};${shell.join(';')}}`);
   rules.push(`.tpl-label{position:absolute;margin:0;display:flex;align-items:center;font:var(--label-weight) 18px/1.3 var(--label-face);color:var(--label-color);z-index:1;pointer-events:none;white-space:nowrap;overflow:hidden}`);
-  rules.push(`.slide .lede{color:var(--body,inherit)}`);
+  rules.push(`.slide :where(.lede){color:var(--body,inherit)}`);
   rules.push(`.tpl-title-mark{position:absolute;display:block;background:var(--mark);z-index:1;pointer-events:none}`);
   rules.push(`.tpl-logo{position:absolute;display:flex;align-items:center;z-index:1;pointer-events:none}`);
   rules.push(`.tpl-logo>img{display:block;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;object-position:left center}`);
@@ -150,7 +150,7 @@ function variables(m: MaterialJson, f: FrameJson): string {
     const sel = kindSelector(kindName);
     const pair = m.textPairs[kindName];
     const ink = (name: string): string => name.startsWith('#') ? cssColor(name) : color(name);
-    const inkVars = `--bg:${ink(k.ground.value)};background:${ink(k.ground.value)};--fg:${ink(pair.title.color.value)};--sub:${ink(pair.footer.color.value)};--body:${ink(pair.body.color.value)}${k.dark.value ? ';--rule:var(--on-deep-rule);--em:var(--on-deep)' : ''}`;
+    const inkVars = `--bg:${ink(k.ground.value)};--fg:${ink(pair.title.color.value)};--sub:${ink(pair.footer.color.value)};--body:${ink(pair.body.color.value)}${k.dark.value ? ';--rule:var(--on-deep-rule);--em:var(--on-deep)' : ''}`;
     rules.push(`${sel}{${inkVars}}`);
     if (k.label.text.value) {
       rules.push(`${sel} .tpl-label{color:${ink(pair.footer.color.value)}}`);
