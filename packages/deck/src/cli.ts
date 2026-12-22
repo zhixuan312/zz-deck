@@ -10,6 +10,7 @@ import { CliExit, fail } from './fail.ts';
 import { Document } from './markdown.ts';
 import { pyResolve } from './py.ts';
 import { meta, PAYLOAD, VERSION } from './config.ts';
+import { checkTemplate, sealTemplate } from './template/check.ts';
 
 const DECK_STEP_LINES = `  npx zz-deck deck start --out <dir>
       Begin a talk: a work folder with brief.md, five lines to fill first.
@@ -35,6 +36,10 @@ ${DECK_STEP_LINES}
       A finished example to read: brief, article, slides.
   npx zz-deck skill [--global]
       Install the agent skill in this project, or with --global in your home folder.
+  npx zz-deck template check <folder>
+      Check a template folder: schema, frame, contrast, fonts and house rules.
+  npx zz-deck template seal <folder>
+      Write the fingerprints and the sealing line into template.json.
   npx zz-deck template
       Reserved: comes in a later version.
 
@@ -90,7 +95,7 @@ function required(values: Record<string, string | boolean>, flags: string[]): vo
 }
 
 const BUILD_HELP = `usage: zz-deck deck build [-h] [--title TITLE] --out OUT [--audience-out AUDIENCE_OUT]
-                         [--lang LANG] [--product {${meta().products.join(',')}} | --brand FILE]
+                         [--lang LANG] [--template DIR]
                          [--doc FILE] [--doc-lang DOC_LANG] slides
 
 One offline file from the slides and the document
@@ -105,9 +110,7 @@ options:
   --audience-out AUDIENCE_OUT
                         Second HTML file without speaker notes
   --lang LANG           The slides' language as a tag, such as zh-CN or en-US
-  --product {${meta().products.join(',')}}
-                        Optional built-in family identity
-  --brand FILE          Any product. JSON with name and optional accent (#RRGGBB) and local logo
+  --template DIR        A template folder. Left out, it is our own look.
   --doc FILE            A Markdown document to carry whole beside the slides. The file then opens on a choice of the two
   --doc-lang DOC_LANG   The document's language when it differs from --lang`;
 
@@ -156,6 +159,8 @@ function commandOutline(docPath: string): void {
     : ' Nothing to fix.'));
 }
 
+const BRIEF_WITH_TEMPLATE = BRIEF_FILE.replace('Language:\n', 'Language:\nTemplate:\n');
+
 function commandStart(out: string): void {
   const p = path.normalize(out);
   if (fs.existsSync(p)) {
@@ -164,8 +169,8 @@ function commandStart(out: string): void {
   }
   fs.mkdirSync(p, { recursive: true });
   const brief = path.join(p, 'brief.md'), article = path.join(p, 'article.md'), slides = path.join(p, 'slides.html');
-  fs.writeFileSync(brief, BRIEF_FILE, 'utf8');
-  console.log(`${pyResolve(brief)}\nFill its five lines from the material, and ask the user for a line the material does not give.\n`
+  fs.writeFileSync(brief, BRIEF_WITH_TEMPLATE, 'utf8');
+  console.log(`${pyResolve(brief)}\nFill its lines from the material, and ask the user for a line the material does not give.\n`
     + `Then write ${article}, or take the document the user supplied as it is, and run these two in order:\n`
     + `  npx zz-deck deck outline ${article}\n`
     + `  npx zz-deck deck draft ${article} --brief ${brief} --out ${slides}`);
@@ -180,11 +185,14 @@ function commandExample(story: string, lang: string, out: string): void {
   fs.mkdirSync(p, { recursive: true });
   const key = `${story}.${lang}`;
   const files = meta().stories[key] ?? [];
-  for (const name of files) fs.copyFileSync(path.join(PAYLOAD, 'examples', key, name), path.join(p, name));
-  const brand = files.includes('brand.json') ? ` --brand ${path.join(p, 'brand.json')}` : '';
+  for (const name of files) {
+    fs.mkdirSync(path.dirname(path.join(p, name)), { recursive: true });
+    fs.copyFileSync(path.join(PAYLOAD, 'examples', key, name), path.join(p, name));
+  }
+  const template = files.some((f) => f.startsWith('template/')) ? ` --template ${path.join(p, 'template')}` : '';
   const slides = path.join(p, 'slides.html'), article = path.join(p, 'article.md'), talk = path.join(p, 'talk.html');
   console.log(`A finished example in ${pyResolve(p)}: ${files.join(', ')}. It is fictional. Read it for the standard, and copy none of its facts.\n`
-    + `  npx zz-deck deck build ${slides} --doc ${article} --lang ${lang}${brand} --out ${talk}`);
+    + `  npx zz-deck deck build ${slides} --doc ${article} --lang ${lang}${template} --out ${talk}`);
 }
 
 function commandList(): void {
@@ -256,17 +264,14 @@ function deckCommand(rest: string[]): void {
     return;
   }
   if (step === 'build') {
-    const a = parseArgs(args, { '--title': 'value', '--out': 'value', '--audience-out': 'value', '--lang': 'value', '--product': 'value', '--brand': 'value', '--doc': 'value', '--doc-lang': 'value' });
+    const a = parseArgs(args, { '--title': 'value', '--out': 'value', '--audience-out': 'value', '--lang': 'value', '--template': 'value', '--doc': 'value', '--doc-lang': 'value' });
     if (a.help) { console.log(BUILD_HELP); return; }
     requirePos(a.pos, 1, 'slides');
-    if (a.values['--product'] !== undefined && a.values['--brand'] !== undefined) argFail('error: argument --brand: not allowed with argument --product');
-    const product = (a.values['--product'] as string | undefined) ?? 'general';
-    if (!meta().products.includes(product)) argFail(`error: argument --product: invalid choice: '${product}' (choose from ${meta().products.map((p) => `'${p}'`).join(', ')})`);
     required(a.values, ['--out']);
     build({
       slides: a.pos[0]!, title: a.values['--title'] as string | undefined, out: a.values['--out'] as string,
       audienceOut: a.values['--audience-out'] as string | undefined, lang: (a.values['--lang'] as string | undefined) ?? 'en',
-      product, brand: a.values['--brand'] as string | undefined, doc: a.values['--doc'] as string | undefined,
+      template: a.values['--template'] as string | undefined, doc: a.values['--doc'] as string | undefined,
       docLang: a.values['--doc-lang'] as string | undefined,
     });
     return;
@@ -321,7 +326,20 @@ function main(argv: string[]): void {
     return;
   }
   if (command === 'template') {
-    console.log('zz-deck template comes in a later version.');
+    const sub = rest[0];
+    if (sub === 'check' || sub === 'seal') {
+      const a = parseArgs(rest.slice(1), sub === 'seal' ? { '--by': 'value', '--at': 'value' } : {});
+      if (a.help) { console.log(`usage: zz-deck template ${sub} [-h]${sub === 'seal' ? ' [--by NAME] [--at ISO]' : ''} folder`); return; }
+      requirePos(a.pos, 1, 'folder');
+      if (sub === 'check') checkTemplate(a.pos[0]!);
+      else sealTemplate(a.pos[0]!, { by: a.values['--by'] as string | undefined, at: a.values['--at'] as string | undefined });
+      return;
+    }
+    if (sub === undefined || sub === 'read' || sub === 'proof') {
+      console.log(sub ? `zz-deck template ${sub} comes in a later version.` : 'zz-deck template comes in a later version.');
+      throw new CliExit('', 1);
+    }
+    console.error(`zz-deck: unknown command "template ${sub}"\n\n${HELP}`);
     throw new CliExit('', 1);
   }
   console.error(`zz-deck: unknown command "${command}"\n\n${HELP}`);

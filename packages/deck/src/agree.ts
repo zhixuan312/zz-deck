@@ -1,5 +1,5 @@
 // Slides against the document they cite: a number on a slide should stand in a section its source line cites.
-// Ported from agree.py. It reads digits only, and it is a note, not a failure.
+// It reads digits only, and it is a note, not a failure.
 import { HTMLParser, type Attr } from './htmlparser.ts';
 import { Document } from './markdown.ts';
 import { isPyFloat, isPyNumber, pyFormatFixed, pyJsonLoads, splitWhitespace } from './py.ts';

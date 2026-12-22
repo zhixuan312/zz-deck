@@ -1,12 +1,9 @@
 /* 1. Tokens. Colours marked THEME are written per product by the build. */
 :root{
-  --paper:#f8f6f1;--quiet:#41464e;--hair:#22242a2e;
-  /*THEME*/
   --t1:18px;--t2:24px;--t3:28px;--t4:34px;--t5:44px;--t6:69px;--t7:86px;--t8:108px;--t9:168px;
   /* Around the canvas, on the screen itself: one ladder of sizes and one height for a control. */
-  --s1:12px;--s2:15px;--s3:19px;--s4:23px;--s5:29px;--s6:37px;--s7:46px;--ctl:32px;--press:#22242a0f;
-  --sans:Sora,Han,"Noto Sans SC","PingFang SC",system-ui,sans-serif;
-  --r1:var(--card-radius);--r2:22px;--r3:12px;
+  --s1:12px;--s2:15px;--s3:19px;--s4:23px;--s5:29px;--s6:37px;--s7:46px;--ctl:32px;
+  --view-time:240ms;--ease:cubic-bezier(0.2, 0.7, 0.2, 1);
   --gap:32px;
 }
 @media(pointer:coarse){:root{--ctl:44px}}
@@ -16,19 +13,19 @@ body{font-family:var(--sans);color:var(--ink);background:var(--shell);-webkit-fo
 button,input{font:inherit;color:inherit}
 h1,h2,h3,p,ul,ol,dl,dd,figure,blockquote{margin:0;padding:0}
 ul,ol{list-style:none}
-b,strong,h1,h2,h3{font-weight:600}
+b,strong{font-weight:600}h1,h2,h3{font-weight:var(--title-weight)}
 [hidden]{display:none!important}
 
 /* 2. Canvas. One slide is 1440 x 810: title, stage, foot. */
-#stage{position:fixed;left:50%;top:50%;width:1440px;height:810px;overflow:hidden;background:var(--white);box-shadow:0 1px 3px #22242a0d,0 8px 28px #22242a0c}
-.slide{--bg:var(--white);--fg:var(--ink);--sub:var(--quiet);--rule:var(--hair);--em:var(--deep);
+#stage{position:fixed;left:50%;top:50%;width:1440px;height:810px;overflow:hidden;background:var(--white);box-shadow:0 1px 3px var(--shadow-slide-1),0 8px 28px var(--shadow-slide-2)}
+.slide{--bg:var(--white);--fg:var(--title-color);--sub:var(--label-color);--rule:var(--hair);--em:var(--emphasis);
   position:absolute;inset:0;width:1440px;height:810px;display:grid;grid-template-rows:auto minmax(0,1fr) 24px;row-gap:38px;
   padding:54px 80px 34px;background:var(--bg);color:var(--fg);font-size:var(--t2);line-height:1.42;
   visibility:hidden;opacity:0;transition:opacity 0s var(--view-time),visibility 0s var(--view-time);overflow:hidden;isolation:isolate}
 .slide.active{visibility:visible;opacity:1;z-index:2;transition:opacity var(--view-time) var(--ease)}
 .slide[data-ground=paper]{--bg:var(--paper)}
 .slide[data-ground=mist]{--bg:var(--mist);--rule:color-mix(in srgb,var(--deep) 34%,var(--mist))}
-.slide[data-ground=night]{--bg:var(--deep);--fg:#fff;--sub:#fff;--rule:#ffffff59;--em:#fff}
+.slide[data-ground=night]{--bg:var(--deep);--fg:var(--on-deep);--sub:var(--on-deep);--rule:var(--on-deep-rule);--em:var(--on-deep)}
 .head{display:grid;gap:10px}
 .head .kicker{font-size:var(--t1);line-height:1.3;font-weight:600;color:var(--em)}
 .head h2{font-size:var(--t5);line-height:1.2;letter-spacing:-.015em;text-wrap:balance;max-width:1160px}
@@ -40,10 +37,10 @@ b,strong,h1,h2,h3{font-weight:600}
 /* The talk as one line, a piece a chapter, as long as its slides. What has been shown is drawn in. */
 .slide{--way:var(--pale)}
 .slide[data-ground=mist]{--way:color-mix(in srgb,var(--deep) 24%,var(--mist))}
-.slide[data-ground=night]{--way:#ffffff4d}
+.slide[data-ground=night]{--way:var(--on-deep-way)}
 .talk{grid-row:3;align-self:end;display:flex;gap:6px;font-size:var(--t1);line-height:1.3;color:var(--sub)}
 .talk>span{min-width:0;display:grid;gap:14px;align-content:start}
-.talk i{height:4px;border-radius:2px;background:var(--way)}
+.talk i{height:4px;border-radius:var(--corner-tiny);background:var(--way)}
 .talk :is(.read,.now) i{background:var(--em)}
 .talk b{font-weight:400;white-space:nowrap}
 .talk .now b{font-weight:600;color:var(--fg)}
@@ -74,8 +71,8 @@ p{text-wrap:pretty}
 /* 3. Surfaces. Rules and type do most of the grouping; a panel is for the thing that matters. */
 .panel{border-radius:var(--r1);padding:36px 40px;display:grid;align-content:center;gap:14px;min-width:0;min-height:0;overflow:hidden;corner-shape:squircle}
 .panel--mist{background:var(--mist);--bg:var(--mist)}
-.slide[data-ground=mist] .panel--mist{background:#fff;--bg:#fff}
-.panel--deep{background:var(--deep);color:#fff;--bg:var(--deep);--fg:#fff;--sub:#fff;--em:#fff;--rule:#ffffff59}
+.slide[data-ground=mist] .panel--mist{background:var(--white);--bg:var(--white)}
+.panel--deep{background:var(--key-ground);color:var(--key-ink);--bg:var(--key-ground);--fg:var(--key-ink);--sub:var(--key-ink);--em:var(--key-em);--rule:var(--key-rule)}
 .panel--line{box-shadow:inset 0 0 0 1.5px var(--rule)}
 .panel--fit{padding:0;display:block}.panel--fit>:is(svg,img){width:100%;height:100%;object-fit:cover;display:block}
 .panel--contain>:is(svg,img){object-fit:contain}
@@ -156,12 +153,12 @@ p{text-wrap:pretty}
 .table .n{text-align:right;font-variant-numeric:tabular-nums}
 .table .c{text-align:center}
 .table .on{background:var(--mist)}
-.table thead .on{border-radius:var(--r2) var(--r2) 0 0;color:var(--deep);font-weight:600}
+.table thead .on{border-radius:var(--corner-r2-top);color:var(--deep);font-weight:600}
 .table tfoot :is(th,td){font-weight:600;border-bottom:0;height:80px}
-.table tfoot .on{background:var(--deep);color:#fff;border-radius:0 0 var(--r2) var(--r2)}
+.table tfoot .on{background:var(--key-ground);color:var(--key-ink);border-radius:var(--corner-r2-bottom)}
 .table--fill tbody tr:last-child :is(th,td){border-bottom:0}
-.tag{display:inline-block;padding:3px 14px;border-radius:99px;font-size:var(--t1);font-weight:500;line-height:1.5;background:var(--mist);color:var(--deep);white-space:nowrap}
-.tag--on{background:var(--deep);color:#fff}
+.tag{display:inline-block;padding:3px 14px;border-radius:var(--corner-pill);font-size:var(--t1);font-weight:500;line-height:1.5;background:var(--mist);color:var(--deep);white-space:nowrap}
+.tag--on{background:var(--key-ground);color:var(--key-ink)}
 .tag--open{background:none;box-shadow:inset 0 0 0 1.5px var(--mid);color:var(--ink)}
 
 /* 7. Matrices, layers and rings. A two by two is drawn by its two axes: four open corners, and a tile only on the one to act on. */
@@ -169,7 +166,7 @@ p{text-wrap:pretty}
 .quad::before{content:"";grid-area:1/2/3/4;background:linear-gradient(var(--fg),var(--fg)) center/2px 100% no-repeat,linear-gradient(var(--fg),var(--fg)) center/100% 2px no-repeat}
 .quad>.cell{margin:12px;border-radius:var(--r2);padding:22px 28px;display:grid;align-content:space-between;gap:8px;corner-shape:squircle;min-height:0}
 .quad>.cell:nth-child(2){grid-area:1/2}.quad>.cell:nth-child(3){grid-area:1/3}.quad>.cell:nth-child(4){grid-area:2/2}.quad>.cell:nth-child(5){grid-area:2/3}
-.quad>.cell.on{background:var(--deep);color:#fff;--sub:#fff}
+.quad>.cell.on{background:var(--key-ground);color:var(--key-ink);--sub:var(--key-ink)}
 .quad>.cell p{color:var(--sub)}
 .quad>.axis{font-size:var(--t1);line-height:1.3;font-weight:500;color:var(--sub);display:flex;justify-content:space-between}
 .quad>.axis--y{writing-mode:vertical-rl;transform:rotate(180deg);grid-area:1/1/3/2;padding:12px 0 12px 20px}
@@ -177,41 +174,41 @@ p{text-wrap:pretty}
 :lang(zh) .quad>.axis--y{transform:none;flex-direction:row-reverse;padding:12px 20px 12px 0}
 .quad>.axis--x{grid-area:3/2/4/4;padding:16px 40px 0}
 .chips{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}
-.chips span{padding:4px 16px;border-radius:99px;background:var(--mist);color:var(--ink)}
-.cell.on .chips span{background:#fff}
+.chips span{padding:4px 16px;border-radius:var(--corner-pill);background:var(--mist);color:var(--ink)}
+.cell.on .chips span{background:var(--white)}
 .layers{display:grid;grid-auto-rows:minmax(0,1fr);gap:10px;min-height:0}
 .layers:is([data-rows="1"],[data-rows="2"],[data-rows="3"]) .layer{grid-template-columns:340px minmax(0,1fr) auto;padding:0 44px}
 .layers:is([data-rows="1"],[data-rows="2"],[data-rows="3"]) .layer>h3{font-size:var(--t4)!important}
 .layers:is([data-rows="1"],[data-rows="2"],[data-rows="3"]) .layer>p:not(.label){font-size:var(--t3)}
 .layer{display:grid;grid-template-columns:280px minmax(0,1fr) auto;align-items:center;gap:32px;padding:0 36px;border-radius:var(--r2);background:var(--mist);corner-shape:squircle}
-.layer.on{background:var(--deep);color:#fff;--sub:#fff}
-.slide[data-ground=mist] .layer:not(.on){background:#fff}
+.layer.on{background:var(--key-ground);color:var(--key-ink);--sub:var(--key-ink)}
+.slide[data-ground=mist] .layer:not(.on){background:var(--white)}
 .ring{display:grid;grid-template-rows:auto minmax(0,1fr);gap:16px;padding:22px 28px 28px;border-radius:var(--r1);box-shadow:inset 0 0 0 2px var(--mid);min-height:0;corner-shape:squircle}
 .ring .ring{border-radius:var(--r2)}.ring.on{background:var(--mist);box-shadow:inset 0 0 0 3px var(--deep)}
-.ring>.core{place-self:stretch;border-radius:var(--r3);background:var(--deep);color:#fff;display:grid;place-content:center;text-align:center;font-size:var(--t4);font-weight:600}
+.ring>.core{place-self:stretch;border-radius:var(--r3);background:var(--key-ground);color:var(--key-ink);display:grid;place-content:center;text-align:center;font-size:var(--t4);font-weight:600}
 
 /* 8. Figures drawn by the runtime from JSON. Their words take four sizes of the ladder, and their lines three weights:
    a hairline for a grid and an outline, 2 for an axis and a link, 5 for the one that matters. */
 .fig{position:relative;min-width:0;min-height:0;width:100%;height:100%}
 .fig svg{position:absolute;inset:0;display:block;overflow:visible}
-.fig text{font-family:var(--sans);fill:var(--fg);font-size:24px;font-variant-numeric:tabular-nums}
+.fig text{font-family:var(--fig-font);fill:var(--fg);font-size:24px;font-variant-numeric:tabular-nums}
 .fig .l{font-size:18px;font-weight:500}.fig .l:not(.s,.v,.e,.w){fill:var(--sub)}
 .fig .h{font-size:28px}.fig .vv{font-size:34px}
 /* On a screen the same four reach the eye as 12, 15, 19 and 23. */
 .fig .screen .l{font-size:19.2px}.fig .screen .h{font-size:30.4px}.fig .screen .vv{font-size:36.8px}
 .fig :is(.s,.v,.vv,.h){font-weight:600}
-.fig .q{fill:var(--sub)}.fig .w{fill:#fff}.fig .e{fill:var(--em)}
+.fig .q{fill:var(--sub)}.fig .w{fill:var(--on-deep)}.fig .e{fill:var(--em)}
 .fig .halo{paint-order:stroke;stroke:var(--bg);stroke-width:8px;stroke-linejoin:round}
-.fig .deep{fill:var(--deep)}.fig .mid{fill:var(--mid)}.fig .pale{fill:var(--pale)}.fig .bg{fill:var(--bg)}.fig .rail{fill:var(--way)}
+.fig .deep{fill:var(--fig-main)}.fig .mid{fill:var(--mid)}.fig .pale{fill:var(--pale)}.fig .bg{fill:var(--bg)}.fig .rail{fill:var(--way)}
 .fig .hole{fill:var(--bg);stroke:var(--mid);stroke-width:2}
-.fig .axis{stroke:var(--fg);stroke-width:2}.fig .axis.inv{stroke:#ffffff59}.fig .grid{stroke:var(--rule);stroke-width:1.5}
+.fig .axis{stroke:var(--fg);stroke-width:2}.fig .axis.inv{stroke:var(--on-deep-axis)}.fig .grid{stroke:var(--rule);stroke-width:1.5}
 .fig .ln{fill:none;stroke:var(--mid);stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
-.fig .ln.on{stroke:var(--deep)}
+.fig .ln.on{stroke:var(--fig-main)}
 .fig .dash{stroke-dasharray:2 9;stroke-linecap:round}
 .fig .edge{fill:none;stroke:var(--quiet);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.fig .edge.on{stroke:var(--deep);stroke-width:5}
-.fig .tip{fill:var(--quiet)}.fig .tip.on{fill:var(--deep)}
-.fig .box{fill:var(--bg);stroke:var(--rule);stroke-width:1.5}.fig .box.on{fill:var(--deep);stroke:none}
+.fig .edge.on{stroke:var(--fig-main);stroke-width:5}
+.fig .tip{fill:var(--quiet)}.fig .tip.on{fill:var(--fig-main)}
+.fig .box{fill:var(--bg);stroke:var(--rule);stroke-width:1.5}.fig .box.on{fill:var(--fig-main);stroke:none}
 .fig .box.out{stroke:var(--mid);stroke-width:2;stroke-dasharray:2 9;stroke-linecap:round}
 .fig .see{fill:var(--mid);fill-opacity:.2;stroke:var(--deep);stroke-width:2}
 .fig .area{fill:var(--mid);fill-opacity:.2;stroke:var(--deep);stroke-width:5;stroke-linejoin:round}
@@ -221,22 +218,22 @@ p{text-wrap:pretty}
 .fig .part-3{fill:var(--part-3)}.fig .part-4{fill:var(--part-4)}
 
 /* 9. A drawn interface, for screens that are not ready to photograph */
-.app{border-radius:var(--r1);background:#fff;box-shadow:0 0 0 1.5px var(--hair),0 18px 44px #22242a1a;display:grid;grid-template-rows:64px minmax(0,1fr);overflow:hidden;min-height:0;position:relative;corner-shape:squircle;color:var(--ink)}
+.app{border-radius:var(--r1);background:var(--white);box-shadow:0 0 0 1.5px var(--hair),0 18px 44px var(--shadow-app);display:grid;grid-template-rows:64px minmax(0,1fr);overflow:hidden;min-height:0;position:relative;corner-shape:squircle;color:var(--ink)}
 .app>header{display:flex;align-items:center;gap:14px;padding:0 30px;border-bottom:1.5px solid var(--hair);font-size:var(--t2);font-weight:600}
 .app>div{padding:30px;display:grid;gap:18px;align-content:center}
-.app .line{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:18px 22px;border-radius:var(--r3);background:#f1f2f4}
+.app .line{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:18px 22px;border-radius:var(--r3);background:var(--shell)}
 .app .line.on{background:var(--mist);box-shadow:inset 0 0 0 2.5px var(--deep)}
-.app .go{justify-self:start;background:var(--deep);color:#fff;border-radius:var(--r3);padding:14px 28px;font-weight:600}
-.pin{display:inline-grid;place-items:center;flex:none;width:38px;height:38px;border-radius:50%;background:var(--deep);color:#fff;font-size:var(--t1);font-weight:600;line-height:1}
+.app .go{justify-self:start;background:var(--key-ground);color:var(--key-ink);border-radius:var(--r3);padding:14px 28px;font-weight:600}
+.pin{display:inline-grid;place-items:center;flex:none;width:38px;height:38px;border-radius:var(--corner-circle);background:var(--key-ground);color:var(--key-ink);font-size:var(--t1);font-weight:600;line-height:1}
 .choices{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .choices button{min-height:76px;border:0;border-radius:var(--r2);background:var(--mist);font-weight:500;cursor:pointer;corner-shape:squircle}
-.choices [aria-pressed=true]{background:var(--deep);color:#fff;font-weight:600}
+.choices [aria-pressed=true]{background:var(--key-ground);color:var(--key-ink);font-weight:600}
 .notes-list{display:grid;align-content:center;gap:34px}
 .notes-list li{display:grid;grid-template-columns:38px 1fr;gap:20px}
 
 /* 11. Small layouts that read a figure or a line of dates */
 .steps{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px;min-height:0;align-self:center}
-.step{display:grid;grid-template-rows:auto auto minmax(0,1fr);row-gap:22px;align-content:start;padding:32px 30px 0 0;border-top:5px solid var(--way);border-radius:3px 3px 0 0}
+.step{display:grid;grid-template-rows:auto auto minmax(0,1fr);row-gap:22px;align-content:start;padding:32px 30px 0 0;border-top:5px solid var(--way);border-radius:var(--corner-small-top)}
 .step .no{font-size:var(--t8);line-height:1;font-weight:600;letter-spacing:-.03em;color:color-mix(in srgb,var(--deep) 62%,var(--mid))}
 .step>.label{font-size:var(--t2);font-weight:600;color:var(--sub)}
 .step.on{border-color:var(--em)}
@@ -248,20 +245,21 @@ p{text-wrap:pretty}
 .timeline>div{position:relative;display:grid;grid-template-columns:200px 64px minmax(0,5fr) minmax(0,7fr);align-items:center;column-gap:16px}
 .timeline>div::before{content:"";grid-column:2;grid-row:1;align-self:stretch;justify-self:center;width:4px;background:var(--mid)}
 .timeline>div:first-child::before{background:linear-gradient(transparent 50%,var(--mid) 50%)}.timeline>div:last-child::before{background:linear-gradient(var(--mid) 50%,transparent 50%)}
-.timeline>div::after{content:"";grid-column:2;grid-row:1;place-self:center;width:24px;height:24px;border-radius:50%;background:var(--mid);box-shadow:0 0 0 8px var(--bg)}
+.timeline>div::after{content:"";grid-column:2;grid-row:1;place-self:center;width:24px;height:24px;border-radius:var(--corner-circle);background:var(--mid);box-shadow:0 0 0 8px var(--bg)}
 .timeline>.on::after{width:36px;height:36px;background:var(--deep)}
 .timeline .when{grid-column:1;grid-row:1;justify-self:end;font-size:var(--t3);font-weight:500}
 .timeline>.on :is(.when,h3){color:var(--em);font-weight:600}
-.key{display:flex;align-items:center;gap:14px}.key i{width:54px;height:0;border-top:5px solid var(--deep);border-radius:3px}.key--dash i{border-top:5px dotted var(--mid);border-radius:0}
+.key{display:flex;align-items:center;gap:14px}.key i{width:54px;height:0;border-top:5px solid var(--deep);border-radius:var(--corner-small)}.key--dash i{border-top:5px dotted var(--mid);border-radius:0}
 .swatches{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px;min-height:0}
 .swatches>div{border-radius:var(--r1);padding:32px 28px;display:grid;align-content:end;gap:8px;corner-shape:squircle}
 
 /* A short opening, evidence with a reading, and an unboxed decision. */
 .product-sign{display:flex;align-items:center;color:var(--ink)}
 .product-sign>svg{max-width:100%;height:auto}
+.product-sign .tpl-sign-light,.product-sign .tpl-sign-dark{display:contents}
 .cover .product-sign:before{display:none}
 .finding{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:64px;min-height:0}
-.finding .copy{border-top:5px solid var(--em);border-radius:3px 3px 0 0;padding-top:28px;align-content:start;gap:20px}
+.finding .copy{border-top:5px solid var(--em);border-radius:var(--corner-small-top);padding-top:28px;align-content:start;gap:20px}
 .finding .figure-no{font-size:var(--t8)}
 .finding .copy>p:last-child{color:var(--sub)}
 .verdict{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:40px}
@@ -278,7 +276,7 @@ p{text-wrap:pretty}
 
 /* A supplied logo keeps its proportions and colors. */
 [data-sign]:empty{display:none}
-.product-sign>img{display:block;max-width:min(100%,320px);height:56px;object-fit:contain;object-position:left center}
+.product-sign>img{display:block;max-width:min(100%,var(--logo-w));height:var(--logo-h);object-fit:contain;object-position:left center}
 .product-sign>span{font-size:var(--t3);font-weight:600;line-height:1.25;color:var(--deep);overflow-wrap:anywhere}
 
 /* Two options answer the same questions on the same rows. Only the one recommended is a tile. */
@@ -287,4 +285,4 @@ p{text-wrap:pretty}
 .option>h3{font-size:var(--t5);line-height:1.2;margin:8px 0 30px}
 .option>div{display:grid;gap:6px;align-content:start;padding:18px 0;border-top:1.5px solid var(--rule)}
 .option>div p:last-child{font-size:var(--t3);line-height:1.35}
-.option.on{background:var(--deep);color:#fff;box-shadow:none;--sub:#fff;--rule:#ffffff59;--em:#fff}
+.option.on{background:var(--key-ground);color:var(--key-ink);box-shadow:none;--sub:var(--key-ink);--rule:var(--key-rule);--em:var(--key-em)}

@@ -1,4 +1,4 @@
-// A small, tolerant HTML tokenizer with the events and positions the Python engine's html.parser users rely on.
+// A small, tolerant HTML tokenizer with the events and positions the slide and document parsers rely on.
 import { htmlUnescape } from './py.ts';
 
 export type Attr = [string, string | null];

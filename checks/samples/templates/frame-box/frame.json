@@ -1,0 +1,337 @@
+{
+  "canvas": [
+    1440,
+    810
+  ],
+  "kinds": {
+    "content": {
+      "ground": {
+        "value": "white",
+        "from": "ours"
+      },
+      "dark": {
+        "value": false,
+        "from": "ours"
+      },
+      "title": {
+        "box": [
+          1300,
+          54,
+          300,
+          86.19
+        ],
+        "size": {
+          "value": 44,
+          "from": "ours"
+        },
+        "from": "ours"
+      },
+      "body": {
+        "box": [
+          80,
+          178.19,
+          1280,
+          535.81
+        ],
+        "from": "ours"
+      },
+      "logos": [],
+      "label": {
+        "box": [
+          80,
+          752,
+          820,
+          24
+        ],
+        "text": {
+          "value": "",
+          "from": "ours"
+        },
+        "from": "ours"
+      },
+      "titleMark": null,
+      "page": {
+        "box": [
+          1267,
+          752,
+          93,
+          24
+        ],
+        "from": "ours"
+      },
+      "source": {
+        "box": [
+          80,
+          752,
+          1165,
+          24
+        ],
+        "from": "ours"
+      },
+      "shapes": [],
+      "pictures": []
+    },
+    "cover": {
+      "ground": {
+        "value": "paper",
+        "from": "ours"
+      },
+      "dark": {
+        "value": false,
+        "from": "ours"
+      },
+      "title": {
+        "box": [
+          80,
+          54,
+          1200,
+          660
+        ],
+        "size": {
+          "value": 108,
+          "from": "ours"
+        },
+        "from": "ours"
+      },
+      "body": {
+        "box": [
+          80,
+          54,
+          1280,
+          660
+        ],
+        "from": "ours"
+      },
+      "logos": [
+        {
+          "box": [
+            80,
+            54,
+            320,
+            56
+          ],
+          "from": "ours"
+        }
+      ],
+      "label": {
+        "box": [
+          80,
+          752,
+          820,
+          24
+        ],
+        "text": {
+          "value": "",
+          "from": "ours"
+        },
+        "from": "ours"
+      },
+      "titleMark": null,
+      "page": {
+        "box": [
+          1267,
+          752,
+          93,
+          24
+        ],
+        "from": "ours"
+      },
+      "source": {
+        "box": [
+          80,
+          752,
+          1165,
+          24
+        ],
+        "from": "ours"
+      },
+      "shapes": [],
+      "pictures": []
+    },
+    "dark": {
+      "ground": {
+        "value": "deep",
+        "from": "ours"
+      },
+      "dark": {
+        "value": true,
+        "from": "ours"
+      },
+      "title": {
+        "box": [
+          80,
+          54,
+          1080,
+          660
+        ],
+        "size": {
+          "value": 86,
+          "from": "ours"
+        },
+        "from": "ours"
+      },
+      "body": {
+        "box": [
+          80,
+          54,
+          1280,
+          660
+        ],
+        "from": "ours"
+      },
+      "logos": [],
+      "label": {
+        "box": [
+          80,
+          752,
+          820,
+          24
+        ],
+        "text": {
+          "value": "",
+          "from": "ours"
+        },
+        "from": "ours"
+      },
+      "titleMark": null,
+      "page": {
+        "box": [
+          1267,
+          752,
+          93,
+          24
+        ],
+        "from": "ours"
+      },
+      "source": {
+        "box": [
+          80,
+          752,
+          1165,
+          24
+        ],
+        "from": "ours"
+      },
+      "shapes": [],
+      "pictures": []
+    },
+    "section": {
+      "ground": {
+        "value": "mist",
+        "from": "ours"
+      },
+      "dark": {
+        "value": false,
+        "from": "ours"
+      },
+      "title": {
+        "box": [
+          80,
+          54,
+          900,
+          660
+        ],
+        "size": {
+          "value": 69,
+          "from": "ours"
+        },
+        "from": "ours"
+      },
+      "body": {
+        "box": [
+          80,
+          54,
+          1280,
+          660
+        ],
+        "from": "ours"
+      },
+      "logos": [],
+      "label": {
+        "box": [
+          80,
+          752,
+          820,
+          24
+        ],
+        "text": {
+          "value": "",
+          "from": "ours"
+        },
+        "from": "ours"
+      },
+      "titleMark": null,
+      "page": {
+        "box": [
+          1267,
+          752,
+          93,
+          24
+        ],
+        "from": "ours"
+      },
+      "source": {
+        "box": [
+          80,
+          752,
+          1165,
+          24
+        ],
+        "from": "ours"
+      },
+      "shapes": [],
+      "pictures": []
+    }
+  },
+  "layouts": [
+    {
+      "name": {
+        "value": "pair",
+        "from": "ours"
+      },
+      "main": {
+        "box": [
+          80,
+          178.19,
+          503.33,
+          535.81
+        ],
+        "from": "ours"
+      },
+      "side": {
+        "box": [
+          655.33,
+          178.19,
+          704.67,
+          535.81
+        ],
+        "from": "ours"
+      }
+    },
+    {
+      "name": {
+        "value": "twin",
+        "from": "ours"
+      },
+      "left": {
+        "box": [
+          80,
+          178.19,
+          624,
+          535.81
+        ],
+        "from": "ours"
+      },
+      "right": {
+        "box": [
+          736,
+          178.19,
+          624,
+          535.81
+        ],
+        "from": "ours"
+      }
+    }
+  ],
+  "not_drawn": []
+}

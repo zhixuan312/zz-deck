@@ -1,0 +1,20 @@
+{
+  "id": "ours",
+  "name": "Our look",
+  "learnedFrom": null,
+  "materialOnly": false,
+  "fingerprint": {
+    "fonts/OFL.txt": "13d760128ca7a4fa72e200e7756a0eaab00bf0ccebd1afc977913ec7ef424241",
+    "fonts/han-400.woff2": "95e3633b6a98f764ba3adfb54504a0cd4799328c009adf9081d6c1850f9c4c78",
+    "fonts/han-500.woff2": "885f52ca6a25fddde7641eaf9cf6d6fd9e8f1a454f99f77f0f1be1be0c6470a5",
+    "fonts/han-600.woff2": "578fb41a3dc2817b703611ad94b5c27dac96a3907c9d6b843c513217b562e1a2",
+    "fonts/sora-variable.woff2": "fa26406eeda9a3c6ec3d9ea8813c3045d6dc755e30c716d5c094e8ef43be5a7f",
+    "frame.json": "8420527665d8c2cfbfe38d7534a78878aaceafd040b19f817c33b872133a1ba1",
+    "house.md": "be9d27e9f31a33c2dde212e581668c3a1309366e342e2a9c6751571da9a628a0",
+    "material.json": "4960606e738f929f8bcf021c86cbaf84ed4e2a714bcd71079ee9b7468268edae"
+  },
+  "sealed": {
+    "by": "zz-deck",
+    "at": "2026-12-22T00:00:00.000Z"
+  }
+}

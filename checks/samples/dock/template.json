@@ -1,0 +1,16 @@
+{
+  "id": "dockline",
+  "name": "Dockline",
+  "learnedFrom": null,
+  "materialOnly": true,
+  "fingerprint": {
+    "house.md": "c23247222585df51dcacd0410e51df371d3c0caffd89340b086a6cfe982ab6c3",
+    "material.json": "b6e49f7eb60af3f3c99e4dc4f6ad80988641b43239df6ef862d3492213b22979",
+    "pictures/logo-dark.svg": "5e3ad251a0c3fa83a14c06db1233ceb238049ff1c7095ac8b6432e3c07f800e0",
+    "pictures/logo-light.svg": "5e3ad251a0c3fa83a14c06db1233ceb238049ff1c7095ac8b6432e3c07f800e0"
+  },
+  "sealed": {
+    "by": "zz-deck",
+    "at": "2026-12-22T00:00:00.000Z"
+  }
+}

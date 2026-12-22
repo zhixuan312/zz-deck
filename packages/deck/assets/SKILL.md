@@ -1,11 +1,11 @@
 ---
 name: zz-deck
-description: Create or revise a standalone offline HTML presentation for any product, company or topic, with the full document behind it in the same file. Use for product demos, launches, proposals, reviews, spec walkthroughs, pitches and talks, with optional brand assets, speaker notes, reader remarks, a separate audience copy and print-to-PDF support. Includes ZZ Family presets.
+description: Create or revise a standalone offline HTML presentation for any product, company or topic, with the full document behind it in the same file. Use for product demos, launches, proposals, reviews, spec walkthroughs, pitches and talks, with a look set by a template folder, speaker notes, reader remarks, a separate audience copy and print-to-PDF support.
 ---
 
 # ZZ Deck
 
-Version {{VERSION}}. Run Node 22.18 or newer with `npx zz-deck`. Keep each talk in a new work folder, and set `W` to that folder's path, such as `W=~/decks/east-depot`: every command below names your files through `$W`. The package needs no repository, network or external modules. Read layouts and examples through the commands, to avoid loading the embedded fonts. The commands read `deck-chassis.html`, `deck-guidebook.html`, `presets.json` and `examples/` themselves: do not open them as text. `agents/` holds another host's settings.
+Version {{VERSION}}. Run Node 22.18 or newer with `npx zz-deck`. Keep each talk in a new work folder, and set `W` to that folder's path, such as `W=~/decks/east-depot`: every command below names your files through `$W`. The package needs no repository, network or external modules. Read layouts and examples through the commands, to avoid loading the embedded fonts. The commands read `deck-chassis.html`, `deck-guidebook.html`, `templates/` and `examples/` themselves: do not open them as text. `agents/` holds another host's settings.
 
 ## One path, seven steps
 
@@ -13,7 +13,7 @@ Take the steps in order. Each command reads what the step before it wrote, refus
 
 | Step | Command | What you do |
 |---|---|---|
-| 1. Brief | `npx zz-deck deck start --out $W` | Fill the five lines of `$W/brief.md` |
+| 1. Brief | `npx zz-deck deck start --out $W` | Fill the lines of `$W/brief.md` |
 | 2. Document | `npx zz-deck deck outline $W/article.md` | Write `$W/article.md`, or take the user's document as it is, then run the command on it |
 | 3. Draft | `npx zz-deck deck draft $W/article.md --brief $W/brief.md --out $W/slides.html` | Nothing: it writes one slide for each section |
 | 4. Edit | `npx zz-deck layouts`, `layouts <name>` | Make each slide prove one claim |
@@ -23,7 +23,7 @@ Take the steps in order. Each command reads what the step before it wrote, refus
 
 Four words are used in one sense each. A **slide** is one screen of the talk. A **layout** is a composition a slide can take, named by its id in `layouts`. A **figure type** is the chart a figure draws, named in `data-fig`. The **document** is the Markdown file behind the slides. An **article** is a document you write.
 
-`npx zz-deck example product --lang en-US --out $W/example` writes a finished example of all of it: the brief, the article and the slides that cite it. There are two stories, `talk` and `product`, each in `zh-CN` and `en-US`. They are fictional. Read one for the standard, and copy none of its names, facts or figures.
+`npx zz-deck example product --lang en-US --out $W/example` writes a finished example of all of it: the brief, the article, the slides that cite it and the material-only template it uses. There are two stories, `talk` and `product`, each in `zh-CN` and `en-US`. They are fictional. Read one for the standard, and copy none of its names, facts or figures.
 
 ## 1. Brief
 
@@ -36,6 +36,7 @@ Read the supplied material, then fill `$W/brief.md`. Every later step reads it, 
 | Ask | What they are asked to decide or do, or `none` |
 | Time | Minutes for the talk, as a number |
 | Language | The audience's language as a tag, such as `zh-CN` or `en-US`. Any language tag is accepted |
+| Template | The template folder to build with, or empty for our own look |
 
 Take Audience, Ask and Time from the material. Ask the user for an Audience or an Ask the material does not give: never guess them. When only the Time is missing, take the length the material suggests, and say in the handover that you chose it. Compose the Point yourself when the material holds no such sentence. That is your work, and the user confirms it when they read the article. Time is the minutes of speaking, without the discussion after it. The Language tag sets the language of the built file and of the few words `deck draft` writes itself, which are Chinese for a tag that begins with `zh` and English otherwise. Use `en` when the material is English and its region is unknown.
 
@@ -109,27 +110,23 @@ A layout has slots, and some slots need a fact: the option you recommend, an own
 - Preserve the 1440 × 810 canvas and built-in type scale. Shorten, rephrase or split a crowded slide. Remove line breaks inherited from examples. Keep numbers and units together. Use natural Simplified Chinese, Sora for Latin text and figures, and the embedded Han face for Chinese.
 - On a phone the slides read down one column in source order, and each figure is drawn again for that column: a category is a line with its bar and its value, and a diagram is its boxes in the order you wrote them, each with the arrows that leave it. So put the key point first, write a diagram's nodes in the order a person should read them, and use real table headers. Give every figure an `aria-label` that says what it shows with its numbers: a screen reader reads it, and it stands under a trend or a scatter, whose drawing does not write every number.
 
-## Match the identity to the brief
+## Choose the template
 
-Never import a previous customer's name, claims, images, palette, dates, units or market assumptions. In a comparison, keep the canvas neutral and identify each product directly. Choose one mode.
+The look of a deck comes from a template folder: its colours, faces, corners, forms and the positions of its frame. There is no free CSS in a template, and the engine carries no look of its own. Run `npx zz-deck template check <folder>` to check a template and `npx zz-deck template seal <folder>` to write its fingerprints and seal.
 
-- **General.** Omit all brand flags, which is the same as `--product general`. The deck uses Indigo, with no product mark. Use this for a general topic or when the identity is unknown. Use the `cover` layout, or `cover-picture` when a real picture shows the subject.
-- **Any product.** Use its approved assets when supplied. Put its name and optional color and logo in a local JSON file, e.g. `$W/brand.json`, beside the logo. Never invent a logo for an existing product. A name alone works.
-- **ZZ Family.** When the brief calls for a family identity, use a built-in preset such as `--product wish`. Run `npx zz-deck deck build --help` for the ids. Do not infer a family identity from a similar name.
+- **Our look.** Omit `--template`, and leave the brief's Template line empty. It uses Indigo, with no product mark. Use the `cover` layout, or `cover-picture` when a real picture shows the subject.
+- **A company or product.** Pass its template folder as `--template <folder>`, and write the same folder in the brief's Template line. Never invent a logo or a look for an existing product. When the material has only a brand profile, ask for a template learned from it; never write one yourself in free CSS.
+- **An example template.** The product example includes a material-only template folder, `template/`, converted from a brand profile. Copy it only to see the folder's shape.
 
-```json
-{"name":"Dockline","accent":"#D35A2F"}
-```
-
-Use a six-digit sRGB hex color. The template derives readable shades for type, figures, the viewer and backgrounds. To include a logo, add `"logo":"dockline.svg"`: a local self-contained SVG, PNG, JPEG or WebP lockup for light backgrounds, which stays unchanged. Without a logo the name appears as text, so write it exactly as the product does. Without an accent the palette stays Indigo. Keep a single `<p class="eyebrow" data-sign></p>` inside the cover: the sign is drawn there and on the opening page. Check logo legibility and brand requirements by eye.
+Keep a single `<p class="eyebrow" data-sign></p>` or `<div data-sign></div>` where the template's logo should stand, and check logo legibility and brand requirements by eye. The template's own `house.md` says how that company lays out a deck.
 
 ## 5. Build
 
 ```sh
-npx zz-deck deck build $W/slides.html --doc $W/article.md --lang zh-CN --brand $W/brand.json --out $W/talk.html --audience-out $W/share.html
+npx zz-deck deck build $W/slides.html --doc $W/article.md --lang zh-CN --out $W/talk.html --audience-out $W/share.html
 ```
 
-Use the brief's language. Slides and document share one language unless the user asks for two: then add `--doc-lang en`. Omit `--brand` for a general deck or replace it with the chosen family preset. The document goes whole into every file built, the audience copy included, with its local pictures embedded. A link in it to another file is kept as text.
+Use the brief's language. Slides and document share one language unless the user asks for two: then add `--doc-lang en`. Add `--template <folder>` when the brief names a template; left out, it is our own look. The document goes whole into every file built, the audience copy included, with its local pictures embedded. A link in it to another file is kept as text.
 
 With `--doc`, `deck build` also looks for every number on a slide in the sections that slide's source line cites, and prints each number it does not find there with the place it stands in: the title, the slide, a figure or the notes. So when the document changes, build again and read that list: it names the slides that still carry the old figure, and it keeps naming them until the slide and the document agree. It compares digits only. A number written as a word, one you worked out, or one taken from the brief is not found this way: write a worked-out number into the document, or leave the note. A drawn interface (`.app`) is not compared, because its values are examples.
 

@@ -1,4 +1,4 @@
-// The figure-data rules shared by the slides (assemble) and the document (markdown), exactly as check_series in 2.5.1.
+// The figure-data rules shared by the slides (assemble) and the document (markdown).
 import { isPyNumber, numValue } from './py.ts';
 
 const keyError = (key: string): never => { throw new Error(`'${key}'`); };

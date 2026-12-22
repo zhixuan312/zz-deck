@@ -1,0 +1,16 @@
+{
+  "id": "aide",
+  "name": "aide",
+  "learnedFrom": null,
+  "materialOnly": true,
+  "fingerprint": {
+    "house.md": "a610ba59715d4874df31fb660362614ebe97f34e5dd12ffce70b734a70b29339",
+    "material.json": "510b19d53494ae69b951f95696468a9d52e7d8264ce0dad7782e0d797453c2b1",
+    "pictures/logo-dark.svg": "5506f2c80ad75cda98f004a18ab275d79e9bbcb2705f1cd555d5ce079ea6fbc3",
+    "pictures/logo-light.svg": "5506f2c80ad75cda98f004a18ab275d79e9bbcb2705f1cd555d5ce079ea6fbc3"
+  },
+  "sealed": {
+    "by": "zz-deck",
+    "at": "2026-12-22T00:00:00.000Z"
+  }
+}

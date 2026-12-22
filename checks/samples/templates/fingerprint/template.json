@@ -1,0 +1,13 @@
+{
+  "id": "fingerprint",
+  "name": "Fingerprint sample",
+  "learnedFrom": null,
+  "materialOnly": true,
+  "fingerprint": {
+    "material.json": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "sealed": {
+    "by": "",
+    "at": ""
+  }
+}

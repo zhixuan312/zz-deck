@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zz-deck/template/frame.schema.json",
+  "title": "frame.json",
+  "description": "Where the frame stands on the 1440 x 810 canvas for each kind. Every box is [x, y, w, h] in canvas pixels and every design value carries from.",
+  "$defs": {
+    "from": { "enum": ["read", "measured", "chosen", "ours"] },
+    "box": {
+      "type": "array",
+      "prefixItems": [{ "type": "number" }, { "type": "number" }, { "type": "number" }, { "type": "number" }],
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "boxValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["box", "from"],
+      "properties": {
+        "box": { "$ref": "#/$defs/box" },
+        "from": { "$ref": "#/$defs/from" },
+        "page": { "type": "string", "description": "Required when from is chosen: a picture in theirs/." }
+      }
+    },
+    "value": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "from"],
+      "properties": {
+        "value": {},
+        "from": { "$ref": "#/$defs/from" },
+        "page": { "type": "string" }
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["canvas", "kinds", "layouts", "not_drawn"],
+  "properties": {
+    "canvas": { "type": "array", "prefixItems": [{ "const": 1440 }, { "const": 810 }], "minItems": 2, "maxItems": 2 },
+    "kinds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["content", "cover", "dark", "section"],
+      "patternProperties": {
+        "^(content|cover|dark|section)$": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ground", "dark", "title", "body", "logos", "label", "titleMark", "page", "source", "shapes", "pictures"],
+          "properties": {
+            "ground": { "$ref": "#/$defs/value", "description": "A colour name from material.json." },
+            "dark": { "$ref": "#/$defs/value" },
+            "title": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["box", "size", "from"],
+              "properties": { "box": { "$ref": "#/$defs/box" }, "size": { "$ref": "#/$defs/value" }, "from": { "$ref": "#/$defs/from" }, "page": { "type": "string" } }
+            },
+            "body": { "$ref": "#/$defs/boxValue" },
+            "logos": { "type": "array", "items": { "$ref": "#/$defs/boxValue" } },
+            "label": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["box", "text", "from"],
+              "properties": { "box": { "$ref": "#/$defs/box" }, "text": { "$ref": "#/$defs/value" }, "from": { "$ref": "#/$defs/from" }, "page": { "type": "string" } }
+            },
+            "titleMark": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/boxValue" }] },
+            "page": { "$ref": "#/$defs/boxValue" },
+            "source": { "$ref": "#/$defs/boxValue" },
+            "shapes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["rect", "fill"],
+                "properties": {
+                  "rect": { "$ref": "#/$defs/boxValue" },
+                  "fill": { "$ref": "#/$defs/value" },
+                  "radius": { "$ref": "#/$defs/value" }
+                }
+              }
+            },
+            "pictures": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["file", "box"],
+                "properties": {
+                  "file": { "$ref": "#/$defs/value" },
+                  "box": { "$ref": "#/$defs/boxValue" },
+                  "fit": { "$ref": "#/$defs/value" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "layouts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "$ref": "#/$defs/value", "enum": [{ "value": "pair", "from": "ours" }, { "value": "twin", "from": "ours" }] }
+        },
+        "additionalProperties": { "$ref": "#/$defs/boxValue" }
+      }
+    },
+    "not_drawn": { "type": "array", "items": { "type": "string" } }
+  }
+}

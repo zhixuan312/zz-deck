@@ -1,0 +1,16 @@
+{
+  "id": "deck",
+  "name": "deck",
+  "learnedFrom": null,
+  "materialOnly": true,
+  "fingerprint": {
+    "house.md": "84c04586de5153a15cdf76f1f705b46fd9752c1bc749bfb995e77196d543ea68",
+    "material.json": "674e52fbc66ee8f1201aeda828e1ad79b80846dfaecbd6af8c1d5a69b13a73e0",
+    "pictures/logo-dark.svg": "944d1d919cb1712fa61f37a800a4fcad13b1ad711c7c7f6af523e41881db8a19",
+    "pictures/logo-light.svg": "944d1d919cb1712fa61f37a800a4fcad13b1ad711c7c7f6af523e41881db8a19"
+  },
+  "sealed": {
+    "by": "zz-deck",
+    "at": "2026-12-22T00:00:00.000Z"
+  }
+}

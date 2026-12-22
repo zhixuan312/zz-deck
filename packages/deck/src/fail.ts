@@ -1,4 +1,4 @@
-// A command's clean stop: printed as Python's sys.exit(message) did, to stderr with status 1.
+// A command's clean stop: printed to stderr with status 1.
 export class CliExit extends Error {
   constructor(message: string, public code = 1, public toStdout = false) { super(message); }
 }

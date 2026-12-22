@@ -1,0 +1,11 @@
+- ours | * | Rule 1 for a sample.
+- ours | * | Rule 2 for a sample.
+- ours | * | Rule 3 for a sample.
+- ours | * | Rule 4 for a sample.
+- ours | * | Rule 5 for a sample.
+- ours | * | Rule 6 for a sample.
+- ours | * | Rule 7 for a sample.
+- ours | * | Rule 8 for a sample.
+- ours | * | Rule 9 for a sample.
+- ours | * | Rule 10 for a sample.
+- ours | * | Rule 11 for a sample.

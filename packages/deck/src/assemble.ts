@@ -1,15 +1,17 @@
 // Build one offline file from the slides and the document, and the shared page checks.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fail, pyOsError } from './fail.ts';
+import { fail } from './fail.ts';
 import { HTMLParser, type Attr } from './htmlparser.ts';
 import { Document } from './markdown.ts';
 import { checkSeries } from './series.ts';
 import {
-  htmlEscape, htmlUnescape, isFile, pyJsonDumps, pyJsonLoads, pyPathJoin, pyResolve, splitWhitespace,
+  htmlEscape, htmlUnescape, isFile, pyJsonDumps, pyJsonLoads, pyResolve, splitWhitespace,
 } from './py.ts';
 import { PAYLOAD, meta } from './config.ts';
 import { agree, labelAgree, type Finding } from './agree.ts';
+import { resolveTemplate } from './template/load.ts';
+import { injectDocument, injectFrame, renderCss, renderFonts, signMarkup, templateMetaTags } from './template/render.ts';
 
 export interface BuildArgs {
   slides: string;
@@ -17,8 +19,7 @@ export interface BuildArgs {
   out: string;
   audienceOut?: string;
   lang: string;
-  product: string;
-  brand?: string;
+  template?: string;
   doc?: string;
   docLang?: string;
 }
@@ -159,113 +160,6 @@ export class Pages extends HTMLParser {
   }
 }
 
-function rgbToHls(r: number, g: number, b: number): [number, number, number] {
-  const max = Math.max(r, g, b), min = Math.min(r, g, b);
-  const sum = max + min, range = max - min;
-  const l = sum / 2;
-  if (min === max) return [0, l, 0];
-  const s = l <= 0.5 ? range / (max + min) : range / (2 - max - min);
-  const rc = (max - r) / range, gc = (max - g) / range, bc = (max - b) / range;
-  let h: number;
-  if (r === max) h = bc - gc;
-  else if (g === max) h = 2 + rc - bc;
-  else h = 4 + gc - rc;
-  h = ((h / 6) % 1 + 1) % 1;
-  return [h, l, s];
-}
-
-function hlsToRgb(h: number, l: number, s: number): [number, number, number] {
-  if (s === 0) return [l, l, l];
-  const m2 = l <= 0.5 ? l * (1 + s) : l + s - l * s;
-  const m1 = 2 * l - m2;
-  const v = (hue: number): number => {
-    hue = ((hue % 1) + 1) % 1;
-    if (hue < 1 / 6) return m1 + (m2 - m1) * hue * 6;
-    if (hue < 0.5) return m2;
-    if (hue < 2 / 3) return m1 + (m2 - m1) * (2 / 3 - hue) * 6;
-    return m1;
-  };
-  return [v(h + 1 / 3), v(h), v(h - 1 / 3)];
-}
-
-function pyRound(v: number): number {
-  const floor = Math.floor(v);
-  const diff = v - floor;
-  if (diff > 0.5) return floor + 1;
-  if (diff < 0.5) return floor;
-  return floor % 2 === 0 ? floor : floor + 1;
-}
-
-export function palette(value: string): string {
-  if (!/^#[0-9a-fA-F]{6}$/.test(value)) fail('Use a six-digit accent such as "#D45C31".');
-  const rgb = [1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16) / 255) as [number, number, number];
-  const [h, , sat0] = rgbToHls(...rgb);
-  const sat = Math.min(sat0, (Math.max(...rgb) - Math.min(...rgb)) * 2, 0.74);
-  const tone = (target: number, amount = 1): string => {
-    let low = 0, high = 1;
-    let channels: [number, number, number] = [0, 0, 0];
-    for (let k = 0; k < 18; k++) {
-      const light = (low + high) / 2;
-      channels = hlsToRgb(h, light, sat * amount);
-      const lum = channels.reduce((sum, v, i) => {
-        const w = [0.2126, 0.7152, 0.0722][i]!;
-        return sum + w * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-      }, 0);
-      if (lum > target) high = light; else low = light;
-    }
-    return '#' + channels.map((v) => pyRound(v * 255).toString(16).padStart(2, '0')).join('');
-  };
-  const tokens: [string, string][] = [
-    ['brand-color', value], ['accent', tone(0.125)], ['deep', tone(0.072, 0.9)], ['focus', tone(0.104)],
-    ['mid', tone(0.28, 0.73)], ['pale', tone(0.61, 0.64)], ['mist', tone(0.865, 0.52)],
-    ['art-night', tone(0.101, 0.9)], ['art-mist', tone(0.75, 0.5)], ['art-paper', tone(0.072, 0.9)],
-    ['art-white', tone(0.89, 0.48)], ['whisper', tone(0.92, 0.4)], ['part-line', tone(0.23, 0.56)],
-    ['part-1', tone(0.49, 0.56)], ['part-2', tone(0.61, 0.53)], ['part-3', tone(0.74, 0.49)], ['part-4', tone(0.85, 0.44)],
-  ];
-  return tokens.map(([k, v]) => `--${k}:${v}`).join(';');
-}
-
-const LOGO_MIME: Record<string, string> = { '.svg': 'svg+xml', '.png': 'png', '.webp': 'webp', '.jpg': 'jpeg', '.jpeg': 'jpeg' };
-
-function identity(args: BuildArgs, inputs: string[]): [string, string, string] {
-  if (!args.brand) {
-    if (args.product === 'general') return ['general', '', ''];
-    const preset = (JSON.parse(fs.readFileSync(path.join(PAYLOAD, 'presets.json'), 'utf8')) as Record<string, { css: string; sign: string }>)[args.product]!;
-    return [args.product, preset.css, preset.sign];
-  }
-  const brand = path.normalize(args.brand);
-  inputs.push(pyResolve(brand));
-  let profile: unknown;
-  try {
-    profile = pyJsonLoads(fs.readFileSync(brand, 'utf8'));
-  } catch (e) {
-    fail(`Cannot read brand profile ${brand}. ${e instanceof Error && 'code' in e ? pyOsError(e, brand) : e instanceof Error ? e.message : String(e)}`);
-  }
-  const rec = profile as Record<string, unknown>;
-  if (!rec || typeof rec !== 'object' || Array.isArray(rec) || Object.keys(rec).some((k) => !['name', 'accent', 'logo'].includes(k))) {
-    fail('Supply a JSON object with name and optional accent and logo.');
-  }
-  for (const key of ['name', 'accent', 'logo']) {
-    if (key === 'name' || key in rec) {
-      if (typeof rec[key] !== 'string' || !(rec[key] as string).trim()) fail(`Provide a nonempty ${key} in the brand profile.`);
-    }
-  }
-  const name = htmlEscape((rec.name as string).trim());
-  const css = 'accent' in rec ? palette(rec.accent as string) : '';
-  let sign = `<span>${name}</span>`;
-  if ('logo' in rec) {
-    const logo = pyPathJoin(path.dirname(brand), rec.logo as string);
-    inputs.push(pyResolve(logo));
-    const mime = LOGO_MIME[path.extname(logo).toLowerCase()];
-    if (!mime || !isFile(logo) || !fs.statSync(logo).size) {
-      fail(`Use a local SVG, PNG, JPEG or WebP logo relative to ${brand}. Cannot load ${logo}.`);
-    }
-    const data = fs.readFileSync(logo).toString('base64');
-    sign = `<img alt="${name}" src="data:image/${mime};base64,${data}">`;
-  }
-  return ['custom', css, sign];
-}
-
 const MIME: Record<string, string> = {
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
   '.gif': 'image/gif', '.avif': 'image/avif', '.bmp': 'image/bmp', '.ico': 'image/vnd.microsoft.icon',
@@ -287,7 +181,12 @@ export function build(args: BuildArgs): void {
     paths.push(pyResolve(document.path));
     wrong.push(...document.errors);
   }
-  const [product, css, sign] = identity(args, paths);
+  let rt;
+  try {
+    rt = resolveTemplate(args.template ?? path.join(PAYLOAD, 'templates', 'ours'));
+  } catch (e) {
+    fail(`Cannot read the template ${args.template ?? 'ours'}. ${e instanceof Error ? e.message : String(e)}`);
+  }
   if (new Set(paths).size !== paths.length) fail('Use separate paths for input files, presentation and audience copy.');
   pages = pages.replace(/(<(?:img|source|video|audio)\b[^>]*?\s(?:src|poster)\s*=\s*)(["'])(.*?)\2/gi, (match, head: string, _quote: string, raw: string) => {
     const target = htmlUnescape(raw);
@@ -326,14 +225,18 @@ export function build(args: BuildArgs): void {
   const marker = '<!-- ZZ:CONTENT -->';
   const count = (text: string, sub: string) => text.split(sub).length - 1;
   if (count(base, marker) !== 1) wrong.push('the chassis has been changed: its marker is missing');
-  if (args.brand && !parsed.signs) wrong.push('Add <p class="eyebrow" data-sign></p> to the cover for the product name or logo.');
-  if (count(base, '/*PROFILE*/') !== 1 || count(base, '/*SIGNS*/{}') !== 1 || count(base, '<!-- ZZ:DOC -->') !== 1) {
+  if (count(base, '/*TEMPLATE*/') !== 1 || count(base, '<!--TEMPLATE_FONTS-->') !== 1 || count(base, '<!--TEMPLATE_META-->') !== 1 || count(base, '<!-- ZZ:DOC -->') !== 1) {
     wrong.push('Use deck-chassis.html from the same package as this command.');
   }
   if (wrong.length) fail('Not built.\n- ' + [...new Set(wrong)].join('\n- '));
-  const signsJson = pyJsonDumps(sign && parsed.signs ? { [product]: sign } : {}).replaceAll('<', '\\u003c');
-  base = base.replace('/*SIGNS*/{}', () => signsJson).replace('/*PROFILE*/', () => (css ? `:root{${css}}` : ''));
-  base = base.replace('<!-- ZZ:DOC -->', () => (document ? document.article(args.docLang || args.lang) : ''));
+  const sign = signMarkup(rt);
+  const signsJson = pyJsonDumps(sign ? { [rt.template.id]: sign } : {}).replaceAll('<', '\\u003c');
+  base = base.replace('/*SIGNS*/{}', () => signsJson)
+    .replace('/*TEMPLATE*/', () => renderCss(rt))
+    .replace('<!--TEMPLATE_FONTS-->', () => renderFonts(rt))
+    .replace('<!--TEMPLATE_META-->', () => templateMetaTags(rt))
+    .replace('/*TEMPLATE_FONTS*/', () => '');
+  base = base.replace('<!-- ZZ:DOC -->', () => (document ? injectDocument(document.article(args.docLang || args.lang), rt) : ''));
   const about: Record<string, unknown> = document ? { doc: { title: document.title, file: path.basename(document.path) } } : {};
   const [said, unmatched]: [string[], Finding[]] = document ? agree(pages, entries, parsed.cites, document) : [[], []];
   if (unmatched.length) about.numbers = unmatched.map((f) => ({ n: f.n, id: f.id, say: f.say }));
@@ -343,7 +246,7 @@ export function build(args: BuildArgs): void {
     const manifest = { name: args.title, version: meta().version, slides: entries, audience, ...about };
     const metaJson = pyJsonDumps(manifest, { ensureAscii: false }).replaceAll('<', '\\u003c');
     let deck = base.replace(marker, () => `${body}\n<script id="deck-manifest" type="application/json">${metaJson}</script>`);
-    deck = deck.replace('<html lang="en" data-product="general">', () => `<html lang="${htmlEscape(args.lang)}" data-product="${product}">`);
+    deck = deck.replace('<html lang="en" data-product="general">', () => `<html lang="${htmlEscape(args.lang)}" data-product="${htmlEscape(rt.template.id)}">`);
     deck = deck.replace('<title>ZZ Deck</title>', () => `<title>${htmlEscape(args.title!)}</title>`);
     fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
     fs.writeFileSync(outPath, deck, 'utf8');
@@ -353,8 +256,8 @@ export function build(args: BuildArgs): void {
       : `${notes} notes.`;
     console.log(`${pyResolve(outPath)}  ${entries.length} slides, ${tail}`);
   };
-  write(args.out, pages, false);
-  if (args.audienceOut) write(args.audienceOut, parsed.audience(), true);
+  write(args.out, injectFrame(pages, rt), false);
+  if (args.audienceOut) write(args.audienceOut, injectFrame(parsed.audience(), rt), true);
   if (document) {
     const countWord = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
     console.log(`Whole document included in each file: ${path.basename(document.path)}, ${countWord(document.headings.length, 'heading')}, ${countWord(document.tables, 'table')}, `

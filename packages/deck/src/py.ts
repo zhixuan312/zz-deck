@@ -1,4 +1,4 @@
-// Small helpers that keep the port's text, number, JSON and path behaviour identical to the Python 2.5.1 engine.
+// Small helpers that keep the tools' text, number, JSON and path behaviour identical everywhere.
 import fs from 'node:fs';
 import path from 'node:path';
 

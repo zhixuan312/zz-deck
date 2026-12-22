@@ -1,0 +1,13 @@
+{
+  "id": "frame-hash",
+  "name": "Sample frame-hash",
+  "learnedFrom": null,
+  "materialOnly": false,
+  "fingerprint": {
+    "frame.json": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "sealed": {
+    "by": "",
+    "at": ""
+  }
+}

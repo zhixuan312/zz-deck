@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zz-deck/template/template.schema.json",
+  "title": "template.json",
+  "description": "The identity of a template folder, the hash of every other file, and who sealed it and when.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "learnedFrom", "materialOnly", "fingerprint", "sealed"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "name": { "type": "string", "minLength": 1 },
+    "learnedFrom": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "sha256"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1 },
+            "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+          }
+        }
+      ]
+    },
+    "materialOnly": { "type": "boolean", "description": "True when the folder carries only material.json, house.md and pictures; it takes our frame and fonts." },
+    "fingerprint": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+      "description": "sha256 of every file in the folder except template.json, keyed by its relative path."
+    },
+    "sealed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["by", "at"],
+      "properties": {
+        "by": { "type": "string" },
+        "at": { "type": "string" }
+      }
+    }
+  }
+}

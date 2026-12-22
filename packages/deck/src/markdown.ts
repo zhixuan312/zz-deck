@@ -1,4 +1,4 @@
-// A Markdown file as HTML for the document view, ported from markdown.py: standard library only, nothing dropped in silence.
+// A Markdown file as HTML for the document view: standard library only, nothing dropped in silence.
 import fs from 'node:fs';
 import path from 'node:path';
 import { CliExit, pyOsError } from './fail.ts';

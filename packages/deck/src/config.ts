@@ -1,4 +1,4 @@
-// The metadata the package build writes into payload/meta.json: the same tables the 2.5.1 engine baked in.
+// The metadata the package build writes into payload/meta.json: the figures, layouts, draft words and example stories.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +10,6 @@ export const VERSION: string = JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT
 export interface DraftWords { source: string; lq: string; rq: string; start: string; end: string }
 export interface Meta {
   version: string;
-  products: string[];
   figures: string[];
   figureLayout: Record<string, string>;
   layoutFigure: Record<string, string>;

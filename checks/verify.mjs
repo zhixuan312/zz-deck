@@ -120,6 +120,26 @@ try {
     ok('printing the document gives the handout on A4: slides two to a page, then the document', n >= 4 && /MediaBox\s*\[\s*0\s+0\s+59\d/.test(handout.toString('latin1')), n);
     await p.waitForTimeout(500); ok('after printing, the document\'s figures are drawn again', !(await undrawn('#doc')).length);
   });
+  // --- TEMPLATE-1: dark test template readability ---
+  await step('dark template', async () => {
+    await go('Dark.html');
+    const ratio = async (sel) => p.evaluate((sel) => {
+      const el = document.querySelector(sel); if (!el) return 0;
+      const cs = getComputedStyle(el), rgb = (c) => c.match(/[\d.]+/g).slice(0, 3).map(Number);
+      const lum = (c) => { const a = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2]; };
+      const a = lum(cs.color), b = lum(cs.backgroundColor);
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    }, sel);
+    const door = await ratio('#door');
+    ok('dark template: the opening page is readable', door >= 4.5, door.toFixed(2));
+    await p.keyboard.press('Enter'); await p.waitForTimeout(180);
+    const bar = await ratio('#bar');
+    ok('dark template: the viewer bar is readable', bar >= 4.5, bar.toFixed(2));
+    await p.keyboard.press('d'); await p.waitForTimeout(280);
+    const doc = await ratio('#doc');
+    ok('dark template: the document view is readable', doc >= 4.5, doc.toFixed(2));
+  });
+  // --- end TEMPLATE-1 ---
   await desk.close();
 
   const phone = await b.newContext({ viewport: { width: 390, height: 844 }, offline: true, reducedMotion: 'reduce', hasTouch: true, ...(engine === 'chromium' ? { isMobile: true } : {}) });

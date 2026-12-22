@@ -1,0 +1,14 @@
+{
+  "id": "dockline",
+  "name": "Dockline",
+  "learnedFrom": null,
+  "materialOnly": true,
+  "fingerprint": {
+    "house.md": "e9940bbf1a92dc051de21d8fae425b143300b090e593093247cad1cef97de783",
+    "material.json": "269b9080f4d592c00bdb830fa613282409c7b5dd5e765381a21324ebf913782d"
+  },
+  "sealed": {
+    "by": "zz-deck",
+    "at": "2026-12-22T00:00:00.000Z"
+  }
+}

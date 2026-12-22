@@ -1,0 +1,1 @@
+- ours | * | A material-only template with a stale fingerprint.

@@ -16,7 +16,8 @@ const weightOf=c=>has(c,'s','v','vv','h')?600:has(c,'l')?500:400;
 const lead=c=>Z.lead[step(c)];
 const clean=s=>String(s).replace(/\*$/,'');
 /* Figures are set in columns, each as wide as a zero, so they are measured that way. */
-const width=(s,c='')=>{ctx.font=`${weightOf(c)} ${sizeOf(c)}px Sora,Han,"Noto Sans SC",sans-serif`;return ctx.measureText(clean(s).replace(/\d/g,'0')).width};
+let FF='sans-serif',CF=1;
+const width=(s,c='')=>{ctx.font=`${weightOf(c)} ${sizeOf(c)}px ${FF}`;return ctx.measureText(clean(s).replace(/\d/g,'0')).width};
 /* Words that need two lines are shared between them, so no line is left with one word or one character. */
 function wrap(s,max,c=''){
   const parts=String(s).match(/[\u3400-\u9fff\uff00-\uffef\u3000-\u303f]|[^\s\u3400-\u9fff\uff00-\uffef\u3000-\u303f]+\s*/g)||[''];
@@ -37,7 +38,7 @@ const lines=(x,y,ls,cls='',a='start')=>ls.map((l,i)=>text(x,y+i*lead(cls),l,cls,
 const block=(x,y,ls,cls='',a='start')=>lines(x,y+sizeOf(cls)*.35-(ls.length-1)*lead(cls)/2,ls,cls,a);
 /* Two corners, the slide's own: 12 on a mark that carries a value, 22 on a box that carries a name. */
 const RB=12,RN=22;
-const rect=(x,y,w,h,r,cls)=>`<rect x="${f(x)}" y="${f(y)}" width="${f(Math.max(0,w))}" height="${f(Math.max(0,h))}" rx="${f(Math.max(0,Math.min(r,w/2,h/2)))}" class="${cls}"/>`;
+const rect=(x,y,w,h,r,cls)=>`<rect x="${f(x)}" y="${f(y)}" width="${f(Math.max(0,w))}" height="${f(Math.max(0,h))}" rx="${f(Math.max(0,Math.min(r*CF,w/2,h/2)))}" class="${cls}"/>`;
 const line=(x1,y1,x2,y2,cls)=>`<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}" class="${cls}"/>`;
 const missing=document.documentElement.lang.startsWith('zh')?'没有数据':'No data';
 const num=(v,u='')=>{
@@ -55,10 +56,10 @@ const axisMax=(d,values)=>{
 };
 const nice=m=>{const p=10**Math.floor(Math.log10(m||1));return [1,1.5,2,2.5,3,4,5,6,8,10].map(k=>k*p).find(k=>k>=m*.999)};
 /* A column whose top corners are round and whose foot stands flat on the baseline. */
-const col=(x,y,w,h,cls,r=RB)=>{r=Math.min(r,w/2,Math.max(0,h));return `<path class="${cls}" d="M${f(x)} ${f(y+h)}V${f(y+r)}Q${f(x)} ${f(y)} ${f(x+r)} ${f(y)}H${f(x+w-r)}Q${f(x+w)} ${f(y)} ${f(x+w)} ${f(y+r)}V${f(y+h)}Z"/>`};
-const bar=(x,y,w,h,cls,r=RB)=>{r=Math.min(r,h/2,Math.max(0,w));return `<path class="${cls}" d="M${f(x)} ${f(y)}H${f(x+w-r)}Q${f(x+w)} ${f(y)} ${f(x+w)} ${f(y+r)}V${f(y+h-r)}Q${f(x+w)} ${f(y+h)} ${f(x+w-r)} ${f(y+h)}H${f(x)}Z"/>`};
+const col=(x,y,w,h,cls,r=RB)=>{r=Math.min(r*CF,w/2,Math.max(0,h));return `<path class="${cls}" d="M${f(x)} ${f(y+h)}V${f(y+r)}Q${f(x)} ${f(y)} ${f(x+r)} ${f(y)}H${f(x+w-r)}Q${f(x+w)} ${f(y)} ${f(x+w)} ${f(y+r)}V${f(y+h)}Z"/>`};
+const bar=(x,y,w,h,cls,r=RB)=>{r=Math.min(r*CF,h/2,Math.max(0,w));return `<path class="${cls}" d="M${f(x)} ${f(y)}H${f(x+w-r)}Q${f(x+w)} ${f(y)} ${f(x+w)} ${f(y+r)}V${f(y+h-r)}Q${f(x+w)} ${f(y+h)} ${f(x+w-r)} ${f(y+h)}H${f(x)}Z"/>`};
 function rounded(p,r=20){
-  let d=`M${f(p[0][0])} ${f(p[0][1])}`;
+  r=r*CF;let d=`M${f(p[0][0])} ${f(p[0][1])}`;
   for(let i=1;i<p.length-1;i++){const[a,b,c]=[p[i-1],p[i],p[i+1]],u=Math.hypot(b[0]-a[0],b[1]-a[1]),v=Math.hypot(c[0]-b[0],c[1]-b[1]),q=Math.min(r,u/2,v/2);if(!u||!v)continue;
     d+=`L${f(b[0]-(b[0]-a[0])/u*q)} ${f(b[1]-(b[1]-a[1])/u*q)}Q${f(b[0])} ${f(b[1])} ${f(b[0]+(c[0]-b[0])/v*q)} ${f(b[1]+(c[1]-b[1])/v*q)}`}
   const e=p[p.length-1];return d+`L${f(e[0])} ${f(e[1])}`;
@@ -74,7 +75,7 @@ const bridge=d=>{let run=0;const b=d.items.map((i,k)=>{const t=i[2]==='total',a=
 function cell(v,max,x,y,w,h,show,unit,peak){
   if(v<0)throw Error('Use bars for signed values.');
   const level=v==null?-1:Math.max(0,Math.min(5,Math.round(5*v/(max||1)))),c=peak&&v>0&&v===max?'vv':'v';
-  let s=`<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" rx="${RB}" style="fill:${level<0?'var(--white)':`color-mix(in oklab,var(--part-line) ${level*20}%,var(--whisper))`}"/>`;
+  let s=`<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" rx="${RB*CF}" style="fill:${level<0?'var(--white)':`color-mix(in oklab,var(--part-line) ${level*20}%,var(--whisper))`}"/>`;
   if(show){const label=v==null?'\u2014':num(v,unit),cx=x+w/2,cy=y+h/2;
     if(level>=4){const pw=width(label,c)+(peak?20:12),ph=lead(c)+(peak?10:-2);s+=rect(cx-pw/2,cy-ph/2,pw,ph,RB,'plate')}
     s+=mid(cx,cy,label,c,'middle')}
@@ -428,6 +429,7 @@ let uid=0;
 function draw(host,opt={}){
   const src=host.querySelector('script[type="application/json"]');if(!src)return;const W=opt.w||host.clientWidth,k='fig'+(++uid),o={},old=host.querySelector('svg');
   let H=opt.h||host.clientHeight,body;host._bad=null;host._says=false;const screen=!!(opt.screen||opt.down);Z=screen?SCREEN:SLIDE;
+  const cs=getComputedStyle(host),cv=parseFloat(cs.getPropertyValue('--fig-corner'));CF=Number.isFinite(cv)?cv:1;FF=cs.getPropertyValue('--fig-font').trim()||cs.fontFamily||'sans-serif';
   try{const d=JSON.parse(src.textContent),type=host.dataset.fig;
     if(opt.down)[body,H]=D[type](d,W,o);
     else{if(!W||!H)throw new Error('the figure has no size to draw in');body=T[type](d,W,H,o)}

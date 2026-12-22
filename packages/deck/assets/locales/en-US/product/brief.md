@@ -3,3 +3,4 @@ Point: A truck that arrives at 9 AM waits 26 minutes longer than one that arrive
 Ask: Approve a two-week pilot of dock booking on one of East Depot's three docks.
 Time: 6
 Language: en-US
+Template: template

@@ -12,6 +12,12 @@ printf '{"name":"zz-deck-install-check","private":true}\n' > "$P/package.json"
 (cd "$P" && npx --no-install zz-deck example talk --lang en-US --out "$P/example" >/dev/null)
 (cd "$P" && npx --no-install zz-deck deck build "$P/example/slides.html" --doc "$P/example/article.md" --lang en-US --out "$P/example/talk.html" >/dev/null)
 (cd "$P" && npx --no-install zz-deck deck check "$P/example/talk.html" >/dev/null)
+(cd "$P" && npx --no-install zz-deck example product --lang en-US --out "$P/product-example" >/dev/null)
+(cd "$P" && npx --no-install zz-deck template check "$P/product-example/template" >/dev/null)
+(cd "$P" && npx --no-install zz-deck template seal "$P/product-example/template" --by install --at 2026-12-22T00:00:00Z >/dev/null)
+(cd "$P" && npx --no-install zz-deck template check "$P/product-example/template" >/dev/null)
+(cd "$P" && npx --no-install zz-deck deck build "$P/product-example/slides.html" --doc "$P/product-example/article.md" --lang en-US --template "$P/product-example/template" --out "$P/product-example/talk.html" >/dev/null)
+(cd "$P" && npx --no-install zz-deck deck check "$P/product-example/talk.html" >/dev/null)
 (cd "$P" && npx --no-install zz-deck skill >/dev/null)
 for d in .agents/skills/zz-deck .claude/skills/zz-deck; do
   for f in SKILL.md article.md figures.md; do

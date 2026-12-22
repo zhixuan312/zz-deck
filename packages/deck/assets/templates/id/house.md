@@ -1,0 +1,1 @@
+- ours | * | Material-only family template: ours frame and faces, with the id pigment and mark.

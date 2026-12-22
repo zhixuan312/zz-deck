@@ -1,0 +1,16 @@
+{
+  "id": "compactor",
+  "name": "compactor",
+  "learnedFrom": null,
+  "materialOnly": true,
+  "fingerprint": {
+    "house.md": "e962d42dc9d7893d12c7cc977bf9d82b1c6df75936366a7dc5bad212e9bcd1b1",
+    "material.json": "1f29ab403c32d6e4ec1df954c655c402dfbcb8be0049b4438b54934011e53a01",
+    "pictures/logo-dark.svg": "baac7e7f2dc86651d42b03237ecd99383e3f23ee5b5578149647fae0a62e74b2",
+    "pictures/logo-light.svg": "baac7e7f2dc86651d42b03237ecd99383e3f23ee5b5578149647fae0a62e74b2"
+  },
+  "sealed": {
+    "by": "zz-deck",
+    "at": "2026-12-22T00:00:00.000Z"
+  }
+}

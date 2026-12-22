@@ -1,0 +1,19 @@
+{
+  "id": "dark-test",
+  "name": "Dark Test",
+  "learnedFrom": null,
+  "materialOnly": false,
+  "fingerprint": {
+    "fonts/OFL.txt": "13d760128ca7a4fa72e200e7756a0eaab00bf0ccebd1afc977913ec7ef424241",
+    "fonts/sora-variable.woff2": "fa26406eeda9a3c6ec3d9ea8813c3045d6dc755e30c716d5c094e8ef43be5a7f",
+    "frame.json": "1157881e7b103facea7b2b56fac24a3726c4e509febd23774d63b8a8743b6bbd",
+    "house.md": "e5b328732e3440ec852f1ca53055e2c2f4ad4296fa1fbb4174aeadbb3b7a709a",
+    "material.json": "2602285bc53d7ac3872e06bd0e7041c0e7f797fda5f59754301ae40512813e12",
+    "pictures/logo-dark.svg": "49def3bfc86abf99759ae0377b6d2350df9e8b0aef06efb9ca96d28d3522a827",
+    "pictures/logo-light.svg": "6b1913308b42cc2d0a144fe101d25c49c7249b186762106d034f12be004ce566"
+  },
+  "sealed": {
+    "by": "zz-deck",
+    "at": "2026-12-22T00:00:00.000Z"
+  }
+}
