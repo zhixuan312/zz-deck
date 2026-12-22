@@ -39,7 +39,7 @@ ${DECK_STEP_LINES}
   npx zz-deck template check <folder>
       Check a template folder: schema, frame, contrast, fonts and house rules.
   npx zz-deck template seal <folder>
-      Write the fingerprints and the sealing line into template.json.
+      Write the fingerprints and the sealing line into look.json.
   npx zz-deck template
       Reserved: comes in a later version.
 

@@ -67,6 +67,12 @@ refused "refuses house naming a layout the engine does not have" "$T/house-layou
 refused "refuses a stand-in face with no face it stands in for" "$T/font-standin" "fonts/: stand-in face Sora"
 refused "refuses a font file with no licence" "$T/font-licence" "fonts/sora-variable.woff2: licence:"
 refused "refuses a learned template with no pictures in theirs/" "$T/theirs-empty" "theirs/: pictures:.*cannot be sealed"
+refused "refuses a value that is not a colour" "$T/value-format" "look.json: material.colors.ink:.*not a hex colour"
+refused "refuses a picture path outside the look folder" "$T/path-outside" "look.json: material.logos.light:.*inside the look folder"
+refused "refuses a symbolic link inside the look folder" "$T/path-outside" "look.json: source.files:.*symbolic link"
+refused "refuses an inline SVG logo with a script" "$T/unsafe-svg" "look.json: material.logos.light:.*inline SVG logo"
+out="$(zz-deck deck build "$S/checks/samples/plain.html" --doc "$S/checks/samples/memo.md" --lang en-US --template "$T/value-format" --out "$V/injection.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'template check refused' && [ ! -f "$V/injection.html" ]; then echo "ok    deck build refuses a template that template check refuses"; else echo "FAIL  deck build template check: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 # A read pair under the standard passes with a note, and does not refuse.
 out="$(zz-deck template check "$T/contrast-read" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check' && printf '%s' "$out" | grep -q 'note look.json: textPairs.content.title: 3.20:1 is below 4.5:1'; then echo "ok    a read contrast pair under 4.5:1 passes with a note"; else echo "FAIL  read contrast pair: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
@@ -135,6 +141,8 @@ for (const f of files) {
   lines.forEach((line, i) => {
     for (const m of line.matchAll(colour)) {
       if (allow.has(m[0])) continue;
+      // deck.js canvas colour parser sentinel fillStyle #000 is not a look value
+      if (f === "deck.js" && m[0] === "#000" && line.includes("cv.fillStyle=")) continue;
       bad.push(f + ":" + (i + 1) + " " + m[0]);
     }
   });

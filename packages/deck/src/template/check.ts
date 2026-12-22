@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PAYLOAD } from '../config.ts';
 import { CliExit } from '../fail.ts';
-import { frameHash, LOOK_FILE, lookSelfHash, OURS_DIR, readJson, resolveTemplate, sha256, stableJson, templateFiles } from './load.ts';
+import { frameHash, LOOK_FILE, lookSelfHash, OURS_DIR, readJson, resolveInside, resolveTemplate, sha256, stableJson, templateFiles } from './load.ts';
 import {
   COLOR_NAMES, CORNER_NAMES, FORM_MARK, FORM_NUMBERS, FORM_TABLE, FRAME_KEYS, KIND_KEYS, LOOK_KEYS, MIN_BODY, PART_NAMES,
   SHELL_BAR_NAMES, SHELL_DOC_NAMES, SHELL_DOOR_NAMES, SOURCE_KEYS, STACK_NAMES,
@@ -19,6 +19,16 @@ interface Raw { dir: string; baseDir: string; materialOnly: boolean; look: LookJ
 const TITLE_PX: Record<string, number> = { content: 44, cover: 108, dark: 86, section: 69 };
 
 function existsFile(p: string): boolean { return fs.existsSync(p) && fs.statSync(p).isFile(); }
+function inside(root: string, rel: unknown): string | null {
+  return typeof rel === 'string' ? resolveInside(root, rel) : null;
+}
+function isHexColour(v: string): boolean { return /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v); }
+function isColourValue(v: unknown): v is string { return typeof v === 'string' && (v === 'transparent' || isHexColour(v)); }
+function isSafeStack(v: unknown): boolean { return typeof v === 'string' && v.trim().length > 0 && /^[\p{L}\p{N} _,"'().-]+$/u.test(v); }
+function isSafeLength(v: unknown): boolean { return typeof v === 'string' && /^[0-9a-zA-Z.%()/\s,+-]+$/.test(v); }
+function unsafeSvg(text: string): boolean {
+  return /<script\b|<foreignObject\b|\son[a-z]+\s*=|javascript:/i.test(text);
+}
 
 function readForCheck(dir: string): { raw: Raw; issues: Issue[] } {
   const abs = path.resolve(dir);
@@ -39,7 +49,7 @@ function readForCheck(dir: string): { raw: Raw; issues: Issue[] } {
 }
 
 function knownLayouts(): Set<string> {
-  const ids = new Set<string>(['pair', 'twin']);
+  const ids = new Set<string>();
   try {
     const text = fs.readFileSync(path.join(PAYLOAD, 'deck-guidebook.html'), 'utf8');
     const m = /<script id="deck-manifest"[^>]*>(.*?)<\/script>/s.exec(text);
@@ -69,7 +79,7 @@ function walkValues(value: unknown, prefix: string, dir: string, issues: Issue[]
       if (from === 'chosen') {
         const page = obj.page;
         if (typeof page !== 'string' || !page.trim()) issues.push({ file: LOOK_FILE, item, message: 'a chosen value names no page of theirs' });
-        else if (!existsFile(path.join(dir, 'theirs', page))) issues.push({ file: LOOK_FILE, item, message: `the chosen page "${page}" is not in theirs/` });
+        else if (!existsFile(inside(path.join(dir, 'theirs'), page) ?? '')) issues.push({ file: LOOK_FILE, item, message: `the chosen page "${page}" is not in theirs/` });
       }
     }
   });
@@ -128,13 +138,17 @@ function checkSource(s: LookSource, raw: Raw, look: LookJson, issues: Issue[]): 
   if (!s.fingerprint || typeof s.fingerprint !== 'object' || Array.isArray(s.fingerprint)) issues.push({ file: LOOK_FILE, item: 'source.fingerprint', message: 'fingerprint must be an object of file names and hashes' });
   if (!s.sealed || typeof s.sealed !== 'object' || typeof s.sealed.by !== 'string' || typeof s.sealed.at !== 'string') issues.push({ file: LOOK_FILE, item: 'source.sealed', message: 'sealed is { by, at }' });
   const fp = s.fingerprint ?? {};
+  for (const rel of templateFiles(raw.dir)) {
+    try { if (fs.lstatSync(path.join(raw.dir, rel)).isSymbolicLink()) issues.push({ file: LOOK_FILE, item: 'source.files', message: `the symbolic link ${rel} is not allowed in a look folder` }); }
+    catch { /* missing is reported elsewhere */ }
+  }
   for (const [file, hash] of Object.entries(fp)) {
     if (file === LOOK_FILE) {
       if (lookSelfHash(look) !== hash) issues.push({ file: LOOK_FILE, item: 'source.fingerprint', message: 'the fingerprint of look.json does not match' });
       continue;
     }
-    const actual = path.join(raw.dir, file);
-    if (file.includes('..') || path.isAbsolute(file) || !existsFile(actual) || sha256(fs.readFileSync(actual)) !== hash) {
+    const actual = inside(raw.dir, file);
+    if (!actual || !existsFile(actual) || sha256(fs.readFileSync(actual)) !== hash) {
       issues.push({ file: LOOK_FILE, item: 'source.fingerprint', message: `the fingerprint of ${file} does not match` });
     }
   }
@@ -153,7 +167,10 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
   for (const k of Object.keys(colors)) if (!(COLOR_NAMES as readonly string[]).includes(k)) issues.push({ file: F, item: `${P}.colors.${k}`, message: `the name "${k}" is not in the schema` });
   for (const k of COLOR_NAMES) if (!(k in colors)) issues.push({ file: F, item: `${P}.colors.${k}`, message: 'the colour is missing' });
   const colorOf = (name: string): string | undefined => colors[name]?.value;
-  for (const [k, v] of Object.entries(colors)) if (v && typeof v.value !== 'string') issues.push({ file: F, item: `${P}.colors.${k}`, message: 'a colour is written as a string' });
+  for (const [k, v] of Object.entries(colors)) {
+    if (v && typeof v.value !== 'string') issues.push({ file: F, item: `${P}.colors.${k}`, message: 'a colour is written as a string' });
+    else if (v && !isColourValue(v.value)) issues.push({ file: F, item: `${P}.colors.${k}`, message: `the colour value "${String(v.value).slice(0, 60)}" is not a hex colour or transparent` });
+  }
   // Faces and their files.
   if (!Array.isArray(m.faces)) issues.push({ file: F, item: `${P}.faces`, message: 'faces must be a list' });
   else {
@@ -168,11 +185,12 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
       for (const [wi, w] of face.weights.entries()) {
         for (const k of Object.keys(w)) if (!['weight', 'style', 'file', 'licence'].includes(k)) issues.push({ file: F, item: `${P}.faces.${fi}.weights.${wi}.${k}`, message: `the name "${k}" is not in the schema` });
         const file = w.file?.value ?? '';
-        const hasFile = Boolean(file) && existsFile(path.join(raw.baseDir, file));
+        const filePath = Boolean(file) ? inside(raw.baseDir, file) : null;
+        const hasFile = Boolean(filePath) && existsFile(filePath!);
         if (!hasFile) issues.push({ file: F, item: `${P}.faces.${fi} (${fam} ${w.weight?.value ?? ''})`, message: `the face has no file: ${file || '(none)'}` });
         else if (w.licence?.value) {
-          const lic = path.join(raw.baseDir, w.licence.value);
-          if (!existsFile(lic) || !fs.readFileSync(lic, 'utf8').trim()) issues.push({ file: file.startsWith('fonts/') ? file : `fonts/${file}`, item: 'licence', message: `the font file has no licence (cannot read ${w.licence.value})` });
+          const lic = inside(raw.baseDir, w.licence.value);
+          if (!lic || !existsFile(lic) || !fs.readFileSync(lic, 'utf8').trim()) issues.push({ file: file.startsWith('fonts/') ? file : `fonts/${file}`, item: 'licence', message: `the font file has no licence (cannot read ${w.licence.value})` });
         }
       }
     }
@@ -183,7 +201,8 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
     for (const f of fontFiles) {
       let licensed = false;
       for (const face of m.faces ?? []) for (const w of face.weights ?? []) {
-        if ((w.file?.value ?? '').split('/').pop() === f && w.licence?.value && existsFile(path.join(raw.baseDir, w.licence.value)) && fs.readFileSync(path.join(raw.baseDir, w.licence.value), 'utf8').trim()) licensed = true;
+        const lic = w.licence?.value ? inside(raw.baseDir, w.licence.value) : null;
+        if ((w.file?.value ?? '').split('/').pop() === f && lic && existsFile(lic) && fs.readFileSync(lic, 'utf8').trim()) licensed = true;
       }
       const sibling = path.join(fontsDir, f + '.license');
       if (existsFile(sibling) && fs.readFileSync(sibling, 'utf8').trim()) licensed = true;
@@ -206,6 +225,16 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
     refColor(`${P}.parts.emphasis`, m.parts.emphasis?.color?.value); refColor(`${P}.parts.mark`, m.parts.mark?.color?.value);
   }
   for (const k of Object.keys(m.forms ?? {})) if (!['numbers', 'table', 'sectionMark'].includes(k)) issues.push({ file: F, item: `${P}.forms.${k}`, message: `the name "${k}" is not in the schema` });
+  for (const [k, v] of Object.entries(m.parts ?? {})) {
+    if (k === 'title' || k === 'label') {
+      const w = (v as { weight?: { value?: unknown } }).weight?.value;
+      if (typeof w !== 'number' || !Number.isFinite(w) || w < 100 || w > 900) issues.push({ file: F, item: `${P}.parts.${k}.weight`, message: 'the weight must be a number from 100 to 900' });
+    }
+    if (k === 'cornerFactor') {
+      const cf = (v as { value?: unknown }).value;
+      if (typeof cf !== 'number' || !Number.isFinite(cf) || cf < 0 || cf > 1) issues.push({ file: F, item: `${P}.parts.cornerFactor`, message: 'the corner factor must be a number from 0 to 1' });
+    }
+  }
   if (m.forms) {
     if (!(FORM_NUMBERS as readonly string[]).includes(m.forms.numbers?.value)) issues.push({ file: F, item: `${P}.forms.numbers`, message: `the value "${m.forms.numbers?.value}" is not in the schema (rules, tiles, ledger or strip)` });
     if (!(FORM_TABLE as readonly string[]).includes(m.forms.table?.value)) issues.push({ file: F, item: `${P}.forms.table`, message: `the value "${m.forms.table?.value}" is not in the schema (rules, fill, grid or zebra)` });
@@ -213,9 +242,14 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
   } else issues.push({ file: F, item: `${P}.forms`, message: 'forms is missing' });
   for (const k of Object.keys(m.corners ?? {})) if (!(CORNER_NAMES as readonly string[]).includes(k)) issues.push({ file: F, item: `${P}.corners.${k}`, message: `the name "${k}" is not in the schema` });
   for (const k of CORNER_NAMES) if (!m.corners?.[k]) issues.push({ file: F, item: `${P}.corners.${k}`, message: 'the corner is missing' });
+  for (const [k, v] of Object.entries(m.stacks ?? {})) if (!isSafeStack(v?.value)) issues.push({ file: F, item: `${P}.stacks.${k}`, message: 'the stack is not a plain font-family list' });
+  for (const [k, v] of Object.entries(m.corners ?? {})) if (!isSafeLength(v?.value)) issues.push({ file: F, item: `${P}.corners.${k}`, message: 'the corner is not a CSS length or corner shorthand' });
   for (const [part, names] of [['bar', SHELL_BAR_NAMES], ['door', SHELL_DOOR_NAMES], ['doc', SHELL_DOC_NAMES]] as const) {
-    const shell = (m.shell as unknown as Record<string, Record<string, unknown>> | undefined)?.[part] ?? {};
-    for (const k of Object.keys(shell)) if (!(names as readonly string[]).includes(k)) issues.push({ file: F, item: `${P}.shell.${part}.${k}`, message: `the name "${k}" is not in the schema` });
+    const shell = (m.shell as unknown as Record<string, Record<string, { value?: unknown }>> | undefined)?.[part] ?? {};
+    for (const k of Object.keys(shell)) {
+      if (!(names as readonly string[]).includes(k)) issues.push({ file: F, item: `${P}.shell.${part}.${k}`, message: `the name "${k}" is not in the schema` });
+      if (!isColourValue(shell[k]?.value)) issues.push({ file: F, item: `${P}.shell.${part}.${k}`, message: 'a shell value is not a hex colour or transparent' });
+    }
     for (const k of names) if (!(k in shell)) issues.push({ file: F, item: `${P}.shell.${part}.${k}`, message: 'the shell name is missing' });
   }
   for (const [side, logo] of Object.entries(m.logos ?? {})) {
@@ -223,8 +257,10 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
     const val = logo?.value as unknown as Record<string, unknown> | undefined;
     if (!val || !['none', 'img', 'svg', 'text'].includes(String(val.kind))) { issues.push({ file: F, item: `${P}.logos.${side}`, message: 'a logo is none, img, svg or text' }); continue; }
     if (val.kind === 'img' || val.kind === 'svg') {
-      const f = path.join(raw.dir, String(val.file ?? ''));
-      if (!existsFile(f)) issues.push({ file: F, item: `${P}.logos.${side}`, message: `the logo file ${String(val.file ?? '(none)')} does not exist` });
+      const rel = String(val.file ?? '');
+      const f = inside(raw.dir, rel);
+      if (!f || !existsFile(f)) issues.push({ file: F, item: `${P}.logos.${side}`, message: `the logo file ${rel || '(none)'} does not exist inside the look folder` });
+      else if (val.kind === 'svg' && unsafeSvg(fs.readFileSync(f, 'utf8'))) issues.push({ file: F, item: `${P}.logos.${side}`, message: 'the inline SVG logo contains a script, an event handler, a foreignObject or javascript:' });
     }
   }
   // Text pairs: each kind's title, body and footer, with the words' colour and their ground.
@@ -242,7 +278,9 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
       if (!pair.color?.value || !(pair.color.value in colors)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair needs a colour named in colors' });
       if (!pair.ground?.value || !(pair.ground.value in colors)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair needs a ground named in colors' });
       if (!['read', 'measured', 'chosen', 'ours'].includes(String(pair.from))) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair has no from (read, measured, chosen or ours)' });
-      if (pair.from === 'chosen' && (!pair.page?.trim() || !existsFile(path.join(raw.dir, 'theirs', pair.page)))) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'a chosen pair names no page of theirs' });
+      if (pair.color?.value && !(pair.color.value in colors) && !isHexColour(pair.color.value)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair colour is not a colour name or hex value' });
+      if (pair.ground?.value && !(pair.ground.value in colors) && !isHexColour(pair.ground.value)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair ground is not a colour name or hex value' });
+      if (pair.from === 'chosen' && (!pair.page?.trim() || !existsFile(inside(path.join(raw.dir, 'theirs'), pair.page) ?? ''))) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'a chosen pair names no page of theirs' });
       pairs.push({ kind: kindName, part, pair });
     }
   }
@@ -309,7 +347,7 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
     const k = kinds[kindName];
     if (!k) { issues.push({ file: F, item: `${P}.kinds.${kindName}`, message: 'the kind is missing' }); continue; }
     for (const key of Object.keys(k)) if (!(KIND_KEYS as readonly string[]).includes(key)) issues.push({ file: F, item: `${P}.${kindName}.${key}`, message: `the name "${key}" is not in the schema` });
-    if (!(k.ground?.value in colors)) issues.push({ file: F, item: `${P}.${kindName}.ground`, message: `the colour "${k.ground?.value}" is not named in material` });
+    if (!k.ground?.value || !(k.ground.value in colors) && !isHexColour(String(k.ground.value))) issues.push({ file: F, item: `${P}.${kindName}.ground`, message: `the colour "${k.ground?.value}" is not named in material` });
     if (k.title) checkBox(`${P}.${kindName}.title`, k.title.box, issues);
     else issues.push({ file: F, item: `${P}.${kindName}.title`, message: 'the title is missing' });
     if (k.body) {
@@ -325,11 +363,14 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
     (k.logos ?? []).forEach((b, i) => checkBox(`${P}.${kindName}.logos.${i}`, b.box, issues));
     (k.shapes ?? []).forEach((s, i) => {
       checkBox(`${P}.${kindName}.shapes.${i}`, s.rect?.box, issues);
-      if (!(s.fill?.value in colors)) issues.push({ file: F, item: `${P}.${kindName}.shapes.${i}.fill`, message: `the colour "${s.fill?.value}" is not named in material` });
+      const fill = s.fill?.value;
+      if (!fill || (!(fill in colors) && !isHexColour(String(fill)))) issues.push({ file: F, item: `${P}.${kindName}.shapes.${i}.fill`, message: `the colour "${fill}" is not named in material` });
+      if (s.radius && !isSafeLength(s.radius.value)) issues.push({ file: F, item: `${P}.${kindName}.shapes.${i}.radius`, message: 'the radius is not a corner name or a CSS length' });
     });
     (k.pictures ?? []).forEach((p, i) => {
       checkBox(`${P}.${kindName}.pictures.${i}`, p.box?.box, issues);
-      if (!p.file?.value || !existsFile(path.join(raw.dir, p.file.value))) issues.push({ file: F, item: `${P}.${kindName}.pictures.${i}`, message: `the picture ${p.file?.value ?? '(none)'} does not exist` });
+      const f = inside(raw.dir, p.file?.value);
+      if (!p.file?.value || !f || !existsFile(f)) issues.push({ file: F, item: `${P}.${kindName}.pictures.${i}`, message: `the picture ${p.file?.value ?? '(none)'} does not exist inside the look folder` });
     });
   }
   if (!Array.isArray(fileFrame.not_drawn) || fileFrame.not_drawn.some((x) => typeof x !== 'string')) issues.push({ file: F, item: `${P}.not_drawn`, message: 'not_drawn is a list of words' });

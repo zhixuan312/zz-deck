@@ -35,8 +35,25 @@ export function templateFiles(dir: string): string[] {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const p = path.join(dir, e.name);
+    if (e.isSymbolicLink()) return [e.name];
     return e.isDirectory() ? templateFiles(p).map((f) => path.join(e.name, f)) : [e.name];
   }).map((f) => f.split(path.sep).join('/')).sort();
+}
+
+/** A path inside root: no absolute path, no .. segment, no NUL, and no symlink leading outside root. */
+export function resolveInside(root: string, rel: string): string | null {
+  if (!rel || rel.includes('\0')) return null;
+  const norm = rel.replace(/\\/g, '/');
+  if (norm.startsWith('/') || /^[A-Za-z]:/.test(norm)) return null;
+  if (norm.split('/').some((p) => p === '..' || p === '.' || p === '')) return null;
+  const absRoot = path.resolve(root), target = path.resolve(absRoot, norm);
+  if (target !== absRoot && !target.startsWith(absRoot + path.sep)) return null;
+  try {
+    const realRoot = fs.realpathSync(absRoot);
+    const real = fs.realpathSync(target);
+    if (real !== realRoot && !real.startsWith(realRoot + path.sep)) return null;
+  } catch { /* a missing file is reported as missing by the caller */ }
+  return target;
 }
 
 export function readJson<T>(file: string): T {
@@ -64,9 +81,13 @@ export function resolveTemplate(dir: string, fallback = OURS_DIR): ResolvedTempl
 }
 
 export function fontPath(rt: ResolvedTemplate, file: string): string {
-  return path.join(rt.baseDir, file);
+  const p = resolveInside(rt.baseDir, file);
+  if (!p) throw new Error(`The look names the font file "${file}", which is outside its folder.`);
+  return p;
 }
 
 export function templateLogoPath(rt: ResolvedTemplate, file: string): string {
-  return path.join(rt.dir, file);
+  const p = resolveInside(rt.dir, file);
+  if (!p) throw new Error(`The look names the picture "${file}", which is outside its folder.`);
+  return p;
 }

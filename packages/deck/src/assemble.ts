@@ -11,6 +11,7 @@ import {
 import { PAYLOAD, meta } from './config.ts';
 import { agree, labelAgree, type Finding } from './agree.ts';
 import { resolveTemplate } from './template/load.ts';
+import { templateIssues } from './template/check.ts';
 import { injectDocument, injectFrame, renderCss, renderFonts, signMarkup, templateMetaTags } from './template/render.ts';
 
 export interface BuildArgs {
@@ -182,10 +183,15 @@ export function build(args: BuildArgs): void {
     wrong.push(...document.errors);
   }
   let rt;
+  const lookDir = args.template ?? path.join(PAYLOAD, 'templates', 'general');
   try {
-    rt = resolveTemplate(args.template ?? path.join(PAYLOAD, 'templates', 'general'));
+    rt = resolveTemplate(lookDir);
   } catch (e) {
     fail(`Cannot read the template ${args.template ?? 'ours'}. ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const lookIssues = templateIssues(lookDir);
+  if (lookIssues.length) {
+    fail(`Not built.\n- template check refused ${lookDir}:\n${lookIssues.map((x) => `  - ${x.file}: ${x.item}: ${x.message}`).join('\n')}`);
   }
   if (new Set(paths).size !== paths.length) fail('Use separate paths for input files, presentation and audience copy.');
   pages = pages.replace(/(<(?:img|source|video|audio)\b[^>]*?\s(?:src|poster)\s*=\s*)(["'])(.*?)\2/gi, (match, head: string, _quote: string, raw: string) => {

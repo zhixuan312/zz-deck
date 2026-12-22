@@ -746,7 +746,7 @@
       "emphasis": {
         "color": {
           "from": "ours",
-          "value": "emphasis"
+          "value": "accent"
         }
       },
       "figureFace": {
@@ -756,7 +756,7 @@
       "figureMain": {
         "color": {
           "from": "ours",
-          "value": "emphasis"
+          "value": "accent"
         }
       },
       "keyCard": {
@@ -1271,7 +1271,7 @@
     "fingerprint": {
       "fonts/OFL.txt": "13d760128ca7a4fa72e200e7756a0eaab00bf0ccebd1afc977913ec7ef424241",
       "fonts/sora-variable.woff2": "fa26406eeda9a3c6ec3d9ea8813c3045d6dc755e30c716d5c094e8ef43be5a7f",
-      "look.json": "1a06e4bb60908dea25995d58abc2be9bc6b5f93dc5df1d50bd170019b1132fb9",
+      "look.json": "0e1c7ce815f7ba6fff926ec2efe129b0c58ed6a55fc1932f16616caeb3c6d63e",
       "pictures/logo-dark.svg": "49def3bfc86abf99759ae0377b6d2350df9e8b0aef06efb9ca96d28d3522a827",
       "pictures/logo-light.svg": "6b1913308b42cc2d0a144fe101d25c49c7249b186762106d034f12be004ce566"
     },

@@ -15,7 +15,7 @@ The owner's rule (2026-12-22): keep look and feel apart from capabilities and fe
 
 A look is a folder with a fixed schema. The folder holds one `look.json` and the folders `fonts/`, `pictures/` and `theirs/`. The schema is written here, as one JSON Schema file `packages/deck/assets/template/schema/look.schema.json`, and as TypeScript types in `packages/deck/src/template/types.ts`.
 
-`look.json` has four sections: `source`, `frame`, `material` and `house`. Every design value in `frame` and `material` is an object with `value` (or `box` for `[x, y, w, h]`) and `from`: one of `read`, `measured`, `chosen` or `ours`. A `chosen` value also names a `page` file in `theirs/`. No type size is stored: the engine's type scale draws every word, and the face, weight, capitals and tracking stay the look's.
+`look.json` has four sections: `source`, `frame`, `material` and `house`. Every design value in `frame` and `material` is an object with `value` (or `box` for `[x, y, w, h]`) and `from`: one of `read`, `measured`, `chosen` or `ours`. A `chosen` value also names a `page` file in `theirs/`. Every value is validated for its format, every file reference stays inside the look folder (symbolic links are refused), and an inline SVG logo may not carry a script, an event handler, `foreignObject` or `javascript:`. No type size is stored: the engine's type scale draws every word, and the face, weight, capitals and tracking stay the look's.
 
 ### `source`
 
@@ -70,7 +70,7 @@ An array of at most ten lines. Each line is `<page> | <layout> | <rule>`: the pa
 
 ### Commands
 
-- `zz-deck deck build ... --template <folder>` draws a deck in a look; with no `--template` it uses our own look in `packages/deck/assets/templates/general/`. The built file records the look's `id` and seal in its `<meta name="zz-template">` and `<meta name="zz-template-seal">` tags.
+- `zz-deck deck build ... --template <folder>` draws a deck in a look; with no `--template` it uses our own look in `packages/deck/assets/templates/general/`. It runs the same check as `template check` first and refuses a look that fails it. The built file records the look's `id` and seal in its `<meta name="zz-template">` and `<meta name="zz-template-seal">` tags.
 - `zz-deck template check <folder>` checks a look and refuses, naming the file and the item: a missing or changed file against the fingerprint; a frame changed since written; a box outside the canvas; a body box smaller than 720 x 360; a name not in the schema; low contrast for our or chosen pairs and our own pairings; a face with no file; a chosen item with no page of theirs; `house` over ten lines or naming a layout the engine does not have; a stand-in face with no face it stands in for; a font file with no licence; a look learned from a file with no pictures in `theirs/`. A read or measured pair under 4.5:1 (3:1 at 60 px or more) passes with a note giving its ratio.
 - `zz-deck template seal <folder>` writes the fingerprints, the frame hash and the sealing line into `look.json`, and refuses a look `check` refuses.
 - `zz-deck template read` and `zz-deck template proof` are reserved and come in a later version. `zz-deck template` alone prints the same.
