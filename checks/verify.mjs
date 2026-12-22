@@ -58,7 +58,24 @@ try {
     const cite = await p.evaluate(() => document.querySelector('.slide .source a[href^="#/doc/"]')?.getAttribute('href'));
     await go('sample.html', cite); ok('a link to a section opens the document there', (await view()) === 'doc' && await p.evaluate((h) => { const t = document.getElementById('doc-' + decodeURIComponent(h.slice(6))); const r = t && t.getBoundingClientRect(); return !!r && r.top > -40 && r.top < innerHeight; }, cite), cite);
     await go('SlidesOnly.html'); ok('a deck without a document has no opening page and no way to one', (await view()) === 'deck' && !(await p.locator('#door,#doc,[data-do=doc]').count()));
-    ok('the viewer speaks English on a Chinese deck', await (async () => { await go('sample.html'); await p.keyboard.press('Enter'); return !/[\u3400-\u9fff]/.test(await p.locator('#bar .tools').innerText()); })());
+    ok('the viewer speaks Chinese on a Chinese deck', await (async () => { await go('sample.html'); await p.keyboard.press('Enter'); const tools = await p.locator('#bar .tools').innerText(); return /全文/.test(tools) && /放映/.test(tools) && !/Document|Present/.test(tools); })());
+  });
+
+  await step('words', async () => {
+    const held = (sel) => p.evaluate((sel) => [...document.querySelectorAll(sel)].map((el) => [el.textContent, el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('placeholder')].filter(Boolean).join(' ')).join(' '), sel);
+    // The English words of the agreed word table: none may show on a zh-CN deck's opening page, bar or ? list.
+    const EN = ['Slides', 'Sections', 'Reading', 'Contents', 'Notes', 'Remarks', 'Previous', 'Next', 'Find a slide', 'Document', 'Present', 'Exit', 'More', 'Close', 'Controls', 'Open slide', 'Slide number or keyword', 'No matching slides', 'Full document', 'Search the document', 'Nothing found', 'Copy', 'Code', 'read to the end', 'Remark', 'What would you say to the presenter', 'Done', 'Delete', 'Cancel', 'Copied', 'Share remarks', 'Copy remarks', 'Watch the slides', 'Read the document', 'Open the slides', 'Back to the start', 'hr left', 'min left', 'parts', 'No data', 'Note', 'Tip', 'Important', 'Warning', 'Caution', 'Scroll', 'Step through the text', 'First or last slide', 'Overview of every slide', 'View the slides as one column', 'Print the slides', 'Print the handout'];
+    const hits = (text) => EN.filter((w) => text.includes(w));
+    await go('sample.html');
+    const seen = { door: await held('#door') };
+    await p.keyboard.press('Enter'); await p.waitForTimeout(150);
+    seen.bar = await held('#bar');
+    await p.keyboard.press('?'); await p.waitForTimeout(150); seen.list = await held('#keys'); await p.keyboard.press('?'); await p.waitForTimeout(100);
+    await p.keyboard.press('d'); await p.waitForTimeout(250);
+    seen.docBar = await held('#bar');
+    await p.keyboard.press('?'); await p.waitForTimeout(150); seen.docList = await held('#keys'); await p.keyboard.press('?'); await p.waitForTimeout(100);
+    const found = Object.fromEntries(Object.entries(seen).map(([k, text]) => [k, hits(text)]).filter(([, v]) => v.length));
+    ok('on a zh-CN deck the opening page, the bar and the ? list hold no English words of the table', !Object.keys(found).length, JSON.stringify(found));
   });
 
   await step('remarks', async () => {

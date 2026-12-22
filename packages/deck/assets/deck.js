@@ -8,8 +8,26 @@ for(const u of $$('.figure-no small',stage))u.classList.toggle('han',/^[\u2e80-\
 if(!slides.length)return;
 const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 const doc=$('#doc'),man=JSON.parse($('#deck-manifest').textContent),entry=s=>man.slides.find(e=>e.id===s.dataset.slideId)||{};
-// The viewer's own words are English in every deck, whatever language its slides are written in.
-const words={contents:'Contents',notes:'Notes',guide:'Guide',code:'Code',check:'Check',find:'Find a slide',overview:'Overview',read:'Read',present:'Present',back:'Back',none:'This slide has no notes.',more:'Notes',prev:'Previous',next:'Next',close:'Close',ok:'Every slide passes.'};
+// The viewer's own words follow the slides' language: Chinese when the deck's lang starts with zh, English otherwise.
+// Words only the maker reads (the Check tab, the guidebook) stay English in both.
+const zh=document.documentElement.lang.startsWith('zh');
+const words=zh?{
+  contents:'目录',notes:'备注',remarks:'批注',guide:'Guide',code:'代码',check:'Check',find:'搜索幻灯片',overview:'Overview',present:'放映',none:'这一页没有备注。',more:'备注',prev:'上一页',next:'下一页',close:'关闭',ok:'Every slide passes.',
+  menu:'更多',exit:'退出放映',empty:'没有找到。换一个页码或关键词试试。',hint:man.guide?'Number, layout or keyword':'页码或关键词',controls:'工具栏',expand:'放大这一页',
+  menuSection:'上一节 / 下一节',menuScroll:'向下翻一屏',menuBlock:'下一段 / 上一段',menuRemarkBlock:'批注这一段或选中的文字',menuSave:'完成批注',
+  menuSearchDoc:'搜索全文',menuRemarks:'查看批注',menuCopyRemarks:'复制全部批注',menuSlides:'看幻灯片',menuPresentDoc:'放映幻灯片',
+  menuPrintHandout:'用 A4 纸打印讲义：幻灯片、全文、批注',menuPrintSlidesOnly:'只打印幻灯片，每页一张',menuBack:'回到首页',
+  menuSlide:'上一页 / 下一页',menuFirstLast:'第一页 / 最后一页',menuRemarkSlide:'批注这一页或选中的文字',menuSearchSlides:'搜索幻灯片',
+  menuOverview:'幻灯片总览',menuColumn:'排成一列看',menuDoc:'读全文',menuPresent:'全屏放映',menuPrintSlides:'打印幻灯片，每页一张'
+}:{
+  contents:'Contents',notes:'Notes',remarks:'Remarks',guide:'Guide',code:'Code',check:'Check',find:'Find a slide',overview:'Overview',present:'Present',none:'This slide has no notes.',more:'Notes',prev:'Previous',next:'Next',close:'Close',ok:'Every slide passes.',
+  menu:'More',exit:'Exit',empty:'No matching slides. Try a slide number or another word.',hint:man.guide?'Number, layout or keyword':'Slide number or keyword',controls:'Controls',expand:'Open slide',
+  menuSection:'Previous or next section',menuScroll:'Scroll',menuBlock:'Step through the text, block by block',menuRemarkBlock:'Remark on that block, or on the words you selected',menuSave:'Save the remark you are writing',
+  menuSearchDoc:'Search the document',menuRemarks:'Remarks',menuCopyRemarks:'Copy remarks',menuSlides:'Slides',menuPresentDoc:'Present the slides',
+  menuPrintHandout:'Print the handout on A4: slides, document, remarks',menuPrintSlidesOnly:'Print the slides alone, one a page',menuBack:'Back to the start',
+  menuSlide:'Previous or next slide',menuFirstLast:'First or last slide',menuRemarkSlide:'Remark on this slide, or on the words you selected',menuSearchSlides:'Search the slides',
+  menuOverview:'Overview of every slide',menuColumn:'View the slides as one column',menuDoc:'The full document',menuPresent:'Present, full screen',menuPrintSlides:'Print the slides, one a page'
+};
 const title=s=>s.getAttribute('aria-label')||'',NS='http://www.w3.org/2000/svg';
 const viewerIcons=/*ICONS*/{},signs=/*SIGNS*/{},LIGHT=/*LIGHT*/"";
 // The light is drawn once in each place it stands, each drawing with its own names.
@@ -101,23 +119,23 @@ function check(s){
   return bad;
 }
 
-const W=Object.assign(words,{menu:'More',
-  exit:'Exit',single:'Slide',empty:'No matching slides. Try a slide number or another word.',hint:man.guide?'Number, layout or keyword':'Slide number or keyword',controls:'Controls',expand:'Open slide'
-});
+const W=words;
 if(man.guide)W.overview='Layouts';
 const frames=slides.map(s=>s.parentElement), last=slides.length-1;
 const svg=k=>viewerIcons[k];
 const keys={menu:'?',prev:'ArrowLeft',next:'ArrowRight',overview:'O',read:'V',present:'P',notes:'N',contents:'M',guide:'G',doc:'D',remarks:'R',home:'Escape',close:'Escape'};
+// A hint names its key as the ? list does: arrows and Esc, the same in both languages.
+const keyName=k=>({ArrowLeft:'\u2190',ArrowRight:'\u2192',Escape:'Esc'})[k]||k;
 // A control carries its key on its face, so nobody looks a key up for what is already on the screen.
 const cap=a=>({contents:'M',notes:'N',remarks:'R',guide:'G',doc:'D',present:'P',overview:'O',menu:'?'})[a];
 const face=(act,label)=>svg(label)+(['prev','next','close'].includes(act)?'':`<span>${W[label]}</span>`)+(cap(act)?`<kbd>${cap(act)}</kbd>`:'');
-const btn=(act,label=act)=>`<button data-do="${act}" aria-keyshortcuts="${keys[act]}" aria-label="${W[label]}" title="${W[label]} (${keys[act]})">${face(act,label)}</button>`;
+const btn=(act,label=act)=>`<button data-do="${act}" aria-keyshortcuts="${keys[act]}" aria-label="${W[label]}" title="${W[label]} (${keyName(keys[act])})">${face(act,label)}</button>`;
 const bar=document.createElement('nav'),side=document.createElement('aside');
 bar.id='bar';bar.setAttribute('aria-label',W.controls);
 const helper=man.guide?'guide':slides.some(s=>$('.notes',s))?'notes':null;
 // The bar holds what the view needs. At its start, the panel's tabs and the way back; in the middle, moving;
 // at its end, the other view and the show. Everything else is behind ?.
-bar.innerHTML=`<div class="identity">${btn('contents')}${helper?btn(helper):''}${man.guide?'':`<button data-do="remarks" aria-keyshortcuts="R" aria-label="Remarks" title="Remarks (R)">${svg('remarks')}<span></span><kbd>R</kbd></button>`}${doc?`<button data-do="home"><strong>${esc(man.name)}</strong></button>`:`<strong>${esc(man.name)}</strong>`}</div>
+bar.innerHTML=`<div class="identity">${btn('contents')}${helper?btn(helper):''}${man.guide?'':`<button data-do="remarks" aria-keyshortcuts="R" aria-label="${W.remarks}" title="${W.remarks} (R)">${svg('remarks')}<span></span><kbd>R</kbd></button>`}${doc?`<button data-do="home"><strong>${esc(man.name)}</strong></button>`:`<strong>${esc(man.name)}</strong>`}</div>
 <div class="pager">${btn('prev')}<span id="count"></span>${btn('next')}</div>
 <div class="tools">${man.guide?btn('overview'):''}${doc?btn('doc'):''}${btn('present')}${btn('menu')}</div>`;
 side.id='side';side.hidden=true;
@@ -142,8 +160,15 @@ const live=document.createElement('span');live.className='sr';live.setAttribute(
 const copyLabel=(act,name)=>{
   const b=control(act);
   if(b.getAttribute('aria-label')===W[name])return;
-  b.setAttribute('aria-label',W[name]);b.title=W[name]+' ('+keys[act]+')';
+  b.setAttribute('aria-label',W[name]);b.title=W[name]+' ('+keyName(keys[act])+')';
   b.innerHTML=face(act,name);
+};
+// Previous and Next name the step in the view they are in: slides or the document.
+const stepLabel=v=>{
+  for(const a of ['prev','next']){
+    const w=W[a+(v==='doc'?'Doc':'')];if(w===undefined||W[a]===w)continue;
+    W[a]=w;const b=control(a);b.setAttribute('aria-label',w);b.title=`${w} (${keyName(keys[a])})`;
+  }
 };
 let at=0,mode='slide',tab='contents',opener=null,query='',pending=false;
 // A panel opened by a key takes the focus and gives it back when it closes. One opened by a pointer does neither.
@@ -392,19 +417,19 @@ const keysBox=document.createElement('dialog');keysBox.id='keys';keysBox.setAttr
 go.menu=()=>{
   if(keysBox.open){keysBox.close();return}
   const cmd=/Mac|iPhone|iPad/.test(navigator.platform)?'\u2318':'Ctrl',find=()=>toggle('contents',null,true);
-  const hand=R?.size()?[['Shift C','Copy remarks',()=>{R.hand();live.textContent=W.copied}]]:[],start=doc?[['Esc','Back to the start',go.home]]:[];
+  const hand=R?.size()?[['Shift C',W.menuCopyRemarks,()=>{R.hand();live.textContent=W.copied}]]:[],start=doc?[['Esc',W.menuBack,go.home]]:[];
   const rows=view==='doc'?[
-    ['\u2190 \u2192','Previous or next section'],['Space','Scroll'],['J K','Step through the text, block by block'],
-    ['C','Remark on that block, or on the words you selected'],[cmd+' Enter','Save the remark you are writing'],
-    ['M','Contents',()=>toggle('contents')],['/','Search the document',find],['R','Remarks',()=>toggle('remarks')],...hand,
-    ['D','Slides',go.doc],['P','Present the slides',go.present],[cmd+' P','Print the handout on A4: slides, document, remarks',()=>setTimeout(print,60)],['','Print the slides alone, one a page',()=>{open(slideHash());setTimeout(print,160)}],...start
+    ['\u2190 \u2192',W.menuSection],['Space',W.menuScroll],['J K',W.menuBlock],
+    ['C',W.menuRemarkBlock],[cmd+' Enter',W.menuSave],
+    ['M',W.contents,()=>toggle('contents')],['/',W.menuSearchDoc,find],['R',W.menuRemarks,()=>toggle('remarks')],...hand,
+    ['D',W.menuSlides,go.doc],['P',W.menuPresentDoc,go.present],[cmd+' P',W.menuPrintHandout,()=>setTimeout(print,60)],['',W.menuPrintSlidesOnly,()=>{open(slideHash());setTimeout(print,160)}],...start
   ]:[
-    ['\u2190 \u2192','Previous or next slide'],['Home End','First or last slide'],
-    ...(R?[['C','Remark on this slide, or on the words you selected'],[cmd+' Enter','Save the remark you are writing']]:[]),
-    ['M','Contents',()=>toggle('contents')],['/','Search the slides',find],
-    ...(helper==='notes'?[['N','Notes',()=>toggle('notes')]]:[]),...(man.guide?[['G','Guide to this layout',()=>toggle('guide')]]:[['R','Remarks',()=>toggle('remarks')]]),...hand,
-    ['O',man.guide?'Layouts by purpose':'Overview of every slide',()=>setMode('overview')],...(upright()&&mode==='reading'?[]:[['V','View the slides as one column',()=>setMode('reading')]]),
-    ...(doc?[['D','The full document',go.doc]]:[]),['P','Present, full screen',()=>present()],[cmd+' P','Print the slides, one a page',()=>setTimeout(print,60)],...(doc?[['','Print the handout on A4: slides, document, remarks',()=>{open('#/doc');setTimeout(print,160)}]]:[]),...start
+    ['\u2190 \u2192',W.menuSlide],['Home End',W.menuFirstLast],
+    ...(R?[['C',W.menuRemarkSlide],[cmd+' Enter',W.menuSave]]:[]),
+    ['M',W.contents,()=>toggle('contents')],['/',W.menuSearchSlides,find],
+    ...(helper==='notes'?[['N',W.notes,()=>toggle('notes')]]:[]),...(man.guide?[['G','Guide to this layout',()=>toggle('guide')]]:[['R',W.menuRemarks,()=>toggle('remarks')]]),...hand,
+    ['O',man.guide?'Layouts by purpose':W.menuOverview,()=>setMode('overview')],...(upright()&&mode==='reading'?[]:[['V',W.menuColumn,()=>setMode('reading')]]),
+    ...(doc?[['D',W.menuDoc,go.doc]]:[]),['P',W.menuPresent,()=>present()],[cmd+' P',W.menuPrintSlides,()=>setTimeout(print,60)],...(doc?[['',W.menuPrintHandout,()=>{open('#/doc');setTimeout(print,160)}]]:[]),...start
   ];
   const caps=k=>k?`<span>${k.split(' ').map(x=>`<kbd>${x}</kbd>`).join('')}</span>`:'';
   keysBox.innerHTML=`<form method="dialog"><header><strong>${W.menu}</strong><button aria-label="${W.close}">${svg('close')}</button></header><div class="rows" tabindex="-1" autofocus>${rows.map(([k,w,act],i)=>act?`<button type="button" data-run="${i}">${w}${caps(k)}</button>`:`<div>${w}${caps(k)}</div>`).join('')}</div></form>`;

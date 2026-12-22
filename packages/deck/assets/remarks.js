@@ -4,10 +4,16 @@ let R=null;
 if(!man.guide){
   // One press hands the remarks over: the share sheet where a phone has one, the clipboard everywhere else.
   const share=!!navigator.share&&matchMedia('(pointer:coarse)').matches;
-  Object.assign(W,{
+  Object.assign(W, zh?{
+    remarks:'批注',remark:'批注',askHint:'你想对演讲者说什么？',save:'完成',remove:'删除',cancel:'取消',copied:'已复制',
+    hand:share?'分享全部批注':'复制全部批注',noRemarks:'在幻灯片或全文里选中文字，再点“批注”，或按 C 键。',
+    kept:'批注只保存在这个浏览器里。你发出去之前，别人看不到。',unkept:'这个浏览器无法保存批注。离开前先发出去。',lost:'这段文字已被改动或删除。',
+    after:(title,n)=>`《${title}》的批注 · 共 ${n} 条`,items:n=>n===1?'1 条批注':`${n} 条批注`,slideNo:n=>`幻灯片第 ${n} 页`
+  }:{
     remarks:'Remarks',remark:'Remark',askHint:'What would you say to the presenter?',save:'Done',remove:'Delete',cancel:'Cancel',copied:'Copied',
     hand:share?'Share remarks':'Copy remarks',noRemarks:'Select any words on a slide or in the document and press Remark. With the keyboard, press C.',
-    kept:'Remarks stay in this browser. Nobody receives them until you pass them on.',unkept:'This browser does not keep remarks. Pass them on before you leave.',lost:'These words are no longer there.',after:'Remarks on',items:n=>n===1?'1 remark':`${n} remarks`,slideNo:n=>`Slide ${n}`
+    kept:'Remarks stay in this browser. Nobody receives them until you pass them on.',unkept:'This browser does not keep remarks. Pass them on before you leave.',lost:'These words are no longer there.',
+    after:(title,n)=>`Remarks on ${title} · ${n===1?'1 remark':`${n} remarks`}`,items:n=>n===1?'1 remark':`${n} remarks`,slideNo:n=>`Slide ${n}`
   });
   const store='deck-remarks:'+man.name;
   let list=[],stored=true,draft=null,timer=0;
@@ -134,7 +140,7 @@ if(!man.guide){
   const find=id=>list.find(r=>r.id===id);
   document.addEventListener('click',e=>{const m=e.target.closest?.('mark.note');if(m&&!presenting()&&getSelection().isCollapsed&&card.hidden&&find(m.dataset.r))noteEdit(find(m.dataset.r))});
   document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches?.('mark.note')&&card.hidden&&find(e.target.dataset.r)){e.preventDefault();noteEdit(find(e.target.dataset.r))}});
-  const letter=()=>`${W.after} ${man.doc?.title||man.name} · ${W.items(list.length)}\n\n`+list.map((r,i)=>`${i+1}. ${place(r)}\n> ${r.quote.replace(/\s*\n\s*/g,' ')}\n${r.note}`.trimEnd()).join('\n\n')+'\n';
+  const letter=()=>`${W.after(man.doc?.title||man.name,list.length)}\n\n`+list.map((r,i)=>`${i+1}. ${place(r)}\n> ${r.quote.replace(/\s*\n\s*/g,' ')}\n${r.note}`.trimEnd()).join('\n\n')+'\n';
   async function noteHand(b){
     const text=letter();
     if(share){navigator.share({title:man.name,text}).catch(()=>{});return}

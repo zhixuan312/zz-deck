@@ -39,7 +39,7 @@ const block=(x,y,ls,cls='',a='start')=>lines(x,y+sizeOf(cls)*.35-(ls.length-1)*l
 const RB=12,RN=22;
 const rect=(x,y,w,h,r,cls)=>`<rect x="${f(x)}" y="${f(y)}" width="${f(Math.max(0,w))}" height="${f(Math.max(0,h))}" rx="${f(Math.max(0,Math.min(r,w/2,h/2)))}" class="${cls}"/>`;
 const line=(x1,y1,x2,y2,cls)=>`<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}" class="${cls}"/>`;
-const missing=document.documentElement.lang.startsWith('zh')?'暂无数据':'No data';
+const missing=document.documentElement.lang.startsWith('zh')?'没有数据':'No data';
 const num=(v,u='')=>{
   if(v==null)return '—';
   if(!Number.isFinite(v))throw Error('Expected a number or null.');

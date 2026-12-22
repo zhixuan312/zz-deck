@@ -9,8 +9,15 @@ const slideHash=()=>'#'+encodeURIComponent(slides[at].dataset.slideId);
 const sheet=document.createElement('style');document.head.append(sheet);
 if(doc){
   root.classList.add('has-doc');
-  Object.assign(W,{
-    doc:'Document',deck:'Slides',home:'Back to the start',docKind:'Full document',
+  Object.assign(W, zh?{
+    doc:'全文',deck:'幻灯片',home:'回到首页',docKind:'全文',prevDoc:'上一节',nextDoc:'下一节',
+    openDeck:'看幻灯片',openDoc:'读全文',two:'可以看幻灯片，也可以读全文。',
+    factSlides:'幻灯片',factSections:'章节',factTime:'阅读时长',
+    time:n=>n<60?`约 ${n} 分钟`:`约 ${Math.round(n/30)/2} 小时`,docFind:'搜索全文',docHint:'搜索全文',docEmpty:'没有找到。换一个词试试。',
+    cite:a=>a.length>1?`幻灯片第 ${a.join('、')} 页`:`幻灯片第 ${a[0]} 页`,copy:'复制',
+    left:n=>n<1?'还剩不到 1 分钟':n<60?`还剩 ${n} 分钟`:(m=>m?`还剩 ${Math.floor(n/60)} 小时 ${m} 分钟`:`还剩 ${Math.floor(n/60)} 小时`)(Math.floor(n%60/5)*5),readAll:'已读完',fold:n=>`${n} 个小节`
+  }:{
+    doc:'Document',deck:'Slides',home:'Back to the start',docKind:'Full document',prevDoc:'Previous',nextDoc:'Next',
     openDeck:'Open the slides',openDoc:'Read the document',two:'Watch the slides, or read it in full.',
     factSlides:'Slides',factSections:'Sections',factTime:'Reading',
     time:n=>n<60?`about ${n} min`:`about ${Math.round(n/30)/2} hr`,docFind:'Search the document',docHint:'Search the document',docEmpty:'Nothing found. Try another word.',
@@ -246,9 +253,9 @@ if(doc){
   const point=$('.cover h1+p',slides[0])?.textContent.trim();
   const n=slides.length;
   door=document.createElement('section');door.id='door';door.setAttribute('aria-label',man.name);
-  door.innerHTML=`<div class="top"><p class="eyebrow"></p><dl class="facts" lang="en">${facts([[W.factSlides,n],[W.factSections,tops.length],[W.factTime,W.time(minutes)]])}</dl></div>
-<header><h1>${esc(man.name)}</h1><p class="lede"${point?'':' lang="en"'}>${point?esc(point):W.two}</p>
-<p class="ways" lang="en"><a class="way" href="#/doc">${W.openDoc}<kbd>D</kbd></a><a class="way way--deck" href="#${encodeURIComponent(slides[0].dataset.slideId)}">${W.openDeck}${arrow}<kbd>Enter</kbd></a></p></header>
+  door.innerHTML=`<div class="top"><p class="eyebrow"></p><dl class="facts">${facts([[W.factSlides,n],[W.factSections,tops.length],[W.factTime,W.time(minutes)]])}</dl></div>
+<header><h1>${esc(man.name)}</h1><p class="lede">${point?esc(point):W.two}</p>
+<p class="ways"><a class="way" href="#/doc">${W.openDoc}<kbd>D</kbd></a><a class="way way--deck" href="#${encodeURIComponent(slides[0].dataset.slideId)}">${W.openDeck}${arrow}<kbd>Enter</kbd></a></p></header>
 ${path}`;
   const sign=signs[root.dataset.product];
   if(sign){$('.eyebrow',door).innerHTML=sign;$('.eyebrow',door).classList.add('product-sign')}
@@ -277,6 +284,7 @@ function setView(v){
   if(bar.contains(document.activeElement)||side.contains(document.activeElement))document.activeElement.blur();
   side.hidden=true;query='';
   view=v;root.classList.toggle('door',v==='door');root.classList.toggle('doc',v==='doc');
+  stepLabel(v);
   sheet.textContent=v==='doc'?'@page{size:A4;margin:16mm 15mm}':'';
   door.inert=v!=='door';
   copyLabel('doc',v==='doc'?'deck':'doc');
