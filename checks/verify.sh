@@ -50,12 +50,12 @@ for d in "$S"/packages/deck/assets/templates/*; do
   out="$(zz-deck template check "$d" 2>&1)"; rc=$?; keep "$out"
   if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check'; then echo "ok    $(basename "$d") passes template check"; else echo "FAIL  $(basename "$d") template check: exit $rc, $(printf '%s' "$out" | head -1)"; bad=$((bad+1)); fi
 done
-# general's accent colours must equal the family snapshot's general entry, so the two cannot drift.
+# Every family preset's accent colours must equal its family.json entry, so no preset can drift from the family.
 family_bad="$(node -e '
 const fs = require("fs"), path = require("path");
 const root = process.argv[1];
-const general = JSON.parse(fs.readFileSync(path.join(root, "packages/deck/assets/family.json"), "utf8")).family.general;
-const look = JSON.parse(fs.readFileSync(path.join(root, "packages/deck/assets/templates/general/look.json"), "utf8"));
+const family = JSON.parse(fs.readFileSync(path.join(root, "packages/deck/assets/family.json"), "utf8")).family;
+const templates = path.join(root, "packages/deck/assets/templates");
 const pairs = [
   ["material.colors.accent", "pigment"], ["material.colors.focus", "pigment-text"], ["material.colors.mist", "pigment-soft"],
   ["material.colors.part-1", "part-1"], ["material.colors.part-2", "part-2"], ["material.colors.part-3", "part-3"],
@@ -66,13 +66,21 @@ const pairs = [
 ];
 const get = (o, p) => p.split(".").reduce((v, k) => v && v[k], o);
 const bad = [];
-for (const [p, k] of pairs) {
-  const value = get(look, p)?.value, want = general[k];
-  if (typeof want !== "string" || String(value).toLowerCase() !== want.toLowerCase()) bad.push(p + " " + value + " != family.general." + k + " " + want);
+for (const name of Object.keys(family)) {
+  const file = path.join(templates, name, "look.json");
+  if (!fs.existsSync(file)) { bad.push("templates/" + name + " has no look.json"); continue; }
+  const look = JSON.parse(fs.readFileSync(file, "utf8"));
+  for (const [p, k] of pairs) {
+    const value = get(look, p)?.value, want = family[name][k];
+    if (typeof want !== "string" || String(value).toLowerCase() !== want.toLowerCase()) bad.push(name + " " + p + " " + value + " != family." + name + "." + k + " " + want);
+  }
+}
+for (const name of fs.readdirSync(templates)) {
+  if (!(name in family)) bad.push("templates/" + name + " has no family.json entry");
 }
 console.log(bad.join("; "));
 ' "$S")"
-if [ -z "$family_bad" ]; then echo "ok    general's accent colours equal family.json's general entry"; else echo "FAIL  general's accent colours drift from family.json: $(printf '%s' "$family_bad" | cut -c1-300)"; bad=$((bad+1)); fi
+if [ -z "$family_bad" ]; then echo "ok    every family preset's accent colours equal its family.json entry"; else echo "FAIL  a family preset's accent colours drift from family.json: $(printf '%s' "$family_bad" | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(zz-deck template check "$V/product.en-US/template" 2>&1)"; keep "$out"
 want "the product example template passes template check" "$out" "passes check"
 # The refusal rules, each with its sample template.
