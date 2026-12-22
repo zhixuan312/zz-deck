@@ -19,6 +19,7 @@ const TEXT = {
     their: 'Theirs', ours: 'Ours', doc: 'The document page', phone: 'The phone page',
     source: 'Source of every item', notes: 'Notes', none: 'No note: every value meets our standard, or is ours.',
     missing: 'No page picture in theirs/ (run template read with --pages).',
+    missingNote: 'No picture of their pages is in theirs/: run template read with --pages, and with a browser that runs.',
     kinds: { cover: 'Cover', section: 'Section', content: 'Content', dark: 'Dark' } as Record<string, string>,
     sampleTitle: 'A fixed sample', sampleLede: 'Type, colour and the frame on four pages',
     sampleSection: 'What the sample shows', sampleClaim: 'One number carries the sample',
@@ -31,6 +32,7 @@ const TEXT = {
     their: '他们的页面', ours: '我们的页面', doc: '文档页', phone: '手机页',
     source: '每一项的来源', notes: '备注', none: '没有备注：每个数值都符合我们的标准，或者是我们自己的。',
     missing: 'theirs/ 里没有页面图片（请用带 --pages 的 template read 生成）。',
+    missingNote: 'theirs/ 里没有他们页面的图片：请换一个能运行的浏览器，重新执行带 --pages 的 template read。',
     kinds: { cover: '封面', section: '章节页', content: '内容页', dark: '深色页' } as Record<string, string>,
     sampleTitle: '固定样例', sampleLede: '四个页面上的字体、颜色与边框',
     sampleSection: '样例展示了什么', sampleClaim: '一个数字说明这个样例',
@@ -102,7 +104,8 @@ export function writeProof(folder: string, lang: 'zh-CN' | 'en-US', outFile: str
   if (!fs.existsSync(path.join(abs, 'look.json'))) throw new CliExit(`template proof: ${folder} has no look.json.`, 1);
   const report = templateReport(abs);
   const blocking = report.issues.filter((x) => x.file !== 'theirs/');
-  const noPages = report.issues.some((x) => x.file === 'theirs/');
+  const theirsDir = path.join(abs, 'theirs');
+  const noPages = report.issues.some((x) => x.file === 'theirs/') || !fs.existsSync(theirsDir) || !fs.readdirSync(theirsDir).some((f) => /\.(png|jpe?g|webp|svg|gif)$/i.test(f));
   if (blocking.length) {
     const lines = [`template proof: refused ${abs}`];
     if (noPages) lines.push('- theirs/: no pictures of their pages; run template read with --pages <their.pdf>.');
@@ -144,7 +147,7 @@ export function writeProof(folder: string, lang: 'zh-CN' | 'en-US', outFile: str
     }).join('\n');
     const docHtml = `<section class="pair"><h2>${htmlEsc(t.doc)}</h2>${ours.doc ? `<img alt="${htmlEsc(t.doc)}" src="${ours.doc}">` : `<p class="missing">${htmlEsc(t.missing)}</p>`}</section>
 <section class="pair"><h2>${htmlEsc(t.phone)}</h2><div class="phone">${ours.phone ? `<img alt="${htmlEsc(t.phone)}" src="${ours.phone}">` : `<p class="missing">${htmlEsc(t.missing)}</p>`}</div></section>`;
-    const notes = report.notes;
+    const notes = noPages ? [t.missingNote, ...report.notes] : report.notes;
     const noteHtml = notes.length ? `<ul>${notes.map((n) => `<li>${htmlEsc(n)}</li>`).join('')}</ul>` : `<p>${htmlEsc(t.none)}</p>`;
     const family = JSON.parse(fs.readFileSync(path.join(PAYLOAD, 'family.json'), 'utf8')) as {
       family: { general: Record<string, string> };

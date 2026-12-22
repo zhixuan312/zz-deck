@@ -638,24 +638,35 @@ export async function readTemplate(file: string, outDir: string, pages: string |
     else face.weights.push({ weight: wVal, style: { value: 'normal', from: 'read' }, file: { value: target, from: 'read' } });
   }
   let pageBuffers: Map<string, Buffer> | undefined;
+  let pageNote: string | undefined;
+  const notDrawnNote = (stderrLine: string): string => `note theirs/: the pages were not drawn because Chrome has no usable sandbox here (${stderrLine}); allow user namespaces for this Chrome, or set DECK_BROWSER to a browser that runs; template proof says what is missing and template seal refuses.`;
   if (isPdf) {
     const drawn = await renderPdfPages(path.resolve(file), result.slideCount);
-    if (drawn.count !== result.slideCount) {
-      throw new CliExit(`template read: refused ${path.basename(file)}: the PDF has ${drawn.count} pages but its pages count is ${result.slideCount}.`, 1);
+    if (drawn.notDrawn) {
+      pageNote = notDrawnNote(drawn.notDrawn.stderrLine);
+    } else {
+      if (drawn.count !== result.slideCount) {
+        throw new CliExit(`template read: refused ${path.basename(file)}: the PDF has ${drawn.count} pages but its pages count is ${result.slideCount}.`, 1);
+      }
+      pageBuffers = drawn.pages;
     }
-    pageBuffers = drawn.pages;
   } else if (pages) {
     const drawn = await renderPdfPages(pages, isPptx ? result.slideCount : undefined);
-    if (isPptx && drawn.count !== result.slideCount) {
-      throw new CliExit(`template read: refused ${path.basename(pages)}: the PDF has ${drawn.count} pages but the presentation has ${result.slideCount} slides.`, 1);
+    if (drawn.notDrawn) {
+      pageNote = notDrawnNote(drawn.notDrawn.stderrLine);
+    } else {
+      if (isPptx && drawn.count !== result.slideCount) {
+        throw new CliExit(`template read: refused ${path.basename(pages)}: the PDF has ${drawn.count} pages but the presentation has ${result.slideCount} slides.`, 1);
+      }
+      pageBuffers = drawn.pages;
     }
-    pageBuffers = drawn.pages;
   }
   writeResult(result, absOut, pageBuffers);
   console.log(terminalText(`template ${result.look.source.id} read from ${path.basename(file)}:`));
   for (const line of result.summary) console.log(terminalText(line));
   for (const n of result.notes) console.log(terminalText(`note ${n}`));
-  if (!pageBuffers) console.log('note theirs/: no --pages PDF was given, so no pictures of their pages were written; template proof says what is missing and template seal refuses.');
+  if (pageNote) console.log(terminalText(pageNote));
+  else if (!pageBuffers) console.log('note theirs/: no --pages PDF was given, so no pictures of their pages were written; template proof says what is missing and template seal refuses.');
 }
 
 export function writeResult(result: ReadResult, absOut: string, pageBuffers?: Map<string, Buffer>): void {

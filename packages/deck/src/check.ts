@@ -48,20 +48,49 @@ function browser(): string | null {
   return null;
 }
 
-function headless(exe: string, profile: string, url: string, size: [number, number], ...flags: string[]) {
-  const cmd = ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
-    `--user-data-dir=${profile}`, `--window-size=${size[0]},${size[1]}`, '--virtual-time-budget=12000', ...flags, url];
-  if (typeof process.getuid === 'function' && process.getuid() === 0) cmd.unshift('--no-sandbox');
-  return spawnSync(exe, cmd, { timeout: 180000, maxBuffer: 256 * 1024 * 1024 });
+type HeadlessRun = ReturnType<typeof spawnSync>;
+const outputText = (x: unknown): string => Buffer.isBuffer(x) ? x.toString('utf8') : typeof x === 'string' ? x : '';
+const stderrText = (run: HeadlessRun): string => outputText(run.stderr);
+const firstStderrLine = (run: HeadlessRun): string => stderrText(run).split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? '';
+const noSandboxFailure = (run: HeadlessRun): boolean => (run.status !== 0 || run.signal !== null) && /No usable sandbox/.test(stderrText(run));
+
+function headless(exe: string, profile: string, url: string, size: [number, number], state: { noSandbox: boolean; retried: boolean }, ...flags: string[]): HeadlessRun {
+  const run = (noSandbox: boolean): HeadlessRun => {
+    const cmd = ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
+      `--user-data-dir=${profile}`, `--window-size=${size[0]},${size[1]}`, '--virtual-time-budget=12000', ...flags, url];
+    if (noSandbox || (typeof process.getuid === 'function' && process.getuid() === 0)) cmd.unshift('--no-sandbox');
+    return spawnSync(exe, cmd, { timeout: 180000, maxBuffer: 256 * 1024 * 1024 });
+  };
+  let result = run(state.noSandbox || (typeof process.getuid === 'function' && process.getuid() === 0));
+  if (noSandboxFailure(result) && !state.noSandbox && !(typeof process.getuid === 'function' && process.getuid() === 0)) {
+    state.noSandbox = true;
+    state.retried = true;
+    result = run(true);
+  }
+  return result;
 }
 
-function picture(exe: string, profile: string, url: string, size: [number, number], ...flags: string[]): void {
-  try { headless(exe, profile, url, size, ...flags); } catch { /* a picture is extra */ }
+function picture(exe: string, profile: string, url: string, size: [number, number], state: { noSandbox: boolean; retried: boolean }, ...flags: string[]): void {
+  try { headless(exe, profile, url, size, state, ...flags); } catch { /* a picture is extra */ }
 }
 
 function notRun(reason: string): never {
   console.log(`Not run: ${reason}\nNothing was checked, so do not report the slides as checked. Open the file with ?qa in a browser and read its Check tab instead.`);
   throw new CliExit('', 2);
+}
+
+function sandboxLine(file: string): string {
+  let zh = false;
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(65536);
+      const n = fs.readSync(fd, buf, 0, buf.length, 0);
+      const m = /<html[^>]*\blang\s*=\s*["']([^"']+)["']/i.exec(buf.subarray(0, n).toString('utf8'));
+      zh = !!m && m[1]!.trim().toLowerCase().startsWith('zh');
+    } finally { fs.closeSync(fd); }
+  } catch { /* English when the file cannot be read yet */ }
+  return zh ? '这里的 Chrome 没有可用的沙箱，所以这次检查在没有沙箱的情况下运行。' : 'Chrome has no usable sandbox here, so this check ran without it.';
 }
 
 interface BadItem extends Array<string> { 0: string; 1: string }
@@ -77,17 +106,22 @@ export function check(args: { file: string; shots?: string }): void {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'deck-check-'));
   const profile = path.join(tmp, 'profile');
   const base = pathToFileURL(file).href;
+  const state = { noSandbox: false, retried: false };
   try {
-    let run;
+    let run: HeadlessRun;
     try {
-      run = headless(exe, profile, base + '?report', [1440, 810], '--dump-dom');
+      run = headless(exe, profile, base + '?report', [1440, 810], state, '--dump-dom');
       if (run.error) throw run.error;
     } catch (e) {
       notRun(`${exe} did not finish. ${e instanceof Error ? e.message : String(e)}`);
     }
     const stdout = (run.stdout as Buffer).toString('utf8');
     const found = /<script[^>]*id="deck-report"[^>]*>(.*?)<\/script>/s.exec(stdout);
-    if (!found) notRun(`${path.basename(exe)} opened the file and it gave no report. Build the file again with this package, then check it.`);
+    if (!found) {
+      const line = firstStderrLine(run);
+      notRun(`${path.basename(exe)} opened the file and it gave no report.${line ? ` Chrome said: ${line}${/[.!?]$/.test(line) ? '' : '.'}` : ''} Build the file again with this package, then check it.`);
+    }
+    if (state.retried) console.log(sandboxLine(file));
     const report = JSON.parse(htmlUnescape(found![1]!)) as Report;
     const notes = ['Fill', 'Mark', 'Number', 'Label', 'Contrast note'];
     const slides = report.slides;
@@ -126,7 +160,7 @@ export function check(args: { file: string; shots?: string }): void {
         const safe = s.id.replace(/[^A-Za-z0-9_-]/g, '') || 'slide';
         const shot = path.join(out, `${String(s.n).padStart(2, '0')}-${safe}.png`);
         fs.rmSync(shot, { force: true });
-        picture(exe, profile, base + `?shot=${s.n}`, [1440, 810], `--screenshot=${shot}`);
+        picture(exe, profile, base + `?shot=${s.n}`, [1440, 810], state, `--screenshot=${shot}`);
         if (isFile(shot)) shots.push(shot);
       }
       const sheets: string[] = [];
@@ -138,18 +172,18 @@ export function check(args: { file: string; shots?: string }): void {
           + group.map((x) => `<img style="width:100%;display:block" src="${pathToFileURL(pyResolve(x)).href}">`).join('') + '</body>', 'utf8');
         const rows = Math.ceil(group.length / 3);
         fs.rmSync(sheet, { force: true });
-        picture(exe, profile, pathToFileURL(page).href, [2000, 10 + rows * 383], `--screenshot=${sheet}`);
+        picture(exe, profile, pathToFileURL(page).href, [2000, 10 + rows * 383], state, `--screenshot=${sheet}`);
         if (isFile(sheet)) sheets.push(sheet);
       }
       const extra: string[] = [];
       if (report.document) {
         for (const [name, what, size] of [['opening.png', 'door', [1440, 810]], ['document.png', 'doc', [1440, 2600]]] as [string, string, [number, number]][]) {
           fs.rmSync(path.join(out, name), { force: true });
-          picture(exe, profile, base + `?shot=${what}`, size, `--screenshot=${path.join(out, name)}`);
+          picture(exe, profile, base + `?shot=${what}`, size, state, `--screenshot=${path.join(out, name)}`);
           if (isFile(path.join(out, name))) extra.push(name);
         }
         fs.rmSync(path.join(out, 'handout.pdf'), { force: true });
-        picture(exe, profile, base + '#/doc', [1440, 810], '--no-pdf-header-footer', `--print-to-pdf=${path.join(out, 'handout.pdf')}`);
+        picture(exe, profile, base + '#/doc', [1440, 810], state, '--no-pdf-header-footer', `--print-to-pdf=${path.join(out, 'handout.pdf')}`);
         if (isFile(path.join(out, 'handout.pdf'))) extra.push('handout.pdf');
       }
       if (shots.length < slides.length) {

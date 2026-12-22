@@ -9,6 +9,14 @@ import { PAYLOAD } from '../config.ts';
 
 export const PAGE_WIDTH = 960;
 
+class ChromeExitError extends Error {
+  constructor(public code: number | null, public stderr: string) { super(`the browser exited (${code})`); }
+}
+
+function firstStderrLine(stderr: string): string {
+  return stderr.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? '';
+}
+
 export function screenshot(url: string, size: [number, number], outFile: string, extra: string[] = []): boolean {
   const exe = findBrowser();
   if (!exe) return false;
@@ -75,7 +83,7 @@ async function evaluateInChrome(exe: string, url: string, timeoutMs = 120000): P
         const m = /DevTools listening on (ws:\/\/\S+)/.exec(stderr);
         if (m) { clearTimeout(timer); resolve(m[1]!); }
       });
-      child.on('exit', (code) => { clearTimeout(timer); reject(new Error(`the browser exited (${code})`)); });
+      child.on('close', (code) => { clearTimeout(timer); reject(new ChromeExitError(code, stderr)); });
     });
     const host = /ws:\/\/[^/]+/.exec(wsUrl)![0];
     let target: string | null = null;
@@ -120,8 +128,9 @@ async function evaluateInChrome(exe: string, url: string, timeoutMs = 120000): P
   }
 }
 
-/** Render every page of a PDF to a PNG at PAGE_WIDTH; returns the buffers and the page count. */
-export async function renderPdfPages(pdfFile: string, expectedPages?: number): Promise<{ pages: Map<string, Buffer>; count: number }> {
+/** Render every page of a PDF to a PNG at PAGE_WIDTH; returns the buffers and the page count.
+ * The page draw opens a company PDF, so it is never retried without the sandbox: on "No usable sandbox" it returns notDrawn. */
+export async function renderPdfPages(pdfFile: string, expectedPages?: number): Promise<{ pages: Map<string, Buffer>; count: number; notDrawn?: { stderrLine: string } }> {
   if (!fs.existsSync(pdfFile)) throw new CliExit(`template read: the --pages file ${pdfFile} does not exist.`, 1);
   const exe = findBrowser();
   if (!exe) throw new CliExit('template read: no Chrome, Chromium, Edge or Brave was found to draw the pages. Set DECK_BROWSER to the path of one.', 1);
@@ -165,7 +174,12 @@ window.__result = (async () => {
     fs.writeFileSync(htmlFile, html);
     let result: { ok?: boolean; count?: number; pages?: Record<string, string>; error?: string };
     try { result = await evaluateInChrome(exe, pathToFileURL(htmlFile).href) as typeof result; }
-    catch (e) { throw new CliExit(`template read: the browser did not draw the pages: ${e instanceof Error ? e.message : String(e)}.`, 1); }
+    catch (e) {
+      const stderr = e instanceof ChromeExitError ? e.stderr : '';
+      if (/No usable sandbox/.test(stderr)) return { pages: new Map(), count: 0, notDrawn: { stderrLine: firstStderrLine(stderr) } };
+      const line = firstStderrLine(stderr);
+      throw new CliExit(`template read: the browser did not draw the pages: ${e instanceof Error ? e.message : String(e)}${line ? ` — ${line}` : ''}.`, 1);
+    }
     if (!result || !result.ok) throw new CliExit(`template read: refused ${path.basename(pdfFile)}: ${result?.error || 'pdf.js could not read the file'}`, 1);
     const count = Number(result.count);
     if (!Number.isInteger(count) || count <= 0) throw new CliExit('template read: the PDF has no pages.', 1);

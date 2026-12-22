@@ -32,6 +32,9 @@ jobs:
           BROWSER="$(node --input-type=module -e "import { chromium } from '@playwright/test'; console.log(chromium.executablePath())")"
           echo "DECK_BROWSER=$BROWSER" >> "$GITHUB_ENV"
 
+      - name: Allow Chrome's user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Build the package
         run: npm run build
 

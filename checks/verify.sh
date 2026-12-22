@@ -196,6 +196,43 @@ if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'must be new or empty'; then 
 out="$(zz-deck template read "$T/read-sample.pptx" --pages "$T/read-one-page.pdf" --out "$V/r-look" 2>&1)"; rc=$?; keep "$out"
 want "template read writes a look from a PowerPoint file" "$out" "template read-sample read"
 if [ -f "$V/r-look/look.json" ] && [ -f "$V/r-look/theirs/page-1.png" ]; then echo "ok    read writes look.json and their page picture"; else echo "FAIL  read output files missing"; bad=$((bad+1)); fi
+# Forced browser failures: check retries only on "No usable sandbox"; page draw never retries.
+cat > "$V/fake-sandbox-chrome" <<'EOF'
+#!/bin/sh
+echo "$*" >> "$0.log"
+case " $* " in
+  *" --no-sandbox "*) printf '%s\n' '<!doctype html><script id="deck-report">{"slides":[{"n":1,"id":"a","bad":[]}],"sections":[],"figures":[],"document":false}</script>'; exit 0 ;;
+esac
+printf '%s\n' 'FATAL:content/browser/zygote_host/zygote_host_impl_linux.cc:145] No usable sandbox!' >&2
+exit 134
+EOF
+chmod +x "$V/fake-sandbox-chrome"
+rm -f "$V/fake-sandbox-chrome.log"
+out="$(DECK_BROWSER="$V/fake-sandbox-chrome" zz-deck deck check "$V/talk.en-US/talk.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'Chrome has no usable sandbox here, so this check ran without it.' && [ "$(grep -c . "$V/fake-sandbox-chrome.log")" -eq 2 ] && ! sed -n '1p' "$V/fake-sandbox-chrome.log" | grep -q -- '--no-sandbox' && sed -n '2p' "$V/fake-sandbox-chrome.log" | grep -q -- '--no-sandbox'; then echo "ok    deck check retries once without the sandbox on No usable sandbox and says so"; else echo "FAIL  deck check sandbox retry: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300), log: $(tr '\n' '|' < "$V/fake-sandbox-chrome.log" | cut -c1-300)"; bad=$((bad+1)); fi
+rm -f "$V/fake-sandbox-chrome.log"
+out="$(DECK_BROWSER="$V/fake-sandbox-chrome" zz-deck deck check "$V/talk.zh-CN/talk.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF '这里的 Chrome 没有可用的沙箱，所以这次检查在没有沙箱的情况下运行。' && [ "$(grep -c . "$V/fake-sandbox-chrome.log")" -eq 2 ]; then echo "ok    deck check prints the zh-CN sandbox line for a zh-CN deck"; else echo "FAIL  deck check zh sandbox line: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+cat > "$V/fake-broken-chrome" <<'EOF'
+#!/bin/sh
+echo "$*" >> "$0.log"
+printf '%s\n' 'FATAL:content/browser/browser_main_loop.cc:999] Something else broke' >&2
+exit 134
+EOF
+chmod +x "$V/fake-broken-chrome"
+rm -f "$V/fake-broken-chrome.log"
+out="$(DECK_BROWSER="$V/fake-broken-chrome" zz-deck deck check "$V/talk.en-US/talk.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'Not run:' && printf '%s' "$out" | grep -qF 'FATAL:content/browser/browser_main_loop.cc:999] Something else broke' && [ "$(grep -c . "$V/fake-broken-chrome.log")" -eq 1 ]; then echo "ok    another startup failure keeps Not run with Chrome's first stderr line and is not retried"; else echo "FAIL  deck check other startup failure: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+cat > "$V/fake-pages-chrome" <<'EOF'
+#!/bin/sh
+echo "$*" >> "$0.log"
+printf '%s\n' 'FATAL:content/browser/zygote_host/zygote_host_impl_linux.cc:145] No usable sandbox!' >&2
+exit 134
+EOF
+chmod +x "$V/fake-pages-chrome"
+rm -rf "$V/r-nosandbox" "$V/fake-pages-chrome.log"
+out="$(DECK_BROWSER="$V/fake-pages-chrome" zz-deck template read "$T/read-sample.pptx" --pages "$T/read-one-page.pdf" --out "$V/r-nosandbox" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && [ -f "$V/r-nosandbox/look.json" ] && [ ! -e "$V/r-nosandbox/theirs/page-1.png" ] && [ "$(grep -c . "$V/fake-pages-chrome.log")" -eq 1 ] && ! grep -q -- '--no-sandbox' "$V/fake-pages-chrome.log" && printf '%s' "$out" | grep -q 'the pages were not drawn' && printf '%s' "$out" | grep -qF 'FATAL:content/browser/zygote_host/zygote_host_impl_linux.cc:145] No usable sandbox!' && printf '%s' "$out" | grep -q 'allow user namespaces for this Chrome, or set DECK_BROWSER to a browser that runs'; then echo "ok    page draw is not retried on No usable sandbox, still writes its files and says why and what to do"; else echo "FAIL  page draw no sandbox: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-400)"; bad=$((bad+1)); fi
 # Hostile strings in a PowerPoint file: typefaces are left out, theme names stay data, and --font is allow-listed.
 rm -rf "$V/r-hostile"
 out="$(zz-deck template read "$T/hostile-read.pptx" --out "$V/r-hostile" 2>&1)"; rc=$?; keep "$out"
@@ -221,9 +258,9 @@ out="$(zz-deck template read "$T/read-sample.pptx" --pages "$T/many-pages.pdf" -
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'PDF has 1000 pages' && [ ! -e "$V/r-many/look.json" ]; then echo "ok    read refuses a 1000-page PDF on its count before drawing"; else echo "FAIL  read 1000-page count: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
 # template proof works on a sealed look, in both languages.
 out="$(zz-deck template proof "$V/product.en-US/template" --lang en-US --out "$V/proof-en.html" 2>&1)"; rc=$?; keep "$out"
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'proof for tessimer' && [ -s "$V/proof-en.html" ]; then echo "ok    template proof writes an en-US proof"; else echo "FAIL  template proof en: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'proof for tessimer' && [ -s "$V/proof-en.html" ] && grep -q 'No picture of their pages is in theirs/' "$V/proof-en.html"; then echo "ok    template proof writes an en-US proof and names missing page pictures as a note"; else echo "FAIL  template proof en: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(zz-deck template proof "$V/product.en-US/template" --lang zh-CN --out "$V/proof-zh.html" 2>&1)"; rc=$?; keep "$out"
-if [ "$rc" -eq 0 ] && [ -s "$V/proof-zh.html" ]; then echo "ok    template proof writes a zh-CN proof"; else echo "FAIL  template proof zh: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+if [ "$rc" -eq 0 ] && [ -s "$V/proof-zh.html" ] && grep -q 'theirs/ 里没有他们页面的图片' "$V/proof-zh.html"; then echo "ok    template proof writes a zh-CN proof and names missing page pictures as a note"; else echo "FAIL  template proof zh: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 fam_accent="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).family.general.pigment' "$S/packages/deck/assets/family.json")"
 if grep -q -- "--accent:${fam_accent}" "$V/proof-en.html"; then echo "ok    template proof accent reads family.general ($fam_accent)"; else echo "FAIL  template proof accent: wanted --accent:${fam_accent}"; bad=$((bad+1)); fi
 # layouts --template leaves out a layout that does not fit.
@@ -308,4 +345,4 @@ pkgver="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1],"u
 deckver="$(sed -n 's/.*<!-- Offline presentation \([^ ]*\) .*/\1/p' "$V/talk.en-US/talk.html" | head -1)"
 manver="$(grep -o '"version": "[^"]*"' "$V/talk.en-US/talk.html" | head -1 | sed 's/.*"version": "//; s/"$//')"
 if [ -n "$pkgver" ] && [ "$deckver" = "$pkgver" ] && [ "$manver" = "$pkgver" ]; then echo "ok    built deck is stamped with the package.json version ($pkgver)"; else echo "FAIL  built deck version: chassis \"$deckver\", manifest \"$manver\", package.json \"$pkgver\""; bad=$((bad+1)); fi
-echo "$([ $bad = 0 ] && echo 'commands: all pass' || echo "commands: $bad FAILED")"
+if [ "$bad" -eq 0 ]; then echo 'commands: all pass'; else echo "commands: $bad FAILED"; exit 1; fi
