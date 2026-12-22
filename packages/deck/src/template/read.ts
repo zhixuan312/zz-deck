@@ -5,7 +5,7 @@ import { CliExit } from '../fail.ts';
 import { OURS_DIR, resolveTemplate, sha256, stableJson, frameHash, LOOK_FILE } from './load.ts';
 import { excludedLayouts } from './fit.ts';
 import { PAYLOAD } from '../config.ts';
-import { isFamilyName, isWeightValue } from './writers.ts';
+import { isFamilyName, isWeightValue, terminalText } from './writers.ts';
 import { Pptx, CANVAS_H, CANVAS_W, isDarkColour, luminance, type PptxHolder, type PptxShape, type PptxSheet } from './pptx.ts';
 import { attr, child, descendants } from './xml.ts';
 import { ZipRefusal } from './zip.ts';
@@ -37,6 +37,7 @@ interface Ctx {
   refOf: (hex: string) => string;
   material: MaterialJson;
   pictures: Map<string, Buffer>;
+  pictureNames: Map<string, string>;
   logos: Map<string, { light: boolean; dark: boolean }>;
   notDrawn: string[];
 }
@@ -141,6 +142,25 @@ function safeMediaName(part: string): string {
   return base.replace(/^[-.]+/, '') || 'image';
 }
 
+function uniquePictureName(ctx: Ctx, preferred: string): string {
+  if (!ctx.pictures.has(preferred)) return preferred;
+  const slash = preferred.lastIndexOf('/'), dot = preferred.lastIndexOf('.');
+  const stem = dot > slash ? preferred.slice(0, dot) : preferred;
+  const ext = dot > slash ? preferred.slice(dot) : '';
+  let n = 2, name = `${stem}-${n}${ext}`;
+  while (ctx.pictures.has(name)) name = `${stem}-${++n}${ext}`;
+  return name;
+}
+
+function mediaPictureName(ctx: Ctx, part: string): string {
+  const hit = ctx.pictureNames.get(part);
+  if (hit) return hit;
+  const name = uniquePictureName(ctx, `pictures/${safeMediaName(part)}`);
+  ctx.pictureNames.set(part, name);
+  ctx.pictures.set(name, ctx.deck.media(part));
+  return name;
+}
+
 function addShape(ctx: Ctx, shape: PptxShape, kind: string, shapes: FrameShape[], boxes: Box[], pictures: { file: Value<string>; box: BoxValue; fit?: Value<'cover' | 'contain'> }[], fixed: { box: BoxValue; text: Value<string> }[]): void {
   if (shape.kind === 'text') {
     if (shape.text && shape.text.trim()) fixed.push({ box: { box: validBox(shape.box), from: 'read' }, text: { value: shape.text.trim(), from: 'read' } });
@@ -157,8 +177,7 @@ function addShape(ctx: Ctx, shape: PptxShape, kind: string, shapes: FrameShape[]
       return;
     }
     const clipped = clipBox(shape.box) ?? shape.box;
-    const name = `pictures/${safeMediaName(part)}`;
-    if (!ctx.pictures.has(name)) ctx.pictures.set(name, ctx.deck.media(part));
+    const name = mediaPictureName(ctx, part);
     const fit: Value<'cover' | 'contain'> = { value: shape.box[2] >= CANVAS_W * 0.3 || shape.box[3] >= CANVAS_H * 0.6 ? 'cover' : 'contain', from: 'read' };
     pictures.push({ file: { value: name, from: 'read' }, box: { box: validBox(clipped), from: 'read' }, fit });
     return;
@@ -308,7 +327,7 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   const refName = (hex: string): string | null => refNameFor(deck, hex);
   const refOf = (hex: string): string => refName(hex) ?? hex;
   const notDrawn: string[] = [];
-  const ctx: Ctx = { deck, refName, refOf, material, pictures: new Map(), logos: new Map(), notDrawn };
+  const ctx: Ctx = { deck, refName, refOf, material, pictures: new Map(), pictureNames: new Map(), logos: new Map(), notDrawn };
 
   // Theme colours: fixed roles read from the theme slots, and the theme's own slot names kept in material.theme.
   for (const [slot, role] of Object.entries(SLOT_ROLE)) {
@@ -440,12 +459,12 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   if (logoParts.length) {
     const lightPart = logoParts.find(([, u]) => u.light)?.[0] ?? logoParts[0]![0];
     const darkPart = logoParts.find(([, u]) => u.dark)?.[0] ?? lightPart;
-    const lFile = `pictures/logo-light${ext(lightPart)}`;
+    const lFile = uniquePictureName(ctx, `pictures/logo-light${ext(lightPart)}`);
     ctx.pictures.set(lFile, deck.media(lightPart));
     let lightVal: Value<{ kind: 'img'; file: string }> = { value: { kind: 'img', file: lFile }, from: 'read' };
     let darkVal: Value<{ kind: 'img'; file: string }> = lightVal;
     if (darkPart !== lightPart) {
-      const dFile = `pictures/logo-dark${ext(darkPart)}`;
+      const dFile = uniquePictureName(ctx, `pictures/logo-dark${ext(darkPart)}`);
       ctx.pictures.set(dFile, deck.media(darkPart));
       darkVal = { value: { kind: 'img', file: dFile }, from: 'read' };
     }
@@ -484,7 +503,7 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   if (left.length) for (const x of left) summary.push(`Left out for this look: ${x.id} — it needs a body box of at least ${x.need.w} x ${x.need.h}, and this look's body box is ${x.body[2]} x ${x.body[3]}.`);
   else summary.push('Left out for this look: no layout.');
   const notes = contrastNotes(material);
-  return { look, pictures: ctx.pictures, summary, notes, slideCount: deck.slideParts.length };
+  return { look, pictures: ctx.pictures, summary: summary.map(terminalText), notes: notes.map(terminalText), slideCount: deck.slideParts.length };
 }
 
 function contrastRatio(a: string, b: string): number | null {
@@ -571,8 +590,8 @@ function summaryLines(deck: Pptx, frame: FrameJson, m: MaterialJson, ctx: Ctx, n
 
 export async function readTemplate(file: string, outDir: string, pages: string | undefined, fonts: string[]): Promise<void> {
   const ext = path.extname(file).toLowerCase();
-  if (ext === '.docx' || ext === '.dotx' || ext === '.pdf') throw new CliExit(`${path.basename(file)}: reading a ${ext.slice(1)} comes in a later version.`, 1);
-  if (ext !== '.pptx' && ext !== '.potx') throw new CliExit(`${path.basename(file)}: template read reads a PowerPoint file (.pptx).`, 1);
+  if (ext === '.docx' || ext === '.dotx' || ext === '.pdf') throw new CliExit(terminalText(`${path.basename(file)}: reading a ${ext.slice(1)} comes in a later version.`), 1);
+  if (ext !== '.pptx' && ext !== '.potx') throw new CliExit(terminalText(`${path.basename(file)}: template read reads a PowerPoint file (.pptx).`), 1);
   const absOut = path.resolve(outDir);
   if (fs.existsSync(absOut)) {
     if (!fs.statSync(absOut).isDirectory() || fs.readdirSync(absOut).length) throw new CliExit(`template read: --out ${outDir} must be new or empty.`, 1);
@@ -582,14 +601,14 @@ export async function readTemplate(file: string, outDir: string, pages: string |
     const bytes = fs.readFileSync(path.resolve(file));
     result = learnPptx(path.resolve(file), bytes);
   } catch (e) {
-    if (e instanceof ZipRefusal) throw new CliExit(`template read: refused ${path.basename(file)}: ${e.message}`, 1);
+    if (e instanceof ZipRefusal) throw new CliExit(terminalText(`template read: refused ${path.basename(file)}: ${e.message}`), 1);
     if (e instanceof CliExit) throw e;
-    throw new CliExit(`template read: refused ${path.basename(file)}: ${e instanceof Error ? e.message : String(e)}`, 1);
+    throw new CliExit(terminalText(`template read: refused ${path.basename(file)}: ${e instanceof Error ? e.message : String(e)}`), 1);
   }
   // --font: their face=file@weight adds a file (or stand-in) to a face.
   for (const spec of fonts) {
     const m = /^(.+?)=(.+?)@([0-9 ]+)$/.exec(spec);
-    if (!m) throw new CliExit(`template read: --font "${spec}" must be <their face>=<file>@<weight>.`, 1);
+    if (!m) throw new CliExit(terminalText(`template read: --font "${spec}" must be <their face>=<file>@<weight>.`), 1);
     const [, faceName, fontFile, weight] = m;
     if (!isFamilyName(faceName) || !isWeightValue(weight!.trim())) throw new CliExit('template read: --font must name a plain face and a weight from 100 to 900 in steps of 100.', 1);
     const src = path.resolve(fontFile!);
@@ -610,16 +629,16 @@ export async function readTemplate(file: string, outDir: string, pages: string |
   }
   let pageBuffers: Map<string, Buffer> | undefined;
   if (pages) {
-    const drawn = await renderPdfPages(pages);
+    const drawn = await renderPdfPages(pages, result.slideCount);
     if (drawn.count !== result.slideCount) {
       throw new CliExit(`template read: refused ${path.basename(pages)}: the PDF has ${drawn.count} pages but the presentation has ${result.slideCount} slides.`, 1);
     }
     pageBuffers = drawn.pages;
   }
   writeResult(result, absOut, pageBuffers);
-  console.log(`template ${result.look.source.id} read from ${path.basename(file)}:`);
-  for (const line of result.summary) console.log(line);
-  for (const n of result.notes) console.log(`note ${n}`);
+  console.log(terminalText(`template ${result.look.source.id} read from ${path.basename(file)}:`));
+  for (const line of result.summary) console.log(terminalText(line));
+  for (const n of result.notes) console.log(terminalText(`note ${n}`));
   if (!pages) console.log('note theirs/: no --pages PDF was given, so no pictures of their pages were written; template proof says what is missing and template seal refuses.');
 }
 

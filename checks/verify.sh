@@ -106,6 +106,10 @@ refused "refuses a face family a writer cannot take" "$T/bad-face-values" "look.
 refused "refuses a face weight a writer cannot take" "$T/bad-face-values" "look.json: material.faces.0.weights.0.weight:.*weight must be 100 to 900"
 refused "refuses a face style a writer cannot take" "$T/bad-face-values" "look.json: material.faces.0.weights.0.style:.*style must be normal or italic"
 refused "refuses a font stack with an unbalanced quote" "$T/bad-stack" "look.json: material.stacks.display: the stack is not a plain font-family list"
+out="$(zz-deck template check "$T/hash-colour" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'material.parts.title:.*not a hex colour' && printf '%s' "$out" | grep -q 'material.parts.emphasis:.*not a hex colour' && printf '%s' "$out" | grep -q 'material.parts.mark:.*not a hex colour'; then echo "ok    refuses a colour name that begins with # but is not a hex colour"; else echo "FAIL  hash-prefixed colour: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(zz-deck deck build "$S/checks/samples/plain.html" --doc "$S/checks/samples/memo.md" --lang en-US --template "$T/hash-colour" --out "$V/hash-colour.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'template check refused' && [ ! -f "$V/hash-colour.html" ]; then echo "ok    deck build refuses the hash-prefixed colour look and writes no deck"; else echo "FAIL  deck build hash-colour: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(zz-deck template check "$T/hostile-svg-a" 2>&1)"; want "a well-formed hostile SVG logo passes check (it is inert as an image)" "$out" "passes check"
 refused "refuses an SVG with a quoted attribute directly followed by onload (not well-formed XML)" "$T/hostile-svg-d" "the logo is not a well-formed SVG"
 out="$(zz-deck template check "$T/hostile-svg-e" 2>&1)"; want "an SVG with entity-forged comment text and a script passes check as an inert image" "$out" "passes check"
@@ -150,6 +154,15 @@ rm -rf "$V/r-hostile"
 out="$(zz-deck template read "$T/hostile-read.pptx" --out "$V/r-hostile" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'a typeface name with characters a look cannot carry was left out'; then echo "ok    read leaves out hostile theme typeface names"; else echo "FAIL  read hostile typefaces: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 if [ -f "$V/r-hostile/look.json" ] && node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); const faces=d.material.faces||[]; if (faces.length) process.exit(1);' "$V/r-hostile/look.json"; then echo "ok    read writes no face from a hostile typeface name"; else echo "FAIL  read hostile face written"; bad=$((bad+1)); fi
+# Control characters from their file reach the console only as \xNN.
+rm -rf "$V/r-terminal"; ROUT="$V/r-terminal.out"
+zz-deck template read "$T/hostile-terminal.pptx" --out "$V/r-terminal" > "$ROUT" 2>&1; rc=$?
+keep "$(cat "$ROUT")"
+if [ "$rc" -eq 0 ] && node -e 'const fs=require("fs"); const s=fs.readFileSync(process.argv[1],"utf8"); const bad=[...s].map(c=>c.codePointAt(0)).filter(c=>(c<0x20&&c!==0x0a)||c===0x7f||(c>=0x80&&c<=0x9f)); if(bad.length) process.exit(1); if(!s.includes("\\x1b[31m")||!s.includes("\\x9b")||!s.includes("\\x7f")) process.exit(1);' "$ROUT" && [ -f "$V/r-terminal/look.json" ]; then echo "ok    template read shows their control characters as text, with no raw escape on the console"; else echo "FAIL  template read terminal controls: exit $rc, got: $(head -c 200 "$ROUT" | tr -d '\000-\010\013-\037\177')"; bad=$((bad+1)); fi
+# Two media parts with the same basename in different folders both keep their own picture.
+rm -rf "$V/r-dup"
+out="$(zz-deck template read "$T/duplicate-media.pptx" --out "$V/r-dup" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && node -e 'const fs=require("fs"),p=require("path"),d=process.argv[1]; const l=JSON.parse(fs.readFileSync(p.join(d,"look.json"),"utf8")); const pics=l.frame.kinds.content.pictures||[]; if(pics.length!==2) process.exit(1); const names=pics.map(x=>x.file.value); if(new Set(names).size!==2) process.exit(1); const a=fs.readFileSync(p.join(d,names[0])), b=fs.readFileSync(p.join(d,names[1])); if(a.equals(b)) process.exit(1);' "$V/r-dup"; then echo "ok    read keeps two pictures whose media parts share a file name"; else echo "FAIL  duplicate media names: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(zz-deck template check "$V/r-hostile" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -ne 0 ] && [ ! -e "$V/r-hostile/escape.txt" ]; then echo "ok    template check refuses a look read from a hostile file"; else echo "FAIL  check hostile read: exit $rc"; bad=$((bad+1)); fi
 rm -rf "$V/r-font"
@@ -157,6 +170,8 @@ out="$(zz-deck template read "$T/hostile-read.pptx" --font '</style><script>wind
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'plain face' && [ ! -e "$V/r-font/look.json" ]; then echo "ok    read refuses a --font face name a writer cannot take"; else echo "FAIL  read hostile --font: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(zz-deck template read "$T/read-sample.pptx" --pages "$T/read-two-pages.pdf" --out "$V/r-bad" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'PDF has 2 pages' && [ ! -e "$V/r-bad/look.json" ]; then echo "ok    read refuses a page count that differs from the slide count"; else echo "FAIL  read page count: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(zz-deck template read "$T/read-sample.pptx" --pages "$T/many-pages.pdf" --out "$V/r-many" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'PDF has 1000 pages' && [ ! -e "$V/r-many/look.json" ]; then echo "ok    read refuses a 1000-page PDF on its count before drawing"; else echo "FAIL  read 1000-page count: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
 # template proof works on a sealed look, in both languages.
 out="$(zz-deck template proof "$V/product.en-US/template" --lang en-US --out "$V/proof-en.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'proof for dockline' && [ -s "$V/proof-en.html" ]; then echo "ok    template proof writes an en-US proof"; else echo "FAIL  template proof en: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi

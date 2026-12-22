@@ -161,20 +161,14 @@ try {
     const { templateIssues } = await import(pathToFileURL(path.join(R, 'packages/deck/dist/template/check.js')).href);
     const { frameHash } = await import(pathToFileURL(path.join(R, 'packages/deck/dist/template/load.js')).href);
     const { build } = await import(pathToFileURL(path.join(R, 'packages/deck/dist/assemble.js')).href);
+    const { readTemplate } = await import(pathToFileURL(path.join(R, 'packages/deck/dist/template/read.js')).href);
     const SRC = path.join(R, 'checks/samples/templates/dark');
     const base = JSON.parse(fs.readFileSync(path.join(SRC, 'look.json'), 'utf8'));
     const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zz-deck-fuzz-')));
-    const lookDir = path.join(tmp, 'look');
-    fs.cpSync(SRC, lookDir, { recursive: true });
     const slides = path.join(tmp, 'slides.html');
     fs.writeFileSync(slides, '<section class="slide" data-slide-id="cover" data-chapter="C" data-ground="paper" aria-label="Cover"><div class="stage"><div class="cover"><p class="eyebrow" data-sign></p><h1>Cover</h1></div></div></section>\n<section class="slide" data-slide-id="c" data-chapter="C" aria-label="Content"><header class="head"><h2>Content</h2></header><div class="stage"><div class="copy"><p>One.</p></div></div><p class="source">Source: test</p></section>\n');
-    const payloads = ['</style><script>window.PWNED=1</script>', '</script><script>window.PWNED=1</script>', '"><img src=x onerror=window.PWNED=1>'];
-    const occ = [];
-    (function walk(v, p) {
-      if (typeof v === 'string') { occ.push({ path: p, key: false }); return; }
-      if (Array.isArray(v)) { v.forEach((x, i) => walk(x, [...p, i])); return; }
-      if (v && typeof v === 'object') for (const k of Object.keys(v)) { occ.push({ path: [...p, k], key: true }); walk(v[k], [...p, k]); }
-    })(base, []);
+    const rawPayloads = ['</style><script>window.PWNED=1</script>', '</script><script>window.PWNED=1</script>', '"><img src=x onerror=window.PWNED=1>'];
+    const payloads = rawPayloads.flatMap((x) => [x, '#' + x]);
     const apply = (src, o, payload) => {
       const look = JSON.parse(JSON.stringify(src));
       let parent = look;
@@ -189,42 +183,75 @@ try {
       return look;
     };
     const out = path.join(tmp, 'deck.html');
-    let total = 0, refused = 0, safe = 0, pwned = 0;
-    const failures = [];
     const oldLog = console.log;
-    for (const o of occ) for (const payload of payloads) {
-      total++;
-      fs.writeFileSync(path.join(lookDir, 'look.json'), JSON.stringify(apply(base, o, payload), null, 2) + '\n');
-      if (templateIssues(lookDir).length) { refused++; continue; }
-      try { console.log = () => {}; build({ slides, lang: 'en', template: lookDir, out }); }
-      catch (e) { failures.push('build: ' + String(e).slice(0, 120)); continue; }
-      finally { console.log = oldLog; }
-      const html = fs.readFileSync(out, 'utf8');
-      if (html.includes(payload)) failures.push('raw payload in built deck');
-      await p.goto('about:blank'); await p.goto(pathToFileURL(out).href);
-      const hit = await p.evaluate(() => window.PWNED !== undefined);
-      if (hit) { pwned++; failures.push('PWNED at ' + o.path.join('.')); } else safe++;
-    }
-    // File case: the same payloads in fonts/OFL.txt.
-    let fileRefused = 0, fileSafe = 0;
-    for (const payload of payloads) {
-      const look = JSON.parse(JSON.stringify(base));
-      look.source.fingerprint = {}; look.source.sealed = { by: '', at: '' }; look.source.frameHash = frameHash(look.frame);
-      fs.writeFileSync(path.join(lookDir, 'look.json'), JSON.stringify(look, null, 2) + '\n');
-      fs.writeFileSync(path.join(lookDir, 'fonts/OFL.txt'), payload);
-      if (templateIssues(lookDir).length) { fileRefused++; continue; }
-      try { console.log = () => {}; build({ slides, lang: 'en', template: lookDir, out }); }
-      catch (e) { failures.push('licence build: ' + String(e).slice(0, 120)); continue; }
-      finally { console.log = oldLog; }
-      const html = fs.readFileSync(out, 'utf8');
-      if (html.includes(payload)) failures.push('raw licence payload in built deck');
-      await p.goto('about:blank'); await p.goto(pathToFileURL(out).href);
-      const hit = await p.evaluate(() => window.PWNED !== undefined);
-      if (hit) { pwned++; failures.push('PWNED in licence file'); } else fileSafe++;
-    }
+    const runFuzz = async (label, baseLook, prepare) => {
+      const lookDir = path.join(tmp, 'look-' + label);
+      const entries = [];
+      (function walk(v, p) {
+        if (typeof v === 'string') { entries.push({ path: p, key: false }); return; }
+        if (Array.isArray(v)) { v.forEach((x, i) => walk(x, [...p, i])); return; }
+        if (v && typeof v === 'object') for (const k of Object.keys(v)) { entries.push({ path: [...p, k], key: true }); walk(v[k], [...p, k]); }
+      })(baseLook, []);
+      prepare(lookDir);
+      let total = 0, refused = 0, safe = 0, pwned = 0, fileRefused = 0, fileSafe = 0;
+      const failures = [];
+      for (const o of entries) for (const payload of payloads) {
+        total++;
+        fs.writeFileSync(path.join(lookDir, 'look.json'), JSON.stringify(apply(baseLook, o, payload), null, 2) + '\n');
+        if (templateIssues(lookDir).length) { refused++; continue; }
+        try { console.log = () => {}; build({ slides, lang: 'en', template: lookDir, out }); }
+        catch (e) { failures.push(label + ' build: ' + String(e).slice(0, 120)); continue; }
+        finally { console.log = oldLog; }
+        const html = fs.readFileSync(out, 'utf8');
+        if (html.includes(payload)) failures.push(label + ' raw payload in built deck');
+        await p.goto('about:blank'); await p.goto(pathToFileURL(out).href);
+        const hit = await p.evaluate(() => window.PWNED !== undefined);
+        if (hit) { pwned++; failures.push(label + ' PWNED at ' + o.path.join('.')); } else safe++;
+      }
+      // File case: the same payloads in fonts/OFL.txt.
+      for (const payload of payloads) {
+        const look = JSON.parse(JSON.stringify(baseLook));
+        look.source.fingerprint = {}; look.source.sealed = { by: '', at: '' }; look.source.frameHash = frameHash(look.frame);
+        fs.writeFileSync(path.join(lookDir, 'look.json'), JSON.stringify(look, null, 2) + '\n');
+        fs.writeFileSync(path.join(lookDir, 'fonts/OFL.txt'), payload);
+        if (templateIssues(lookDir).length) { fileRefused++; continue; }
+        try { console.log = () => {}; build({ slides, lang: 'en', template: lookDir, out }); }
+        catch (e) { failures.push(label + ' licence build: ' + String(e).slice(0, 120)); continue; }
+        finally { console.log = oldLog; }
+        const html = fs.readFileSync(out, 'utf8');
+        if (html.includes(payload)) failures.push(label + ' raw licence payload in built deck');
+        await p.goto('about:blank'); await p.goto(pathToFileURL(out).href);
+        const hit = await p.evaluate(() => window.PWNED !== undefined);
+        if (hit) { pwned++; failures.push(label + ' PWNED in licence file'); } else fileSafe++;
+      }
+      return { entries: entries.length, total, refused, safe, pwned, fileRefused, fileSafe, failures };
+    };
+    const darkRes = await runFuzz('dark', base, (dir) => fs.cpSync(SRC, dir, { recursive: true }));
+    // A look that template read wrote: read now produces # hex values.
+    const readSrc = path.join(tmp, 'read-src');
+    const gen = path.join(R, 'packages/deck/assets/templates/general/fonts');
+    try { console.log = () => {}; await readTemplate(path.join(R, 'checks/samples/templates/hostile-read.pptx'), readSrc, undefined, ['Sora=' + path.join(gen, 'sora-variable.woff2') + '@400']); }
+    finally { console.log = oldLog; }
+    const readLook = JSON.parse(fs.readFileSync(path.join(readSrc, 'look.json'), 'utf8'));
+    const page = 'page-1.png', c = (v) => ({ value: v, from: 'chosen', page });
+    const m = readLook.material;
+    m.parts.keyCard = { ground: c('ink'), ink: c('white'), rule: c('hair'), em: c('accent') };
+    m.parts.tableHead = { color: c('ink'), ground: c('white'), rule: c('ink') };
+    m.parts.figureMain = { color: c('accent') };
+    m.parts.cornerFactor = c(1); m.parts.figureFace = c('figure'); m.parts.emphasis = { color: c('accent') }; m.parts.mark = { color: c('accent') };
+    m.forms.numbers = c('rules'); m.forms.sectionMark = c('rule');
+    m.faces[0].weights[0].licence = c('fonts/OFL.txt');
+    fs.mkdirSync(path.join(readSrc, 'theirs'), { recursive: true });
+    fs.writeFileSync(path.join(readSrc, 'theirs', page), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAAxB5AAAAAElFTkSuQmCC', 'base64'));
+    fs.copyFileSync(path.join(gen, 'OFL.txt'), path.join(readSrc, 'fonts', 'OFL.txt'));
+    readLook.house = [`${page} | * | Keep the look at its own size and keep its required label readable.`];
+    readLook.source.fingerprint = {}; readLook.source.sealed = { by: '', at: '' };
+    fs.writeFileSync(path.join(readSrc, 'look.json'), JSON.stringify(readLook, null, 2) + '\n');
+    const readSrcOk = templateIssues(readSrc).length === 0;
+    const readRes = await runFuzz('read', readLook, (dir) => fs.cpSync(readSrc, dir, { recursive: true }));
     fs.rmSync(tmp, { recursive: true, force: true });
-    console.log(`template writers fuzz: ${occ.length} strings x ${payloads.length} payloads = ${total} cases: ${refused} refused by check, ${safe} built and drawn-safe; licence file: ${fileRefused} refused, ${fileSafe} built and drawn-safe; PWNED ${pwned}`);
-    ok('template writers fuzz writes every look string safely', pwned === 0 && !failures.length, failures.slice(0, 3).join(' | '));
+    for (const [label, r] of [['dark', darkRes], ['read', readRes]]) console.log(`template writers fuzz (${label}): ${r.entries} strings x ${payloads.length} payloads = ${r.total} cases: ${r.refused} refused by check, ${r.safe} built and drawn-safe; licence file: ${r.fileRefused} refused, ${r.fileSafe} built and drawn-safe; PWNED ${r.pwned}`);
+    ok('template writers fuzz writes every look string safely', readSrcOk && darkRes.pwned === 0 && readRes.pwned === 0 && !darkRes.failures.length && !readRes.failures.length, [...darkRes.failures, ...readRes.failures].slice(0, 3).join(' | '));
   });
   // --- TEMPLATE-2: hostile strings in a PowerPoint file are read as data, never as markup ---
   await step('hostile read template', async () => {

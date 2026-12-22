@@ -6,7 +6,7 @@ import { fontPath, templateLogoPath } from './load.ts';
 import { CORNER_NAMES } from './schema.ts';
 import {
   base64Text, cssColor, cssCustomName, cssFamily, cssLength, cssNumber, cssPx, cssStack, cssStyle, cssWeight,
-  htmlAttr, htmlText, isColourValue, isLengthValue,
+  htmlAttr, htmlText, isColourValue, isHexColour, isLengthValue,
 } from './writers.ts';
 import type { FrameJson, FrameKind, KindName, LogoValue, MaterialJson, ResolvedTemplate } from './types.ts';
 import { KIND_NAMES } from './types.ts';
@@ -89,7 +89,7 @@ function variables(m: MaterialJson, f: FrameJson): string {
   const rules: string[] = [];
   const colorDecl = Object.entries(m.colors).map(([k, v]) => `--${cssCustomName(k)}:${cssColor(v.value)}`).join(';');
   const color = (name: string): string => {
-    if (name.startsWith('#')) return name;
+    if (name.startsWith('#')) return cssColor(name);
     if (!(name in m.colors)) throw new Error(`A template names colour "${name}", which it does not set.`);
     return `var(--${cssCustomName(name)})`;
   };
@@ -312,7 +312,7 @@ export function templateMetaTags(rt: ResolvedTemplate): string {
   // The built deck carries which text pairs are theirs (read or measured on both words and ground) so deck check can note them.
   const hexOf = (name: string): string => {
     const v = name.startsWith('#') ? name : (rt.material.colors[name]?.value ?? '');
-    return isColourValue(v) ? v.slice(0, 7).toLowerCase() : '';
+    return isHexColour(v) ? v.slice(0, 7).toLowerCase() : '';
   };
   const pairs: Record<string, Record<string, { c: string; g: string; t: boolean }>> = {};
   for (const kind of KIND_NAMES) {

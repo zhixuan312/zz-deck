@@ -121,7 +121,7 @@ async function evaluateInChrome(exe: string, url: string, timeoutMs = 120000): P
 }
 
 /** Render every page of a PDF to a PNG at PAGE_WIDTH; returns the buffers and the page count. */
-export async function renderPdfPages(pdfFile: string): Promise<{ pages: Map<string, Buffer>; count: number }> {
+export async function renderPdfPages(pdfFile: string, expectedPages?: number): Promise<{ pages: Map<string, Buffer>; count: number }> {
   if (!fs.existsSync(pdfFile)) throw new CliExit(`template read: the --pages file ${pdfFile} does not exist.`, 1);
   const exe = findBrowser();
   if (!exe) throw new CliExit('template read: no Chrome, Chromium, Edge or Brave was found to draw the pages. Set DECK_BROWSER to the path of one.', 1);
@@ -138,7 +138,9 @@ window.__result = (async () => {
     const raw = atob(${JSON.stringify(pdf)});
     const bytes = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-    const doc = await pdfjs.getDocument({data: bytes}).promise;
+    const doc = await pdfjs.getDocument({data: bytes, isEvalSupported: false, enableScripting: false}).promise;
+    const expected = ${JSON.stringify(expectedPages ?? null)};
+    if (expected !== null && doc.numPages !== expected) return {ok: true, count: doc.numPages, pages: {}};
     const pages = {};
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n);
@@ -172,6 +174,7 @@ window.__result = (async () => {
       const k = Number(n);
       if (k >= 1 && k <= count && typeof b64 === 'string' && b64.length) pages.set(`page-${k}.png`, Buffer.from(b64, 'base64'));
     }
+    if (expectedPages !== undefined && count !== expectedPages) return { pages, count };
     if (pages.size !== count) throw new CliExit(`template read: the browser drew ${pages.size} of ${count} pages.`, 1);
     return { pages, count };
   } finally {

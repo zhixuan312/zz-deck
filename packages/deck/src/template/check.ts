@@ -12,7 +12,7 @@ import {
 import { KIND_NAMES } from './types.ts';
 import { excludedLayouts, layoutOfSection } from './fit.ts';
 import { build, guide } from '../assemble.ts';
-import { isColourValue, isFamilyName, isHexColour, isLengthValue, isStackValue, isStyleValue, isWeightValue } from './writers.ts';
+import { isColourValue, isFamilyName, isHexColour, isLengthValue, isStackValue, isStyleValue, isWeightValue, terminalText } from './writers.ts';
 import type { FrameJson, LookJson, LookSource, MaterialJson } from './types.ts';
 
 interface Issue { file: string; item: string; message: string }
@@ -213,7 +213,7 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
   const colors = m.colors ?? {};
   for (const k of Object.keys(colors)) if (!(COLOR_NAMES as readonly string[]).includes(k)) issues.push({ file: F, item: `${P}.colors.${k}`, message: `the name "${k}" is not in the schema` });
   for (const k of COLOR_NAMES) if (!(k in colors)) issues.push({ file: F, item: `${P}.colors.${k}`, message: 'the colour is missing' });
-  const colorOf = (name: string): string | undefined => name.startsWith('#') ? name : colors[name]?.value;
+  const colorOf = (name: string): string | undefined => name.startsWith('#') ? (isHexColour(name) ? name : undefined) : colors[name]?.value;
   for (const [k, v] of Object.entries(colors)) {
     if (v && typeof v.value !== 'string') issues.push({ file: F, item: `${P}.colors.${k}`, message: 'a colour is written as a string' });
     else if (v && !isColourValue(v.value)) issues.push({ file: F, item: `${P}.colors.${k}`, message: 'the colour value is not a hex colour or transparent' });
@@ -273,7 +273,12 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
   for (const k of STACK_NAMES) if (!m.stacks?.[k]) issues.push({ file: F, item: `${P}.stacks.${k}`, message: 'the stack is missing' });
   for (const k of Object.keys(m.parts ?? {})) if (!(PART_NAMES as readonly string[]).includes(k)) issues.push({ file: F, item: `${P}.parts.${k}`, message: `the name "${k}" is not in the schema` });
   for (const k of PART_NAMES) if (!m.parts || !(k in m.parts)) issues.push({ file: F, item: `${P}.parts.${k}`, message: 'the part is missing' });
-  const refColor = (item: string, name: string | undefined): void => { if (name && !name.startsWith('#') && !(name in colors)) issues.push({ file: F, item, message: `the colour "${name}" is not named in colors` }); };
+  const refColor = (item: string, name: string | undefined): void => {
+    if (!name) return;
+    if (name.startsWith('#')) {
+      if (!isHexColour(name)) issues.push({ file: F, item, message: `the colour "${name}" is not a hex colour` });
+    } else if (!(name in colors)) issues.push({ file: F, item, message: `the colour "${name}" is not named in colors` });
+  };
   const refStack = (item: string, name: string | undefined): void => { if (name && !(name in (m.stacks ?? {}))) issues.push({ file: F, item, message: `the stack "${name}" is not named in stacks` }); };
   if (m.parts) {
     const need = (item: string, v: unknown): void => {
@@ -353,8 +358,8 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
       const pair = k[part];
       if (!pair) { issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair is missing' }); continue; }
       for (const key of Object.keys(pair)) if (!['color', 'ground', 'from', 'page'].includes(key)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}.${key}`, message: `the name "${key}" is not in the schema` });
-      if (!pair.color?.value || !(pair.color.value.startsWith('#') || pair.color.value in colors)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair needs a colour named in colors' });
-      if (!pair.ground?.value || !(pair.ground.value.startsWith('#') || pair.ground.value in colors)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair needs a ground named in colors' });
+      if (!pair.color?.value || !(isHexColour(pair.color.value) || pair.color.value in colors)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair needs a colour named in colors or a hex value' });
+      if (!pair.ground?.value || !(isHexColour(pair.ground.value) || pair.ground.value in colors)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair needs a ground named in colors or a hex value' });
       if (!['read', 'measured', 'chosen', 'ours'].includes(String(pair.from))) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair has no from (read, measured, chosen or ours)' });
       if (pair.color?.value && !(pair.color.value in colors) && !isHexColour(pair.color.value)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair colour is not a colour name or hex value' });
       if (pair.ground?.value && !(pair.ground.value in colors) && !isHexColour(pair.ground.value)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair ground is not a colour name or hex value' });
@@ -521,7 +526,7 @@ export function templateIssues(dir: string): Issue[] {
 }
 
 function report(dir: string, issues: Issue[]): never {
-  const lines = [`template check: refused ${path.resolve(dir)}`, ...issues.map((x) => `- ${x.file}: ${x.item}: ${x.message}`)];
+  const lines = [`template check: refused ${path.resolve(dir)}`, ...issues.map((x) => `- ${x.file}: ${x.item}: ${x.message}`)].map(terminalText);
   throw new CliExit(lines.join('\n'), 1);
 }
 
@@ -529,8 +534,8 @@ export function checkTemplate(dir: string): void {
   const { issues, notes } = templateReport(dir);
   if (issues.length) report(dir, issues);
   const rt = resolveTemplate(dir);
-  console.log(`template ${rt.source.id} passes check.`);
-  for (const n of notes) console.log(n);
+  console.log(terminalText(`template ${rt.source.id} passes check.`));
+  for (const n of notes) console.log(terminalText(n));
 }
 
 export function sealTemplate(dir: string, options: { by?: string; at?: string } = {}): void {
@@ -571,5 +576,5 @@ export function sealTemplate(dir: string, options: { by?: string; at?: string } 
   }
   withSource.source.fingerprint = fp;
   fs.writeFileSync(path.join(abs, LOOK_FILE), stableJson(withSource));
-  console.log(`sealed template ${rt.source.id}: ${Object.keys(fp).length} files, by ${by} at ${at}.`);
+  console.log(terminalText(`sealed template ${rt.source.id}: ${Object.keys(fp).length} files, by ${by} at ${at}.`));
 }
