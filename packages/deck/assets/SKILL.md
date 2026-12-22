@@ -33,7 +33,7 @@ The input can be anything you can read: Markdown or plain text, a Word file, a P
 
 - **A supplied document in Markdown** that `deck outline` can include is the article as it is. Do not shorten, reorder or correct it. Tell the user about a problem you find in it.
 - **A supplied document in another form** is written into `$W/article.md` word for word, with its headings, order, lists, tables, numbers and quotes kept; name the file after the document it came from, so the document view shows that name.
-- **A plain deck to be made presentable.** Each of their slides becomes a section in their order, with every fact, number and quote kept; their speaker notes are kept for the slides' notes. Its look is not taken from it unless the person asks for their own look: then `template read` reads the same file (see [Learn a look from their PowerPoint file](#learn-a-look-from-their-powerpoint-file)).
+- **A plain deck to be made presentable.** Each of their slides becomes a section in their order, with every fact, number and quote kept; their speaker notes are kept for the slides' notes. Its look is not taken from it unless the person asks for their own look: then `template read` reads the same file (see [Learn a look from their PowerPoint, Word or PDF file](#learn-a-look-from-their-powerpoint-word-or-pdf-file)).
 - **Brief, messy or thin material.** Write the article from it anyway. Give it order and a chain from evidence to conclusion; keep the person's facts and their words; write "not known" where the material is silent. Never invent a fact, a number, a name, a date or a source. A thin article makes a short deck: the slide count follows the material, never padding to the time.
 - **Ask only when no article can be written.** The person gave nothing, or gave no subject, or gave a subject with nothing of their own to say about it (no claim, no fact, no reason). Then ask once, in one message, for the content, saying what is missing, and stop until it comes. Everything else continues without a question.
 
@@ -125,15 +125,27 @@ The look of a deck comes from a template folder: its colours, faces, corners, fo
 - **A company or product.** Pass its template folder as `--template <folder>`, and write the same folder in the brief's Template line. Never invent a logo or a look for an existing product. When the material has only a brand profile, ask for a template learned from it; never write one yourself in free CSS.
 - **An example template.** The product example includes a material-only template folder, `template/`, converted from a brand profile. Copy it only to see the folder's shape.
 
-### Learn a look from their PowerPoint file
+### Learn a look from their PowerPoint, Word or PDF file
 
-When the person gives you their PowerPoint template, ask them for a PDF exported from the same file by their own software (PowerPoint or Keynote). Reading a `.docx` or `.pdf` directly comes in a later version. Then:
+When the person gives you their PowerPoint, Word or PDF file:
 
-```sh
-npx zz-deck template read <their.pptx> --pages <their-export.pdf> --out $W/look
-```
+- **PowerPoint (`.pptx`, `.potx`) or Word (`.docx`, `.dotx`).** Ask the person for a PDF exported from the same file by their own software (PowerPoint, Keynote or Word), then run:
+  ```sh
+  npx zz-deck template read <their.pptx> --pages <their-export.pdf> --out $W/look
+  npx zz-deck template read <their.docx> --pages <their-export.pdf> --out $W/look
+  ```
+  `--pages` gives their page pictures in `theirs/page-N.png` (one page per slide for PowerPoint). Without it no page pictures are written, `template proof` says what is missing and `template seal` refuses.
+- **PDF (`.pdf`).** Do not ask for an export: the PDF is its own pages and needs no `--pages`. Run:
+  ```sh
+  npx zz-deck template read <their.pdf> --out $W/look
+  ```
 
-`template read` fills everything it can read from the file: the theme's colours and slots, faces and weights, the title, body and footer boxes, logos, pictures, text pairs, the table form, and the source of every value (`read` or `ours`). It writes `look.json`, `fonts/`, `pictures/` and `theirs/` (one PNG for each page of their PDF, page n for slide n). Add `--font "<their face>=<file>@<weight>"` for a font file you are given; without one, a face is left for `template check` to refuse until you supply a face or a stand-in that names the face it stands in for.
+What `template read` fills depends on the file:
+- PowerPoint: the theme's colours and slots, faces and weights, the title, body and footer boxes, logos, pictures, text pairs and the table form.
+- Word: the theme's 12 colours, each style's face, size, colour, weight, capitals and tracking, the page margins, the border under the title style, the header and footer words, the logo and the table style; it turns the page into slide positions by one fixed rule and records each measurement.
+- PDF: each fill colour and its area with page transforms, the type sizes in use, the embedded face names and the page size; it turns the page into slide positions by the same rule and records each measurement. It does not extract logos, and it does not guess garbled words; a scanned PDF leaves almost every value `ours`.
+
+All kinds write `look.json`, `fonts/` and `pictures/` (and page pictures in `theirs/` when there are any), with the source of every value (`read`, `measured` or `ours`). Embedded font files are not extracted from PowerPoint or Word; a PDF's embedded subsets are not usable font files, so it names a stand-in face (ours is Sora) unless you supply one. Add `--font "<their face>=<file>@<weight>"` for a font file you are given; without one, a face is left for `template check` to refuse until you supply a face or a stand-in that names the face it stands in for.
 
 Then make the `chosen` items and write the house lines yourself:
 

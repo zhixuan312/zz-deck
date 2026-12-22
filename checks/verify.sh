@@ -308,7 +308,10 @@ out="$(zz-deck --help 2>&1)"; keep "$out"
 want "help names the new command surface" "$out" "npx zz-deck deck start"
 want "help names template check" "$out" "npx zz-deck template check"
 want "help names template read" "$out" "npx zz-deck template read"
+want "help names template read's file kinds" "$out" "their.pptx|their.docx|their.pdf"
 want "help names template proof" "$out" "npx zz-deck template proof"
+out="$(zz-deck template read -h 2>&1)"; keep "$out"
+want "template read help names PowerPoint, Word and PDF files" "$out" 'their\.pptx\|their\.docx\|their\.pdf'
 out="$(zz-deck deck --help 2>&1)"; keep "$out"
 want "deck help names the deck steps" "$out" "npx zz-deck deck build"
 if printf '%s' "$allout" | grep -qE 'npx zz-deck (start|outline|draft|build|check|list|show)( |$)'; then echo "FAIL  no command output names an old top-level command form: $(printf '%s' "$allout" | grep -E 'npx zz-deck (start|outline|draft|build|check|list|show)( |$)' | head -1 | cut -c1-300)"; bad=$((bad+1)); else echo "ok    no command output names an old top-level command form"; fi

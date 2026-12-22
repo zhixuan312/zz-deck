@@ -50,8 +50,13 @@ ${DECK_STEP_LINES}
       A finished example to read: brief, article, slides.
   npx zz-deck skill [--global]
       Install the agent skill in this project, or with --global in your home folder.
-  npx zz-deck template read <their.pptx> [--pages <their.pdf>] [--font "<face>=<file>@<weight>"]... --out <folder>
-      Learn a look from a company's PowerPoint file into a new folder.
+  npx zz-deck template read <their.pptx|their.docx|their.pdf> [--pages <their.pdf>] [--font "<face>=<file>@<weight>"]... --out <folder>
+      Learn a look from a company's PowerPoint (.pptx, .potx), Word (.docx, .dotx) or PDF (.pdf) file into a new folder:
+      PowerPoint gives theme colours and slots, faces and weights, title/body/footer boxes, logos, pictures, text pairs and table form;
+      Word gives theme colours, styles, margins, title border, header and footer words, logo and table style;
+      PDF gives measured fills, type sizes, embedded face names and page size. --pages <their.pdf>, exported
+      from the same PowerPoint or Word file, gives their page pictures; a PDF draws its own pages and needs
+      no --pages. Embedded font files are not extracted from any file, and a PDF does not extract logos or guess garbled words.
   npx zz-deck template check <folder>
       Check a template folder: schema, frame, contrast, fonts and house rules.
   npx zz-deck template seal <folder>
@@ -372,8 +377,8 @@ async function main(argv: string[]): Promise<void> {
     const sub = rest[0];
     if (sub === 'read') {
       const a = parseArgs(rest.slice(1), { '--out': 'value', '--pages': 'value', '--font': 'list' });
-      if (a.help) { cliLog('usage: zz-deck template read [-h] [--pages PDF] [--font "FACE=FILE@WEIGHT"]... --out DIR their.pptx'); return; }
-      requirePos(a.pos, 1, 'their.pptx'); required(a.values, ['--out']);
+      if (a.help) { cliLog('usage: zz-deck template read [-h] [--pages PDF] [--font "FACE=FILE@WEIGHT"]... --out DIR their.pptx|their.docx|their.pdf\n  Reads PowerPoint (.pptx, .potx), Word (.docx, .dotx) or PDF (.pdf) files.\n  --pages PDF: a PDF exported from the same PowerPoint or Word file (one page per slide for PowerPoint); a PDF is its own pages and needs none.'); return; }
+      requirePos(a.pos, 1, 'their.pptx|their.docx|their.pdf'); required(a.values, ['--out']);
       await readTemplate(a.pos[0]!, a.values['--out'] as string, a.values['--pages'] as string | undefined, a.lists['--font'] ?? []);
       return;
     }
