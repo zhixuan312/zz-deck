@@ -188,19 +188,23 @@ try {
     newBuild(['deck', 'build', path.join(nw, 'slides.html'), '--doc', path.join(nw, 'article.md'), '--lang', lang, '--template', path.join(nw, 'template'), '--out', nh]);
     decks.push({ name: `product.${lang}`, old: oh, new: nh, doc: true });
   }
-  // Dockline with its logo: old brand profile, new material-only template; or both templates on a later reference.
+  // Tessimer with its logo: old brand profile, new material-only template; or both templates on a later reference.
   for (const lang of ['zh-CN', 'en-US']) {
     const [or, nw] = [path.join(REF, 'work', `product.${lang}`), path.join(NEW, 'work', `product.${lang}`)];
-    const oh = path.join(REF, 'out', `Dockline.${lang}.html`), nh = path.join(NEW, 'out', `Dockline.${lang}.html`);
-    if (refTemplated) oldBuild(['deck', 'build', path.join(or, 'slides.html'), '--doc', path.join(or, 'article.md'), '--lang', lang, '--template', path.join(REF, 'checks/samples/dock'), '--out', oh]);
-    else {
-      const oldBrand = path.join(REF, 'checks/samples/dock/brand.json');
+    const oh = path.join(REF, 'out', `Tessimer.${lang}.html`), nh = path.join(NEW, 'out', `Tessimer.${lang}.html`);
+    if (refTemplated) {
+      const refSample = fs.existsSync(path.join(REF, 'checks/samples/tessimer')) ? 'tessimer' : 'dock';
+      oldBuild(['deck', 'build', path.join(or, 'slides.html'), '--doc', path.join(or, 'article.md'), '--lang', lang, '--template', path.join(REF, 'checks/samples', refSample), '--out', oh]);
+    } else {
+      const oldSample = path.join(REF, 'checks/samples/dock');
+      const oldBrand = path.join(oldSample, 'brand.json');
+      const brand = JSON.parse(fs.readFileSync(oldBrand, 'utf8'));
       fs.copyFileSync(oldBrand, path.join(or, 'brand.json'));
-      fs.copyFileSync(path.join(REF, 'checks/samples/dock/dockline.svg'), path.join(or, 'dockline.svg'));
+      fs.copyFileSync(path.join(oldSample, brand.logo), path.join(or, brand.logo));
       oldBuild(['deck', 'build', path.join(or, 'slides.html'), '--doc', path.join(or, 'article.md'), '--lang', lang, '--brand', path.join(or, 'brand.json'), '--out', oh]);
     }
-    newBuild(['deck', 'build', path.join(nw, 'slides.html'), '--doc', path.join(nw, 'article.md'), '--lang', lang, '--template', path.join(ROOT, 'checks/samples/dock'), '--out', nh]);
-    decks.push({ name: `Dockline.${lang}`, old: oh, new: nh, doc: true });
+    newBuild(['deck', 'build', path.join(nw, 'slides.html'), '--doc', path.join(nw, 'article.md'), '--lang', lang, '--template', path.join(ROOT, 'checks/samples/tessimer'), '--out', nh]);
+    decks.push({ name: `Tessimer.${lang}`, old: oh, new: nh, doc: true });
   }
   // Plain slides with memo, big document and alone.
   {

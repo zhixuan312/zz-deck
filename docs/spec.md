@@ -75,4 +75,4 @@ An array of at most ten lines. Each line is `<page> | <layout> | <rule>`: the pa
 - `zz-deck template seal <folder>` writes the fingerprints, the frame hash and the sealing line into `look.json`, and refuses a look `check` refuses.
 - `zz-deck template read` and `zz-deck template proof` are reserved and come in a later version. `zz-deck template` alone prints the same.
 
-The brief has a `Template:` line naming the template folder to build with; empty means our own look (`general`). `deck start` writes that line. The family presets from `family.json` and the sample brands are material-only looks in the same format: the presets under `packages/deck/assets/templates/`, the product example's under its `template/` folder, and Dockline's under `checks/samples/dock/`.
+The brief has a `Template:` line naming the template folder to build with; empty means our own look (`general`). `deck start` writes that line. The family presets from `family.json` and the sample brands are material-only looks in the same format: the presets under `packages/deck/assets/templates/`, the product example's under its `template/` folder, and Tessimer's under `checks/samples/tessimer/`.

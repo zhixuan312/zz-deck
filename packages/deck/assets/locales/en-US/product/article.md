@@ -1,8 +1,8 @@
 # Pilot dock booking at East Depot for two weeks
 
-This example is fictional. Dockline, East Depot and every figure here are invented.
+This example is fictional. Tessimer, East Depot and every figure here are invented.
 
-A truck that arrives at East Depot at 9 AM waits 42 minutes to unload, and one that arrives at 10 AM waits 16. Dockline lets a driver book a dock before leaving, so a driver who can come later does. We ask the operations lead for two weeks on one of the three docks, with a target of five minutes off the mean wait and no longer wait for trucks without a booking.
+A truck that arrives at East Depot at 9 AM waits 42 minutes to unload, and one that arrives at 10 AM waits 16. Tessimer lets a driver book a dock before leaving, so a driver who can come later does. We ask the operations lead for two weeks on one of the three docks, with a target of five minutes off the mean wait and no longer wait for trucks without a booking.
 
 ## The 9 AM queue
 

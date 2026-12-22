@@ -35,8 +35,8 @@ done; done
 # The built deck records its template and seal.
 out="$(grep -F '<meta name="zz-template" content="general">' "$V/talk.en-US/talk.html")"; keep "$out"
 want "a deck built with no --template records general" "$out" 'content="general"'
-out="$(grep -F '<meta name="zz-template" content="dockline">' "$V/product.en-US/talk.html")"; keep "$out"
-want "a deck built with --template records its template" "$out" 'content="dockline"'
+out="$(grep -F '<meta name="zz-template" content="tessimer">' "$V/product.en-US/talk.html")"; keep "$out"
+want "a deck built with --template records its template" "$out" 'content="tessimer"'
 out="$(grep -F '<meta name="zz-template-seal"' "$V/product.en-US/talk.html")"; keep "$out"
 want "a deck records its template's seal" "$out" 'zz-deck 2026-12-22'
 # A number changed in the document alone: the build names the slide that still carries the old one, and the check repeats it as a note.
@@ -88,7 +88,7 @@ want "a deck builds with the dark test template" "$out" "5 slides"
 out="$(zz-deck deck check "$V/Dark.html" 2>&1)"; keep "$out"
 want "the dark test deck passes the file's check" "$out" "All [0-9]* pass"
 # Seal: writes fingerprints and a seal; refuses what check refuses.
-cp -R "$S/checks/samples/dock" "$V/seal-me"
+cp -R "$S/checks/samples/tessimer" "$V/seal-me"
 out="$(zz-deck template seal "$V/seal-me" --by verify --at 2026-12-22T00:00:00.000Z 2>&1)"; keep "$out"
 want "template seal writes fingerprints and a seal" "$out" "sealed template"
 out="$(grep -F '"by": "verify"' "$V/seal-me/look.json")"; keep "$out"

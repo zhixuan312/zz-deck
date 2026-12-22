@@ -48,6 +48,8 @@ import { spawnSync, execFileSync } from 'node:child_process';
 
 // 12. Offline font block: the `<style id="zz-offline-fonts">` and its licence script are removed from both builds,
 //    because font faces and licence text now go through the named writers (quoted family, base64 licences).
+// 13. Product example rename: the 2.5.1 reference's sample product name and id are mapped to this tree's name and id
+//    as one placeholder on both sides; nothing else in the text changes.
 const ROOT = path.resolve(import.meta.dirname, '..');
 const REF_COMMIT = 'a369df4';
 const REF_VERSION = '2.5.1';
@@ -82,6 +84,12 @@ function outputCommandNames(text) {
     .split('npx zz-deck layouts').join('npx zz-deck list');
 }
 
+// Normalisation 13, both directions: the old and new sample product names become placeholders.
+function productRename(text) {
+  return text.split('Dockline').join('<PRODUCT>').split('Tessimer').join('<PRODUCT>')
+    .split('dockline').join('<PRODUCT-ID>').split('tessimer').join('<PRODUCT-ID>');
+}
+
 function normalize(text) {
   let out = outputCommandNames(text
     .split('python3 assemble.py').join('npx zz-deck')
@@ -92,7 +100,7 @@ function normalize(text) {
     .split('article.md, brief.md, slides.html, template/look.json').join('<EXAMPLE-FILES>');
   out = guideWording(out);
   for (const root of new Set([ROOT_REF, ROOT_NEW, fs.realpathSync(ROOT_REF), fs.realpathSync(ROOT_NEW)])) out = out.split(root).join('<ROOT>');
-  return out;
+  return productRename(out);
 }
 
 function compareResult(name, ref, now) {
@@ -150,7 +158,7 @@ function withoutOfflineFonts(text) {
 }
 
 function builtPage(text) {
-  return guideWording(withoutTemplateMarkup(versionStamps(withoutViewerFiles(withoutOfflineFonts(text)))));
+  return productRename(guideWording(withoutTemplateMarkup(versionStamps(withoutViewerFiles(withoutOfflineFonts(text))))));
 }
 
 function compareBuiltPage(name, a, b) {
@@ -210,7 +218,7 @@ function fixedDoc(p, f) {
     .replaceAll('Keep each talk in a new work folder outside it,', 'Keep each talk in a new work folder,')
     .replaceAll('The package needs no repository, network, Node or external Python modules.', 'The package needs no repository, network or external modules.');
   if (f === 'SKILL.md') text = skillTemplate(text);
-  return docCommands(text);
+  return productRename(docCommands(text));
 }
 
 function compareTree(label, refDir, newDir, skipRef = new Set(), skipNew = new Set()) {
@@ -219,6 +227,7 @@ function compareTree(label, refDir, newDir, skipRef = new Set(), skipNew = new S
   same(`${label} file list`, JSON.stringify(a) === JSON.stringify(b));
   for (const f of a) if (b.includes(f)) {
     if (f.endsWith('brief.md')) compareFile(`${label} ${f}`, path.join(refDir, f), path.join(newDir, f), withoutTemplateLine);
+    else if (f.endsWith('article.md')) compareFile(`${label} ${f}`, path.join(refDir, f), path.join(newDir, f), productRename);
     else compareFile(`${label} ${f}`, path.join(refDir, f), path.join(newDir, f));
   }
 }
@@ -278,7 +287,7 @@ try {
     cmd(`${id} outline`, ['outline', path.join(wr, 'article.md')], ['deck', 'outline', path.join(wn, 'article.md')]);
     cmd(`${id} draft`, ['draft', path.join(wr, 'article.md'), '--brief', path.join(wr, 'brief.md'), '--out', path.join(wr, 'drafted.html')],
       ['deck', 'draft', path.join(wn, 'article.md'), '--brief', path.join(wn, 'brief.md'), '--out', path.join(wn, 'drafted.html')]);
-    compareFile(`${id} drafted.html`, path.join(wr, 'drafted.html'), path.join(wn, 'drafted.html'));
+    compareFile(`${id} drafted.html`, path.join(wr, 'drafted.html'), path.join(wn, 'drafted.html'), productRename);
     // A drafted slide still marked TO DO is refused.
     cmd(`${id} build refuses TO DO`, ['build', path.join(wr, 'drafted.html'), '--doc', path.join(wr, 'article.md'), '--lang', lang, '--out', path.join(wr, 'drafted-talk.html')],
       ['deck', 'build', path.join(wn, 'drafted.html'), '--doc', path.join(wn, 'article.md'), '--lang', lang, '--out', path.join(wn, 'drafted-talk.html')]);
@@ -335,19 +344,20 @@ try {
   cmd('layouts layout', ['show', 'finding'], ['layouts', 'finding']);
   cmd('layouts figure type', ['show', 'bars'], ['layouts', 'bars']);
 
-  // gen.sh samples: Dockline (zh-CN), Dockline-EN, Memo, Big, SlidesOnly, Guidebook.
+  // gen.sh samples: Tessimer (zh-CN), Tessimer-EN, Memo, Big, SlidesOnly, Guidebook.
   {
-    const dockLogo = fs.readFileSync(path.join(samples, 'dock/pictures/logo-light.svg'));
+    const oldSample = path.join(REF_TREE, 'checks/samples/dock');
+    const oldBrand = JSON.parse(fs.readFileSync(path.join(oldSample, 'brand.json'), 'utf8'));
     const build = (lang, name) => {
       const rw = path.join(refWork, `product.${lang}`), nw = path.join(newWork, `product.${lang}`);
-      fs.copyFileSync(path.join(samples, 'dock/pictures/logo-light.svg'), path.join(rw, 'dockline.svg'));
-      fs.writeFileSync(path.join(rw, 'brand.json'), JSON.stringify({ name: 'Dockline', accent: '#D35A2F', logo: 'dockline.svg' }));
+      fs.copyFileSync(path.join(oldSample, 'brand.json'), path.join(rw, 'brand.json'));
+      fs.copyFileSync(path.join(oldSample, oldBrand.logo), path.join(rw, oldBrand.logo));
       cmd(`sample ${name}`, ['build', path.join(rw, 'slides.html'), '--doc', path.join(rw, 'article.md'), '--lang', lang, '--brand', path.join(rw, 'brand.json'), '--out', path.join(ROOT_REF, 'out', `${name}.html`)],
-        ['deck', 'build', path.join(nw, 'slides.html'), '--doc', path.join(nw, 'article.md'), '--lang', lang, '--template', path.join(samples, 'dock'), '--out', path.join(ROOT_NEW, 'out', `${name}.html`)]);
+        ['deck', 'build', path.join(nw, 'slides.html'), '--doc', path.join(nw, 'article.md'), '--lang', lang, '--template', path.join(samples, 'tessimer'), '--out', path.join(ROOT_NEW, 'out', `${name}.html`)]);
       compareBuiltPage(`sample ${name}.html`, path.join(ROOT_REF, 'out', `${name}.html`), path.join(ROOT_NEW, 'out', `${name}.html`));
     };
     fs.mkdirSync(path.join(ROOT_REF, 'out'), { recursive: true }); fs.mkdirSync(path.join(ROOT_NEW, 'out'), { recursive: true });
-    build('zh-CN', 'Dockline'); build('en-US', 'Dockline-EN');
+    build('zh-CN', 'Tessimer'); build('en-US', 'Tessimer-EN');
     const plain = path.join(samples, 'plain.html');
     cmd('sample Memo', ['build', plain, '--lang', 'en-US', '--doc', path.join(samples, 'memo.md'), '--out', path.join(ROOT_REF, 'out', 'Memo.html')],
       ['deck', 'build', plain, '--lang', 'en-US', '--doc', path.join(samples, 'memo.md'), '--out', path.join(ROOT_NEW, 'out', 'Memo.html')]);

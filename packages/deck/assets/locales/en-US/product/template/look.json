@@ -1,7 +1,7 @@
 {
   "frame": null,
   "house": [
-    "ours | * | Material-only template converted from the Dockline product brand profile: accent #D35A2F and the Dockline wordmark."
+    "ours | * | Material-only template converted from the Tessimer product brand profile: accent #D35A2F and the Tessimer wordmark."
   ],
   "material": {
     "colors": {
@@ -392,17 +392,17 @@
       "dark": {
         "from": "ours",
         "value": {
-          "alt": "Dockline",
+          "alt": "Tessimer",
           "kind": "text",
-          "text": "Dockline"
+          "text": "Tessimer"
         }
       },
       "light": {
         "from": "ours",
         "value": {
-          "alt": "Dockline",
+          "alt": "Tessimer",
           "kind": "text",
-          "text": "Dockline"
+          "text": "Tessimer"
         }
       }
     },
@@ -937,13 +937,13 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "cd296ea8f3bf0f2c735e62d37225cd27d4765016e6ca1424b38d0aea12b3e0eb"
+      "look.json": "c469dd8f59ee70acf67afa157ce78a017603c2e3c2d3b9939728d2a5d2e1a760"
     },
     "frameHash": null,
-    "id": "dockline",
+    "id": "tessimer",
     "learnedFrom": null,
     "materialOnly": true,
-    "name": "Dockline",
+    "name": "Tessimer",
     "sealed": {
       "at": "2026-12-22T00:00:00.000Z",
       "by": "zz-deck"

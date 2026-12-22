@@ -1,7 +1,7 @@
 {
   "frame": null,
   "house": [
-    "ours | * | Material-only template converted from the Dockline brand profile: accent #D35A2F and the Dockline logo."
+    "ours | * | Material-only template converted from the Tessimer brand profile: accent #D35A2F and the Tessimer logo."
   ],
   "material": {
     "colors": {
@@ -392,7 +392,7 @@
       "dark": {
         "from": "ours",
         "value": {
-          "alt": "Dockline",
+          "alt": "Tessimer",
           "file": "pictures/logo-light.svg",
           "kind": "img"
         }
@@ -400,7 +400,7 @@
       "light": {
         "from": "ours",
         "value": {
-          "alt": "Dockline",
+          "alt": "Tessimer",
           "file": "pictures/logo-light.svg",
           "kind": "img"
         }
@@ -937,15 +937,15 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "34d45d4255612943b37d698837e0267ab9316c2ca2380550cc78b8ad7b859062",
-      "pictures/logo-dark.svg": "5e3ad251a0c3fa83a14c06db1233ceb238049ff1c7095ac8b6432e3c07f800e0",
-      "pictures/logo-light.svg": "5e3ad251a0c3fa83a14c06db1233ceb238049ff1c7095ac8b6432e3c07f800e0"
+      "look.json": "6bfe5cdb4893914fb8a75863b7455cc815eca125905917e6846b0c1a9b27384a",
+      "pictures/logo-dark.svg": "f3dab06d2c4bd523fbcec29754dd73e6eefad7e9f11913793f59fb84b78ad565",
+      "pictures/logo-light.svg": "f3dab06d2c4bd523fbcec29754dd73e6eefad7e9f11913793f59fb84b78ad565"
     },
     "frameHash": null,
-    "id": "dockline",
+    "id": "tessimer",
     "learnedFrom": null,
     "materialOnly": true,
-    "name": "Dockline",
+    "name": "Tessimer",
     "sealed": {
       "at": "2026-12-22T00:00:00.000Z",
       "by": "zz-deck"

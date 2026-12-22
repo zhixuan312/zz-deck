@@ -2,14 +2,14 @@
 // What a release must do, in one browser engine: every sample opens offline with no script error, every slide passes the file's own
 // checks in this engine, every figure is drawn by every way in, the opening page, the slides and the document lead to each other,
 // a remark is kept, the audience copy holds no notes, a phone gets its column, and paper gets its pages.
-// The samples are gen.sh's: sample.html and share.html (the zh-CN talk and its audience copy), en.html, Dockline.html,
-// Dockline-EN.html, Memo.html, Big.html, SlidesOnly.html, Guidebook.html.
+// The samples are gen.sh's: sample.html and share.html (the zh-CN talk and its audience copy), en.html, Tessimer.html,
+// Tessimer-EN.html, Memo.html, Big.html, SlidesOnly.html, Guidebook.html.
 import { pathToFileURL } from 'node:url';
 import * as pw from '@playwright/test';
 const [, , dir, engine = 'chromium'] = process.argv; let bad = 0, ran = 0;
 const ok = (name, pass, detail = '') => { ran++; if (!pass) bad++; if (!pass) console.log('FAIL', engine, name, String(detail).slice(0, 400)); };
 const url = (f, tail = '') => pathToFileURL(dir + '/' + f).href + tail;
-const ALL = ['sample.html', 'share.html', 'en.html', 'Dockline.html', 'Dockline-EN.html', 'Memo.html', 'Big.html', 'SlidesOnly.html', 'Guidebook.html'];
+const ALL = ['sample.html', 'share.html', 'en.html', 'Tessimer.html', 'Tessimer-EN.html', 'Memo.html', 'Big.html', 'SlidesOnly.html', 'Guidebook.html'];
 const NOTES = ['Fill', 'Mark', 'Number'];
 const b = await pw[engine].launch();
 const step = async (name, run) => { try { await run(); } catch (e) { ok(name + ' (could not run)', false, e.message.split('\n')[0]); } };
@@ -100,7 +100,7 @@ try {
   await step('copies', async () => {
     await go('sample.html'); const kept = await p.evaluate(() => document.querySelectorAll('.slide .notes').length);
     await go('share.html'); ok('the audience copy holds no notes, and the speaker\'s file does', kept > 0 && (await p.evaluate(() => document.querySelectorAll('.notes').length + (document.documentElement.outerHTML.match(/class="notes"/g) || []).length)) === 0 && (await view()) === 'door', kept);
-    await go('Dockline.html'); ok('a product keeps its logo on the opening page', (await p.locator('#door img').count()) > 0 && await p.evaluate(() => { const i = document.querySelector('#door img'); return i.complete && i.naturalWidth > 0; }));
+    await go('Tessimer.html'); ok('a product keeps its logo on the opening page', (await p.locator('#door img').count()) > 0 && await p.evaluate(() => { const i = document.querySelector('#door img'); return i.complete && i.naturalWidth > 0; }));
   });
 
   await step('keys', async () => {
@@ -232,7 +232,7 @@ try {
   const phone = await b.newContext({ viewport: { width: 390, height: 844 }, offline: true, reducedMotion: 'reduce', hasTouch: true, ...(engine === 'chromium' ? { isMobile: true } : {}) });
   const q = await phone.newPage(); const perrs = []; q.on('pageerror', (e) => perrs.push(e.message)); q.setDefaultTimeout(8000);
   const wide = () => q.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  for (const f of ['sample.html', 'Dockline-EN.html', 'Guidebook.html']) {
+  for (const f of ['sample.html', 'Tessimer-EN.html', 'Guidebook.html']) {
     await step('phone ' + f, async () => {
       await q.goto('about:blank'); await q.goto(url(f)); await q.evaluate(() => deck.ready); await q.waitForTimeout(250);
       if (await q.evaluate(() => deck.view()) === 'door') { ok(f + ': phone: the opening page fits the width', (await wide()) <= 1); await q.locator('#door .way--deck').tap(); await q.waitForTimeout(500); }
