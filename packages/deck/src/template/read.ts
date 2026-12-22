@@ -636,7 +636,7 @@ function summaryLines(deck: Pptx, frame: FrameJson, m: MaterialJson, ctx: Ctx, n
   return out;
 }
 
-function applyGivenLogo(result: ReadResult, ext: string, bytes: Buffer): void {
+function applyGivenLogo(result: ReadResult, ext: string, bytes: Buffer, sourceKind: 'pptx' | 'word' | 'pdf'): void {
   const look = result.look, m = look.material;
   const frame = look.frame;
   if (!frame) return;
@@ -657,12 +657,16 @@ function applyGivenLogo(result: ReadResult, ext: string, bytes: Buffer): void {
   result.pictures.set(target, bytes);
   const value = { kind: 'img' as const, file: target };
   m.logos = { light: { value, from: 'given' }, dark: { value, from: 'given' } };
-  // A look with no logo slot yet takes ours at the frame's left edge, top left, and the cover draws it too.
+  // A look with no logo slot yet takes ours at the frame's left edge, top left, and the cover draws it too;
+  // in a Word or PDF look the content page keeps the logo at the right end of the title line.
   if (!KIND_NAMES.some((k) => frame.kinds[k].logos.length > 0)) {
     for (const kind of KIND_NAMES) {
       const k = frame.kinds[kind];
-      const b = k.body.box;
-      k.logos = [{ box: [b[0], 54, Math.min(320, b[2]), 56], from: 'ours' }];
+      const b = k.body.box, w = Math.min(320, b[2]);
+      const box: [number, number, number, number] = sourceKind !== 'pptx' && kind === 'content'
+        ? [k.title.box[0] + k.title.box[2] - w, k.title.box[1], w, 56]
+        : [b[0], 54, w, 56];
+      k.logos = [{ box, from: 'ours' }];
     }
   }
   result.summary = result.summary.filter((line) => !/^Logos?: /.test(line));
@@ -726,7 +730,7 @@ export async function readTemplate(file: string, outDir: string, pages: string |
     if (existing) existing.file = { value: target, from: 'read' };
     else face.weights.push({ weight: wVal, style: { value: 'normal', from: 'read' }, file: { value: target, from: 'read' } });
   }
-  if (logoBytes && logoExt) applyGivenLogo(result, logoExt, logoBytes);
+  if (logoBytes && logoExt) applyGivenLogo(result, logoExt, logoBytes, isPptx ? 'pptx' : isWord ? 'word' : 'pdf');
   let pageBuffers: Map<string, Buffer> | undefined;
   let pageNote: string | undefined;
   const notDrawnNote = (stderrLine: string): string => `note theirs/: the pages were not drawn because Chrome has no usable sandbox here (${stderrLine}); allow user namespaces for this Chrome, or set DECK_BROWSER to a browser that runs; template proof says what is missing and template seal refuses.`;

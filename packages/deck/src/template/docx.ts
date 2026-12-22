@@ -376,11 +376,15 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
     k.title = { ...k.title, box: [frameLeft, base.title.box[1], bodyBox[2], base.title.box[3]], from: 'ours' };
     k.body = { box: bodyBox, from: 'measured', measure: marginMeasure };
     const slotW = 320, slotH = 56;
-    const alignedLogo: Box = logoCorner.endsWith('right')
-      ? [frameRight - slotW, logoCorner.includes('bottom') ? CANVAS_H - 54 - slotH : 54, slotW, slotH]
-      : [frameLeft, logoCorner.includes('bottom') ? CANVAS_H - 54 - slotH : 54, slotW, slotH];
+    // On content pages the logo stands at the right end of the title line, so the title starts at the frame's left edge.
+    const alignedLogo: Box = kindName === 'content'
+      ? [frameRight - slotW, k.title.box[1], slotW, slotH]
+      : logoCorner.endsWith('right')
+        ? [frameRight - slotW, logoCorner.includes('bottom') ? CANVAS_H - 54 - slotH : 54, slotW, slotH]
+        : [frameLeft, logoCorner.includes('bottom') ? CANVAS_H - 54 - slotH : 54, slotW, slotH];
+    const logoMeasure: Record<string, string> = kindName === 'content' ? { corner: logoCorner, source: logoSource, place: 'right end of the title line' } : { corner: logoCorner, source: logoSource };
     k.logos = logoPic && material.logos.light.value.kind === 'img'
-      ? [{ box: alignedLogo, from: 'measured', measure: { corner: logoCorner, source: logoSource } }]
+      ? [{ box: alignedLogo, from: 'measured', measure: logoMeasure }]
       : [];
     const labelBox: Box = [frameLeft, base.label.box[1], Math.min(base.label.box[2], bodyBox[2]), base.label.box[3]];
     let sourceBox: Box = [frameLeft, base.source.box[1], bodyBox[2], base.source.box[3]];

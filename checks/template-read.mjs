@@ -206,10 +206,14 @@ for (const dir of dirs) {
         const logo = look.material.logos.light.value;
         check(logo.kind === 'img' && fs.existsSync(path.join(a, logo.file)), 'logo picture written into the look');
         check(look.frame.kinds.content.logos?.[0]?.measure?.corner === 'left top', 'logo corner names its measurement', JSON.stringify(look.frame.kinds.content.logos));
+        check(look.frame.kinds.content.logos?.[0]?.measure?.place === 'right end of the title line', 'content logo records the fixed rule place', JSON.stringify(look.frame.kinds.content.logos));
         for (const kindName of KINDS) {
           const k = look.frame.kinds[kindName];
           check(k.title.box[0] === body.box[0] && k.title.box[0] + k.title.box[2] === body.box[0] + body.box[2], `Word ${kindName} title box shares the body's edges`);
-          check(k.logos?.[0]?.box?.[0] === body.box[0] && k.label.box[0] === body.box[0] && k.source.box[0] === body.box[0], `Word ${kindName} logo, footer and source start at the body's left edge`);
+          const logo = k.logos?.[0]?.box;
+          if (kindName === 'content') check(Boolean(logo) && logo[0] + logo[2] === body.box[0] + body.box[2] && logo[1] === k.title.box[1], 'Word content logo sits at the right end of the title line, title at the frame left edge', JSON.stringify(logo));
+          else check(logo?.[0] === body.box[0], `Word ${kindName} logo starts at the body's left edge`, JSON.stringify(logo));
+          check(k.label.box[0] === body.box[0] && k.source.box[0] === body.box[0], `Word ${kindName} footer and source start at the body's left edge`);
           check(k.page.box[0] + k.page.box[2] === body.box[0] + body.box[2], `Word ${kindName} page number ends at the body's right edge`);
         }
       }
@@ -309,7 +313,8 @@ if (fs.existsSync(logoPdf) && fs.existsSync(path.join(logoDir, 'facts.md'))) {
       check(Boolean(light?.value?.file) && fs.readFileSync(path.join(a, light.value.file)).equals(fs.readFileSync(logoFile)), 'given logo bytes are copied unchanged');
       for (const kindName of KINDS) {
         const k = look.frame.kinds[kindName];
-        check(k.logos?.length === 1 && k.logos[0].box?.[0] === k.body.box[0], `given logo has a slot at the frame left edge on ${kindName}`);
+        if (kindName === 'content') check(k.logos?.length === 1 && k.logos[0].box?.[0] + k.logos[0].box[2] === k.body.box[0] + k.body.box[2] && k.logos[0].box?.[1] === k.title.box[1], 'given logo sits at the right end of the title line on content');
+        else check(k.logos?.length === 1 && k.logos[0].box?.[0] === k.body.box[0], `given logo has a slot at the frame left edge on ${kindName}`);
       }
       check(/Logo: given \(pictures\//.test(out), 'read says the logo is given');
       const pass = agentPass(a);

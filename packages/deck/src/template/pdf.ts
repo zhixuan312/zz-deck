@@ -330,8 +330,13 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
     const accent = [...candidates].filter((f) => !used.has(f.hex)).sort((a, b) => saturation(b.hex) - saturation(a.hex) || b.area - a.area)[0];
     pick('accent', accent);
     const rest = [...candidates].filter((f) => !used.has(f.hex)).sort((a, b) => luminance(a.hex) - luminance(b.hex) || b.area - a.area);
-    const roleOrder = ['deep', 'quiet', 'mid', 'pale', 'mist', 'whisper', 'part-1', 'part-2', 'part-3', 'part-4', 'part-line', 'focus', 'press', 'hair', 'shell'];
-    rest.forEach((rec, i) => { if (i < roleOrder.length) pick(roleOrder[i]!, rec); });
+    // mid is the chart data colour: among colours with a clear hue, the one used most across the file's pages, then by area.
+    const clearHue = rest.filter((f) => saturation(f.hex) >= 0.5);
+    const mid = [...(clearHue.length ? clearHue : rest)].sort((a, b) => b.pages.length - a.pages.length || b.area - a.area || saturation(b.hex) - saturation(a.hex) || luminance(a.hex) - luminance(b.hex) || a.hex.localeCompare(b.hex))[0];
+    pick('mid', mid);
+    const roleOrder = ['deep', 'quiet', 'pale', 'mist', 'whisper', 'part-1', 'part-2', 'part-3', 'part-4', 'part-line', 'focus', 'press', 'hair', 'shell'];
+    const restLeft = rest.filter((f) => f.hex !== mid?.hex);
+    restLeft.forEach((rec, i) => { if (i < roleOrder.length) pick(roleOrder[i]!, rec); });
   }
   const refOf = (hex: string): string => roleByHex.get(hex) ?? hex;
   // Stand-in faces: an embedded subset is not a usable font; name our Sora, record what it stands for.

@@ -296,8 +296,13 @@ export function learnedLayout(rt: ResolvedTemplate): RuntimeLayout {
     for (const b of kc.logos) {
       if (overlaps([left, top, width, kc.title.box[3]], b.box, 0)) {
         const right = kc.title.box[0] + kc.title.box[2];
-        const nl = b.box[0] + b.box[2] + 24;
-        if (right - nl >= 240) { left = nl; width = right - nl; }
+        if (b.box[0] + b.box[2] / 2 <= kc.title.box[0] + kc.title.box[2] / 2) {
+          const nl = b.box[0] + b.box[2] + 24;
+          if (right - nl >= 240) { left = nl; width = right - nl; }
+        } else {
+          const stop = b.box[0] - 24 - left;
+          if (stop >= 240) width = stop;
+        }
       }
     }
     const kg = hex6(resolveColour(m, kc.ground.value)) ?? '#FFFFFF';
@@ -438,12 +443,16 @@ export function learnedCss(rt: ResolvedTemplate): string {
           rules.push(`${S} .head{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};height:${cssPx(k.title.box[3])};display:flex;flex-direction:column;justify-content:${ANCHOR_JUSTIFY[anchor]};gap:0}`);
           rules.push(`${S} .head h2{position:static;left:auto;top:auto;width:100%;max-width:none}`);
           rules.push(`${S} .head .kicker{position:absolute;left:0;top:${cssPx(k.body.box[1] - t.top)};width:${cssPx(t.width)};z-index:1;text-align:${titleAlign}}`);
+        } else if (t.top >= 34) {
+          rules.push(`${S} .head{position:static;display:block}`);
+          rules.push(`${S} .head h2{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};max-width:none}`);
+          rules.push(`${S} .head .kicker{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top - 30)};width:${cssPx(t.width)};z-index:1;text-align:${titleAlign}}`);
         } else {
           rules.push(`${S} .head{position:static;display:block}`);
           rules.push(`${S} .head h2{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};max-width:none}`);
           rules.push(`${S} .head .kicker{position:absolute;left:${cssPx(t.left)};top:${cssPx(k.body.box[1])};width:${cssPx(t.width)};z-index:1;text-align:${titleAlign}}`);
         }
-        rules.push(`${S}:has(.head .kicker) .stage{top:${cssPx(k.body.box[1] + 32)};height:${cssPx(Math.max(80, k.body.box[3] - 32 - SOURCE_H - SOURCE_GAP))}}`);
+        if (anchor !== 'top' || t.top < 34) rules.push(`${S}:has(.head .kicker) .stage{top:${cssPx(k.body.box[1] + 48)};height:${cssPx(Math.max(80, k.body.box[3] - 48 - SOURCE_H - SOURCE_GAP))}}`);
       } else {
         const anchored = anchor !== 'top' ? `height:${cssPx(k.title.box[3])};align-content:${ANCHOR_ALIGN[anchor]};` : 'height:auto;';
         rules.push(`${S} .head{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};${anchored}display:grid;gap:10px}`);
