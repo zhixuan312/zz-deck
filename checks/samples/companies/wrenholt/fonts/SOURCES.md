@@ -9,3 +9,5 @@ Wrenholt is the exception among the six companies: its document names three comm
 | Numbers | Söhne Mono (commercial) | Table figures (style "Table Number") | none |
 
 The theme also names the open-licence Chinese face **Noto Serif SC** (east Asian font); its one shared copy is at `../../fonts-han/NotoSerifSC.ttf` with licence `../../fonts-han/OFL-NotoSerifSC.txt`.
+
+In the exported `pages.pdf` the export's replacement table draws those three faces as Liberation Serif, Liberation Sans and Liberation Mono; the folder still ships no file for the named faces.

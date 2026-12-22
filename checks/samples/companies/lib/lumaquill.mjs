@@ -115,6 +115,7 @@ ${sw('Signal Red', RED, 'Errors and negative deltas only, never decoration')}
 <div style="flex:1;border-top:3px solid ${INK};padding-top:12px"><div class="mono" style="font-size:11px;color:${LAG}">HEADINGS · LABELS</div><div style="font:600 64px ${H};line-height:1.1;margin:8px 0">Aa</div><div style="font:600 22px ${H}">Failover in 8.4 seconds</div><p style="font-size:13px;line-height:1.5;color:${SLATE}">Space Grotesk Medium; medium in tight spaces. Sentence case, tight tracking. Subtitles never exceed two lines.</p></div>
 <div style="flex:1;border-top:3px solid ${INK};padding-top:12px"><div class="mono" style="font-size:11px;color:${LAG}">BODY TEXT</div><div style="font:64px ${B};line-height:1.1;margin:8px 0">Aa</div><div style="font:italic 20px ${B}">A database you can read like prose.</div><p style="font-size:13px;line-height:1.5;color:${SLATE}">Source Serif 4 Regular, 11 to 12 pt in documents, 18 px or larger on slides; italic for subtitles and pull quotes.</p></div>
 <div style="flex:1;border-top:3px solid ${INK};padding-top:12px"><div class="mono" style="font-size:11px;color:${LAG}">CODE · NUMBERS</div><div style="font:64px ${M};line-height:1.1;margin:8px 0">Aa</div><div style="font:18px ${M}">p99 = 412 ms</div><p style="font-size:13px;line-height:1.5;color:${SLATE}">JetBrains Mono Regular for code, figures in charts, kickers (uppercase, letter-spaced) and footers.</p></div></div>
+<p style="font-size:14px;line-height:1.5;color:${SLATE};margin:18px 0 0">Chinese text: Noto Sans SC, Regular for text and Bold for headings.</p>
 <div style="margin-top:26px;display:flex;gap:28px;align-items:flex-end;border-top:1px solid ${FOG};padding-top:16px">
 <div style="font:600 34px/1.1 ${H}">Slide title 36 px</div><div style="font:18px ${B}">Body 18 px / 1.5</div><div class="mono" style="font-size:12px;letter-spacing:.14em;color:${LAG}">KICKER 12 PX CAPS</div></div>`));
   P.push(page(5, '', sec('04 · SLIDES &amp; DOCUMENTS', 'Grounds, shapes and data', 'Slides are dark; written documents are light.') + `
@@ -137,9 +138,9 @@ ${sw('Signal Red', RED, 'Errors and negative deltas only, never decoration')}
 <li><b>Callouts:</b> square panel, 3 px Lagoon rule on the left.</li>
 <li><b>Footer:</b> the same internal line, repeated on every page, in mono.</li></ul>
 <div style="margin-top:18px;border-left:3px solid ${LAG};padding:8px 14px;background:#fff;font-size:14px;line-height:1.5"><b style="font-family:${H}">Voice.</b> Say what happened, with the number. Never “blazing fast”, “seamless” or “revolutionary”.</div></div></div>`));
-  const ex = (i, t, s) => `<div style="width:340px"><div style="border:1px solid ${SLATE}">${scaled(s, 338)}</div><div class="mono" style="font-size:11px;margin-top:8px;color:${LAG}">${t}</div></div>`;
+  const ex = (i, t, s) => `<div style="display:inline-block;vertical-align:top;width:340px;margin-right:22px"><div style="border:1px solid ${SLATE}">${scaled(s, 338)}</div><div class="mono" style="font-size:11px;margin-top:8px;color:${LAG}">${t}</div></div>`;
   P.push(page(6, '', sec('05 · EXAMPLES', 'Three slides', 'Cover, content with code, and a chart. Copy the structure, not the words.') + `
-<div style="display:flex;gap:22px;margin-top:6px">${ex(1, 'A · COVER', SLIDES[0])}${ex(2, 'B · CONTENT WITH CODE', SLIDES[1])}${ex(3, 'C · CHART', SLIDES[2])}</div>
+<div style="display:block;margin-top:6px;margin-right:-22px;font-size:0">${ex(1, 'A · COVER', SLIDES[0])}${ex(2, 'B · CONTENT WITH CODE', SLIDES[1])}${ex(3, 'C · CHART', SLIDES[2])}</div>
 <p style="font-size:14px;line-height:1.55;margin-top:22px;max-width:900px">Note on all three: Deep Ink ground, amber kicker, one amber highlight, hairline rules, the internal footer, and the lockup (top-left on the cover, bottom-right elsewhere).</p>`));
   const dd = (ok, t, inner, desc) => {
     const c = ok ? LAG : RED;

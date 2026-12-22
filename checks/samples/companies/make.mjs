@@ -2,12 +2,14 @@
 // Writes every sample company's source file and logos from the data in this folder.
 // Usage: node checks/samples/companies/make.mjs [brimmel eskerlune tarvenby hadrevin wrenholt lumaquill]
 // Node's standard library only; Chrome is used here to rasterise logos and print Lumaquill's PDF.
+// When LibreOffice is present, the office samples are also exported to pages.pdf.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { zip, screenshot, printPdf } from './lib/ooxml.mjs';
 import { LOGOS } from './lib/logos.mjs';
+import { findSoffice, exportPdf, WRENHOLT_REPLACEMENTS } from './export.mjs';
 
 const here = import.meta.dirname;
 const args = process.argv.slice(2);
@@ -33,6 +35,24 @@ async function writePptxLike(id) {
   for (const [part, rel] of Object.entries(mod.media)) parts[part] = fs.readFileSync(path.join(dir, rel));
   fs.writeFileSync(path.join(dir, mod.file), zip(parts));
   console.log('wrote', path.join(id, mod.file));
+  return mod;
+}
+
+function exportLibreOffice(id, sourceFile) {
+  const pages = path.join(id, 'pages.pdf');
+  const soffice = findSoffice();
+  if (!soffice) {
+    console.log('skipped LibreOffice export of', pages, '(LibreOffice not found)');
+    return;
+  }
+  exportPdf({
+    soffice,
+    input: path.join(here, id, sourceFile),
+    output: path.join(here, id, 'pages.pdf'),
+    fontDirs: [path.join(here, id, 'fonts')],
+    replacements: id === 'wrenholt' ? WRENHOLT_REPLACEMENTS : [],
+  });
+  console.log('exported', pages);
 }
 
 async function writeLumaquill() {
@@ -59,6 +79,10 @@ async function writeLumaquill() {
 
 for (const id of ids) {
   writeLogos(id);
-  if (id === 'lumaquill') await writeLumaquill();
-  else await writePptxLike(id);
+  if (id === 'lumaquill') {
+    await writeLumaquill();
+  } else {
+    const mod = await writePptxLike(id);
+    exportLibreOffice(id, mod.file);
+  }
 }

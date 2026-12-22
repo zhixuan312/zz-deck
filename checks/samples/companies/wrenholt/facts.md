@@ -69,10 +69,10 @@ Deep wren green with bronze hairlines and nothing else loud; a serif headline fa
 ## Files
 
 - `wrenholt-report.docx`: the document template with its sample content, header and footer parts, styles, theme and logo picture.
-- `pages.pdf`: the four A4 pages as LibreOffice 26.8.3 draws them. Because the named commercial faces have no files, the export uses LibreOffice's fallback faces; its PDF embeds LinuxLibertineG, LinuxLibertineGI, FrankRuhlHofshi-Bold and DejaVuMathTeXGyre-Regular.
+- `pages.pdf`: the five A4 pages as LibreOffice 26.8.3 draws them. The named commercial faces have no files, so the export's replacement table maps them to Liberation Serif, Liberation Sans and Liberation Mono; its PDF embeds LiberationSerif, LiberationSans and LiberationMono.
 - `logo.svg`, `logo.png`.
 - `fonts/SOURCES.md`: the three named commercial faces (no files) and the shared Chinese face `../fonts-han/NotoSerifSC.ttf`.
 - `facts.md`: this document.
 
-`../../make.mjs` writes the docx from the template data, the logo drawing and deterministic zip entries with fixed
+`../make.mjs` writes the docx from the template data, the logo drawing and deterministic zip entries with fixed
 document dates. The file has not been opened in Microsoft Word.

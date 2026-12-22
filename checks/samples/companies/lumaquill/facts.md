@@ -26,7 +26,7 @@ Three open-licence faces, shipped in `fonts/` with their licences and embedded i
 | Body text; italic for subtitles and pull quotes | Source Serif 4 (Regular, Italic, Bold) |
 | Code, numbers in charts, kickers (uppercase, letter-spaced), footers | JetBrains Mono (Regular, Bold) |
 
-The logo wordmark is set in Space Grotesk Medium, lowercase "lumaquill". The theme also names the Chinese face **Noto Sans SC** (east Asian font); its one shared copy is `../fonts-han/NotoSansSC.ttf`.
+The logo wordmark is set in Space Grotesk Medium, lowercase "lumaquill". The Typography page names the Chinese face **Noto Sans SC** (east Asian font); its one shared copy is `../fonts-han/NotoSansSC.ttf`.
 
 ## Grounds, shape, line
 

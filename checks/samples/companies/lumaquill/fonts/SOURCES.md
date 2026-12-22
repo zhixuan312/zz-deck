@@ -8,4 +8,4 @@ Taken from the official repositories on 2026-12-22. Each family is under the SIL
 | Source Serif 4 (text) | `SourceSerif4-Regular.ttf`, `SourceSerif4-Bold.ttf`, `SourceSerif4-It.ttf` | <https://github.com/adobe-fonts/source-serif> (`release` branch, `TTF/SourceSerif4-{Regular,Bold,It}.ttf`) | `OFL-SourceSerif4.md` |
 | JetBrains Mono (code, chart numbers, kickers, footers) | `JetBrainsMono-Regular.ttf`, `JetBrainsMono-Bold.ttf` | <https://github.com/JetBrains/JetBrainsMono> (`fonts/ttf/JetBrainsMono-{Regular,Bold}.ttf`) | `OFL-JetBrainsMono.txt` |
 
-The Chinese face named by the theme, Noto Sans SC, is shared at `../../fonts-han/NotoSansSC.ttf` with licence `../../fonts-han/OFL-NotoSansSC.txt`.
+The Chinese face named on the Typography page, Noto Sans SC, is shared at `../../fonts-han/NotoSansSC.ttf` with licence `../../fonts-han/OFL-NotoSansSC.txt`.
