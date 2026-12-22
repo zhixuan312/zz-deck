@@ -50,7 +50,7 @@ for d in "$S"/packages/deck/assets/templates/*; do
   out="$(zz-deck template check "$d" 2>&1)"; rc=$?; keep "$out"
   if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check'; then echo "ok    $(basename "$d") passes template check"; else echo "FAIL  $(basename "$d") template check: exit $rc, $(printf '%s' "$out" | head -1)"; bad=$((bad+1)); fi
 done
-# Every family preset's accent colours must equal its family.json entry, so no preset can drift from the family.
+# Every family preset's accent and deep/mid/pale colours must equal its family.json entry, so no preset can drift from the family.
 family_bad="$(node -e '
 const fs = require("fs"), path = require("path");
 const root = process.argv[1];
@@ -60,9 +60,12 @@ const pairs = [
   ["material.colors.accent", "pigment"], ["material.colors.focus", "pigment-text"], ["material.colors.mist", "pigment-soft"],
   ["material.colors.part-1", "part-1"], ["material.colors.part-2", "part-2"], ["material.colors.part-3", "part-3"],
   ["material.colors.part-4", "part-4"], ["material.colors.part-line", "part-line"], ["material.colors.whisper", "whisper"],
+  ["material.colors.deep", "deep"], ["material.colors.emphasis", "deep"], ["material.colors.mid", "mid"], ["material.colors.pale", "pale"],
   ["material.shell.bar.focus", "pigment-text"], ["material.shell.bar.mist", "pigment-soft"], ["material.shell.bar.primaryHover", "pigment"],
+  ["material.shell.bar.activeInk", "deep"], ["material.shell.bar.mid", "mid"], ["material.shell.bar.pale", "pale"], ["material.shell.bar.primaryGround", "deep"],
   ["material.shell.doc.accent", "pigment"], ["material.shell.doc.focus", "pigment-text"], ["material.shell.doc.mist", "pigment-soft"],
-  ["material.shell.doc.whisper", "whisper"], ["material.shell.door.wayHover", "pigment-soft"]
+  ["material.shell.doc.whisper", "whisper"], ["material.shell.doc.deep", "deep"], ["material.shell.doc.mid", "mid"], ["material.shell.doc.pale", "pale"], ["material.shell.doc.tileGround", "deep"],
+  ["material.shell.door.wayHover", "pigment-soft"], ["material.shell.door.ground", "deep"], ["material.shell.door.plateInk", "deep"], ["material.shell.door.wayInk", "deep"]
 ];
 const get = (o, p) => p.split(".").reduce((v, k) => v && v[k], o);
 const bad = [];
@@ -80,7 +83,7 @@ for (const name of fs.readdirSync(templates)) {
 }
 console.log(bad.join("; "));
 ' "$S")"
-if [ -z "$family_bad" ]; then echo "ok    every family preset's accent colours equal its family.json entry"; else echo "FAIL  a family preset's accent colours drift from family.json: $(printf '%s' "$family_bad" | cut -c1-300)"; bad=$((bad+1)); fi
+if [ -z "$family_bad" ]; then echo "ok    every family preset's accent and deep/mid/pale colours equal its family.json entry"; else echo "FAIL  a family preset's colours drift from family.json: $(printf '%s' "$family_bad" | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(zz-deck template check "$V/product.en-US/template" 2>&1)"; keep "$out"
 want "the product example template passes template check" "$out" "passes check"
 # The refusal rules, each with its sample template.

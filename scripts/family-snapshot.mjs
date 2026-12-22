@@ -21,8 +21,34 @@ for (const [file, object] of [['brand', brand], ['data/pigments', pigments]]) {
 const { createElement } = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 const render = (component, props) => renderToStaticMarkup(createElement(component, props));
+// The family's OKLCH steps: deep, mid and pale at the same lightness in every hue.
+const linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+const gamma = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+const chromaAndHue = (hex) => {
+  const [r, g, b] = [1, 3, 5].map((i) => linear(parseInt(hex.slice(i, i + 2), 16) / 255));
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const c = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  return [Math.hypot(a, c), Math.atan2(c, a)];
+};
+const oklchHex = (L, C, H) => {
+  const a = C * Math.cos(H), b = C * Math.sin(H);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return '#' + [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s]
+    .map((v) => Math.round(Math.max(0, Math.min(1, gamma(v))) * 255).toString(16).padStart(2, '0')).join('');
+};
+const steps = (pigment) => {
+  const [C, H] = chromaAndHue(pigment), k = Math.min(1, C / 0.085), step = (L, c) => oklchHex(L, c * k, H);
+  return { deep: step(0.43, 0.078), mid: step(0.655, 0.06), pale: step(0.855, 0.03) };
+};
 const keys = { general: 'azurite', zz: brand.family.pigment, ...Object.fromEntries(Object.entries(brand.apps).map(([id, a]) => [id, a.pigment])) };
-export const family = Object.fromEntries(Object.entries(keys).map(([k, v]) => [k, pigments[v]]));
+export const family = Object.fromEntries(Object.entries(keys).map(([k, v]) => [k, { ...pigments[v], ...steps(pigments[v].pigment) }]));
 export const signs = { zz: render(FamilyMark, { size: 56, label: 'ZZ' }) };
 for (const [app, a] of Object.entries(brand.apps)) signs[app] = render(Lockup, { app, size: 56, word: app === 'id' ? 'ID' : a.name, label: a.name });
 const back = render(Icon, { name: 'Back', size: 15 });

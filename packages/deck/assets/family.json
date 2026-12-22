@@ -11,7 +11,10 @@
       "part-3": "#d7e1eb",
       "part-4": "#e8eef3",
       "part-line": "#688aaa",
-      "whisper": "#eff4f9"
+      "whisper": "#eff4f9",
+      "deep": "#295378",
+      "mid": "#7395b4",
+      "pale": "#c0d2e2"
     },
     "zz": {
       "pigment": "#22242a",
@@ -24,7 +27,10 @@
       "part-3": "#dbdfeb",
       "part-4": "#eaedf4",
       "part-line": "#7885ac",
-      "whisper": "#f1f3f9"
+      "whisper": "#f1f3f9",
+      "deep": "#4d5056",
+      "mid": "#8f9096",
+      "pale": "#cecfd2"
     },
     "id": {
       "pigment": "#22242a",
@@ -37,7 +43,10 @@
       "part-3": "#dbdfeb",
       "part-4": "#eaedf4",
       "part-line": "#7885ac",
-      "whisper": "#f1f3f9"
+      "whisper": "#f1f3f9",
+      "deep": "#4d5056",
+      "mid": "#8f9096",
+      "pale": "#cecfd2"
     },
     "fate": {
       "pigment": "#94554d",
@@ -50,7 +59,10 @@
       "part-3": "#ebdcd9",
       "part-4": "#f3eae9",
       "part-line": "#a87871",
-      "whisper": "#f9f2f0"
+      "whisper": "#f9f2f0",
+      "deep": "#753e37",
+      "mid": "#b3837c",
+      "pale": "#e3c8c5"
     },
     "tally": {
       "pigment": "#45764c",
@@ -63,7 +75,10 @@
       "part-3": "#d8e3d9",
       "part-4": "#e9efe9",
       "part-line": "#6d9171",
-      "whisper": "#f0f5f0"
+      "whisper": "#f0f5f0",
+      "deep": "#305b36",
+      "mid": "#789b7c",
+      "pale": "#c3d5c4"
     },
     "liquidity": {
       "pigment": "#167872",
@@ -76,7 +91,10 @@
       "part-3": "#d4e3e2",
       "part-4": "#e6efee",
       "part-line": "#58938d",
-      "whisper": "#eef5f4"
+      "whisper": "#eef5f4",
+      "deep": "#005d58",
+      "mid": "#659d98",
+      "pale": "#bad6d3"
     },
     "aide": {
       "pigment": "#8d5472",
@@ -89,7 +107,10 @@
       "part-3": "#e9dbe2",
       "part-4": "#f2eaee",
       "part-line": "#a3778d",
-      "whisper": "#f8f1f4"
+      "whisper": "#f8f1f4",
+      "deep": "#6f3d58",
+      "mid": "#ad8297",
+      "pale": "#dfc8d3"
     },
     "stack": {
       "pigment": "#6e6c2d",
@@ -102,7 +123,10 @@
       "part-3": "#e0e1d4",
       "part-4": "#edede6",
       "part-line": "#89895d",
-      "whisper": "#f4f4ee"
+      "whisper": "#f4f4ee",
+      "deep": "#555319",
+      "mid": "#949469",
+      "pale": "#d1d1bb"
     },
     "compactor": {
       "pigment": "#835782",
@@ -115,7 +139,10 @@
       "part-3": "#e6dce5",
       "part-4": "#f1ebf0",
       "part-line": "#9b7999",
-      "whisper": "#f7f2f6"
+      "whisper": "#f7f2f6",
+      "deep": "#664066",
+      "mid": "#a584a4",
+      "pale": "#dbc9da"
     },
     "meridian": {
       "pigment": "#666197",
@@ -128,7 +155,10 @@
       "part-3": "#dfdeeb",
       "part-4": "#ececf3",
       "part-line": "#8481aa",
-      "whisper": "#f3f3f9"
+      "whisper": "#f3f3f9",
+      "deep": "#4d4978",
+      "mid": "#8e8cb4",
+      "pale": "#cecde2"
     },
     "wish": {
       "pigment": "#2d785f",
@@ -141,7 +171,10 @@
       "part-3": "#d6e3dd",
       "part-4": "#e7efeb",
       "part-line": "#60937f",
-      "whisper": "#eff5f2"
+      "whisper": "#eff5f2",
+      "deep": "#175d47",
+      "mid": "#6c9d8a",
+      "pale": "#bed6cc"
     },
     "deck": {
       "pigment": "#3e6d97",
@@ -154,7 +187,10 @@
       "part-3": "#d7e1eb",
       "part-4": "#e8eef3",
       "part-line": "#688aaa",
-      "whisper": "#eff4f9"
+      "whisper": "#eff4f9",
+      "deep": "#295378",
+      "mid": "#7395b4",
+      "pale": "#c0d2e2"
     }
   },
   "signs": {
