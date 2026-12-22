@@ -72,7 +72,7 @@ Parcels returned unclaimed each week: 212, 198, 224 and 231.
 ```
 ````
 
-The word after `figure` is the figure's type: `columns`, `bars`, `line`, `stacked`, `grouped`, `waterfall`, `heat`, `scatter`, `radar`, `dots` or `funnel`. The first lines are one sentence that says what the figure shows, with its numbers. It is drawn above the chart and read aloud by a screen reader. The JSON follows, in the same structure the slides use: run `npx zz-deck layouts bars` with a figure type for its structure, and read [Figures](figures.md) for its limits. Every number in a figure also stands in the text or in a table of the same section, with its source. Never draw a number the material does not hold. A sum or a share you work out from the user's own numbers may be shown, with the word "calculated" beside it.
+The word after `figure` is the figure's type: `columns`, `bars`, `grouped`, `stacked`, `line`, `heat`, `waterfall`, `dots`, `scatter`, `funnel`, `radar`, `gantt`, `sequence` or `venn`. The first lines are one sentence that says what the figure shows, with its numbers. It is drawn above the chart and read aloud by a screen reader. The JSON follows, in the same structure the slides use: run `npx zz-deck layouts bars` with a figure type for its structure, and read [Figures](figures.md) for its limits. Every number in a figure also stands in the text or in a table of the same section, with its source. Never draw a number the material does not hold. A sum or a share you work out from the user's own numbers may be shown, with the word "calculated" beside it.
 
 ### The reader's map
 
