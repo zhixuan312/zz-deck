@@ -184,6 +184,7 @@ html:lang(zh) #doc .callout[data-kind=caution]:before{content:"注意"}
 #doc .callout:is([data-kind=warning],[data-kind=caution]){background:var(--doc-shell);box-shadow:inset 3px 0 0 var(--doc-deep)}
 /* A table opens with one firm line: quiet heads, the first cell the name of its row, figures to the right. */
 #doc .doc-table{overflow:auto;border-top:1px solid var(--doc-ink)}
+#doc .doc-table:focus-visible{outline:2px solid var(--doc-accent);outline-offset:4px;border-radius:var(--corner-box)}
 #doc table{border-collapse:collapse;min-width:100%}
 #doc th{font-size:var(--s1);line-height:16px;font-weight:500;color:var(--doc-quiet);text-align:left;vertical-align:bottom;padding:10px 24px 8px 0}
 #doc td{vertical-align:top;padding:10px 24px 10px 0;border-top:1px solid var(--doc-rule)}
@@ -191,6 +192,10 @@ html:lang(zh) #doc .callout[data-kind=caution]:before{content:"注意"}
 #doc td:first-child{font-weight:600}
 #doc :is(th,td).n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 #doc table.keyed :is(td,th):first-child{white-space:nowrap}
+/* A table wider than its column wraps its heads and long words first; if numbers still cannot fit, the box scrolls sideways. */
+#doc .doc-table.wrap :is(th,td){overflow-wrap:anywhere}
+#doc .doc-table.wrap th,#doc .doc-table.wrap th.n{white-space:normal}
+#doc .doc-table.wrap table.keyed :is(td,th):first-child{white-space:normal}
 #doc table.keyed td:first-child code{overflow-wrap:normal;background:none;padding:0}
 #doc .doc-code{border-radius:var(--corner-tile);background:var(--doc-shell);overflow:hidden}
 #doc .doc-code>header{display:flex;align-items:center;justify-content:space-between;padding:4px 4px 0 16px;font:500 var(--s1)/16px var(--sans);color:var(--doc-quiet)}
@@ -380,6 +385,9 @@ mark.note:is(:hover,.open,:focus-visible){background:var(--doc-pale);outline:non
  html.doc #doc :is(.cite,.sec-kicker,.doc-code>header){display:none}
  html.doc #doc .doc-table{overflow:visible}
  html.doc #doc table{font-size:8.5pt}
+ html.doc #doc :is(th,td){font-size:8.5pt;line-height:1.35;overflow-wrap:anywhere}
+ html.doc #doc :is(th,td).n{white-space:normal}
+ html.doc #doc table.keyed td:first-child{white-space:normal}
  html.doc #doc th{min-width:0!important}
  html.doc #doc .form-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
 }

@@ -1,7 +1,7 @@
 /* Two ways in. When the file carries a document, a page before the cover offers it and the slides.
    The document view has three places: the whole document as a tree (#map, left), its text (#doc), and what belongs to
    the section being read (#side, right). */
-let view='deck',docY=0,entered=false,door=null,D=null;
+let view='deck',docY=0,entered=false,door=null,D=null,fitTables=()=>{};
 // The document keeps its panel as the reader last had it. The slides always open alone: the slide is the point.
 const pref={doc:null};
 function remember(){if(view==='doc'&&root.clientWidth>=1000)pref.doc={open:!side.hidden,tab}}
@@ -57,8 +57,11 @@ if(doc){
   const minutes=Math.max(1,Math.ceil(words(doc.textContent))),size=tops.map(h=>cardOf(h).textContent.length),mins=tops.map(h=>Math.max(1,Math.round(words(cardOf(h).textContent))));
   for(const t of $$('table',doc)){
     const rows=$$('tr',t);
-    $$('th',t).forEach((th,j)=>{const n=Math.max(...rows.map(r=>r.cells[j]?.textContent.length||0));th.style.minWidth=n>400?'clamp(12em,42cqw,24em)':n>140?'clamp(9em,28cqw,16em)':n>48?'clamp(7em,18cqw,11em)':n>16?'clamp(4.5em,11cqw,7em)':'';if(!j&&n<=30)t.classList.add('keyed')});
+    $$('th',t).forEach((th,j)=>{const n=Math.max(...rows.map(r=>r.cells[j]?.textContent.length||0));th.style.minWidth=n>400?'clamp(12em,42cqw,24em)':n>140?'clamp(9em,28cqw,16em)':n>48?'clamp(7em,18cqw,11em)':n>16?'clamp(4.5em,11cqw,7em)':'';th.dataset.minw=th.style.minWidth;if(!j&&n<=30)t.classList.add('keyed')});
   }
+  // A table that is wider than its column wraps its heads and long words before it scrolls: if it fits after wrapping, it takes no scroll.
+  fitTables=()=>{for(const t of $$('table',doc)){const box=t.closest('.doc-table');if(!box)continue;box.classList.remove('wrap');for(const th of $$('th',t))th.style.minWidth=th.dataset.minw||'';if(t.getBoundingClientRect().width>box.clientWidth+.5){box.classList.add('wrap');for(const th of $$('th',t))th.style.minWidth=''}}};
+  fitTables();addEventListener('resize',fitTables);if(document.fonts?.ready)document.fonts.ready.then(fitTables);
   // Words like "section 6" open the section they name, when the document numbers its sections.
   const numbered=new Map;
   for(const h of outline){const m=name.get(h).match(/^(\d+[a-z]?)[.)、:：]?(?=\s)/i);if(m&&!numbered.has(m[1].toLowerCase()))numbered.set(m[1].toLowerCase(),h)}
@@ -293,7 +296,7 @@ function setView(v){
   else{
     const p=v==='doc'?pref.doc??{open:true,tab:'contents'}:{open:false};
     if(p.open&&root.clientWidth>=1000){side.hidden=false;fit();panel(p.tab)}
-    if(v==='doc'){D.figures();scrollTo(0,docY);D.track()}
+    if(v==='doc'){fitTables();D.figures();scrollTo(0,docY);D.track()}
     else{
       mark(at,false);reveal();
       if(left==='reading'||!entered&&upright())setMode('reading',at);

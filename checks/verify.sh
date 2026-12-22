@@ -179,6 +179,48 @@ table_look "$V/look-chosen-table" chosen
 out="$(zz-deck deck build "$V/table-slide.html" --lang en-US --template "$V/look-chosen-table" --out "$V/chosen-table.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ]; then out="$(zz-deck deck check "$V/chosen-table.html" 2>&1)"; rc=$?; keep "$out"; fi
 if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF 'Contrast: Words are #999999 on #ffffff, 2.8:1, under 4.5:1: "Work".' && ! printf '%s' "$out" | grep -qF 'Their pair: words are #999999 on #ffffff'; then echo "ok    a chosen table-header pair under the standard is still flagged"; else echo "FAIL  chosen table-header pair: exit $rc, got: $(printf '%s' "$out" | grep -E 'Contrast|Their pair|flagged|Not run|refused' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+# A seven-column table with long headers wraps in the document at 1180 and 820 wide and on paper, and passes check in both languages.
+mkdir -p "$V/doc-table7"
+cat > "$V/doc-table7/article.md" <<'EOF'
+# Seven measured columns
+
+## Quarterly reliability
+
+A table of seven columns with long headers.
+
+| Quarter | Median failover time | Automated recovery share | Pageable on-call alerts each month | Planned maintenance without unplanned failure | Customer-reported incidents per thousand | Training sessions completed by teams |
+|---|---|---|---|---|---|---|
+| Q1 2026 | 41 seconds | 48 percent | 610 alerts | 94.2 percent | 12.4 incidents | 14 sessions |
+| Q2 2026 | 33 seconds | 61 percent | 420 alerts | 96.0 percent | 9.8 incidents | 18 sessions |
+| Q3 2026 | 19 seconds | 79 percent | 260 alerts | 97.4 percent | 7.1 incidents | 21 sessions |
+| Q4 2026 | 9 seconds | 92 percent | 140 alerts | 98.6 percent | 4.9 incidents | 26 sessions |
+EOF
+cat > "$V/doc-table7/article.zh.md" <<'EOF'
+# 七列数据
+
+## 季度可靠性
+
+一张七列、表头较长的表格。
+
+| 季度 | 故障切换时间的中位数 | 自动恢复所占比例 | 每月需要人工响应的告警数量 | 计划内维护且未发生意外故障的比例 | 每千名客户报告的事件数 | 已完成培训的团队场次 |
+|---|---|---|---|---|---|---|
+| 2026 年第一季度 | 41 秒 | 48% | 610 次 | 94.2% | 12.4 起 | 14 场 |
+| 2026 年第二季度 | 33 秒 | 61% | 420 次 | 96.0% | 9.8 起 | 18 场 |
+| 2026 年第三季度 | 19 秒 | 79% | 260 次 | 97.4% | 7.1 起 | 21 场 |
+| 2026 年第四季度 | 9 秒 | 92% | 140 次 | 98.6% | 4.9 起 | 26 场 |
+EOF
+cat > "$V/doc-table7/slides.html" <<'EOF'
+<section class="slide" data-slide-id="table7" data-chapter="Table" aria-label="Quarterly reliability">
+<header class="head"><h2>Quarterly reliability</h2></header>
+<div class="stage"><div class="copy"><p>Seven columns, every header and cell visible.</p></div></div>
+</section>
+EOF
+for l in en-US zh-CN; do
+  f="$V/doc-table7/article.md"; [ "$l" = zh-CN ] && f="$V/doc-table7/article.zh.md"
+  out="$(zz-deck deck build "$V/doc-table7/slides.html" --doc "$f" --lang $l --out "$V/doc-table7/$l.html" 2>&1)"; rc=$?; keep "$out"
+  if [ "$rc" -eq 0 ]; then out="$(zz-deck deck check "$V/doc-table7/$l.html" 2>&1)"; rc=$?; keep "$out"; fi
+  if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'All 1 pass' && ! printf '%s' "$out" | grep -q 'Fit:'; then echo "ok    a 7-column document table with long headers passes check in $l"; else echo "FAIL  7-column document table $l: exit $rc, got: $(printf '%s' "$out" | grep -E 'Fit:|flagged|Not run|error|refused' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+done
 # template read: hostile files, refusals, pages and the valid fixture.
 T="$S/checks/samples/templates"
 readref() { # name file expected
