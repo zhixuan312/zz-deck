@@ -1,0 +1,86 @@
+<section class="slide" data-slide-id="cover" data-chapter="问题" data-ground="paper" aria-label="让 AI agent 先接一线工单">
+<div class="stage"><div class="cover">
+<p class="eyebrow" data-sign>客户服务</p>
+<h1>让 AI agent<br>先接一线工单</h1>
+<p class="lede">在三类客服工单上做六周试点。</p>
+<p class="meta"><span>客服团队</span><span>决策提案</span><span>虚构样例</span></p>
+</div></div>
+<aside class="notes" hidden><p>在座各位都听过“我们回复慢”。今天讲的是背后的数字、11 月做的一次测试，以及一个决定。</p></aside>
+</section>
+
+<section class="slide" data-slide-id="part-problem" data-chapter="问题" data-ground="mist" aria-label="现在是什么情况？">
+<div class="stage"><div class="section"><span class="no">01</span><h1>现在是什么情况？</h1></div></div>
+<aside class="notes" hidden><p>客服团队有 14 人，周一到周五 9:00 到 18:00 上班。每张工单都要等其中一人来回复。</p></aside>
+</section>
+
+<section class="slide" data-slide-id="wait" data-chapter="问题" aria-label="第一次回复要等九小时">
+<header class="head"><h2>第一次回复要等九小时</h2></header>
+<div class="stage"><div class="split split--even"><div class="copy"><p class="figure-no">9<small>小时</small></p><p class="lede">是人工第一次回复的等待时间中位数。有一半客户等得更久。</p></div><div class="rows"><div class="row row--pair"><h3>24,000 张</h3><p>季度内的工单</p></div><div class="row row--pair"><h3>41%</h3><p>在工作时间以外到达，要等 14 小时</p></div><div class="row row--pair"><h3>3.9 分</h3><p>工单关闭后的满意度，满分 5 分</p></div></div></div></div>
+<p class="source">来源：<a href="#/doc/21-客户等九小时才收到第一次回复">2.1 客户等九小时才收到第一次回复</a> · 实测，客服系统，2026 年 7 月至 9 月</p>
+<aside class="notes" hidden><p>第一次回复指人工发出的第一条消息，不是自动回执。</p></aside>
+</section>
+
+<section class="slide" data-slide-id="answered" data-chapter="问题" aria-label="三张工单里有两张，问的是已有答案的问题">
+<header class="head"><h2>三张工单里有两张，问的是已有答案的问题</h2></header>
+<div class="stage"><div class="split"><div class="copy"><p class="figure-no">65<small>%</small></p><p class="lede">的工单属于答案已经写好的三类。</p><p>订单状态、账户与登录、产品咨询。</p></div><figure class="fig" data-fig="dots" aria-label="100 个圆点，其中 65 个实心：属于答案已经写好的三类的工单。"><script type="application/json">{"value":65,"total":100,"cols":20}</script></figure></div></div>
+<p class="source">来源：<a href="#/doc/22-大多数工单问的是我们已经写好答案的问题">2.2 大多数工单问的是我们已经写好答案的问题</a> · 实测，2026 年 7 月至 9 月；65% 为计算值</p>
+<aside class="notes" hidden><p>对这些工单，回复的人是到订单记录或帮助中心里把答案查出来，再重新写一遍。</p></aside>
+</section>
+
+<section class="slide" data-slide-id="part-proposal" data-chapter="方案" data-ground="mist" aria-label="怎样缩短等待？">
+<div class="stage"><div class="section"><span class="no">02</span><h1>怎样缩短等待？</h1></div></div>
+</section>
+
+<section class="slide" data-slide-id="options" data-chapter="方案" aria-label="加人也回不了夜里的工单">
+<header class="head"><h2>加人也回不了夜里的工单</h2></header>
+<div class="stage"><div class="options"><div class="option "><p class="label">以前的做法</p><h3>再招四个人</h3><div><p class="label">第一次回复</p><p>大约 6 小时</p></div><div><p class="label">晚上和周末</p><p>等到早上</p></div><div><p class="label">需要什么</p><p>四个人，招聘三个月</p></div></div><div class="option on"><p class="label">我们建议</p><h3>agent 先回答</h3><div><p class="label">第一次回复</p><p>5 分钟以内</p></div><div><p class="label">晚上和周末</p><p>立即回复</p></div><div><p class="label">需要什么</p><p>一名工程师，六周</p></div></div></div></div>
+<p class="source">来源：<a href="#/doc/3-缩短等待的三种办法">3. 缩短等待的三种办法</a> · 估计值；自己开发需要三名工程师投入四个月</p>
+<aside class="notes" hidden><p>自己开发是第三种办法。那样要过四个月才知道客户接不接受 agent。试点六周就能告诉我们。</p></aside>
+</section>
+
+<section class="slide" data-slide-id="types" data-chapter="方案" aria-label="agent 从它答得好的三类工单开始">
+<header class="head"><h2>agent 从它答得好的三类工单开始</h2></header>
+<div class="stage"><div class="split"><div class="copy"><p class="figure-no">85<small>%</small></p><p class="lede">的草稿可以原样发出：进入试点的三类，300 份里有 255 份。</p></div><table class="table table--fill table--data"><thead><tr><th>类型</th><th class="n">季度工单</th><th class="n">每 100 份可用</th></tr></thead><tbody><tr><th>订单状态</th><td class="n">8,160</td><td class="n">93</td></tr><tr><th>账户与登录</th><td class="n">3,840</td><td class="n">86</td></tr><tr><th>产品咨询</th><td class="n">3,600</td><td class="n">76</td></tr><tr><th>退货与退款</th><td class="n">5,520</td><td class="n">41</td></tr><tr><th>投诉</th><td class="n">2,880</td><td class="n">12</td></tr></tbody></table></div></div>
+<p class="source">来源：<a href="#/doc/41-回放测试里agent-答得好的是三类工单">4.1 回放测试里，agent 答得好的是三类工单</a> · 回放测试，2026 年 11 月；85% 为计算值</p>
+<aside class="notes" hidden><p>回放测试用了 500 张已关闭的工单，每类 100 张。两名资深客服都认为可以原样发出的草稿，算作可用。退货、退款和投诉仍然由人工回复。</p></aside>
+</section>
+
+<section class="slide" data-slide-id="part-pilot" data-chapter="试点" data-ground="mist" aria-label="怎样稳妥地试？">
+<div class="stage"><div class="section"><span class="no">03</span><h1>怎样稳妥地试？</h1></div></div>
+</section>
+
+<section class="slide" data-slide-id="pilot" data-chapter="试点" aria-label="影子报告出来之前，agent 不回复任何客户">
+<header class="head"><h2>影子报告出来之前，agent 不回复任何客户</h2></header>
+<div class="stage"><figure class="fig" data-fig="gantt" aria-label="从 2027 年 1 月 11 日起按周排列的工作。影子模式里 agent 起草两周，不发出任何回复。之后从 1 月 25 日起先回复订单状态，2 月 1 日起加上账户与登录，2 月 8 日起加上产品咨询。每个工作日由人工每 10 条抽读 1 条。影子报告在 1 月 22 日交付，2 月 26 日做决定。"><script type="application/json">{"cols":["1/11","1/18","1/25","2/1","2/8","2/15","2/22"],"rows":[["影子模式",0,2,"只起草不发出",1],["订单状态",2,4,"34% 的工单"],["账户与登录",3,3,"16%"],["产品咨询",4,2,"15%"],["每日抽读",2,4,"每 10 条读 1 条"],["报告与决定",6,1,"2/26"]],"gates":[[1.57,"影子报告"]]}</script></figure></div>
+<p class="source">来源：<a href="#/doc/5-试点六周先跑影子模式">5. 试点六周，先跑影子模式</a> · 提案</p>
+<aside class="notes" hidden><p>某一类工单的草稿在影子模式里每 100 份至少有 75 份被原样发出，这一类才上线。没有达到的留在影子模式。</p></aside>
+</section>
+
+<section class="slide" data-slide-id="risks" data-chapter="试点" aria-label="三个信号告诉我们什么时候停">
+<header class="head"><h2>三个信号告诉我们什么时候停</h2></header>
+<div class="stage"><table class="table table--fill"><thead><tr><th>可能发生什么</th><th>什么时候行动</th><th>怎么做</th><th>负责人</th></tr></thead><tbody><tr><th>agent 答错</th><td>每日抽读发现每 100 条里有 2 条或更多答错</td><td>这一类退回影子模式，直到原因修复</td><td>客&#8288;服&#8288;主&#8288;管</td></tr><tr><th>回答里出现其他客户的数据</th><td>出现一例</td><td>一小时内停用 agent，并通知相关客户</td><td>安&#8288;全&#8288;主&#8288;管</td></tr><tr><th>客户想找人工</th><td>客户提出一次，怎么说都算</td><td>连同之前说过的全部内容转过去；工作时间内 15 分钟内回复</td><td>当&#8288;班&#8288;组&#8288;长</td></tr></tbody></table></div>
+<p class="source">来源：<a href="#/doc/7-三个风险各有信号和负责人">7. 三个风险，各有信号和负责人</a></p>
+</section>
+
+<section class="slide" data-slide-id="measures" data-chapter="试点" aria-label="成功的标准：几分钟内回复，满意度不下降">
+<header class="head"><h2>成功的标准：几分钟内回复，满意度不下降</h2></header>
+<div class="stage"><div class="split"><div class="copy"><p class="figure-no">5<small>分钟</small></p><p class="lede">是第一次回复时间中位数的目标，在试点最后两周测量。基线是 9 小时。</p></div><table class="table table--fill table--data"><thead><tr><th>指标</th><th class="n">基线</th><th class="n">目标</th></tr></thead><tbody><tr><th>第一次回复，中位数</th><td class="n">9 小时</td><td class="n on">5 分钟以内</td></tr><tr><th>无需人工就解决</th><td class="n">0%</td><td class="n">70% 以上</td></tr><tr><th>每日抽读中答错</th><td class="n">不适用</td><td class="n">低于 2%</td></tr><tr><th>满意度，满分 5 分</th><td class="n">3.9</td><td class="n">不低于 3.9</td></tr></tbody></table></div></div>
+<p class="source">来源：<a href="#/doc/6-四项指标决定试点成不成">6. 四项指标决定试点成不成</a> · 基线为实测，目标为提案</p>
+<aside class="notes" hidden><p>无需人工就解决，指客户既没有要求人工，也没有在三天内再次来信。</p></aside>
+</section>
+
+<section class="slide" data-slide-id="part-decision" data-chapter="决定" data-ground="mist" aria-label="我们请求什么？">
+<div class="stage"><div class="section"><span class="no">04</span><h1>我们请求什么？</h1></div></div>
+</section>
+
+<section class="slide" data-slide-id="ask" data-chapter="决定" aria-label="请批准从 1 月 11 日开始的六周试点">
+<header class="head"><h2>请批准从 1 月 11 日开始的六周试点</h2></header>
+<div class="stage"><div class="timeline"><div class="on"><p class="when num">1 月 11 日</p><h3>开始</h3><p>影子模式：agent 起草，人工发出</p></div><div class=""><p class="when num">1 月 22 日前</p><h3>影子报告</h3><p>各类工单有多少份草稿被原样发出</p></div><div class=""><p class="when num">1 月 25 日</p><h3>agent 先回复</h3><p>从这一天起，每周上线一类</p></div><div class=""><p class="when num">2 月 26 日</p><h3>决定</h3><p>第 6 节的四项指标：扩大、调整或停止</p></div></div></div>
+<p class="source">来源：<a href="#/doc/8-我们请求批准六周试点">8. 我们请求批准六周试点</a>、<a href="#/doc/9-三件我们还不知道的事">9. 三件我们还不知道的事</a> · 提案，日期都在 2027 年</p>
+<aside class="notes" hidden><p>还不知道的事：客户接不接受实时回答，有多少人一上来就要求人工，以及 agent 在全部工单量下的费用。</p></aside>
+</section>
+
+<section class="slide" data-slide-id="close" data-chapter="决定" aria-label="让 agent 先回答">
+<div class="stage"><div class="statement"><h1>让 agent 先回答</h1><p class="lede">六周，三类工单，从 2027 年 1 月 11 日开始</p></div></div>
+<p class="source">来源：<a href="#/doc/8-我们请求批准六周试点">8. 我们请求批准六周试点</a> · 提案</p>
+</section>

@@ -22,6 +22,7 @@ From the repository root:
 - `sh scripts/gen.sh` builds the package and every sample into `out/`.
 - `node checks/parity.mjs` builds the 2.5.1 reference from commit `a369df4` and compares the commands and files of the new `zz-deck` against it.
 - `node scripts/family-snapshot.mjs <brand checkout>` rewrites `packages/deck/assets/family.json` from a brand checkout; the path is required and has no default.
+- `node scripts/sample-set.mjs --out <dir> [--pack <zz-deck tarball>]` installs zz-deck from the packed tarball (or builds and packs this tree), then builds, checks with shots and proves the agreed sample in `checks/samples/sample-set/` in our look and the six company looks in zh-CN and en-US (14 decks), writes `<dir>/manifest.json` with relative paths, origins and check results, and exits non-zero unless every deck passes; run it through `browser-slot.mjs`.
 
 The packaged commands (`node packages/deck/dist/cli.js <command>` or `npx zz-deck <command>` once installed):
 
