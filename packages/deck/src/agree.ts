@@ -250,3 +250,115 @@ export function agree(pages: string, entries: { number: number; id: string | nul
   lines.push(limit);
   return [lines, out];
 }
+
+// Figure labels: the words a figure draws must stand in the document's figure of the same type in the section the slide cites.
+interface FigureLabels { kind: string; labels: string[] }
+
+function labelStrings(value: unknown, out: string[] = []): string[] {
+  if (typeof value === 'string') {
+    if (value.trim()) out.push(value);
+  } else if (Array.isArray(value)) {
+    for (const item of value) labelStrings(item, out);
+  } else if (value && typeof value === 'object') {
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      if (['id', 'from', 'to', 'sides', 'via'].includes(key)) continue;
+      labelStrings(item, out);
+    }
+  }
+  return out;
+}
+
+export function labelAgree(pages: string, entries: { number: number; id: string | null }[], cites: [number, string][], document: Document): [string[], Finding[]] {
+  interface LabelSlide { figures: FigureLabels[] }
+  class SlideLabels extends HTMLParser {
+    slides: LabelSlide[] = [];
+    private now: LabelSlide | null = null;
+    private kind: string | null = null;
+    private json: string | null = null;
+    constructor(content: string) {
+      super();
+      this.feed(content);
+      this.close();
+    }
+    override handle_starttag(tag: string, attrs: Attr[]): void {
+      const a: Record<string, string | null> = {};
+      for (const [k, v] of attrs) a[k] = v;
+      const classes = splitWhitespace(a.class ?? '');
+      if (tag === 'section' && classes.includes('slide')) this.slides.push(this.now = { figures: [] });
+      if (this.now && tag === 'figure' && classes.includes('fig')) { this.kind = a['data-fig'] ?? ''; this.json = null; }
+      if (this.now && this.kind !== null && tag === 'script' && a.type === 'application/json') this.json = '';
+    }
+    override handle_endtag(tag: string): void {
+      if (!this.now) return;
+      if (tag === 'script' && this.json !== null && this.kind !== null) {
+        try { this.now.figures.push({ kind: this.kind, labels: [...new Set(labelStrings(pyJsonLoads(this.json)))] }); } catch { /* skip */ }
+        this.json = null;
+      }
+      if (tag === 'figure') this.kind = null;
+      if (tag === 'section') this.now = null;
+    }
+    override handle_data(data: string): void {
+      if (this.json !== null) this.json += data;
+    }
+  }
+  const slides = new SlideLabels(pages).slides;
+  const docLabels = new Map<string, Map<string, Set<string>>>();
+  const addDoc = (anchor: string, kind: string, labels: string[]): void => {
+    let kinds = docLabels.get(anchor);
+    if (!kinds) docLabels.set(anchor, kinds = new Map());
+    let set = kinds.get(kind);
+    if (!set) kinds.set(kind, set = new Set());
+    for (const label of labels) set.add(label);
+  };
+  const stack: [number, string][] = [];
+  for (const part of document.parts) {
+    if (part[0] === 'h') {
+      while (stack.length && stack[stack.length - 1]![0] >= part[1]) stack.pop();
+      stack.push([part[1], part[3]]);
+    } else if (part[0] === 'figure') {
+      const labels = [...new Set(labelStrings(part[3]))];
+      for (const [, anchor] of stack) addDoc(anchor, part[1], labels);
+    }
+  }
+  const names = new Map(document.headings.map((h) => [h[2], h[1]]));
+  interface LabelFinding extends Finding { label: string; kind: string }
+  const findings: LabelFinding[] = [];
+  let compared = 0, cited = 0;
+  const total = Math.min(entries.length, slides.length);
+  for (let idx = 0; idx < total; idx++) {
+    const entry = entries[idx]!, slide = slides[idx]!;
+    const anchors = cites.filter(([n]) => n === entry.number).map(([, a]) => a);
+    if (!anchors.length) continue;
+    cited += 1;
+    const namesOf = [...new Set(anchors)].map((a) => `"${names.get(a) ?? a}"`).join(', ') || 'the document';
+    for (const figure of slide.figures) {
+      const known = new Set<string>();
+      for (const anchor of anchors) for (const label of docLabels.get(anchor)?.get(figure.kind) ?? []) known.add(label);
+      for (const label of figure.labels) {
+        compared += 1;
+        if (known.has(label)) continue;
+        findings.push({ n: entry.number, id: entry.id ?? '', value: label, places: ['figure'], cites: namesOf, elsewhere: '', label, kind: figure.kind });
+      }
+    }
+  }
+  if (!findings.length) return [[], []];
+  const by = new Map<number, LabelFinding[]>();
+  for (const f of findings) {
+    const group = by.get(f.n);
+    if (group) group.push(f); else by.set(f.n, [f]);
+  }
+  const lines = [`Labels: ${by.size} slide${by.size !== 1 ? 's' : ''} carr${by.size !== 1 ? 'y' : 'ies'} a figure label that the section it cites does not have. `
+    + 'Change the slide, change the document, or cite the section that holds the label.'];
+  for (const [n, group] of by) {
+    const one = (f: LabelFinding): string => `"${f.label}" (${f.kind} figure)`;
+    const say = group.length <= 3
+      ? group.slice(0, -1).map(one).join(', ') + (group.length > 1 ? ' and ' : '') + one(group[group.length - 1]!) + ` ${group.length === 1 ? 'is' : 'are'} not in ${group[0]!.cites}.`
+      : `${group.length} figure labels (${[...new Set(group.map((f) => f.kind))].join(', ')} figure) are not in ${group[0]!.cites}: `
+        + group.slice(0, 8).map((f) => `"${f.label}"`).join(', ') + (group.length > 8 ? ` and ${group.length - 8} more` : '') + '.';
+    group[0]!.say = say;
+    lines.push(`  ${String(n).padStart(2, '0')}  ${group[0]!.id}  ${say}`);
+  }
+  lines.push(`${compared} labels on ${cited} slide${cited !== 1 ? 's' : ''} were compared.`);
+  const out = [...by.values()].map((group) => group[0]!);
+  return [lines, out];
+}

@@ -9,7 +9,7 @@ import {
   htmlEscape, htmlUnescape, isFile, pyJsonDumps, pyJsonLoads, pyPathJoin, pyResolve, splitWhitespace,
 } from './py.ts';
 import { PAYLOAD, meta } from './config.ts';
-import { agree, type Finding } from './agree.ts';
+import { agree, labelAgree, type Finding } from './agree.ts';
 
 export interface BuildArgs {
   slides: string;
@@ -337,6 +337,8 @@ export function build(args: BuildArgs): void {
   const about: Record<string, unknown> = document ? { doc: { title: document.title, file: path.basename(document.path) } } : {};
   const [said, unmatched]: [string[], Finding[]] = document ? agree(pages, entries, parsed.cites, document) : [[], []];
   if (unmatched.length) about.numbers = unmatched.map((f) => ({ n: f.n, id: f.id, say: f.say }));
+  const [labelSaid, labelFindings]: [string[], Finding[]] = document ? labelAgree(pages, entries, parsed.cites, document) : [[], []];
+  if (labelFindings.length) about.labels = labelFindings.map((f) => ({ n: f.n, id: f.id, say: f.say }));
   const write = (outPath: string, body: string, audience: boolean) => {
     const manifest = { name: args.title, version: meta().version, slides: entries, audience, ...about };
     const metaJson = pyJsonDumps(manifest, { ensureAscii: false }).replaceAll('<', '\\u003c');
@@ -359,6 +361,7 @@ export function build(args: BuildArgs): void {
       + `${countWord(document.code, 'code block')}, ${countWord(document.figures, 'figure')}, ${countWord(document.pictures, 'picture')}. The file opens on a page that offers both.`);
     console.log(document.report().join('\n'));
     console.log(said.join('\n'));
+    if (labelSaid.length) console.log(labelSaid.join('\n'));
   }
   console.log(`Then: npx zz-deck deck check ${args.out} --shots ${path.join(path.dirname(args.out), 'shots')}`);
 }
