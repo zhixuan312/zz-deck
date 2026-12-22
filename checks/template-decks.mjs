@@ -65,7 +65,7 @@ fs.mkdirSync(OUT, { recursive: true });
 const companyDirs = fs.existsSync(SAMPLES)
   ? fs.readdirSync(SAMPLES, { withFileTypes: true }).filter((e) => e.isDirectory() && fs.existsSync(path.join(SAMPLES, e.name, 'facts.md'))).map((e) => path.join(SAMPLES, e.name)).sort()
   : [];
-let totalDecks = 0, totalPass = 0, totalFlagged = 0, looks = 0;
+let totalDecks = 0, totalPass = 0, totalFlagged = 0, totalNotRun = 0, looks = 0;
 const failures = [];
 for (const dir of companyDirs) {
   const id = path.basename(dir);
@@ -98,8 +98,13 @@ for (const dir of companyDirs) {
       if (r.status === 0 && c && c.flagged === 0) { totalPass++; console.log(`${id} ${lang} ${kind}: pass`); }
       else {
         const flags = flagsOf(r.out);
-        totalFlagged += c ? c.flagged : 1;
-        console.log(`${id} ${lang} ${kind}: ${c ? `${c.flagged} flagged, ${c.pass} pass` : 'check did not run'}`);
+        if (!c || /^Not run:/m.test(r.out)) {
+          totalNotRun++;
+          console.log(`${id} ${lang} ${kind}: check did not run`);
+        } else {
+          totalFlagged += c.flagged;
+          console.log(`${id} ${lang} ${kind}: ${c.flagged} flagged, ${c.pass} pass`);
+        }
         for (const f of flags) console.log(`    ${f}`);
         if (!flags.length) console.log(`    ${r.out.trim().split('\n').slice(0, 4).join('\n    ')}`);
         failures.push(`${id} ${lang} ${kind}`);
@@ -116,13 +121,18 @@ for (const dir of companyDirs) {
     if (r.status === 0 && c && c.flagged === 0) { totalPass++; console.log(`${id} ${lang} cover: pass`); }
     else {
       const flags = flagsOf(r.out);
-      totalFlagged += c ? c.flagged : 1;
-      console.log(`${id} ${lang} cover: ${c ? `${c.flagged} flagged, ${c.pass} pass` : 'check did not run'}`);
+      if (!c || /^Not run:/m.test(r.out)) {
+        totalNotRun++;
+        console.log(`${id} ${lang} cover: check did not run`);
+      } else {
+        totalFlagged += c.flagged;
+        console.log(`${id} ${lang} cover: ${c.flagged} flagged, ${c.pass} pass`);
+      }
       for (const f of flags) console.log(`    ${f}`);
       if (!flags.length) console.log(`    ${r.out.trim().split('\n').slice(0, 4).join('\n    ')}`);
       failures.push(`${id} ${lang} cover`);
     }
   }
 }
-console.log(`total: ${looks} looks, ${totalDecks} decks, ${totalPass} pass, ${totalFlagged} flagged`);
+console.log(`total: ${looks} looks, ${totalDecks} decks, ${totalPass} pass, ${totalFlagged} flagged, ${totalNotRun} not run`);
 process.exitCode = looks && failures.length === 0 ? 0 : 1;

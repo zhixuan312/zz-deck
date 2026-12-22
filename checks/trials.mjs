@@ -244,7 +244,7 @@ function summaryLine(r) {
   if (r.status === 'skipped') return `${head}: skipped (${r.reason})`;
   if (r.status === 'error') return `${head}: error ${r.setupError}`;
   if (r.status === 'asked' || r.status === 'no deck') return `${head}: ${r.status} (deck none, pass ${r.pass ? 'yes' : 'no'})`;
-  const check = r.check ? `${r.check.ok ? 'pass' : `exit ${r.check.exitCode}`} [${counts(r.surfaces?.surfaces ?? r.surfaces)}]` : 'no check';
+  const check = r.check ? `${r.check.notRun ? 'not run' : r.check.ok ? 'pass' : `exit ${r.check.exitCode}`} [${counts(r.surfaces?.surfaces ?? r.surfaces)}]` : 'no check';
   const reader = r.reader ? ` reader ${r.reader.answers ? Object.entries(r.reader.answers).map(([k, v]) => `${k}:${v.answer}`).join(' ') : 'unparsed'}` : '';
   return `${head}: deck ${r.deck} check ${check} pictures ${r.pictures} article ${r.article ?? 'none'}${reader}`;
 }
@@ -331,7 +331,7 @@ async function runTrials(argv) {
             const check = cli(project, ['deck', 'check', path.join(runDir, 'deck.html'), '--shots', shots], { timeout: 300000 });
             const checkText = `$ zz-deck deck check ${entry.deck} --shots pictures\n${check.stdout || ''}${check.stderr || ''}\n--- exit ${check.status ?? 'none'}${check.error ? ` (${check.error.message})` : ''} ---\n`;
             fs.writeFileSync(path.join(runDir, 'check.txt'), checkText, 'utf8');
-            entry.check = { exitCode: check.status, ok: check.status === 0, output: 'check.txt' };
+            entry.check = { exitCode: check.status, ok: check.status === 0, notRun: /^Not run:/m.test(checkText), output: 'check.txt' };
             entry.pictures = fs.existsSync(shots)
               ? fs.readdirSync(shots).filter((f) => f.endsWith('.png') && !f.startsWith('sheet-') && !['opening.png', 'document.png'].includes(f)).length
               : 0;

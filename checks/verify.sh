@@ -5,6 +5,19 @@
 S="$(cd "$(dirname "$0")/.." && pwd)"; V="$S/out/verify"; rm -rf "$V"; mkdir -p "$V/bin"; cd "$V" || exit 1; bad=0; allout=""
 # zz-deck is the package bin built in packages/deck/dist.
 printf '#!/bin/sh\nexec node "%s/packages/deck/dist/cli.js" "$@"\n' "$S" > "$V/bin/zz-deck"; chmod +x "$V/bin/zz-deck"; PATH="$V/bin:$PATH"; export PATH
+# The real browser the checks use: the fake browsers below fail once and then hand the next launch to it.
+REAL_BROWSER="${DECK_BROWSER:-}"
+if [ -z "$REAL_BROWSER" ]; then
+  for c in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" "/Applications/Chromium.app/Contents/MacOS/Chromium" "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"; do
+    if [ -x "$c" ]; then REAL_BROWSER="$c"; break; fi
+  done
+fi
+if [ -z "$REAL_BROWSER" ]; then
+  for n in google-chrome google-chrome-stable chromium chromium-browser microsoft-edge brave-browser chrome; do
+    c="$(command -v "$n" 2>/dev/null || true)"
+    if [ -n "$c" ]; then REAL_BROWSER="$c"; break; fi
+  done
+fi
 want() { if printf '%s' "$2" | grep -q -- "$3"; then echo "ok    $1"; else echo "FAIL  $1: wanted \"$3\", got: $(printf '%s' "$2" | tail -3 | cut -c1-300)"; bad=$((bad+1)); fi; }
 keep() { allout="$allout$1
 "; }
@@ -205,18 +218,50 @@ cat > "$V/fake-sandbox-chrome" <<'EOF'
 #!/bin/sh
 echo "$*" >> "$0.log"
 case " $* " in
-  *" --no-sandbox "*) printf '%s\n' '<!doctype html><script id="deck-report">{"slides":[{"n":1,"id":"a","bad":[]}],"sections":[],"figures":[],"document":false}</script>'; exit 0 ;;
+  *" --no-sandbox "*) exec "$ZZ_TEST_REAL_BROWSER" "$@" ;;
 esac
 printf '%s\n' 'FATAL:content/browser/zygote_host/zygote_host_impl_linux.cc:145] No usable sandbox!' >&2
 exit 134
 EOF
 chmod +x "$V/fake-sandbox-chrome"
 rm -f "$V/fake-sandbox-chrome.log"
-out="$(DECK_BROWSER="$V/fake-sandbox-chrome" zz-deck deck check "$V/talk.en-US/talk.html" 2>&1)"; rc=$?; keep "$out"
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'Chrome has no usable sandbox here, so this check ran without it.' && [ "$(grep -c . "$V/fake-sandbox-chrome.log")" -eq 2 ] && ! sed -n '1p' "$V/fake-sandbox-chrome.log" | grep -q -- '--no-sandbox' && sed -n '2p' "$V/fake-sandbox-chrome.log" | grep -q -- '--no-sandbox'; then echo "ok    deck check retries once without the sandbox on No usable sandbox and says so"; else echo "FAIL  deck check sandbox retry: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300), log: $(tr '\n' '|' < "$V/fake-sandbox-chrome.log" | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(ZZ_TEST_REAL_BROWSER="$REAL_BROWSER" DECK_BROWSER="$V/fake-sandbox-chrome" zz-deck deck check "$V/talk.en-US/talk.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'Chrome has no usable sandbox here, so this check ran without it.' && [ "$(grep -c . "$V/fake-sandbox-chrome.log")" -eq 2 ] && ! sed -n '1p' "$V/fake-sandbox-chrome.log" | grep -q -- '--no-sandbox' && sed -n '2p' "$V/fake-sandbox-chrome.log" | grep -q -- '--no-sandbox' && ! printf '%s' "$out" | grep -q 'gave no report the first time'; then echo "ok    deck check retries once without the sandbox on No usable sandbox and says so"; else echo "FAIL  deck check sandbox retry: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300), log: $(tr '\n' '|' < "$V/fake-sandbox-chrome.log" | cut -c1-300)"; bad=$((bad+1)); fi
 rm -f "$V/fake-sandbox-chrome.log"
-out="$(DECK_BROWSER="$V/fake-sandbox-chrome" zz-deck deck check "$V/talk.zh-CN/talk.html" 2>&1)"; rc=$?; keep "$out"
+out="$(ZZ_TEST_REAL_BROWSER="$REAL_BROWSER" DECK_BROWSER="$V/fake-sandbox-chrome" zz-deck deck check "$V/talk.zh-CN/talk.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF '这里的 Chrome 没有可用的沙箱，所以这次检查在没有沙箱的情况下运行。' && [ "$(grep -c . "$V/fake-sandbox-chrome.log")" -eq 2 ]; then echo "ok    deck check prints the zh-CN sandbox line for a zh-CN deck"; else echo "FAIL  deck check zh sandbox line: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+# A launch that gives no report (Chrome exited cleanly after a display warning) is retried once at once; the second launch gives the report.
+cat > "$V/fake-flaky-chrome" <<'EOF'
+#!/bin/sh
+echo "$*" >> "$0.log"
+if [ "$(grep -c . "$0.log")" -eq 1 ]; then
+  printf '%s\n' '[1:2:1223/000000.000000:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670' >&2
+  exit 0
+fi
+exec "$ZZ_TEST_REAL_BROWSER" "$@"
+EOF
+chmod +x "$V/fake-flaky-chrome"
+rm -f "$V/fake-flaky-chrome.log"
+out="$(ZZ_TEST_REAL_BROWSER="$REAL_BROWSER" DECK_BROWSER="$V/fake-flaky-chrome" zz-deck deck check "$V/talk.en-US/talk.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'Chrome gave no report the first time, so the check ran again.' && printf '%s' "$out" | grep -q 'All [0-9]* pass' && [ "$(grep -c . "$V/fake-flaky-chrome.log")" -eq 2 ]; then echo "ok    deck check retries once when Chrome gives no report and says so"; else echo "FAIL  deck check no-report retry: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300), log lines: $(grep -c . "$V/fake-flaky-chrome.log")"; bad=$((bad+1)); fi
+rm -f "$V/fake-flaky-chrome.log"
+out="$(ZZ_TEST_REAL_BROWSER="$REAL_BROWSER" DECK_BROWSER="$V/fake-flaky-chrome" zz-deck deck check "$V/talk.zh-CN/talk.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'Chrome 第一次没有给出结果，所以检查又运行了一次。' && [ "$(grep -c . "$V/fake-flaky-chrome.log")" -eq 2 ]; then echo "ok    deck check prints the zh-CN no-report retry line for a zh-CN deck"; else echo "FAIL  deck check zh no-report retry: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+# A page that never writes its report and a page whose script never yields each end at the launch limit as Not run, after one retry.
+cat > "$V/log-browser" <<'EOF'
+#!/bin/sh
+echo "$*" >> "$0.log"
+exec "$ZZ_TEST_REAL_BROWSER" "$@"
+EOF
+chmod +x "$V/log-browser"
+printf '%s\n' '<!doctype html><html lang="en-US"><body><p>not a deck</p></body></html>' > "$V/blank.html"
+rm -f "$V/log-browser.log"
+out="$(DECK_CHECK_LIMIT_MS=3000 DECK_BROWSER="$V/log-browser" ZZ_TEST_REAL_BROWSER="$REAL_BROWSER" zz-deck deck check "$V/blank.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF 'Chrome gave no report the first time, so the check ran again.' && printf '%s' "$out" | grep -q 'Not run:' && printf '%s' "$out" | grep -q 'opened the file and it gave no report' && [ "$(grep -c . "$V/log-browser.log")" -eq 2 ]; then echo "ok    a page that never writes a report ends as Not run at the launch limit, not a hang"; else echo "FAIL  blank page limit: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300), log lines: $(grep -c . "$V/log-browser.log" 2>/dev/null || echo 0)"; bad=$((bad+1)); fi
+printf '%s\n' '<!doctype html><html lang="en-US"><body><script>while(true){}</script></body></html>' > "$V/busy.html"
+rm -f "$V/log-browser.log"
+out="$(DECK_CHECK_LIMIT_MS=3000 DECK_BROWSER="$V/log-browser" ZZ_TEST_REAL_BROWSER="$REAL_BROWSER" zz-deck deck check "$V/busy.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF 'Chrome gave no report the first time, so the check ran again.' && printf '%s' "$out" | grep -q 'Not run:' && printf '%s' "$out" | grep -q 'opened the file and it gave no report' && [ "$(grep -c . "$V/log-browser.log")" -eq 2 ]; then echo "ok    a page whose script never yields ends as Not run at the launch limit, not a hang"; else echo "FAIL  busy page limit: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300), log lines: $(grep -c . "$V/log-browser.log" 2>/dev/null || echo 0)"; bad=$((bad+1)); fi
 cat > "$V/fake-broken-chrome" <<'EOF'
 #!/bin/sh
 echo "$*" >> "$0.log"
@@ -226,7 +271,7 @@ EOF
 chmod +x "$V/fake-broken-chrome"
 rm -f "$V/fake-broken-chrome.log"
 out="$(DECK_BROWSER="$V/fake-broken-chrome" zz-deck deck check "$V/talk.en-US/talk.html" 2>&1)"; rc=$?; keep "$out"
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'Not run:' && printf '%s' "$out" | grep -qF 'FATAL:content/browser/browser_main_loop.cc:999] Something else broke' && [ "$(grep -c . "$V/fake-broken-chrome.log")" -eq 1 ]; then echo "ok    another startup failure keeps Not run with Chrome's first stderr line and is not retried"; else echo "FAIL  deck check other startup failure: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'Not run:' && printf '%s' "$out" | grep -qF 'Chrome gave no report the first time, so the check ran again.' && printf '%s' "$out" | grep -qF 'FATAL:content/browser/browser_main_loop.cc:999] Something else broke' && [ "$(grep -c . "$V/fake-broken-chrome.log")" -eq 2 ]; then echo "ok    a second failure keeps Not run with Chrome's first stderr line and a non-zero exit"; else echo "FAIL  deck check second failure: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
 cat > "$V/fake-pages-chrome" <<'EOF'
 #!/bin/sh
 echo "$*" >> "$0.log"

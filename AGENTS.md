@@ -72,7 +72,7 @@ The full statement, with R4 and the one list of capabilities, is in `docs/spec.m
 - `node checks/uprightways.mjs <deck-with-document.html> [chromium|webkit]`: every way to a slide on a phone held upright, and whether the column stays the one view after each.
 - `sh checks/release.sh`: in a throwaway clone with a local bare remote, runs `scripts/release.mjs --dry-run` through every refusal (dirty tree, branch other than master, bad version form, lower version, existing tag, empty `## [Unreleased]`, non-fast-forward `release-deck`) and a good case, then a real release with `ZZ_RELEASE_SKIP_WAIT=1` and checks the commit, tag, `release-deck` and changelog. `ZZ_RELEASE_SKIP_WAIT=1` is used only by this check to skip the registry and GitHub Release wait.
 
-A browser check needs a local Chrome-family browser or Playwright's browsers. `check` uses a Chrome, Chromium, Edge or Brave already on the machine (or the path in `DECK_BROWSER`); the `.mjs` checks use Playwright's browsers through the root `package.json` dev dependency.
+A browser check needs a local Chrome-family browser or Playwright's browsers. `check` uses a Chrome, Chromium, Edge or Brave already on the machine (or the path in `DECK_BROWSER`); each launch has an upper bound of 180 seconds (`DECK_CHECK_LIMIT_MS` overrides it for a test), and when a launch passes the limit it ends as Not run rather than waiting on. The `.mjs` checks use Playwright's browsers through the root `package.json` dev dependency.
 
 ## Release
 

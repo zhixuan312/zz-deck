@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { CliExit, fail } from './fail.ts';
 import { htmlUnescape, isFile, pyResolve } from './py.ts';
@@ -51,18 +51,148 @@ function browser(): string | null {
 type HeadlessRun = ReturnType<typeof spawnSync>;
 const outputText = (x: unknown): string => Buffer.isBuffer(x) ? x.toString('utf8') : typeof x === 'string' ? x : '';
 const stderrText = (run: HeadlessRun): string => outputText(run.stderr);
-const firstStderrLine = (run: HeadlessRun): string => stderrText(run).split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? '';
-const noSandboxFailure = (run: HeadlessRun): boolean => (run.status !== 0 || run.signal !== null) && /No usable sandbox/.test(stderrText(run));
+// Chrome prints the debugging address it was asked to open on stderr; that line is not a fault to show the person.
+const firstStderrLine = (stderr: string): string => stderr.split(/\r?\n/).map((line) => line.trim()).find((line) => Boolean(line) && !/^DevTools listening on /.test(line)) ?? '';
+type FailureFields = { status: number | null; signal: NodeJS.Signals | null; stderr: string };
+const noSandboxFailure = (run: FailureFields): boolean => (run.status !== 0 || run.signal !== null) && /No usable sandbox/.test(run.stderr);
+const isRoot = (): boolean => typeof process.getuid === 'function' && process.getuid() === 0;
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+interface ReportRun extends FailureFields {
+  report: string | null;
+  error?: string;
+}
+
+/**
+ * Open a deck with ?report in headless Chrome over the DevTools protocol and wait for a state: the report is in the
+ * page, or Chrome has exited. No fixed time decides when to stop: under load the page takes as long as it takes.
+ * The launch ends only after Chrome has closed, so its profile folder can be removed cleanly.
+ */
+function reportLaunch(exe: string, profile: string, url: string, size: [number, number], noSandbox: boolean): Promise<ReportRun> {
+  const args = ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
+    `--user-data-dir=${profile}`, `--window-size=${size[0]},${size[1]}`, '--remote-debugging-port=0', 'about:blank'];
+  if (noSandbox || isRoot()) args.unshift('--no-sandbox');
+  return new Promise<ReportRun>((resolve) => {
+    const child = spawn(exe, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    let status: number | null = null;
+    let signal: NodeJS.Signals | null = null;
+    let report: string | null = null;
+    let closed = false;
+    let resolved = false;
+    let stopping: { error?: string } | null = null;
+    let ws: WebSocket | null = null;
+    let nextId = 1;
+    const pending = new Map<number, { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void }>();
+    let portReady: ((u: string) => void) | null = null;
+    let portFailed: ((e: Error) => void) | null = null;
+    const configured = Number(process.env.DECK_CHECK_LIMIT_MS);
+    const limitMs = Number.isFinite(configured) && configured > 0 ? configured : 180000;
+    const timer = setTimeout(() => finish(), limitMs);
+    const resolveRun = (error?: string): void => {
+      if (resolved) return;
+      resolved = true;
+      clearTimeout(timer);
+      resolve({ status, signal, stderr, report, error });
+    };
+    const finish = (error?: string): void => {
+      if (stopping || resolved) return;
+      stopping = { error };
+      for (const p of pending.values()) p.reject(new Error('the browser closed the page'));
+      pending.clear();
+      try { ws?.close(); } catch { /* already closed */ }
+      if (closed) { resolveRun(error); return; }
+      try { child.kill('SIGKILL'); } catch { /* already gone */ }
+    };
+    child.on('error', (e: Error) => {
+      if (child.pid === undefined) closed = true;
+      finish(e.message);
+    });
+    child.stderr.on('data', (d: Buffer) => {
+      stderr += d.toString('utf8');
+      const m = /DevTools listening on (ws:\/\/\S+)/.exec(stderr);
+      if (m && portReady) { const done = portReady; portReady = null; portFailed = null; done(m[1]!); }
+    });
+    child.on('exit', (code, sig) => { status = code; signal = sig; });
+    child.on('close', (code, sig) => {
+      status = code; signal = sig;
+      closed = true;
+      if (portFailed) { const failPort = portFailed; portReady = null; portFailed = null; failPort(new Error('the browser exited')); }
+      if (stopping) resolveRun(stopping.error);
+      else finish();
+    });
+    const run = async (): Promise<void> => {
+      const wsUrl = await new Promise<string>((resolveUrl, rejectUrl) => {
+        const m = /DevTools listening on (ws:\/\/\S+)/.exec(stderr);
+        if (m) { resolveUrl(m[1]!); return; }
+        if (closed || stopping) { rejectUrl(new Error('the browser exited')); return; }
+        portReady = resolveUrl;
+        portFailed = rejectUrl;
+      });
+      const host = /ws:\/\/[^/]+/.exec(wsUrl)![0];
+      let target: string | null = null;
+      while (!closed && !stopping && !target) {
+        try {
+          const list = await (await fetch(`http://${host.slice(5)}/json/list`)).json() as { type: string; webSocketDebuggerUrl?: string }[];
+          target = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)?.webSocketDebuggerUrl ?? null;
+        } catch { /* keep waiting */ }
+        if (!target) await sleep(50);
+      }
+      if (closed || stopping) return;
+      if (!target) throw new Error('the browser opened no page');
+      const socket = new WebSocket(target);
+      ws = socket;
+      await new Promise<void>((resolveOpen, rejectOpen) => {
+        socket.addEventListener('open', () => resolveOpen());
+        socket.addEventListener('error', () => rejectOpen(new Error('cannot speak to the browser')));
+      });
+      socket.addEventListener('message', (ev: MessageEvent) => {
+        const msg = JSON.parse(String(ev.data)) as { id?: number; result?: Record<string, unknown>; error?: { message?: string } };
+        if (msg.id === undefined) return;
+        const p = pending.get(msg.id);
+        if (!p) return;
+        pending.delete(msg.id);
+        if (msg.error) p.reject(new Error(msg.error.message ?? 'browser error')); else p.resolve(msg.result ?? {});
+      });
+      socket.addEventListener('close', () => {
+        for (const p of pending.values()) p.reject(new Error('the browser closed the page'));
+        pending.clear();
+      });
+      const send = (method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> => new Promise((resolveSend, rejectSend) => {
+        if (closed || stopping || socket.readyState !== WebSocket.OPEN) { rejectSend(new Error('the browser closed the page')); return; }
+        const id = nextId++;
+        pending.set(id, { resolve: resolveSend, reject: rejectSend });
+        socket.send(JSON.stringify({ id, method, params }));
+      });
+      await send('Page.enable', {});
+      await send('Page.navigate', { url });
+      for (;;) {
+        if (closed || stopping) return;
+        const r = await send('Runtime.evaluate', {
+          expression: "(() => { const e = document.getElementById('deck-report'); return e ? e.textContent : null; })()",
+          returnByValue: true,
+        });
+        if (closed || stopping) return;
+        const value = (r.result as { value?: unknown } | undefined)?.value;
+        if (typeof value === 'string') { report = value; finish(); return; }
+        await sleep(100);
+      }
+    };
+    run().catch((e: unknown) => { if (!closed && !stopping) finish(e instanceof Error ? e.message : String(e)); });
+  });
+}
 
 function headless(exe: string, profile: string, url: string, size: [number, number], state: { noSandbox: boolean; retried: boolean }, ...flags: string[]): HeadlessRun {
   const run = (noSandbox: boolean): HeadlessRun => {
     const cmd = ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
       `--user-data-dir=${profile}`, `--window-size=${size[0]},${size[1]}`, '--virtual-time-budget=12000', ...flags, url];
-    if (noSandbox || (typeof process.getuid === 'function' && process.getuid() === 0)) cmd.unshift('--no-sandbox');
+    if (noSandbox || isRoot()) cmd.unshift('--no-sandbox');
     return spawnSync(exe, cmd, { timeout: 180000, maxBuffer: 256 * 1024 * 1024 });
   };
-  let result = run(state.noSandbox || (typeof process.getuid === 'function' && process.getuid() === 0));
-  if (noSandboxFailure(result) && !state.noSandbox && !(typeof process.getuid === 'function' && process.getuid() === 0)) {
+  let result = run(state.noSandbox || isRoot());
+  const fields = (r: HeadlessRun): FailureFields => ({ status: r.status, signal: r.signal, stderr: stderrText(r) });
+  if (noSandboxFailure(fields(result)) && !state.noSandbox && !isRoot()) {
     state.noSandbox = true;
     state.retried = true;
     result = run(true);
@@ -79,18 +209,24 @@ function notRun(reason: string): never {
   throw new CliExit('', 2);
 }
 
-function sandboxLine(file: string): string {
-  let zh = false;
+function isZh(file: string): boolean {
   try {
     const fd = fs.openSync(file, 'r');
     try {
       const buf = Buffer.alloc(65536);
       const n = fs.readSync(fd, buf, 0, buf.length, 0);
       const m = /<html[^>]*\blang\s*=\s*["']([^"']+)["']/i.exec(buf.subarray(0, n).toString('utf8'));
-      zh = !!m && m[1]!.trim().toLowerCase().startsWith('zh');
+      return !!m && m[1]!.trim().toLowerCase().startsWith('zh');
     } finally { fs.closeSync(fd); }
-  } catch { /* English when the file cannot be read yet */ }
-  return zh ? '这里的 Chrome 没有可用的沙箱，所以这次检查在没有沙箱的情况下运行。' : 'Chrome has no usable sandbox here, so this check ran without it.';
+  } catch { /* English when the file cannot be read yet */ return false; }
+}
+
+function sandboxLine(file: string): string {
+  return isZh(file) ? '这里的 Chrome 没有可用的沙箱，所以这次检查在没有沙箱的情况下运行。' : 'Chrome has no usable sandbox here, so this check ran without it.';
+}
+
+function retryLine(file: string): string {
+  return isZh(file) ? 'Chrome 第一次没有给出结果，所以检查又运行了一次。' : 'Chrome gave no report the first time, so the check ran again.';
 }
 
 interface BadItem extends Array<string> { 0: string; 1: string }
@@ -98,7 +234,7 @@ interface SlideReport { n: number; id: string; bad: BadItem[] }
 interface SectionReport { name: string; anchor: string | null; bad: BadItem[] }
 interface Report { slides: SlideReport[]; sections?: SectionReport[]; errors?: string[]; figures?: { say: string; bad: string }[]; document?: boolean }
 
-export function check(args: { file: string; shots?: string }): void {
+export async function check(args: { file: string; shots?: string }): Promise<void> {
   const file = pyResolve(args.file);
   if (!isFile(file)) fail(`Cannot find ${args.file}. Build it first.`);
   const exe = browser();
@@ -108,21 +244,36 @@ export function check(args: { file: string; shots?: string }): void {
   const base = pathToFileURL(file).href;
   const state = { noSandbox: false, retried: false };
   try {
-    let run: HeadlessRun;
-    try {
-      run = headless(exe, profile, base + '?report', [1440, 810], state, '--dump-dom');
-      if (run.error) throw run.error;
-    } catch (e) {
-      notRun(`${exe} did not finish. ${e instanceof Error ? e.message : String(e)}`);
+    let launches = 0;
+    let reportRetried = false;
+    const attempt = async (noSandbox: boolean): Promise<ReportRun> => {
+      launches++;
+      return reportLaunch(exe, profile, base + '?report', [1440, 810], noSandbox);
+    };
+    let run = await attempt(state.noSandbox || isRoot());
+    for (;;) {
+      if (run.report !== null || launches >= 2) break;
+      if (noSandboxFailure(run) && !state.noSandbox && !isRoot()) {
+        state.noSandbox = true;
+        state.retried = true;
+        run = await attempt(true);
+        continue;
+      }
+      if (!reportRetried) {
+        reportRetried = true;
+        console.log(retryLine(file));
+        run = await attempt(state.noSandbox || isRoot());
+        continue;
+      }
+      break;
     }
-    const stdout = (run.stdout as Buffer).toString('utf8');
-    const found = /<script[^>]*id="deck-report"[^>]*>(.*?)<\/script>/s.exec(stdout);
-    if (!found) {
-      const line = firstStderrLine(run);
+    if (run.report === null) {
+      if (run.error) notRun(`${exe} did not finish. ${run.error}`);
+      const line = firstStderrLine(run.stderr);
       notRun(`${path.basename(exe)} opened the file and it gave no report.${line ? ` Chrome said: ${line}${/[.!?]$/.test(line) ? '' : '.'}` : ''} Build the file again with this package, then check it.`);
     }
     if (state.retried) console.log(sandboxLine(file));
-    const report = JSON.parse(htmlUnescape(found![1]!)) as Report;
+    const report = JSON.parse(htmlUnescape(run.report)) as Report;
     const notes = ['Fill', 'Mark', 'Number', 'Label', 'Contrast note'];
     const slides = report.slides;
     const flagged = slides.filter((s) => s.bad.some(([name]) => !notes.includes(name)));
@@ -200,6 +351,6 @@ export function check(args: { file: string; shots?: string }): void {
     const bad = flagged.length > 0 || sections.length > 0 || broken.length > 0 || (report.errors?.length ?? 0) > 0;
     throw new CliExit('', bad ? 1 : 0);
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }

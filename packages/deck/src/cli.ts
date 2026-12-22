@@ -283,7 +283,7 @@ function commandSkill(global: boolean): void {
   cliLog(`To follow it now, read ${skill} and the references beside it: it says how to build what was asked and when it is done.`);
 }
 
-function deckCommand(rest: string[]): void {
+async function deckCommand(rest: string[]): Promise<void> {
   if (rest[0] === '--') rest = rest.slice(1);
   if (!rest.length) { cliLog(DECK_HELP); throw new CliExit('', 1); }
   if (rest[0] === '--help' || rest[0] === '-h') { cliLog(DECK_HELP); return; }
@@ -327,7 +327,7 @@ function deckCommand(rest: string[]): void {
     const a = parseArgs(args, { '--shots': 'value' });
     if (a.help) { cliLog('usage: zz-deck deck check [-h] [--shots DIR] file'); return; }
     requirePos(a.pos, 1, 'file');
-    check({ file: a.pos[0]!, shots: a.values['--shots'] as string | undefined });
+    await check({ file: a.pos[0]!, shots: a.values['--shots'] as string | undefined });
     return;
   }
   cliError(`zz-deck: unknown command "deck ${step}"\n\n${DECK_HELP}`);
@@ -342,7 +342,7 @@ async function main(argv: string[]): Promise<void> {
   const command = argv[0]!;
   const rest = argv.slice(1);
   if (command === 'deck') {
-    deckCommand(rest);
+    await deckCommand(rest);
     return;
   }
   if (command === 'layouts') {
