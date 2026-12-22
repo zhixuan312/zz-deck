@@ -1,0 +1,7 @@
+- Eskerlune · New paths for the 2027 season · partner briefing, January 2027
+- Three new hut-to-hut walks for 2027: Hengill traverse, Iceland (6 days, 74 km, from £1,840); Arrochar horseshoe, Scotland (5 days, 58 km, from £1,290); Stubai high path, Austria (7 days, 81 km, from £2,060).
+- Our guides walked each route twice before it entered the programme; every group stays at eight walkers and two guides.
+- Each route runs three times in its first season, nine departures in all, for 72 walkers.
+- Prices include every hut night and meal in a shared room; luggage travels ahead on all but two days.
+- Partner places are held until 31 March 2027; 32 of the 72 first-season places are reserved for partners.
+- Ask: confirm partner allocations by 31 March 2027.

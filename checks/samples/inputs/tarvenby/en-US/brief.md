@@ -1,0 +1,7 @@
+- Tarvenby Logistics · Network Review 2026 · Q3 operations update, 14 October 2026
+- Container dwell at Port Halden fell to 2.4 days in Q3, down from 3.1 days in Q2.
+- Cross-dock productivity reached 38 pallets per labour hour against a target of 35.
+- On-time delivery to stores was 96.2% across 1,140 weekly routes; fleet utilisation held at 82%.
+- Pallets moved are up 9% year on year; the Q4 forecast is 2.05 million pallets, with a peak week of 172,400 pallets in week 47.
+- Four actions for the winter peak: a second Tolland shift from week 44, moving chilled lines from Marrow to Brenmouth, pre-booking 40 trailers at Halden Yard, and reviewing slotting for the 200 fastest-moving SKUs.
+- Ask: approve the four winter actions and the Tolland second shift.

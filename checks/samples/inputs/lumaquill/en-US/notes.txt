@@ -1,0 +1,11 @@
+reliability briefing prep q1 2027
+failover median 41s q1 / 33s q2 / 19s q3 / 9s q4 - down 78%
+1,240 production clusters, 86 customers (q4)
+auto failover 92% of recoveries q4 vs 48% q1
+pageable alerts 610/mo q1 -> 140/mo q4
+planned maintenance 98.6% no unplanned failover q4
+remaining manual clusters: 96 - why? customer policy / old config? plan waves q1+q2
+risks: false failover, split brain, multi-region - canary + maintenance freeze
+availability 99.98% q4? support tickets -34%? keep numbers simple
+code panel idea: promote replica SQL... keep it short
+ask: extend to all by end q2 2027 - target median <10s, auto >=95%, alerts <100/mo

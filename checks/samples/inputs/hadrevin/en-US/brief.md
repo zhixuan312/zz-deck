@@ -1,0 +1,7 @@
+- Hadrevin · Q3 2026 project status review · Steering Committee, 14 October 2026
+- Portfolio: 14 active projects across 9 manufacturing clients; 11 Green, 2 Amber and 1 Red at 30 September.
+- Contract value under delivery £23.4 million; Q3 revenue £5.1 million against a plan of £5.4 million.
+- Three ERP go-lives completed in September at Atlas, Delta phase 1 and Fjord pilot; 1,150 users trained in 64 sessions; 212 interfaces migrated.
+- Project Cobalt (warehouse management) is 45% complete with 61% of budget used and is Red; Ember is Amber at 82% complete with 91% of budget used.
+- Hypercare was extended by two weeks at one site with 17 open defects, 4 critical; the regression test cycle fell from 9 days to 4 days with automation on 5 projects.
+- Ask: approve the Cobalt and Ember recovery plans and a re-baseline at the November board.

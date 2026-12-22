@@ -1,0 +1,13 @@
+steering prep 14 oct - numbers from PMO 30 sep
+14 active projects, 9 clients - 11 G 2 A 1 R
+CV 23.4m under delivery; Q3 rev 5.1m vs plan 5.4m - miss 0.3m
+three ERP go-lives sept: Atlas, Delta phase 1, Fjord pilot - all in cutover windows
+1150 users trained 64 sessions; 212 interfaces migrated
+Cobalt WMS 45% complete / 61% budget - RED - 5 weeks behind - handheld scanners + label printers late from supplier - phased go-live by storage zone? new date at next steering
+Ember UAT 82% / 91% budget - AMBER - go-live Nov, UAT finish mid-Nov
+hypercare +2 weeks one site - 17 open defects, 4 critical
+regression 9 days -> 4 days, automation on 5 projects
+consultant utilisation 86% vs 82% target - 6 open roles, 2 offers accepted starts Nov
+CSAT 4.2 / 5 (Q2 4.0) 38 responses
+change requests 46 raised / 31 approved / 9 rejected / 6 pending; approved value 0.9m, 0.3m not invoiced
+ask: approve recovery plans + re-baseline Nov board

@@ -1,0 +1,7 @@
+- Brimmel Oat Co. · Spring at the breakfast table · range and doorstep review, March 2027
+- Weekly doorstep deliveries rose 41%, from 69,000 cartons in September to 97,000 in February.
+- Everyday Oat is bought by 8 in 10 subscribing households; Barista Oat passed Choc Oat in November.
+- Seven in ten households reorder before the last carton runs out; most order on Sunday for Tuesday.
+- One in four new subscribers heard about Brimmel over the fence; the returnable crate is why.
+- Parents ask for a smaller carton that fits a lunchbox.
+- Proposal: a four-week trial of a 500 ml Everyday Oat lunchbox carton in two districts on the Tuesday round, targeting 600 extra cartons a week.

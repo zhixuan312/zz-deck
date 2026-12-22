@@ -1,0 +1,7 @@
+- Wrenholt Private Bank · Strategic Allocation Review 2027 · Investment memorandum for the Harrowgate Family Foundation
+- Portfolio value: £412.0 million as at 30 November 2026.
+- Proposed shifts: global equities +3.0 pp to 41.0%, inflation-linked bonds +2.0 pp to 8.0%, real assets +2.0 pp to 12.0%.
+- Funded by investment-grade bonds -1.0 pp to 26.0%, private markets -2.0 pp to 8.0% and cash -4.0 pp to 5.0%.
+- Proposed values: global equities £168.9m, inflation-linked bonds £33.0m, real assets £49.4m, cash £20.6m.
+- Keep liquidity above 5% and review the allocation at the next scheduled committee.
+- Ask: approve the proposed strategic allocation at the Investment Committee meeting.
