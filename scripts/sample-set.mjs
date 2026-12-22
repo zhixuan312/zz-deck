@@ -141,7 +141,7 @@ try {
           if (!noteKinds.has(m[1]) && !/^Their pair/.test(m[1])) flags.push(clean(`${m[1]}: ${m[2]}`));
           continue;
         }
-        m = /^\s+\u00a7\s+.+?\s+([A-Za-z][A-Za-z ]*):\s+(.*)$/.exec(line);
+        m = /^\s+\u00a7\s+.*?\s{2}([A-Za-z][A-Za-z ]*):\s+(.*)$/.exec(line);
         if (m) { flags.push(clean(`${m[1]}: ${m[2]}`)); continue; }
       }
       if (/^\s+The file raised a script error:/.test(line) || /^\s+A figure in the document could not be drawn:/.test(line)) {
@@ -236,6 +236,13 @@ try {
         const proved = zz(['template', 'proof', path.join(OUT, look.folder), '--lang', lang, '--out', proof], { timeout: 600000 });
         if (proved.status !== 0) throw new Error(`${look.id} ${lang}: template proof failed: ${clean(proved.out.trim().slice(-500))}`);
         entry.proof = rel(proof);
+      }
+      const handout = path.join(shotsDir, 'handout.pdf');
+      if (fs.existsSync(handout)) {
+        // Chrome stamps the PDF with the second it made it; a fixed stamp keeps every file except pictures byte-identical.
+        const pdf = fs.readFileSync(handout).toString('latin1');
+        const fixed = pdf.replace(/D:\d{14}[+-]\d{2}'\d{2}'/g, "D:20261222000000+00'00'");
+        if (fixed !== pdf) fs.writeFileSync(handout, Buffer.from(fixed, 'latin1'));
       }
       const shots = fs.existsSync(shotsDir)
         ? fs.readdirSync(shotsDir, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => rel(path.join(shotsDir, e.name))).sort()
