@@ -77,7 +77,70 @@ slides.forEach((s,i)=>{
 const textRects=el=>{const out=[],w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;while(n=w.nextNode()){if(!n.textContent.trim()||n.parentElement.closest('script,style,.notes,svg'))continue;const r=document.createRange();r.selectNodeContents(n);const b=r.getBoundingClientRect();if(b.width)out.push([n.parentElement,b])}return out};
 const rgb=c=>{const m=c.match(/[\d.]+/g);return m?[+m[0],+m[1],+m[2],m[3]===undefined?1:+m[3]]:[0,0,0,0]};
 const lum=c=>{const a=c.slice(0,3).map(v=>(v/=255)<=.03928?v/12.92:((v+.055)/1.055)**2.4);return .2126*a[0]+.7152*a[1]+.0722*a[2]};
-function ground(el){let acc=[255,255,255];const st=[];let top=null;for(let n=el;n&&n!==stage;n=n.parentElement){const c=rgb(getComputedStyle(n).backgroundColor);if(c[3]>0)st.push(c);if(c[3]===1){top=n;break}}for(const c of st.reverse())acc=acc.map((v,i)=>c[i]*c[3]+v*(1-c[3]));if(top&&top.classList?.contains('slide')){const r=el.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;for(const sh of $$(':scope>.tpl-shape',top)){const b=sh.getBoundingClientRect();if(cx<b.left||cx>b.right||cy<b.top||cy>b.bottom)continue;const c=rgb(getComputedStyle(sh).backgroundColor);if(c[3]>0)acc=acc.map((v,i)=>c[i]*c[3]+v*(1-c[3]))}}return acc}
+const picData=new WeakMap();
+const over=(acc,c)=>{const a=c[3];return a<=0?acc.slice(0,3):[0,1,2].map(i=>c[i]*a+acc[i]*(1-a))};
+function picPixel(img,cx,cy){
+  const iw=img.naturalWidth||0,ih=img.naturalHeight||0;if(!iw||!ih)return null;
+  const b=img.getBoundingClientRect();if(!b.width||!b.height)return null;
+  const fit=getComputedStyle(img).objectFit;
+  const s=fit==='contain'?Math.min(b.width/iw,b.height/ih):Math.max(b.width/iw,b.height/ih);
+  const dw=iw*s,dh=ih*s,ox=b.left+(b.width-dw)/2,oy=b.top+(b.height-dh)/2;
+  const px=(cx-ox)/s,py=(cy-oy)/s;if(px<0||py<0||px>=iw||py>=ih)return null;
+  let rec=picData.get(img);
+  if(!rec){
+    try{
+      const k=Math.min(1,512/Math.max(iw,ih)),cw=Math.max(1,Math.round(iw*k)),ch=Math.max(1,Math.round(ih*k));
+      const cv=document.createElement('canvas');cv.width=cw;cv.height=ch;const ctx=cv.getContext('2d',{willReadFrequently:true});ctx.drawImage(img,0,0,cw,ch);
+      rec={ctx,cw,ch};picData.set(img,rec);
+    }catch{return null}
+  }
+  try{
+    const sx=px*rec.cw/iw,sy=py*rec.ch/ih;
+    const x0=Math.max(0,Math.min(rec.cw-1,Math.round(sx))),y0=Math.max(0,Math.min(rec.ch-1,Math.round(sy)));
+    const x1=Math.max(0,x0-1),y1=Math.max(0,y0-1),w=Math.min(rec.cw-x1,3),h=Math.min(rec.ch-y1,3);
+    const d=rec.ctx.getImageData(x1,y1,w,h).data;let r=0,g=0,bl=0,a=0,n=0;
+    for(let i=0;i<d.length;i+=4){const al=d[i+3]/255;r+=d[i]*al;g+=d[i+1]*al;bl+=d[i+2]*al;a+=al;n++}
+    if(!n||a<=0)return [0,0,0,0];
+    return [r/a,g/a,bl/a,a/n];
+  }catch{return null}
+}
+function inShape(sh,cx,cy){
+  const b=sh.getBoundingClientRect();if(cx<b.left||cx>b.right||cy<b.top||cy>b.bottom)return false;
+  const cs=getComputedStyle(sh),br=cs.borderTopLeftRadius||'';
+  if(br.endsWith('%')){const p=parseFloat(br);if(p>=50){const rx=b.width/2,ry=b.height/2;if(rx<=0||ry<=0)return false;return ((cx-(b.left+rx))/rx)**2+((cy-(b.top+ry))/ry)**2<=1}}
+  const r=parseFloat(br)||0;
+  if(r>0){const rr=Math.min(r,b.width/2,b.height/2);const nx=Math.max(b.left+rr,Math.min(cx,b.right-rr)),ny=Math.max(b.top+rr,Math.min(cy,b.bottom-rr));if((cx-nx)**2+(cy-ny)**2>rr*rr)return false}
+  return true;
+}
+// The ground a word stands on is what is drawn under it: the slide, then their pictures and shapes in their order, then our panels.
+function ground(el,rect){
+  const chain=[];let top=null;
+  for(let n=el;n&&n!==stage;n=n.parentElement){const c=rgb(getComputedStyle(n).backgroundColor);if(c[3]>0)chain.push(c);if(c[3]===1){top=n;break}}
+  if(top&&top.classList?.contains('slide')){
+    const slideBg=chain.pop()||[255,255,255,1];
+    const b=rect||el.getBoundingClientRect(),cx=b.left+b.width/2,cy=b.top+b.height/2;
+    const layers=$$(':scope>.tpl-picture,:scope>.tpl-shape',top),upper=[];
+    for(let i=layers.length-1;i>=0;i--){
+      const f=layers[i];let c=null;
+      if(f.classList.contains('tpl-picture')){
+        const fb=f.getBoundingClientRect();if(cx<fb.left||cx>fb.right||cy<fb.top||cy>fb.bottom)continue;
+        const px=picPixel(f,cx,cy);if(px&&px[3]>0)c=px;
+      }else if(inShape(f,cx,cy)){
+        const cc=rgb(getComputedStyle(f).backgroundColor);if(cc[3]>0)c=cc;
+      }
+      if(!c)continue;
+      if(c[3]>=1){let acc=c.slice(0,3);for(let j=upper.length-1;j>=0;j--)acc=over(acc,upper[j]);for(const ac of chain.reverse())acc=over(acc,ac);return acc}
+      upper.push(c);
+    }
+    let acc=over([255,255,255],slideBg);
+    for(let j=upper.length-1;j>=0;j--)acc=over(acc,upper[j]);
+    for(const ac of chain.reverse())acc=over(acc,ac);
+    return acc;
+  }
+  let acc=[255,255,255];
+  for(const c of chain.reverse())acc=over(acc,c);
+  return acc;
+}
 // What can be wrong inside a drawn figure: a label outside it, or two labels on each other. k is one drawn unit on the screen.
 function labels(g){
   const pic=$('svg',g),out=[];if(!pic)return out;
@@ -137,12 +200,12 @@ function check(s){const roleOf=e=>e.closest('.foot .no')?'page':e.closest('.foot
     if(!bs.length){if(!$('.fig',st))bad.push(['Stage','The stage is empty. Give the slide a layout.'])}
     else if((bot-top)/sb.height<($('.steps,.metrics[data-rows="1"]',st)?.45:.6))bad.push(['Fill','The content uses '+Math.round((bot-top)/sb.height*100)+'% of the stage height. Add what is missing, or take a layout made for fewer points.']);
   }
-  for(const [e] of texts){const css=getComputedStyle(e),bg=ground(e),c=rgb(css.color),fg=c.slice(0,3).map((v,i)=>v*c[3]+bg[i]*(1-c[3])),a=lum(fg),b=lum(bg),r=(Math.max(a,b)+.05)/(Math.min(a,b)+.05),need=roleOf(e)==='title'&&parseFloat(css.fontSize)>=60?3:4.5;if(!e.closest('.visual')&&r+1e-9<need){const tp=pairOf(e),theirs=tp?.t&&tp.c===hex(fg)&&tp.g===hex(bg);if(theirs)bad.push(['Contrast note',`Their pair: words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${e.textContent.trim().slice(0,40)}" (read from their file; a person decides).`]);else{bad.push(['Contrast',`Words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${e.textContent.trim().slice(0,40)}".`]);break}}}
+  for(const [e,tr] of texts){const css=getComputedStyle(e),bg=ground(e,tr),c=rgb(css.color),fg=c.slice(0,3).map((v,i)=>v*c[3]+bg[i]*(1-c[3])),a=lum(fg),b=lum(bg),r=(Math.max(a,b)+.05)/(Math.min(a,b)+.05),need=roleOf(e)==='title'&&parseFloat(css.fontSize)>=60?3:4.5;if(!e.closest('.visual')&&r+1e-9<need){const tp=pairOf(e),theirs=tp?.t&&tp.c===hex(fg)&&tp.g===hex(bg);if(theirs)bad.push(['Contrast note',`Their pair: words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${e.textContent.trim().slice(0,40)}" (read from their file; a person decides).`]);else{bad.push(['Contrast',`Words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${e.textContent.trim().slice(0,40)}".`]);break}}}
   // A marked table cell is checked on its own: its fill and its words are our pairing, whatever the row around it holds.
   for(const cell of $$('.table :is(td,th).on,.table tr.on>:is(td,th)',s)){
     let done=false;
-    for(const [e] of textRects(cell)){
-      const css=getComputedStyle(e),bg=ground(e),c=rgb(css.color),fg=c.slice(0,3).map((v,i)=>v*c[3]+bg[i]*(1-c[3])),a=lum(fg),b=lum(bg),r=(Math.max(a,b)+.05)/(Math.min(a,b)+.05),need=4.5;
+    for(const [e,tr] of textRects(cell)){
+      const css=getComputedStyle(e),bg=ground(e,tr),c=rgb(css.color),fg=c.slice(0,3).map((v,i)=>v*c[3]+bg[i]*(1-c[3])),a=lum(fg),b=lum(bg),r=(Math.max(a,b)+.05)/(Math.min(a,b)+.05),need=4.5;
       if(r+1e-9>=need)continue;
       const tp=pairOf(e),theirs=tp?.t&&tp.c===hex(fg)&&tp.g===hex(bg),label=e.textContent.trim().slice(0,40);
       if(theirs)bad.push(['Contrast note',`Their pair in a marked table cell: words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${label}" (read from their file; a person decides).`]);

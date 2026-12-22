@@ -120,7 +120,20 @@ export function applyAgentPass(dir, options = {}) {
     if (!v || (v.from !== 'read' && v.from !== 'measured')) continue;
     if (typeof v.value === 'string' && /^#[0-9a-fA-F]{6}$/.test(v.value)) roles[name] = v.value.toUpperCase();
   }
+  // A chosen fill must be a colour their own pages fill with: a ground, a frame shape or a measured fill area, not a text colour.
+  const fillHexes = new Set();
+  const addFill = (name) => { const h = resolve(m, name); if (h) fillHexes.add(h); };
+  for (const k of Object.values(look.frame?.kinds ?? {})) {
+    addFill(k.ground?.value);
+    for (const s of k.shapes ?? []) addFill(s.fill?.value);
+  }
+  const readTableHead = m.parts?.tableHead?.ground;
+  if (readTableHead && (readTableHead.from === 'read' || readTableHead.from === 'measured')) addFill(readTableHead.value);
+  for (const [name, v] of Object.entries(m.colors ?? {})) {
+    if (v && v.measure && typeof v.measure === 'object' && 'area_pt2' in v.measure) addFill(name);
+  }
   const available = (preference) => preference.filter((r) => r in roles);
+  const fillAvailable = (preference) => preference.filter((r) => r in roles && fillHexes.has(roles[r]));
   const pickFirst = (ground, candidates, min = 4.5) => candidates.find((r) => contrast(roles[r], ground) >= min) ?? null;
   const grounds = [];
   for (const k of Object.values(look.frame?.kinds ?? {})) {
@@ -153,8 +166,10 @@ export function applyAgentPass(dir, options = {}) {
   if (p.keyCard.ground.from === 'chosen' || p.keyCard.ink.from === 'chosen' || p.keyCard.em.from === 'chosen') {
     const inkPref = available(['white', 'on-deep', 'paper', 'pale', 'mid', 'deep', 'accent', 'quiet', 'ink', 'focus', 'press', 'whisper', 'mist']);
     const emPref = available(['accent', 'emphasis', 'deep', 'mid', 'pale', 'mist', 'quiet', 'ink', 'white', 'on-deep', 'focus', 'press', 'whisper']);
-    const groundPref = available(['ink', 'deep', 'quiet', 'accent', 'emphasis', 'mid', 'mist', 'pale', 'white', 'on-deep', 'focus', 'press', 'whisper']);
+    const fillNames = Object.keys(roles).filter((r) => fillHexes.has(roles[r]));
+    const groundPref = [...new Set([...fillAvailable(['ink', 'deep', 'quiet', 'accent', 'emphasis', 'mid', 'mist', 'pale', 'white', 'on-deep', 'focus', 'press', 'whisper', 'paper']), ...fillNames])];
     let groundName = p.keyCard.ground.value in roles ? p.keyCard.ground.value : null;
+    if (groundName && p.keyCard.ground.from === 'chosen' && !fillHexes.has(roles[groundName])) groundName = null;
     let pickInk = null, pickEm = null;
     if (groundName) {
       pickInk = pickFirst(roles[groundName], inkPref);
@@ -178,8 +193,10 @@ export function applyAgentPass(dir, options = {}) {
   }
   if (p.tableHead.color.from === 'chosen' || p.tableHead.ground.from === 'chosen' || p.tableHead.rule.from === 'chosen') {
     const colPref = available(['ink', 'quiet', 'accent', 'emphasis', 'deep', 'mid', 'mist', 'pale', 'white', 'on-deep', 'focus', 'press', 'whisper']);
-    const groundPref = available(['white', 'paper', 'pale', 'mid', 'deep', 'accent', 'quiet', 'ink', 'mist', 'on-deep', 'focus', 'press', 'whisper']);
+    const fillNames = Object.keys(roles).filter((r) => fillHexes.has(roles[r]));
+    const groundPref = [...new Set([...fillAvailable(['white', 'paper', 'pale', 'mid', 'deep', 'accent', 'quiet', 'ink', 'mist', 'on-deep', 'focus', 'press', 'whisper']), ...fillNames])];
     let groundName = p.tableHead.ground.value in roles ? p.tableHead.ground.value : null;
+    if (groundName && p.tableHead.ground.from === 'chosen' && !fillHexes.has(roles[groundName])) groundName = null;
     let groundHex = p.tableHead.ground.value === 'transparent' ? (resolve(m, look.frame?.kinds?.content?.ground?.value) || '#FFFFFF') : (resolve(m, p.tableHead.ground.value) || null);
     let pickCol = groundHex ? pickFirst(groundHex, colPref) : null;
     if (!pickCol) {

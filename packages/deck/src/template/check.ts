@@ -168,6 +168,22 @@ function checkBox(item: string, b: unknown, issues: Issue[]): boolean {
   return true;
 }
 
+// A shape of theirs may bleed off the slide (a circle cut by the edge), so its own box may run past the canvas;
+// it is drawn clipped by the slide without stretching, and must have a positive size and touch the canvas.
+function checkShapeBox(item: string, b: unknown, issues: Issue[]): boolean {
+  if (!Array.isArray(b) || b.length !== 4 || b.some((n) => typeof n !== 'number' || !Number.isFinite(n))) {
+    issues.push({ file: LOOK_FILE, item, message: 'a box must be four numbers [x, y, w, h]' }); return false;
+  }
+  const [x, y, w, h] = b as number[];
+  if (w! <= 0 || h! <= 0) {
+    issues.push({ file: LOOK_FILE, item, message: `the box [${x}, ${y}, ${w}, ${h}] has no area` }); return false;
+  }
+  if (x! + w! <= 0 || y! + h! <= 0 || x! >= 1440 || y! >= 810) {
+    issues.push({ file: LOOK_FILE, item, message: `the box [${x}, ${y}, ${w}, ${h}] is outside the 1440 x 810 canvas` }); return false;
+  }
+  return true;
+}
+
 function checkSource(s: LookSource, raw: Raw, look: LookJson, issues: Issue[]): void {
   for (const k of Object.keys(s as unknown as Record<string, unknown>)) if (!(SOURCE_KEYS as readonly string[]).includes(k)) issues.push({ file: LOOK_FILE, item: `source.${k}`, message: `the name "${k}" is not in the schema` });
   if (typeof s.id !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(s.id)) issues.push({ file: LOOK_FILE, item: 'source.id', message: 'id must be lower case letters, digits and hyphens' });
@@ -550,7 +566,7 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
     }
     (k.logos ?? []).forEach((b, i) => checkBox(`${P}.${kindName}.logos.${i}`, b.box, issues));
     (k.shapes ?? []).forEach((s, i) => {
-      checkBox(`${P}.${kindName}.shapes.${i}`, s.rect?.box, issues);
+      checkShapeBox(`${P}.${kindName}.shapes.${i}`, s.rect?.box, issues);
       const fill = s.fill?.value;
       if (!fill || (!(fill in colors) && !isHexColour(String(fill)))) issues.push({ file: F, item: `${P}.${kindName}.shapes.${i}.fill`, message: 'the colour is not a hex colour or a name in material' });
       if (s.radius && !isLengthValue(s.radius.value) && !(CORNER_NAMES as readonly string[]).includes(s.radius.value)) issues.push({ file: F, item: `${P}.${kindName}.shapes.${i}.radius`, message: 'the radius is not a corner name or a CSS length' });

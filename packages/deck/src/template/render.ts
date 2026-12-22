@@ -4,13 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fontPath, templateLogoPath } from './load.ts';
 import { CORNER_NAMES } from './schema.ts';
-import { learnedCss, learnedLayout, stageBoxOf } from './geometry.ts';
+import { learnedCss, learnedLayout, sourceBoxOf, stageBoxOf } from './geometry.ts';
 import {
   base64Text, cssColor, cssCustomName, cssFamily, cssLength, cssNumber, cssPx, cssStack, cssStyle, cssWeight,
   htmlAttr, htmlText, isColourValue, isHexColour, isLengthValue,
 } from './writers.ts';
 import type { FrameJson, FrameKind, KindName, LogoValue, MaterialJson, ResolvedTemplate } from './types.ts';
 import { KIND_NAMES } from './types.ts';
+import { isDarkColour } from './pptx.ts';
 
 export const htmlEsc = htmlAttr;
 const kebab = (s: string): string => s.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
@@ -22,6 +23,28 @@ function colourLuminance(hex: string): number {
 function colourContrast(a: string, b: string): number {
   const x = colourLuminance(a), y = colourLuminance(b);
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+function colourHexOf(m: MaterialJson, v: string): string | null {
+  if (v.startsWith('#')) return isHexColour(v) ? v : null;
+  const c = m.colors[v];
+  return c && typeof c.value === 'string' && isHexColour(c.value) ? c.value : null;
+}
+// Their logo keeps its face: choose the light or dark logo by the ground under its own slot, not by the kind's flag.
+function logoDarkFor(m: MaterialJson, k: FrameKind): boolean {
+  let ground = colourHexOf(m, k.ground.value) ?? '#FFFFFF';
+  const slot = k.logos[0]?.box;
+  if (slot) {
+    const cx = slot[0] + slot[2] / 2, cy = slot[1] + slot[3] / 2;
+    for (const s of k.shapes) {
+      const b = s.rect.box;
+      if (cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3]) {
+        const f = colourHexOf(m, s.fill.value);
+        if (f) ground = f;
+      }
+    }
+  }
+  return isDarkColour(ground);
 }
 
 export function stackValue(m: MaterialJson, id: string): string {
@@ -294,18 +317,19 @@ function frameElements(kind: KindName, k: FrameKind, rt: ResolvedTemplate, hasSi
   if (k.titleMark) out.push('<span class="tpl-title-mark" aria-hidden="true"></span>');
   const logos = rt.material.logos;
   if (logos.light.value.kind !== 'none' || logos.dark.value.kind !== 'none') {
-    const markup = logos[k.dark.value ? 'dark' : 'light'].value;
+    const markup = logos[logoDarkFor(rt.material, k) ? 'dark' : 'light'].value;
     if (!(kind === 'cover' && hasSign && !learned)) {
       k.logos.forEach((_slot, i) => out.push(`<span class="tpl-logo tpl-logo-${kind}-${i}" aria-hidden="true">${logoMarkup(rt, markup)}</span>`));
     }
   }
-  k.shapes.forEach((_s, i) => out.push(`<span class="tpl-shape tpl-shape-${kind}-${i}" aria-hidden="true"></span>`));
+  // A picture of theirs is usually a background; their panels and bands stand over it.
   k.pictures.forEach((pic, i) => {
     const file = templateLogoPath(rt, pic.file.value);
     const ext = path.extname(file).toLowerCase();
     const mime = ext === '.svg' ? 'image/svg+xml' : ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
     out.push(`<img class="tpl-picture tpl-picture-${kind}-${i}" alt="" src="${dataUrl(file, mime)}">`);
   });
+  k.shapes.forEach((_s, i) => out.push(`<span class="tpl-shape tpl-shape-${kind}-${i}" aria-hidden="true"></span>`));
   (k.fixed ?? []).forEach((item, i) => out.push(`<span class="tpl-fixed tpl-fixed-${kind}-${i}">${htmlText(item.text.value)}</span>`));
   void openTag; void inner;
   return out.join('');
@@ -384,7 +408,7 @@ export function templateMetaTags(rt: ResolvedTemplate): string {
   const slots = Object.fromEntries(KIND_NAMES.map((kind) => {
     const fk = rt.frame.kinds[kind];
     const body = (learned && kind === 'content') ? stageBoxOf(rt, kind) : fk.body.box;
-    return [kind, { title: fk.title.box, body, label: fk.label.box, page: fk.page.box, source: fk.source.box }];
+    return [kind, { title: fk.title.box, body, label: fk.label.box, page: fk.page.box, source: learned ? sourceBoxOf(rt, kind) : fk.source.box }];
   }));
   const extra = learned
     ? `\n<meta name="zz-template-frame" content="learned">\n<script type="application/json" id="zz-template-layout">${JSON.stringify(learnedLayout(rt)).replace(/</g, '\\u003c')}</script>\n<script type="application/json" id="zz-template-slots">${JSON.stringify({ kinds: slots }).replace(/</g, '\\u003c')}</script>`

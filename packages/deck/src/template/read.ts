@@ -200,15 +200,17 @@ function addShape(ctx: Ctx, shape: PptxShape, kind: string, shapes: FrameShape[]
     shapes.push({ rect: { box: c, from: 'read' }, fill: { value: ctx.refOf(shape.stroke), from: 'read' } });
     return;
   }
-  const c = clipBox(shape.box);
-  if (!c) { ctx.notDrawn.push(`a ${shape.kind} shape outside the slide is not drawn`); return; }
+  const visible = clipBox(shape.box);
+  if (!visible) { ctx.notDrawn.push(`a ${shape.kind} shape outside the slide is not drawn`); return; }
+  // Keep the shape's own box, even where it bleeds off the canvas: clipping it would turn their circle into an oval.
+  const box: Box = shape.box.map((v) => Math.round(v * 100) / 100) as Box;
   let fill = shape.fill ?? '#000000';
   if (shape.kind === 'gradient') {
     const stop = shape.stops?.[shape.stops.length - 1];
     if (!stop) return;
     fill = stop.colour + (stop.alpha < 1 ? Math.round(stop.alpha * 255).toString(16).padStart(2, '0') : '');
   }
-  const out: FrameShape = { rect: { box: c, from: 'read' }, fill: { value: ctx.refOf(fill), from: 'read' } };
+  const out: FrameShape = { rect: { box, from: 'read' }, fill: { value: ctx.refOf(fill), from: 'read' } };
   if (shape.kind === 'ellipse') out.ellipse = { value: true, from: 'read' };
   else if (shape.radius) out.radius = { value: `${shape.radius}px`, from: 'read' };
   shapes.push(out);
@@ -257,7 +259,8 @@ function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withM
     for (const shape of sheet.shapes) {
       if (shape.kind === 'picture' && shape.part && logoBySize(shape.part, shape.box)) {
         const use = ctx.logos.get(shape.part) ?? { light: false, dark: false };
-        if (dark) use.dark = true; else use.light = true;
+        const logoGround = groundUnder(sheets, shape.box, groundHex);
+        if (isDarkColour(logoGround)) use.dark = true; else use.light = true;
         ctx.logos.set(shape.part, use);
       }
       addShape(ctx, shape, kindName, shapes, boxes, pictures, fixed);
