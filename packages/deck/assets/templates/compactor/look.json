@@ -7,7 +7,7 @@
     "colors": {
       "accent": {
         "from": "ours",
-        "value": "#845680"
+        "value": "#835782"
       },
       "backdrop": {
         "from": "ours",
@@ -31,7 +31,7 @@
       },
       "focus": {
         "from": "ours",
-        "value": "#81537d"
+        "value": "#80547f"
       },
       "hair": {
         "from": "ours",
@@ -99,23 +99,23 @@
       },
       "part-1": {
         "from": "ours",
-        "value": "#cbb6c8"
+        "value": "#cab6c9"
       },
       "part-2": {
         "from": "ours",
-        "value": "#dbcbd9"
+        "value": "#daccd9"
       },
       "part-3": {
         "from": "ours",
-        "value": "#e7dce5"
+        "value": "#e6dce5"
       },
       "part-4": {
         "from": "ours",
-        "value": "#f1eaf0"
+        "value": "#f1ebf0"
       },
       "part-line": {
         "from": "ours",
-        "value": "#9c7998"
+        "value": "#9b7999"
       },
       "presenting": {
         "from": "ours",
@@ -524,7 +524,7 @@
         },
         "focus": {
           "from": "ours",
-          "value": "#81537d"
+          "value": "#80547f"
         },
         "frameGround": {
           "from": "ours",
@@ -580,7 +580,7 @@
         },
         "primaryHover": {
           "from": "ours",
-          "value": "#845680"
+          "value": "#835782"
         },
         "primaryInk": {
           "from": "ours",
@@ -594,7 +594,7 @@
       "doc": {
         "accent": {
           "from": "ours",
-          "value": "#845680"
+          "value": "#835782"
         },
         "backdrop": {
           "from": "ours",
@@ -614,7 +614,7 @@
         },
         "focus": {
           "from": "ours",
-          "value": "#81537d"
+          "value": "#80547f"
         },
         "ground": {
           "from": "ours",
@@ -935,9 +935,9 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "b254b5627a5702dbda689a5853043f0f3b76d7b5af49228fabe01fdfd67e85ad",
-      "pictures/logo-dark.svg": "baac7e7f2dc86651d42b03237ecd99383e3f23ee5b5578149647fae0a62e74b2",
-      "pictures/logo-light.svg": "baac7e7f2dc86651d42b03237ecd99383e3f23ee5b5578149647fae0a62e74b2"
+      "look.json": "21088fc602e477b8bedb7039ec91bb7c6c0d88a9158ceb919179787c5ab4fc15",
+      "pictures/logo-dark.svg": "308c259afc672d152dbb85a185b3996a0084599893180e1011bebb336689f8fa",
+      "pictures/logo-light.svg": "308c259afc672d152dbb85a185b3996a0084599893180e1011bebb336689f8fa"
     },
     "frameHash": null,
     "id": "compactor",

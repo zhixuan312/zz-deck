@@ -7,7 +7,7 @@
     "colors": {
       "accent": {
         "from": "ours",
-        "value": "#94554c"
+        "value": "#94554d"
       },
       "backdrop": {
         "from": "ours",
@@ -31,7 +31,7 @@
       },
       "focus": {
         "from": "ours",
-        "value": "#905249"
+        "value": "#90524a"
       },
       "hair": {
         "from": "ours",
@@ -99,7 +99,7 @@
       },
       "part-1": {
         "from": "ours",
-        "value": "#d3b6b1"
+        "value": "#d3b6b2"
       },
       "part-2": {
         "from": "ours",
@@ -524,7 +524,7 @@
         },
         "focus": {
           "from": "ours",
-          "value": "#905249"
+          "value": "#90524a"
         },
         "frameGround": {
           "from": "ours",
@@ -580,7 +580,7 @@
         },
         "primaryHover": {
           "from": "ours",
-          "value": "#94554c"
+          "value": "#94554d"
         },
         "primaryInk": {
           "from": "ours",
@@ -594,7 +594,7 @@
       "doc": {
         "accent": {
           "from": "ours",
-          "value": "#94554c"
+          "value": "#94554d"
         },
         "backdrop": {
           "from": "ours",
@@ -614,7 +614,7 @@
         },
         "focus": {
           "from": "ours",
-          "value": "#905249"
+          "value": "#90524a"
         },
         "ground": {
           "from": "ours",
@@ -935,9 +935,9 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "69a04bb026a7fea569d4c52c4db774226ea2a58810d5ba0dc0f12663d65e9f41",
-      "pictures/logo-dark.svg": "c893dee2956fd19c5769d89842d41d7d0fccf58617f3e151d732cb5d8100db1b",
-      "pictures/logo-light.svg": "c893dee2956fd19c5769d89842d41d7d0fccf58617f3e151d732cb5d8100db1b"
+      "look.json": "e0114831087c5e0ce6c2502df6d9b1719e037ab1455b2c145b0367dcfe81452f",
+      "pictures/logo-dark.svg": "33075c5005391b420bac38bbe2cc45dfd2e692a7a132749b56cdf054e726c595",
+      "pictures/logo-light.svg": "33075c5005391b420bac38bbe2cc45dfd2e692a7a132749b56cdf054e726c595"
     },
     "frameHash": null,
     "id": "fate",

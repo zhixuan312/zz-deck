@@ -7,7 +7,7 @@
     "colors": {
       "accent": {
         "from": "ours",
-        "value": "#376f95"
+        "value": "#3e6d97"
       },
       "backdrop": {
         "from": "ours",
@@ -31,7 +31,7 @@
       },
       "focus": {
         "from": "ours",
-        "value": "#30688e"
+        "value": "#376690"
       },
       "hair": {
         "from": "ours",
@@ -47,7 +47,7 @@
       },
       "mist": {
         "from": "ours",
-        "value": "#e4ecf1"
+        "value": "#e5ebf1"
       },
       "on-deep": {
         "from": "ours",
@@ -99,23 +99,23 @@
       },
       "part-1": {
         "from": "ours",
-        "value": "#abc1d2"
+        "value": "#adc0d3"
       },
       "part-2": {
         "from": "ours",
-        "value": "#c3d4e0"
+        "value": "#c5d3e1"
       },
       "part-3": {
         "from": "ours",
-        "value": "#d6e1ea"
+        "value": "#d7e1eb"
       },
       "part-4": {
         "from": "ours",
-        "value": "#e7eef3"
+        "value": "#e8eef3"
       },
       "part-line": {
         "from": "ours",
-        "value": "#648ba8"
+        "value": "#688aaa"
       },
       "presenting": {
         "from": "ours",
@@ -183,7 +183,7 @@
       },
       "whisper": {
         "from": "ours",
-        "value": "#eff4f8"
+        "value": "#eff4f9"
       },
       "white": {
         "from": "ours",
@@ -524,7 +524,7 @@
         },
         "focus": {
           "from": "ours",
-          "value": "#30688e"
+          "value": "#376690"
         },
         "frameGround": {
           "from": "ours",
@@ -556,7 +556,7 @@
         },
         "mist": {
           "from": "ours",
-          "value": "#e4ecf1"
+          "value": "#e5ebf1"
         },
         "pale": {
           "from": "ours",
@@ -580,7 +580,7 @@
         },
         "primaryHover": {
           "from": "ours",
-          "value": "#376f95"
+          "value": "#3e6d97"
         },
         "primaryInk": {
           "from": "ours",
@@ -594,7 +594,7 @@
       "doc": {
         "accent": {
           "from": "ours",
-          "value": "#376f95"
+          "value": "#3e6d97"
         },
         "backdrop": {
           "from": "ours",
@@ -614,7 +614,7 @@
         },
         "focus": {
           "from": "ours",
-          "value": "#30688e"
+          "value": "#376690"
         },
         "ground": {
           "from": "ours",
@@ -638,7 +638,7 @@
         },
         "mist": {
           "from": "ours",
-          "value": "#e4ecf1"
+          "value": "#e5ebf1"
         },
         "pale": {
           "from": "ours",
@@ -706,7 +706,7 @@
         },
         "whisper": {
           "from": "ours",
-          "value": "#eff4f8"
+          "value": "#eff4f9"
         }
       },
       "door": {
@@ -760,7 +760,7 @@
         },
         "wayHover": {
           "from": "ours",
-          "value": "#e4ecf1"
+          "value": "#e5ebf1"
         },
         "wayInk": {
           "from": "ours",
@@ -935,9 +935,9 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "2f69fef98612eccd8218829993537c4f64068001c6fce2e449f95d35a146ef99",
-      "pictures/logo-dark.svg": "93b52a2604d6ced8e2903fdf49838b9e72d116fb50bd9e933c8776eec46fd3af",
-      "pictures/logo-light.svg": "93b52a2604d6ced8e2903fdf49838b9e72d116fb50bd9e933c8776eec46fd3af"
+      "look.json": "80bd4456ed87ecb3b9f247d13f82077d2fffa2b3ce64ad9b729ae218a6bacdd4",
+      "pictures/logo-dark.svg": "4a2b9051fc5f0e3394685c7f65d54d45e14472a9c990087573e2f5abce877953",
+      "pictures/logo-light.svg": "4a2b9051fc5f0e3394685c7f65d54d45e14472a9c990087573e2f5abce877953"
     },
     "frameHash": null,
     "id": "stack",

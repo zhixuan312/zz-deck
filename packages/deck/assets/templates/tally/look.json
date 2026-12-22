@@ -7,7 +7,7 @@
     "colors": {
       "accent": {
         "from": "ours",
-        "value": "#46764b"
+        "value": "#45764c"
       },
       "backdrop": {
         "from": "ours",
@@ -31,7 +31,7 @@
       },
       "focus": {
         "from": "ours",
-        "value": "#3d6d43"
+        "value": "#3d6d44"
       },
       "hair": {
         "from": "ours",
@@ -99,7 +99,7 @@
       },
       "part-1": {
         "from": "ours",
-        "value": "#b0c4b1"
+        "value": "#b0c4b2"
       },
       "part-2": {
         "from": "ours",
@@ -107,7 +107,7 @@
       },
       "part-3": {
         "from": "ours",
-        "value": "#d9e3d9"
+        "value": "#d8e3d9"
       },
       "part-4": {
         "from": "ours",
@@ -115,7 +115,7 @@
       },
       "part-line": {
         "from": "ours",
-        "value": "#6e9171"
+        "value": "#6d9171"
       },
       "presenting": {
         "from": "ours",
@@ -524,7 +524,7 @@
         },
         "focus": {
           "from": "ours",
-          "value": "#3d6d43"
+          "value": "#3d6d44"
         },
         "frameGround": {
           "from": "ours",
@@ -580,7 +580,7 @@
         },
         "primaryHover": {
           "from": "ours",
-          "value": "#46764b"
+          "value": "#45764c"
         },
         "primaryInk": {
           "from": "ours",
@@ -594,7 +594,7 @@
       "doc": {
         "accent": {
           "from": "ours",
-          "value": "#46764b"
+          "value": "#45764c"
         },
         "backdrop": {
           "from": "ours",
@@ -614,7 +614,7 @@
         },
         "focus": {
           "from": "ours",
-          "value": "#3d6d43"
+          "value": "#3d6d44"
         },
         "ground": {
           "from": "ours",
@@ -935,9 +935,9 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "d0a5c4d364abfcf5a72c8f48780660a579e169f830e79163a10074268d9c5f37",
-      "pictures/logo-dark.svg": "724f0ddc53e27ca27279806604b02351d23ce1a8255da6f136abf8e582b5bd98",
-      "pictures/logo-light.svg": "724f0ddc53e27ca27279806604b02351d23ce1a8255da6f136abf8e582b5bd98"
+      "look.json": "dc77e73ec1123c453532a035df91e65d6fd4a5ee863a6808625bd4bdb8c635f7",
+      "pictures/logo-dark.svg": "3c527e6f0fb370bfa7178fabdeaf6e1241b337a235dcde87d7a00a1ca053efae",
+      "pictures/logo-light.svg": "3c527e6f0fb370bfa7178fabdeaf6e1241b337a235dcde87d7a00a1ca053efae"
     },
     "frameHash": null,
     "id": "tally",
