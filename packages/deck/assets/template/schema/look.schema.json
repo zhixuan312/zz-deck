@@ -839,6 +839,30 @@
                 "$ref": "#/$defs/stringValue",
                 "description": "Required when standIn is true: the face this one stands in for."
               },
+              "class": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "value",
+                  "from"
+                ],
+                "properties": {
+                  "value": {
+                    "enum": [
+                      "sans",
+                      "serif",
+                      "mono"
+                    ]
+                  },
+                  "from": {
+                    "$ref": "#/$defs/from"
+                  },
+                  "measure": {
+                    "type": "object"
+                  }
+                },
+                "description": "The font class read from their file: sans, serif or mono."
+              },
               "weights": {
                 "type": "array",
                 "minItems": 1,

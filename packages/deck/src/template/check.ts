@@ -277,9 +277,12 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
   else {
     for (const [fi, face] of m.faces.entries()) {
       if (!face || typeof face !== 'object') { issues.push({ file: F, item: `${P}.faces.${fi}`, message: 'a face is an object' }); continue; }
-      for (const k of Object.keys(face)) if (!['family', 'standIn', 'standsFor', 'weights'].includes(k)) issues.push({ file: F, item: `${P}.faces.${fi}.${k}`, message: `the name "${k}" is not in the schema` });
+      for (const k of Object.keys(face)) if (!['family', 'standIn', 'standsFor', 'class', 'weights'].includes(k)) issues.push({ file: F, item: `${P}.faces.${fi}.${k}`, message: `the name "${k}" is not in the schema` });
       const fam = face.family?.value ?? '';
       if (!isFamilyName(fam)) issues.push({ file: F, item: `${P}.faces.${fi}.family`, message: 'the family name must be letters, digits, spaces and hyphens, at most 64 characters' });
+      if (face.class !== undefined && !['sans', 'serif', 'mono'].includes(face.class?.value as string)) {
+        issues.push({ file: F, item: `${P}.faces.${fi}.class`, message: 'a face class must be sans, serif or mono' });
+      }
       if (face.standIn?.value === true && !(face.standsFor?.value ?? '').trim()) {
         issues.push({ file: 'fonts/', item: `stand-in face ${fam}`, message: 'a stand-in face must say which face it stands in for (standsFor)' });
       }

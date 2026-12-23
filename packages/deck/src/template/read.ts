@@ -35,6 +35,12 @@ function titleCase(id: string): string {
 function quoteFamily(name: string): string {
   return /^[A-Za-z][\w-]*$/.test(name) ? name : `"${name.replace(/"/g, '')}"`;
 }
+function stackFamily(stack: string, from: string, to: string): string {
+  const plain = (s: string): string => s.trim().replace(/^["']|["']$/g, '').toLowerCase();
+  const fromName = plain(from);
+  if (!fromName || fromName === plain(to)) return stack;
+  return stack.split(',').map((part) => plain(part) === fromName ? quoteFamily(to) : part.trim()).join(',');
+}
 
 interface Ctx {
   deck: Pptx;
@@ -506,6 +512,7 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
     return {
       family: { value: family, from: 'read' },
       standIn: { value: false, from: 'read' },
+      class: deck.theme.fontClasses[family] ?? { value: 'sans', from: 'ours' },
       weights: ordered.map((w) => ({
         weight: { value: w.weight, from: 'read' }, style: { value: w.style, from: 'read' },
         file: { value: `fonts/${w.slug}-${w.weight.replace(/\s+/g, '-')}.woff2`, from: 'read' },
@@ -814,7 +821,8 @@ export async function readTemplate(file: string, outDir: string, pages: string |
     if (e instanceof CliExit) throw e;
     throw new CliExit(terminalText(`template read: refused ${path.basename(file)}: ${e instanceof Error ? e.message : String(e)}`), 1);
   }
-  // --font: their face=file@weight adds a file (or stand-in) to a face.
+  // --font: their face=file@weight adds a file (or stand-in) to a face. On a PDF it replaces the stand-in:
+  // the face becomes theirs, no longer a stand-in, and the stacks follow it.
   for (const spec of fonts) {
     const m = /^(.+?)=(.+?)@([0-9 ]+)$/.exec(spec);
     if (!m) throw new CliExit(terminalText(`template read: --font "${spec}" must be <their face>=<file>@<weight>.`), 1);
@@ -827,10 +835,12 @@ export async function readTemplate(file: string, outDir: string, pages: string |
     const target = `fonts/${fname}`;
     result.pictures.set(target, data);
     let face = result.look.material.faces.find((f) => f.family.value === faceName || f.standsFor?.value === faceName);
-    if (face && face.standsFor?.value === faceName && face.family.value !== faceName && isPdf) {
+    if (face && face.standsFor?.value === faceName && isPdf) {
+      const drawn = face.family.value;
       face.family = { value: faceName!, from: 'measured' };
       face.standIn = { value: false, from: 'measured' };
       delete face.standsFor;
+      for (const st of Object.values(result.look.material.stacks)) st.value = stackFamily(st.value, drawn, faceName!);
     }
     if (!face) {
       face = { family: { value: faceName!, from: 'read' }, standIn: { value: false, from: 'read' }, weights: [] };
@@ -840,6 +850,21 @@ export async function readTemplate(file: string, outDir: string, pages: string |
     const wVal: Value<string> = { value: weight!.trim(), from: 'read' };
     if (existing) existing.file = { value: target, from: 'read' };
     else face.weights.push({ weight: wVal, style: { value: 'normal', from: 'read' }, file: { value: target, from: 'read' } });
+  }
+  if (fonts.length) {
+    const referenced = new Set<string>();
+    for (const f of result.look.material.faces) for (const w of f.weights) {
+      if (w.file?.value) referenced.add(w.file.value);
+      if (w.licence?.value) referenced.add(w.licence.value);
+    }
+    for (const key of [...result.pictures.keys()]) if (key.startsWith('fonts/') && !referenced.has(key)) result.pictures.delete(key);
+    // The summary names only the faces that are still stand-ins after --font.
+    result.summary = result.summary.filter((line) => !/^Stand-in: /.test(line));
+    for (const f of result.look.material.faces.filter((x) => x.standIn?.value === true).sort((a, b) => (a.standsFor?.value ?? '').localeCompare(b.standsFor?.value ?? ''))) {
+      const their = f.standsFor?.value ?? f.family.value;
+      const ws = [...new Set(f.weights.map((w) => w.weight.value))].sort();
+      result.summary.push(`Stand-in: ${their} -> ${f.family.value}; give their file with --font "${their}=<file>@<weight>" (weights ${ws.join(', ')})`);
+    }
   }
   if (logoBytes && logoExt) applyGivenLogo(result, logoExt, logoBytes, isPptx ? 'pptx' : isWord ? 'word' : 'pdf');
   let pageBuffers: Map<string, Buffer> | undefined;

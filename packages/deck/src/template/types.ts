@@ -25,10 +25,13 @@ export interface FaceWeight {
   licence?: Value<string>;
 }
 
+export type FaceClass = 'sans' | 'serif' | 'mono';
+
 export interface Face {
   family: Value<string>;
   standIn: Value<boolean>;
   standsFor?: Value<string>;
+  class?: Value<FaceClass>;
   weights: FaceWeight[];
 }
 

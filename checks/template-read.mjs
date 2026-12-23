@@ -219,6 +219,20 @@ for (const dir of dirs) {
           'Eyebrow: face Söhne, size 9.5 pt, colour #A67C3D (deep), weight 700, caps no, tracking 3 pt',
         ];
         for (const line of lines) check(out.includes(line), `style line: ${line.split(':')[0]}`, 'line missing from read output');
+        // Word's fontTable.xml family and pitch give each face its class; without their commercial files the
+        // serif title takes our serif stand-in and the sans body our sans stand-in.
+        const wf = (fac) => look.material.faces.find((f) => f.family.value === fac);
+        check(wf('Tiempos Headline')?.class?.value === 'serif' && wf('Tiempos Headline')?.class?.measure?.font_table_family === 'roman', 'Tiempos Headline class read from Word fontTable (roman -> serif)', JSON.stringify(wf('Tiempos Headline')?.class));
+        check(wf('Söhne')?.class?.value === 'sans' && wf('Söhne Mono')?.class?.value === 'mono', 'Söhne read as sans and Söhne Mono as mono from fontTable family and pitch', JSON.stringify([wf('Söhne')?.class, wf('Söhne Mono')?.class]));
+        const wc = path.join(tmp, 'wcompany');
+        fs.cpSync(a, wc, { recursive: true });
+        applyAgentPass(wc, { companyDir: dir, actualFonts: true });
+        const wl = JSON.parse(fs.readFileSync(path.join(wc, 'look.json'), 'utf8'));
+        const wx = (forFace) => wl.material.faces.find((f) => f.standsFor?.value === forFace);
+        check(wx('Tiempos Headline')?.family.value === 'Source Serif 4' && wx('Tiempos Headline')?.standIn.value === true && wx('Söhne')?.family.value === 'Sora' && wx('Söhne')?.standIn.value === true && wx('Söhne Mono')?.family.value === 'JetBrains Mono', 'Wrenholt serif title and sans body are named as stand-ins of their class', JSON.stringify(wl.material.faces.map((f) => [f.family.value, f.standsFor?.value, f.standIn.value])));
+        check(wl.material.stacks.display.value.startsWith('"Source Serif 4"') && wl.material.stacks.sans.value.startsWith('Sora,') && wl.material.stacks.figure.value.startsWith('"Source Serif 4"') && wl.material.stacks.doc.value.startsWith('Sora,'), 'Wrenholt stacks name the serif and sans stand-ins', JSON.stringify({ display: wl.material.stacks.display.value, sans: wl.material.stacks.sans.value }));
+        const wcc = spawnSync(process.execPath, [CLI, 'template', 'check', wc], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+        check(wcc.status === 0 && /passes check/.test(wcc.stdout || ''), 'Wrenholt look with stand-ins passes template check', (wcc.stdout || wcc.stderr || '').trim().split('\n').slice(0, 2).join(' | '));
         const body = look.frame.kinds.content.body;
         const m = body.measure ?? {};
         const near = (x, y) => typeof x === 'number' && Math.abs(x - y) < 1e-4;
@@ -291,6 +305,40 @@ for (const dir of dirs) {
           check(face.standIn.value === true && Boolean(face.standsFor?.value), `stand-in face for ${face.standsFor?.value}`);
           for (const w of face.weights) check(w.file.value && fs.existsSync(path.join(a, w.file.value)) && fs.existsSync(path.join(a, w.licence.value)), `stand-in font and licence for ${face.standsFor?.value}`);
         }
+        // The stand-in is of the face's own class, the look receives only the files it uses, and read prints the --font to give.
+        const byFor = Object.fromEntries(look.material.faces.map((f) => [f.standsFor?.value, f]));
+        const expectStand = (their, drawn, cls, file) => {
+          const f = byFor[their];
+          check(Boolean(f), `stand-in face for ${their}`);
+          if (!f) return;
+          check(f.class?.value === cls && f.class?.from === 'measured', `${their} class is read as ${cls}`, JSON.stringify(f.class));
+          check(f.family.value === drawn, `${their} is drawn with ${drawn}`, f.family.value);
+          check(f.weights.every((w) => w.file.value === `fonts/${file}` && fs.existsSync(path.join(a, w.file.value)) && fs.existsSync(path.join(a, w.licence.value))), `${their} uses the ${cls} stand-in file and licence`);
+          check(new RegExp(`^Stand-in: ${their} -> ${drawn};.*--font "${their.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}=<file>@<weight>"`, 'm').test(out), `read prints the stand-in line and --font for ${their}`);
+        };
+        expectStand('Space Grotesk', 'Sora', 'sans', 'sora-variable.woff2');
+        expectStand('Source Serif 4', 'Source Serif 4', 'serif', 'source-serif-4-latin.woff2');
+        expectStand('JetBrains Mono', 'JetBrains Mono', 'mono', 'jetbrains-mono-latin.woff2');
+        const fontFiles = fs.existsSync(path.join(a, 'fonts')) ? fs.readdirSync(path.join(a, 'fonts')).filter((f) => /\.(woff2?|ttf|otf)$/i.test(f)).sort() : [];
+        check(fontFiles.join(',') === 'jetbrains-mono-latin.woff2,sora-variable.woff2,source-serif-4-latin.woff2', 'a PDF look receives only the stand-in files its faces use', fontFiles.join(','));
+        check(look.material.stacks.display.value.includes('Sora') && look.material.stacks.sans.value.includes('Source Serif 4') && look.material.stacks.figure.value.includes('JetBrains Mono') && look.material.parts.label.face.value === 'mono', 'PDF stacks and label face follow the measured faces', JSON.stringify({ display: look.material.stacks.display.value, sans: look.material.stacks.sans.value, figure: look.material.stacks.figure.value, label: look.material.parts.label.face.value }));
+        // The company's own files replace the stand-ins: Space Grotesk titles, Source Serif 4 body, JetBrains Mono labels.
+        const c = path.join(tmp, 'company');
+        fs.cpSync(a, c, { recursive: true });
+        applyAgentPass(c, { companyDir: dir, actualFonts: true });
+        const cl = JSON.parse(fs.readFileSync(path.join(c, 'look.json'), 'utf8'));
+        const cf = (fac) => cl.material.faces.find((f) => f.family.value === fac);
+        check(['Space Grotesk', 'Source Serif 4', 'JetBrains Mono'].every((fac) => { const f = cf(fac); return f && f.standIn.value === false && !f.standsFor && f.weights.every((w) => fs.existsSync(path.join(c, w.file.value)) && /\.ttf$/i.test(w.file.value)); }), 'agent pass gives the company PDF its own three faces, no longer stand-ins');
+        check(cl.material.stacks.display.value.startsWith('"Space Grotesk"') && cl.material.stacks.sans.value.startsWith('"Source Serif 4"') && cl.material.stacks.figure.value.startsWith('"JetBrains Mono"'), 'stacks name the company faces after the agent pass', JSON.stringify({ display: cl.material.stacks.display.value, sans: cl.material.stacks.sans.value, figure: cl.material.stacks.figure.value }));
+        const cc = spawnSync(process.execPath, [CLI, 'template', 'check', c], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+        check(cc.status === 0 && /passes check/.test(cc.stdout || ''), 'Lumaquill look with its own fonts passes template check', (cc.stdout || cc.stderr || '').trim().split('\n').slice(0, 2).join(' | '));
+        // --font does the same on a PDF: Space Grotesk becomes their face and is no longer a stand-in.
+        const fdir = path.join(tmp, 'font');
+        const ff = spawnSync(process.execPath, [CLI, 'template', 'read', path.join(dir, sampleFile), '--font', `Space Grotesk=${path.join(dir, 'fonts/SpaceGrotesk-Regular.ttf')}@400`, '--font', `Space Grotesk=${path.join(dir, 'fonts/SpaceGrotesk-Medium.ttf')}@500`, '--out', fdir], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+        const fout = `${ff.stdout || ''}${ff.stderr || ''}`;
+        const fl = fs.existsSync(fdir) ? JSON.parse(fs.readFileSync(path.join(fdir, 'look.json'), 'utf8')) : null;
+        const sf = fl?.material.faces.find((f) => f.family.value === 'Space Grotesk');
+        check(ff.status === 0 && sf && sf.standIn.value === false && !sf.standsFor && sf.weights.every((w) => /\.ttf$/i.test(w.file.value) && fs.existsSync(path.join(fdir, w.file.value))) && fl.material.stacks.display.value.startsWith('"Space Grotesk"') && !/^Stand-in: Space Grotesk /m.test(fout) && /^Stand-in: Source Serif 4 /m.test(fout), '--font replaces a PDF stand-in with their file (proven with Lumaquill)', fout.split('\n').filter((l) => /Stand-in/.test(l)).join(' | '));
         const pics = filesUnder(path.join(a, 'theirs')).filter((f) => f.endsWith('.png'));
         check(pics.length === 7 && pics.includes('page-1.png') && pics.includes('page-7.png'), 'PDF pages written to theirs/', `got ${pics.length}`);
       }

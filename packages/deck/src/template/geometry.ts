@@ -537,7 +537,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
   rules.push(`${NR} .slide .stage .option>div{padding:${mixPx(6, 18, rOpt)} 0;gap:${mixPx(2, 6, rOpt)}}`);
   // The type specimen's rows share the stage height evenly without pushing a glyph out of its line.
   rules.push(`${NR} .slide[data-slide-id="type"] .rows{grid-auto-rows:minmax(min-content,1fr);height:100%;padding-top:12px}`);
-  rules.push(`${NR} .slide[data-slide-id="type"] .row:first-child{padding:5px 0}`);
+  rules.push(`${NR} .slide[data-slide-id="type"] .row:first-child{padding:14px 0}`);
   // Metrics and the screen mock likewise: comfortable at the look's own space, tighter only where the body is short.
   const rMet = clamp01((stageH - 375) / 105);
   rules.push(`${NR} .slide .stage .metric{padding-top:${mixPx(26, 38, rMet)};gap:${mixPx(10, 12, rMet)}}`);

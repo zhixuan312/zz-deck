@@ -30,6 +30,7 @@ export class Docx {
   private readonly xmlCache = new Map<string, XmlNode>();
   readonly theme: Theme;
   readonly styles: Map<string, WStyle>;
+  readonly fontTable: Map<string, { family: string; pitch: string }>;
   readonly docDefaults: XmlNode | undefined;
 
   constructor(file: string, bytes: Buffer) {
@@ -59,6 +60,22 @@ export class Docx {
         if (!id) continue;
         const name = attr(child(st, 'name'), 'val') ?? id;
         this.styles.set(id, { id, name, type: attr(st, 'type') ?? 'paragraph', basedOn: attr(child(st, 'basedOn'), 'val') ?? null, node: st });
+      }
+    }
+    // word/fontTable.xml: each face named in the document with its family and pitch classification.
+    this.fontTable = new Map();
+    const relsDoc = this.rels('word/document.xml');
+    const fontPart = Object.values(relsDoc).find((r) => /\/fontTable$/.test(r.type))?.target
+      ?? (this.entries.has('word/fontTable.xml') ? 'word/fontTable.xml' : undefined);
+    if (fontPart && this.entries.has(fontPart)) {
+      const root = this.xml(fontPart);
+      for (const f of kids(root, 'font')) {
+        const name = attr(f, 'name') ?? '';
+        if (!name) continue;
+        this.fontTable.set(name, {
+          family: (attr(child(f, 'family'), 'val') ?? '').toLowerCase(),
+          pitch: (attr(child(f, 'pitch'), 'val') ?? '').toLowerCase(),
+        });
       }
     }
   }

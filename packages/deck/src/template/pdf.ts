@@ -2,11 +2,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CliExit } from '../fail.ts';
+import { PAYLOAD } from '../config.ts';
 import { OURS_DIR, resolveTemplate, sha256 } from './load.ts';
 import { isFamilyName, isWeightValue } from './writers.ts';
 import { isDarkColour } from './pptx.ts';
 import { contrast, softRole } from './soft.ts';
-import type { Box, FrameJson, FrameKind, KindName, LookJson, MaterialJson, Value } from './types.ts';
+import { STAND_INS } from './standins.ts';
+import type { Box, FaceClass, FrameJson, FrameKind, KindName, LookJson, MaterialJson, Value } from './types.ts';
 import { KIND_NAMES, TITLE_PX } from './types.ts';
 import type { ReadResult } from './read.ts';
 import {
@@ -376,34 +378,35 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
     }
   }
   const refOf = (hex: string): string => roleByHex.get(hex) ?? hex;
-  // Stand-in faces: an embedded subset is not a usable font; name our Sora, record what it stands for.
-  // The stand-in font and its licence are written only when at least one face uses them.
-  const soraFile = 'fonts/sora-variable.woff2', soraLic = 'fonts/OFL.txt';
+  // Stand-in faces: an embedded subset is not a usable font; the package carries one stand-in per class
+  // (sans Sora, serif Source Serif 4, mono JetBrains Mono), chosen from the descriptor flags, and a look
+  // receives only the stand-in files its faces use.
   const realFaces = [...faces.values()].filter((f) => isFamilyName(f.family)).sort((a, b) => a.family.localeCompare(b.family) || Number(a.weight) - Number(b.weight) || a.style.localeCompare(b.style));
   const byFamily = new Map<string, FaceInfo[]>();
   for (const f of realFaces) { const l = byFamily.get(f.family) ?? []; l.push(f); byFamily.set(f.family, l); }
-  material.faces = [...byFamily.entries()].map(([family, list]) => ({
-    family: { value: 'Sora', from: 'ours' },
-    standIn: { value: true, from: 'ours' },
-    standsFor: { value: family, from: 'measured' },
-    weights: list.filter((f, i, a) => a.findIndex((x) => x.weight === f.weight && x.style === f.style) === i).map((f) => ({
-      weight: { value: f.weight, from: 'measured' }, style: { value: f.style, from: 'measured' },
-      file: { value: soraFile, from: 'ours' }, licence: { value: soraLic, from: 'ours' },
-    })),
-  }));
-  if (material.faces.length) {
-    pictures.set(soraFile, fs.readFileSync(path.join(general.dir, soraFile)));
-    pictures.set(soraLic, fs.readFileSync(path.join(general.dir, soraLic)));
+  const classOfFamily = (family: string | undefined): FaceClass => (family ? byFamily.get(family)?.[0]?.fontClass : undefined) ?? 'sans';
+  const standInOfFamily = (family: string | undefined): string => STAND_INS[classOfFamily(family)].family;
+  material.faces = [...byFamily.entries()].map(([family, list]) => {
+    const first = list[0]!;
+    const si = STAND_INS[first.fontClass];
+    return {
+      family: { value: si.family, from: 'ours' },
+      standIn: { value: true, from: 'ours' },
+      standsFor: { value: family, from: 'measured' },
+      class: { value: first.fontClass, from: 'measured', measure: { ...first.classMeasure } },
+      weights: list.filter((f, i, a) => a.findIndex((x) => x.weight === f.weight && x.style === f.style) === i).map((f) => ({
+        weight: { value: f.weight, from: 'measured' }, style: { value: f.style, from: 'measured' },
+        file: { value: si.file, from: 'ours' }, licence: { value: si.licence, from: 'ours' },
+      })),
+    };
+  });
+  const usedClasses = new Set<FaceClass>([...byFamily.values()].map((list) => list[0]!.fontClass));
+  for (const cls of ['sans', 'serif', 'mono'] as FaceClass[]) {
+    if (!usedClasses.has(cls)) continue;
+    const si = STAND_INS[cls];
+    pictures.set(si.file, fs.readFileSync(path.join(PAYLOAD, si.sourceFile)));
+    pictures.set(si.licence, fs.readFileSync(path.join(PAYLOAD, si.sourceLicence)));
   }
-  const tail = ',"Noto Sans SC","PingFang SC",system-ui,sans-serif';
-  const sora = quoteFamily('Sora');
-  material.stacks = {
-    sans: { value: sora + tail, from: 'ours' },
-    display: { value: sora + tail, from: 'ours' },
-    figure: { value: sora + tail, from: 'ours' },
-    doc: { value: sora + tail, from: 'ours' },
-    mono: JSON.parse(JSON.stringify(general.material.stacks.mono)) as Value<string>,
-  };
   material.corners = JSON.parse(JSON.stringify(general.material.corners)) as MaterialJson['corners'];
   material.shell = JSON.parse(JSON.stringify(general.material.shell)) as MaterialJson['shell'];
 
@@ -437,6 +440,45 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
     const rightHalf = footerLine.some((r) => r.x > (pageSizes[0]?.w ?? 0) * 0.6 && /\d/.test(r.words ?? ''));
     pageSide = digit ? (rightHalf ? 'right' : 'left') : rightMostSide(footerLine, pageSizes[0]?.w ?? 0);
   }
+
+  // Each stack names the stand-in for the face their pages use in that role; a company file supplied later replaces the stand-in name.
+  const widthByFace = (list: Run[]): string | undefined => {
+    const sums = new Map<string, number>();
+    for (const r of list) {
+      const fam = r.face?.family;
+      if (!fam || !byFamily.has(fam)) continue;
+      sums.set(fam, (sums.get(fam) ?? 0) + Math.max(1, r.width));
+    }
+    return [...sums.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0];
+  };
+  const titleFamily = (tierFace && byFamily.has(tierFace.family) ? tierFace.family : undefined) ?? widthByFace(bodyWords) ?? [...byFamily.keys()][0];
+  const bodyFamily = widthByFace(bodyWords) ?? titleFamily;
+  const labelFamily = footerRun?.face?.family ?? widthByFace(footerLine ?? []) ?? titleFamily;
+  // The figure face is the one that draws short numbers (chart labels, figures and kickers), not prose that happens to contain a digit.
+  const numericRuns = bodyWords.filter((r) => {
+    const w = (r.words ?? '').trim();
+    return w.length <= 12 && /\d/.test(w) && /^[-−+]?[\d.,:%/]+(?:\s*[A-Za-z%]{1,4})?$/.test(w);
+  });
+  const figureFamily = widthByFace(numericRuns) ?? titleFamily;
+  const monoFamily = classOfFamily(labelFamily) === 'mono' ? labelFamily : [...byFamily.keys()].find((f) => classOfFamily(f) === 'mono') ?? null;
+  const tail = ',"Noto Sans SC","PingFang SC",system-ui,sans-serif';
+  const stackFor = (family: string | undefined, fallback: Value<string>): Value<string> => {
+    if (!family || !byFamily.has(family)) return JSON.parse(JSON.stringify(fallback)) as Value<string>;
+    const cls = classOfFamily(family);
+    return {
+      value: quoteFamily(standInOfFamily(family)) + (cls === 'mono' ? ',ui-monospace,monospace' : tail),
+      from: 'measured', measure: { face: family, class: cls },
+    };
+  };
+  material.stacks = {
+    sans: stackFor(bodyFamily, general.material.stacks.sans),
+    display: stackFor(titleFamily, general.material.stacks.display),
+    figure: stackFor(figureFamily, general.material.stacks.figure),
+    doc: stackFor(bodyFamily, general.material.stacks.doc),
+    mono: monoFamily ? stackFor(monoFamily, general.material.stacks.mono) : JSON.parse(JSON.stringify(general.material.stacks.mono)) as Value<string>,
+  };
+  const labelStackName = classOfFamily(labelFamily) === 'mono' ? 'mono'
+    : labelFamily === titleFamily && labelFamily !== bodyFamily ? 'display' : 'sans';
 
   // Grounds and text pairs. A pair is theirs only when words and ground both come from their place in the file.
   const contentGroundValue = contentGround ? refOf(contentGround) : frameBase.kinds.content.ground.value;
@@ -493,7 +535,7 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
     },
     label: {
       color: { value: labelHexUsed ? refOf(labelHexUsed) : 'quiet', from: labelHexUsed ? 'measured' : 'ours' },
-      face: { value: 'sans', from: 'ours' },
+      face: { value: labelStackName, from: labelFamily ? 'measured' : 'ours', ...(labelFamily ? { measure: { face: labelFamily, class: classOfFamily(labelFamily) } } : {}) },
       weight: { value: footerRun?.face && isWeightValue(footerRun.face.weight) ? Number(footerRun.face.weight) : 400, from: 'measured' },
     },
     keyCard: { ground: chosenS(), ink: chosenS(), rule: chosenS(), em: chosenS() },
@@ -589,7 +631,11 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
   for (const r of runs) if (!r.mark && r.words) { const s = Math.round(r.size * 10) / 10; sizes.set(s, (sizes.get(s) ?? 0) + 1); }
   summary.push(`Type sizes: ${[...sizes.entries()].sort((a, b) => b[0] - a[0]).map(([s, c]) => `${s} pt (${c})`).join(', ') || '(none)'}`);
   summary.push(`Faces: ${realFaces.map((f) => `${f.postscript} [${f.family} ${f.weight}${f.style === 'italic' ? ' italic' : ''}]`).join('; ') || '(none)'}`);
-  if (realFaces.length) summary.push('Stand-in: Sora (embedded subsets are not usable font files)');
+  for (const f of [...material.faces].sort((a, b) => (a.standsFor?.value ?? '').localeCompare(b.standsFor?.value ?? ''))) {
+    const their = f.standsFor?.value ?? f.family.value;
+    const ws = [...new Set(f.weights.map((w) => w.weight.value))].sort();
+    summary.push(`Stand-in: ${their} -> ${f.family.value}; give their file with --font "${their}=<file>@<weight>" (weights ${ws.join(', ')})`);
+  }
   if (garbledFonts.size) {
     for (const [fontId, pages] of garbledFonts) {
       const face = faces.get(fontId);

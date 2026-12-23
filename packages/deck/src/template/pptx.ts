@@ -1,6 +1,7 @@
 // Reading a PowerPoint file: its slide size, theme, masters, layouts and the sample slides' tables.
 import { readZip, ZipRefusal } from './zip.ts';
 import { attr, child, descendants, descendant, kids, nodeText, parseXml, type XmlNode } from './xml.ts';
+import { classFromPptx } from './standins.ts';
 
 export const CANVAS_W = 1440, CANVAS_H = 810;
 const SLOT: Record<string, string> = { bg1: 'lt1', tx1: 'dk1', bg2: 'lt2', tx2: 'dk2' };
@@ -10,6 +11,7 @@ export interface PptxTheme {
   slots: Record<string, string>;
   custom: { name: string; hex: string }[];
   major: string; minor: string; eaMajor: string; eaMinor: string;
+  fontClasses: Record<string, ReturnType<typeof classFromPptx>>;
 }
 export interface PptxHolder {
   type: string; name: string; idx: number | null; box: [number, number, number, number] | null; anchor: string; align: string;
@@ -169,20 +171,29 @@ export class Pptx {
       if (name && /^[0-9a-fA-F]{6}$/.test(val)) custom.push({ name, hex: '#' + val.toUpperCase() });
     }
     const fs = descendant(root, 'fontScheme');
+    const fontClasses: PptxTheme['fontClasses'] = {};
+    const noteFont = (name: string, node: XmlNode | undefined): void => {
+      if (!name) return;
+      const has = Boolean(attr(node, 'pitchFamily') || attr(node, 'panose'));
+      if (has || !(name in fontClasses)) fontClasses[name] = has
+        ? classFromPptx(attr(node, 'pitchFamily'), attr(node, 'panose'))
+        : { value: 'sans', from: 'ours' };
+    };
     const fontOf = (which: string, tag: string): string => {
       const f = fs ? child(fs, which) : undefined;
       const t = f ? child(f, tag) : undefined;
-      if (t && attr(t, 'typeface')) return attr(t, 'typeface')!;
+      const direct = t && attr(t, 'typeface');
+      if (direct) { noteFont(direct, t); return direct; }
       if (f) {
         const script = kids(f, 'font').find((x) => attr(x, 'script') === 'Hans');
-        if (script && attr(script, 'typeface')) return attr(script, 'typeface')!;
+        if (script && attr(script, 'typeface')) { const name = attr(script, 'typeface')!; noteFont(name, script); return name; }
       }
       return '';
     };
     return {
       name: attr(root, 'name') ?? '', colourScheme: clr ? attr(clr, 'name') ?? '' : '',
       slots, custom, major: fontOf('majorFont', 'latin'), minor: fontOf('minorFont', 'latin'),
-      eaMajor: fontOf('majorFont', 'ea'), eaMinor: fontOf('minorFont', 'ea'),
+      eaMajor: fontOf('majorFont', 'ea'), eaMinor: fontOf('minorFont', 'ea'), fontClasses,
     };
   }
 

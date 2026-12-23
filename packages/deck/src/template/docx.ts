@@ -10,6 +10,7 @@ import { KIND_NAMES } from './types.ts';
 import type { ReadResult } from './read.ts';
 import { softRole, type SoftName } from './soft.ts';
 import { pngIssue, visibleLogoSlot } from './media.ts';
+import { classFromWord } from './standins.ts';
 
 const SLOT_ROLE: Record<string, string> = {
   dk1: 'ink', lt1: 'white', dk2: 'quiet', lt2: 'paper', accent1: 'accent', accent2: 'deep',
@@ -169,9 +170,11 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   material.faces = families.map((family) => {
     const ws = [...faceWeights.get(family)!].sort((a, b) => Number(a.weight) - Number(b.weight) || a.style.localeCompare(b.style));
     const slug = family.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'face';
+    const ft = doc.fontTable.get(family);
     return {
       family: { value: family, from: 'read' },
       standIn: { value: false, from: 'read' },
+      class: classFromWord(ft?.family, ft?.pitch),
       weights: ws.map((w) => ({
         weight: { value: w.weight, from: 'read' }, style: { value: w.style, from: 'read' },
         file: { value: `fonts/${slug}-${w.weight}${w.style === 'italic' ? '-italic' : ''}.woff2`, from: 'read' },

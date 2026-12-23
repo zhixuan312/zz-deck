@@ -5,9 +5,11 @@ import { pathToFileURL } from 'node:url';
 import { PAYLOAD } from '../config.ts';
 import { CliExit } from '../fail.ts';
 import { isStyleValue, isWeightValue } from './writers.ts';
+import { classFromPdf } from './standins.ts';
+import type { FaceClass } from './types.ts';
 
 export type Mat = [number, number, number, number, number, number];
-export interface FaceInfo { family: string; weight: string; style: string; postscript: string; id: string }
+export interface FaceInfo { family: string; weight: string; style: string; postscript: string; id: string; fontClass: FaceClass; classMeasure: Record<string, string> }
 export interface RunState { fill: string | null; alpha: number; fontId: string; size: number }
 export interface Run {
   page: number; str: string; raw: string; x: number; y: number; width: number; size: number;
@@ -125,7 +127,7 @@ const WEIGHT_WORDS: [RegExp, number][] = [
   [/\b(medium)\b/i, 500], [/\b(semibold|demibold|semibold)\b/i, 600], [/\b(bold)\b/i, 700],
   [/\b(extrabold|ultrabold)\b/i, 800], [/\b(black|heavy)\b/i, 900],
 ];
-export function faceFromFont(id: string, fo: { name?: string; data?: Uint8Array } | null): FaceInfo {
+export function faceFromFont(id: string, fo: { name?: string; data?: Uint8Array; isSerifFont?: boolean; isMonospace?: boolean; isMonospaceFont?: boolean } | null): FaceInfo {
   const postscript = stripSubset(fo?.name ?? id);
   let family = '';
   let sub = '';
@@ -163,7 +165,9 @@ export function faceFromFont(id: string, fo: { name?: string; data?: Uint8Array 
   const base = (fromNameTable ? family.replace(styleWord, '').trim() : family) || family;
   const wStr = isWeightValue(String(weight)) ? String(weight) : '400';
   const style = isStyleValue(italic ? 'italic' : 'normal') ? (italic ? 'italic' : 'normal') : 'normal';
-  return { family: base, weight: wStr, style, postscript, id };
+  const cls = classFromPdf(fo);
+  const classMeasure: Record<string, string> = Object.fromEntries(Object.entries(cls.measure ?? {}).map(([k, v]) => [k, String(v)]));
+  return { family: base, weight: wStr, style, postscript, id, fontClass: cls.value, classMeasure };
 }
 
 export let pdfModule: any = null;

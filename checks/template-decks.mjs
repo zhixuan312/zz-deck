@@ -207,8 +207,9 @@ async function fontProof() {
         const title = pick('.head h2');
         const body = pick('.stage p', '.figure-no,.label');
         const big = pick('.figure-no');
+        const label = pick('.tpl-label');
         const faces = [...document.fonts].map((f) => ({ family: f.family.replace(/^["']|["']$/g, ''), weight: f.weight, status: f.status }));
-        return { title, body, big, faces };
+        return { title, body, big, label, faces };
       });
     };
     for (const info of lookInfos) {
@@ -230,10 +231,18 @@ async function fontProof() {
       }
       const zhFace = /Chinese face \*\*([^*]+)\*\*/.exec(factsText)?.[1]?.trim() ?? '';
       const standIn = (face) => m.faces?.some((f) => f.standIn?.value === true && (f.family.value === face || f.standsFor?.value === face));
+      const standsForOf = (face) => m.faces?.find((f) => f.family.value.toLowerCase() === face.toLowerCase() && f.standIn?.value === true)?.standsFor?.value ?? face;
+      const faceFacts = (face) => {
+        const names = [face, standsForOf(face)].filter(Boolean).map((s) => s.toLowerCase());
+        const hit = typeText.split(/\r?\n/).find((line) => names.some((n) => line.toLowerCase().includes(n)));
+        return hit ? hit.replace(/\s+/g, ' ').replace(/[*`]/g, '').trim() : '';
+      };
+      const labelStack = stacks[m.parts.label.face.value]?.value ?? stacks.sans?.value ?? '';
       const checks = [
-        { element: 'title', expected: firstFamily(titleStack), got: en.title, facts: factsLine(typeText, [/heading|title|one face/i, /font|face|\|/i]) || (en.title ? en.title.text : '') },
-        { element: 'body line', expected: firstFamily(stacks.sans?.value ?? ''), got: en.body, facts: factsLine(typeText, [/body|text|minor|one face/i, /font|face|\|/i]) || (en.body ? en.body.text : '') },
-        { element: 'big number', expected: firstFamily(figureStack), got: en.big, facts: factsLine(typeText, [/number|figure|heading|title|one face/i, /font|face|\||\*\*/i]) || (en.big ? en.big.text : '') },
+        { element: 'title', expected: firstFamily(titleStack), got: en.title, facts: faceFacts(firstFamily(titleStack)) || factsLine(typeText, [/heading|title|one face/i, /font|face|\|/i]) || (en.title ? en.title.text : '') },
+        { element: 'body line', expected: firstFamily(stacks.sans?.value ?? ''), got: en.body, facts: faceFacts(firstFamily(stacks.sans?.value ?? '')) || factsLine(typeText, [/body|text|minor|one face/i, /font|face|\|/i]) || (en.body ? en.body.text : '') },
+        { element: 'big number', expected: firstFamily(figureStack), got: en.big, facts: faceFacts(firstFamily(figureStack)) || factsLine(typeText, [/number|figure|heading|title|one face/i, /font|face|\||\*\*/i]) || (en.big ? en.big.text : '') },
+        { element: 'label', expected: firstFamily(labelStack), got: en.label, facts: faceFacts(firstFamily(labelStack)) || factsLine(typeText, [/label|footer|kicker|mono/i, /font|face|\|/i]) || (en.label ? en.label.text : '') },
         { element: 'zh-CN title', expected: zhFace || firstFamily(zh.title?.family || ''), got: zh.title, facts: (/The [^.]*Chinese face[^.]*\.[^.]*\./.exec(factsText)?.[0] ?? factsLine(factsText, [/Chinese face/i]) ?? zhFace).replace(/\s+/g, ' ').replace(/[*`]/g, '').trim(), zh: true },
       ];
       for (const c of checks) {

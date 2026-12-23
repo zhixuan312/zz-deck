@@ -5,8 +5,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const ROOT = process.cwd();
-const GENERAL_FONT = path.join(ROOT, 'packages/deck/assets/templates/general/fonts/sora-variable.woff2');
-const GENERAL_OFL = path.join(ROOT, 'packages/deck/assets/templates/general/fonts/OFL.txt');
 
 export function normName(s) { return s.toLowerCase().replace(/[^a-z0-9]+/g, ''); }
 
@@ -48,8 +46,9 @@ export function applyAgentPass(dir, options = {}) {
   const page = pages[0] ?? 'page-1.png';
   const chosen = (value) => ({ value, from: 'chosen', page });
 
-  // Fonts: a face whose file is supplied by us (from a stand-in) stays; a face with a name and no file takes a
-  // company font when the check has one, or our Sora face as a stand-in that says which face it stands in for.
+  // Fonts: a face the reader made a stand-in takes the company's own file when the folder holds that face, and
+  // is then no stand-in. A face with no company file takes the package stand-in of its own class (sans Sora,
+  // serif Source Serif 4, mono JetBrains Mono), and the stacks name that stand-in; a look gets only the ones it uses.
   const fontsDir = path.join(dir, 'fonts');
   fs.mkdirSync(fontsDir, { recursive: true });
   const companyDir = options.companyDir;
@@ -58,59 +57,69 @@ export function applyAgentPass(dir, options = {}) {
   const all = pools.flatMap((pool) => fs.readdirSync(pool).map((f) => ({ file: path.join(pool, f), name: f })));
   const fonts = all.filter((f) => /\.(ttf|otf|woff2?)$/i.test(f.name));
   const licences = all.filter((f) => /^(ofl|license|licence)/i.test(f.name));
-  const ensureSora = () => {
-    for (const f of ['sora-variable.woff2', 'OFL.txt']) {
-      if (!fs.existsSync(path.join(fontsDir, f))) fs.copyFileSync(f === 'OFL.txt' ? GENERAL_OFL : GENERAL_FONT, path.join(fontsDir, f));
+  const ASSET_DIR = path.join(ROOT, 'packages/deck/assets');
+  const STAND_INS = {
+    sans: { family: 'Sora', file: 'fonts/sora-variable.woff2', licence: 'fonts/OFL.txt', srcFile: 'templates/general/fonts/sora-variable.woff2', srcLicence: 'templates/general/fonts/OFL.txt' },
+    serif: { family: 'Source Serif 4', file: 'fonts/source-serif-4-latin.woff2', licence: 'fonts/OFL-SourceSerif4.md', srcFile: 'standins/source-serif-4-latin.woff2', srcLicence: 'standins/OFL-SourceSerif4.md' },
+    mono: { family: 'JetBrains Mono', file: 'fonts/jetbrains-mono-latin.woff2', licence: 'fonts/OFL-JetBrainsMono.txt', srcFile: 'standins/jetbrains-mono-latin.woff2', srcLicence: 'standins/OFL-JetBrainsMono.txt' },
+  };
+  const standInClass = (family) => Object.keys(STAND_INS).find((k) => STAND_INS[k].family === family) ?? null;
+  const ensureStandIn = (cls) => {
+    const real = STAND_INS[cls] ? cls : 'sans';
+    const si = STAND_INS[real];
+    for (const [srcName, rel] of [[si.srcFile, si.file], [si.srcLicence, si.licence]]) {
+      const dest = path.join(dir, rel);
+      if (!fs.existsSync(dest)) fs.copyFileSync(path.join(ASSET_DIR, srcName), dest);
     }
+    return si;
+  };
+  const isItalicFile = (name) => /italic|oblique|(?:^|[-_ ])it(?:[-_ .]|$)/i.test(name.replace(/\.[^.]+$/, ''));
+  const weightOfFile = (name) => {
+    const base = name.replace(/\.[^.]+$/, '');
+    if (isItalicFile(name)) return null;
+    if (/thin|hairline|extralight|ultralight/i.test(base)) return '200';
+    if (/(?:^|[-_ ])light/i.test(base)) return '300';
+    if (/semibold|demibold/i.test(base)) return '600';
+    if (/extrabold|ultrabold|black|heavy/i.test(base)) return '800';
+    if (/bold/i.test(base)) return '700';
+    if (/medium/i.test(base)) return '500';
+    return '400';
+  };
+  const stackEdits = [];
+  const replaceToken = (stack, from, to) => {
+    const plain = (x) => String(x).trim().replace(/^["']|["']$/g, '').toLowerCase();
+    const f = plain(from), t = plain(to);
+    if (!f || f === t) return stack;
+    return String(stack).split(',').map((part) => plain(part) === f ? (/^[A-Za-z][\w-]*$/.test(to) ? to : `"${to.replace(/"/g, '')}"`) : part.trim()).join(',');
   };
   for (const face of m.faces ?? []) {
-    if (face.standIn?.value === true) {
-      // A face the reader already made a stand-in (a PDF's embedded face): make sure its file and licence exist.
-      for (const w of face.weights ?? []) {
-        const rel = w.file?.value ?? '';
-        if (!rel || !fs.existsSync(path.join(dir, rel))) {
-          ensureSora();
-          w.file = { value: 'fonts/sora-variable.woff2', from: 'ours' };
-          w.licence = { value: 'fonts/OFL.txt', from: 'ours' };
-        }
-        if (w.licence?.value && !fs.existsSync(path.join(dir, w.licence.value))) {
-          ensureSora();
-          w.licence = { value: 'fonts/OFL.txt', from: 'ours' };
-        }
-      }
-      continue;
-    }
-    const original = face.family.value;
+    const wasStandIn = face.standIn?.value === true;
+    const oldFamily = face.family.value;
+    const original = wasStandIn ? (face.standsFor?.value ?? oldFamily) : oldFamily;
     const fn = normName(original);
     const matches = actual ? fonts.filter((f) => {
       const base = normName(f.name.replace(/\.[^.]+$/, ''));
       return base.startsWith(fn) || fn.startsWith(base.replace(/[-_](regular|bold|semibold|italic|medium|light)$/i, ''));
     }).sort((a, b) => a.name.localeCompare(b.name)) : [];
     if (matches.length) {
-      const weightOfFile = (name) => {
-        const base = name.replace(/\.[^.]+$/, '');
-        if (/italic|oblique|(?:^|[-_ ])it(?:[-_ .]|$)/i.test(base)) return null;
-        if (/thin|hairline|extralight|ultralight/i.test(base)) return '200';
-        if (/(?:^|[-_ ])light/i.test(base)) return '300';
-        if (/semibold|demibold/i.test(base)) return '600';
-        if (/extrabold|ultrabold|black|heavy/i.test(base)) return '800';
-        if (/bold/i.test(base)) return '700';
-        if (/medium/i.test(base)) return '500';
-        return '400';
-      };
-      const pick = (weight) => {
+      const pick = (weight, style) => {
         const w = String(weight);
-        return matches.find((f) => weightOfFile(f.name) === w)
-          ?? (w === '700' ? matches.find((f) => /bold|black|heavy/i.test(f.name)) : undefined)
-          ?? matches.find((f) => /regular|normal|400|500|book/i.test(f.name));
+        const same = matches.filter((f) => (style === 'italic') === isItalicFile(f.name));
+        return same.find((f) => weightOfFile(f.name) === w)
+          ?? (w === '700' ? same.find((f) => /bold|black|heavy/i.test(f.name)) : undefined)
+          ?? same.find((f) => /regular|normal|400|500|book/i.test(f.name))
+          ?? same[0]
+          ?? matches.find((f) => !isItalicFile(f.name))
+          ?? matches[0];
       };
       const lic = licences.find((l) => normName(l.name).includes(fn) || fn.includes(normName(l.name).replace(/^(ofl|license|licence)/, '').replace(/\.[^.]+$/, '')));
       const licTarget = lic ? `fonts/${lic.name}` : '';
       if (lic && !fs.existsSync(path.join(fontsDir, lic.name))) fs.copyFileSync(lic.file, path.join(fontsDir, lic.name));
+      face.family = { value: original, from: wasStandIn ? 'measured' : (face.family.from ?? 'read') };
       face.standIn = { value: false, from: 'read' };
       delete face.standsFor;
       for (const w of face.weights) {
-        const f = pick(w.weight.value) ?? matches[0];
+        const f = pick(w.weight.value, w.style.value);
         if (f && !fs.existsSync(path.join(fontsDir, f.name))) fs.copyFileSync(f.file, path.join(fontsDir, f.name));
         if (f) w.file = chosen(`fonts/${f.name}`);
         if (licTarget) w.licence = chosen(licTarget);
@@ -133,14 +142,41 @@ export function applyAgentPass(dir, options = {}) {
         });
       }
       face.weights.sort((a, b) => Number(a.weight.value) - Number(b.weight.value) || a.style.value.localeCompare(b.style.value));
-    } else {
-      ensureSora();
-      face.standIn = { value: true, from: 'ours' };
-      face.standsFor = { value: original, from: 'read' };
-      for (const w of face.weights) {
-        w.file = { value: 'fonts/sora-variable.woff2', from: 'ours' };
-        w.licence = { value: 'fonts/OFL.txt', from: 'ours' };
+      stackEdits.push({ from: [oldFamily, original], to: original });
+      continue;
+    }
+    const cls = STAND_INS[face.class?.value] ? face.class.value : (standInClass(oldFamily) ?? 'sans');
+    if (!face.class) face.class = { value: cls, from: 'ours' };
+    const si = ensureStandIn(cls);
+    face.family = { value: si.family, from: 'ours' };
+    face.standIn = { value: true, from: wasStandIn ? (face.standIn?.from ?? 'ours') : 'ours' };
+    face.standsFor = { value: original, from: wasStandIn ? (face.standsFor?.from ?? 'measured') : 'read' };
+    for (const w of face.weights) {
+      w.file = { value: si.file, from: 'ours' };
+      w.licence = { value: si.licence, from: 'ours' };
+    }
+    stackEdits.push({ from: [oldFamily, original], to: si.family });
+  }
+  for (const edit of stackEdits) for (const st of Object.values(m.stacks ?? {})) {
+    if (!st || typeof st.value !== 'string') continue;
+    for (const from of edit.from) st.value = replaceToken(st.value, from, edit.to);
+  }
+  // A look receives only the stand-in files its faces use.
+  {
+    const referenced = new Set();
+    for (const face of m.faces ?? []) for (const w of face.weights ?? []) {
+      if (w.file?.value) referenced.add(w.file.value);
+      if (w.licence?.value) referenced.add(w.licence.value);
+    }
+    for (const si of Object.values(STAND_INS)) {
+      for (const rel of [si.file, si.licence]) {
+        if (referenced.has(rel)) continue;
+        const target = path.join(dir, rel);
+        if (fs.existsSync(target)) fs.rmSync(target, { force: true });
       }
+    }
+    if (fs.existsSync(fontsDir)) for (const f of fs.readdirSync(fontsDir)) {
+      if (/\.(woff2?|ttf|otf)$/i.test(f) && !referenced.has(`fonts/${f}`)) fs.rmSync(path.join(fontsDir, f), { force: true });
     }
   }
 
