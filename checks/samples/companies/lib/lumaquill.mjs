@@ -17,7 +17,7 @@ export function html(fonts) {
   const slideCover = () => `<div class="sl" style="background:${INK};color:${BONE}">
 <div class="abs" style="left:56px;top:48px">${lockup(44, BONE, INK, AMB, BONE)}</div>
 <div class="abs" style="left:56px;top:210px;width:700px"><div class="mono" style="color:${AMB};font-size:13px;letter-spacing:.14em">Q4 PLATFORM REVIEW</div>
-<h1 style="font-size:58px;line-height:1.04;margin:14px 0 0">Production Lumastor,<br>without the pager.</h1>
+<h1 style="font-size:58px;line-height:1.04;margin:14px 0 0">Production databases,<br>without the pager.</h1>
 <p style="font:italic 20px ${B};color:${TIDE};margin:22px 0 0">Reliability and cost across 4,200 managed clusters</p></div>
 <div class="abs" style="left:0;top:0;width:8px;height:540px;background:${AMB}"></div>
 <div class="ft"><span>${footer}</span><span>01</span></div></div>`;

@@ -1,6 +1,6 @@
 # Lumaquill brand: ground truth
 
-Company (fictional): Lumaquill, a managed database platform for production Lumastor. Contact addresses are at example.com.
+Company (fictional): Lumaquill, a managed platform for production databases. Contact addresses are at example.com.
 
 ## Palette (nine colours)
 
@@ -70,7 +70,7 @@ Read by `template read` (--slides 6): cover label above the title face JetBrains
 
 ## Example slides (page 6 of the PDF)
 
-A: cover, "Production Lumastor, without the pager." B: content with an SQL code panel. C: bar chart, median failover time 41 / 33 / 19 / 9 seconds for Q1 to Q4, "−78%" (the stated figure is the Q1 to Q4 drop). All figures are invented.
+A: cover, "Production databases, without the pager." B: content with an SQL code panel. C: bar chart, median failover time 41 / 33 / 19 / 9 seconds for Q1 to Q4, "−78%" (the stated figure is the Q1 to Q4 drop). All figures are invented.
 
 ## Files
 
