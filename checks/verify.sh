@@ -1387,6 +1387,7 @@ else echo "FAIL  could not pack the tarball for the metadata check"; bad=$((bad+
 cat > "$V/mkmeta.mjs" <<'MKEOF'
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 const [S, D] = process.argv.slice(2);
 fs.mkdirSync(D, { recursive: true });
@@ -1408,6 +1409,14 @@ const xmp = '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.
 const info = `<< /Title (Fixture title) /Author (Fixture Author) /Creator (Mozilla/5.0 \\(Macintosh; Intel Mac OS X 10_15_7\\) HeadlessChrome) /Producer (Skia/PDF m159) /Company (Fixture Real Company) /Template (/Users/fixture/templates/f.dotx) /Printer (Fixture Printer) /Keywords (Fixture keywords) >>`;
 const pdf = `%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n2 0 obj\n${info}\nendobj\n3 0 obj\n<< /Type/Metadata /Subtype/XML /Length ${Buffer.byteLength(xmp)} >>\nstream\n${xmp}\nendstream\nendobj\ntrailer\n<< /Info 2 0 R >>\n%%EOF\n`;
 fs.writeFileSync(path.join(D, 'bad.pdf'), pdf);
+const pdfWith = (dict, data) => { const ds = Buffer.isBuffer(data) ? data : Buffer.from(data, 'latin1'); return Buffer.concat([Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n2 0 obj\n${dict.replace('LEN', String(ds.length))}\nstream\n`, 'latin1'), ds, Buffer.from('\nendstream\nendobj\ntrailer\n<< >>\n%%EOF\n', 'latin1')]); };
+const gap1 = path.join(D, 'gap1'), gap2 = path.join(D, 'gap2'); fs.mkdirSync(gap1, { recursive: true }); fs.mkdirSync(gap2, { recursive: true });
+fs.writeFileSync(path.join(gap1, 'picture-dct.pdf'), pdfWith('<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /Filter /DCTDecode /Length LEN >>', jpg));
+fs.writeFileSync(path.join(gap1, 'picture-flate.pdf'), pdfWith('<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /Filter [/FlateDecode /DCTDecode] /Length LEN >>', zlib.deflateSync(jpg)));
+fs.writeFileSync(path.join(gap2, 'xmp-spaced.pdf'), pdfWith('<< /Subtype /XML\n   /Length LEN\n   /Type\n   /Metadata >>', xmp));
+const objStmData = zlib.deflateSync(Buffer.from('2 0 << /Title (Fixture title) /Author (Fixture Author) /Producer (Skia/PDF m159) >> ', 'latin1'));
+fs.writeFileSync(path.join(gap2, 'info-objstm.pdf'), Buffer.concat([Buffer.from(`%PDF-1.5\n2 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length ${objStmData.length} >>\nstream\n`, 'latin1'), objStmData, Buffer.from('\nendstream\nendobj\ntrailer\n<< /Info 2 0 R >>\n%%EOF\n', 'latin1')]));
+fs.writeFileSync(path.join(gap2, 'unopened.pdf'), pdfWith('<< /Type/Metadata /Subtype/XML /Filter /ASCIIHexDecode /Length LEN >>', '46697874757265'));
 MKEOF
 node "$V/mkmeta.mjs" "$S" "$V/meta-fixture"
 out="$(node "$S/checks/samples/lib/metadata.mjs" scan "$V/meta-fixture" 2>&1)"; rc=$?
@@ -1418,6 +1427,23 @@ if [ "$rc" -ne 0 ]; then
   done
   if [ "$kinds_ok" -eq 1 ] && ! printf '%s' "$out" | grep -qE 'Fixture Author|Fixture Editor|Fixture Real Company|Fixture Manager|Fixture Printer|Fixture title|Fixtures? Writer|/Users/fixture|Macintosh|Fixture comment|Fixture keywords'; then echo "ok    metadata check refuses a run-time fixture by file and kind, never printing a value"; else echo "FAIL  metadata fixture: kinds or values wrong: $(printf '%s' "$out" | head -4 | tr '\n' ';')"; bad=$((bad+1)); fi
 else echo "FAIL  metadata fixture was not refused: $(printf '%s' "$out" | head -2 | tr '\n' ';')"; bad=$((bad+1)); fi
+# Gap 1: a picture inside a PDF stream, plain DCTDecode and Flate-wrapped, is read by file and kind, never by value.
+gap_ok=1
+for pic in picture-dct.pdf picture-flate.pdf; do
+  out="$(node "$S/checks/samples/lib/metadata.mjs" scan "$V/meta-fixture/gap1/$pic" 2>&1)"; rc=$?
+  kinds_ok=1
+  for kind in 'EXIF' 'XMP' 'IPTC' 'JPEG comment'; do printf '%s' "$out" | grep -q ": .*$kind" || kinds_ok=0; done
+  if [ "$rc" -ne 0 ] && [ "$kinds_ok" -eq 1 ] && ! printf '%s' "$out" | grep -qE 'Fixture Author|Fixture Editor|Fixture Real Company|Fixture Manager|Fixture Printer|Fixture title|Fixtures? Writer|/Users/fixture|Macintosh|Fixture comment|Fixture keywords|Fixture Stream Author'; then :; else gap_ok=0; echo "FAIL  metadata gap 1 ($pic): exit $rc, got: $(printf '%s' "$out" | head -3 | tr '\n' ';')"; bad=$((bad+1)); fi
+done
+[ "$gap_ok" -eq 1 ] && echo "ok    metadata check reads a picture with metadata inside a PDF stream, plain and Flate-wrapped"
+# Gap 2: a metadata stream written with other white space and key order, a property inside an object stream, and one it cannot open.
+gap_ok=1
+for case in 'xmp-spaced.pdf:author' 'info-objstm.pdf:author' 'unopened.pdf:unopened metadata stream'; do
+  file="${case%%:*}"; kind="${case#*:}"
+  out="$(node "$S/checks/samples/lib/metadata.mjs" scan "$V/meta-fixture/gap2/$file" 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q ": .*$kind" && ! printf '%s' "$out" | grep -qE 'Fixture Author|Fixture Editor|Fixture Real Company|Fixture Manager|Fixture Printer|Fixture title|Fixtures? Writer|/Users/fixture|Macintosh|Fixture comment|Fixture keywords|Fixture Stream Author'; then :; else gap_ok=0; echo "FAIL  metadata gap 2 ($file): exit $rc, got: $(printf '%s' "$out" | head -3 | tr '\n' ';')"; bad=$((bad+1)); fi
+done
+[ "$gap_ok" -eq 1 ] && echo "ok    metadata check reads a PDF metadata stream however written, in an object stream, and names one it cannot open"
 
 # No deck a look builds carries CSS anchor positioning: the cover stack and section lines flow at every size of the window.
 hits="$(find "$V" -type f -name '*.html' -exec grep -lE 'anchor\(|anchor-name|position-anchor|position-try' {} + 2>/dev/null | grep -v '/r-[^/]*/theirs/' | head -3 | tr '\n' ' ')"

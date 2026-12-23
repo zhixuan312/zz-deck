@@ -226,58 +226,116 @@ function decodePdfString(raw) {
   return t;
 }
 
-function pdfDictEntries(s, dictStart) {
+function pdfParseDict(s, dictStart) {
   const entries = [];
   let i = dictStart + 2;
   while (i < s.length) {
     i = skipWs(s, i);
-    if (s.startsWith('>>', i)) break;
+    if (s.startsWith('>>', i)) return { entries, end: i + 2 };
     if (s[i] !== '/') break;
     const keyStart = i;
     const keyEnd = readPdfName(s, i);
     const key = s.slice(keyStart + 1, keyEnd);
     const valStart = skipWs(s, keyEnd);
-    const valEnd = readPdfValue(s, valStart);
+    let valEnd = readPdfValue(s, valStart);
     if (valEnd <= valStart) break;
+    if (/^\d+$/.test(s.slice(valStart, valEnd).trim())) {
+      const ref = /^\s+\d+\s+R\b/.exec(s.slice(valEnd));
+      if (ref) valEnd += ref[0].length;
+    }
     entries.push({ key, keyStart, valStart, valEnd, raw: s.slice(valStart, valEnd), decoded: decodePdfString(s.slice(valStart, valEnd)) });
     i = valEnd;
   }
-  return entries;
+  return { entries, end: i };
 }
 
-function findPdfInfo(buf) {
+function pdfDictName(entries, key) {
+  const e = entries?.find((x) => x.key === key), t = e ? e.raw.trim() : '';
+  return t.startsWith('/') ? t.slice(1).split(/[\s/<>\[\]()%]/)[0] : '';
+}
+function pdfFilterNames(entries) {
+  const e = entries?.find((x) => x.key === 'Filter');
+  if (!e) return [];
+  const raw = e.raw.trim();
+  if (raw.startsWith('/')) return [pdfDictName(entries, 'Filter')];
+  if (raw.startsWith('[')) return [...raw.matchAll(/\/([^\s/<>\[\]()%]+)/g)].map((m) => m[1]);
+  return null;
+}
+const FLATE_FILTERS = new Set(['FlateDecode', 'Fl']), DCT_FILTERS = new Set(['DCTDecode', 'DCT']);
+function inflateBounded(raw) {
+  if (raw.length > 64 * 1024 * 1024) throw new Error('size');
+  const out = zlib.inflateSync(raw, { maxOutputLength: 32 * 1024 * 1024 });
+  if (out.length > 32 * 1024 * 1024 || (raw.length > 0 && out.length / raw.length > 100)) throw new Error('expansion');
+  return out;
+}
+function applyPdfFilters(raw, filters) {
+  if (filters === null) throw new Error('filter');
+  let data = Buffer.isBuffer(raw) ? raw : Buffer.from(raw, 'latin1');
+  for (const f of filters) { if (!FLATE_FILTERS.has(f)) throw new Error('filter'); data = inflateBounded(data); }
+  return data;
+}
+function pdfObjects(s) {
+  const out = [], re = /(\d+)\s+(\d+)\s+obj\b/g;
+  let m, pos = 0;
+  while ((m = re.exec(s))) {
+    if (m.index < pos) continue;
+    const i = skipWs(s, m.index + m[0].length), obj = { num: Number(m[1]), entries: null, dataStart: -1, dataEnd: -1 };
+    if (s.startsWith('<<', i)) {
+      const d = pdfParseDict(s, i);
+      obj.entries = d.entries;
+      const j = skipWs(s, d.end);
+      if (s.startsWith('stream', j) && (s[j + 6] === '\r' || s[j + 6] === '\n')) {
+        let ds = j + 6;
+        if (s[ds] === '\r') ds++;
+        if (s[ds] === '\n') ds++;
+        const le = d.entries.find((e) => e.key === 'Length');
+        let de = -1;
+        if (le && /^\d+$/.test(le.raw.trim())) {
+          const L = Number(le.raw.trim());
+          if (L <= s.length - ds && s.startsWith('endstream', skipWs(s, ds + L))) de = ds + L;
+        }
+        if (de < 0) { const en = s.indexOf('endstream', ds); de = en >= 0 ? en : s.length; while (de > ds && (s[de - 1] === '\n' || s[de - 1] === '\r')) de--; }
+        obj.dataStart = ds; obj.dataEnd = de;
+        const eo = s.indexOf('endobj', de);
+        pos = eo >= 0 ? eo + 6 : Math.min(s.length, de + 9); re.lastIndex = pos;
+      }
+    }
+    out.push(obj);
+  }
+  return out;
+}
+const isStreamObj = (o) => !!o.entries && o.dataStart >= 0;
+const isMetaStream = (o) => isStreamObj(o) && pdfDictName(o.entries, 'Type') === 'Metadata';
+const isObjStmObj = (o) => isStreamObj(o) && pdfDictName(o.entries, 'Type') === 'ObjStm';
+function decodeObjStm(s, o) {
+  const filters = pdfFilterNames(o.entries);
+  if (!filters) throw new Error('filter');
+  const data = applyPdfFilters(Buffer.from(s.slice(o.dataStart, o.dataEnd), 'latin1'), filters), text = data.toString('latin1');
+  const N = Number((o.entries.find((e) => e.key === 'N')?.raw ?? '').trim()), First = Number((o.entries.find((e) => e.key === 'First')?.raw ?? '').trim());
+  if (!Number.isInteger(N) || !Number.isInteger(First) || N < 0 || N > 5000 || First < 0 || First > text.length) throw new Error('header');
+  const head = text.slice(0, First).trim().split(/\s+/).map(Number);
+  if (head.length < N * 2 || head.slice(0, N * 2).some((v) => !Number.isInteger(v))) throw new Error('index');
+  const objs = [];
+  for (let i = 0; i < N; i++) {
+    const off = head[i * 2 + 1], next = i + 1 < N ? head[(i + 1) * 2 + 1] : text.length - First;
+    if (off < 0 || next < off || First + next > text.length) throw new Error('offset');
+    const bodyStart = First + off, body = text.slice(bodyStart, First + next), st = skipWs(body, 0);
+    objs.push({ num: head[i * 2], bodyStart, body, entries: body.startsWith('<<', st) ? pdfParseDict(body, st).entries : null });
+  }
+  return { data, text, objs };
+}
+function findPdfInfo(buf, allObjs) {
   const s = buf.toString('latin1');
   let m, last = null;
   const re = /\/Info\s+(\d+)\s+0\s+R/g;
   while ((m = re.exec(s))) last = m;
   if (!last) return null;
-  const num = last[1];
-  const oRe = new RegExp(`(?:^|[\\r\\n])${num} 0 obj\\b`, 'g');
-  let om, objAt = -1;
-  while ((om = oRe.exec(s))) objAt = om.index + (om[0][0] === '\n' || om[0][0] === '\r' ? 1 : 0);
-  if (objAt < 0) return null;
-  const d = s.indexOf('<<', objAt);
-  const endobj = s.indexOf('endobj', objAt);
-  if (d < 0 || (endobj >= 0 && d > endobj)) return null;
-  return { dictStart: d, entries: pdfDictEntries(s, d) };
-}
-
-function pdfXmpStreams(buf) {
-  const s = buf.toString('latin1');
-  const out = [];
-  let i = 0;
-  while ((i = s.indexOf('/Type/Metadata', i)) >= 0) {
-    const st = s.indexOf('stream', i);
-    if (st < 0) break;
-    let ds = st + 6;
-    if (s[ds] === '\r') ds++;
-    if (s[ds] === '\n') ds++;
-    const en = s.indexOf('endstream', ds);
-    if (en < 0) break;
-    out.push({ start: ds, end: en });
-    i = en + 9;
+  const num = Number(last[1]), objs = allObjs ?? pdfObjects(s);
+  for (const o of objs) if (o.num === num && o.entries && !isStreamObj(o)) return { entries: o.entries, top: o };
+  for (const o of objs) if (isObjStmObj(o)) {
+    try { for (const c of decodeObjStm(s, o).objs) if (c.num === num && c.entries) return { entries: c.entries, objStm: o, inner: c }; } catch { /* scan names an object stream it cannot open */ }
   }
-  return out;
+  return null;
 }
 
 // Normalize dates, the trailer ID and DocChecksum without changing the length of the file.
@@ -292,9 +350,9 @@ export function normalizePdfIdentity(buf, { isoDate, pdfDate, id, checksum }) {
   return Buffer.from(s, 'latin1');
 }
 
-function cleanXmpBytes(originalBytes) {
+function xmpCleanParts(originalBytes) {
   const x = originalBytes.toString('utf8');
-  if (!/<x:xmpmeta/.test(x)) return originalBytes;
+  if (!/<x:xmpmeta/.test(x)) return null;
   const pick = (re) => { const m = re.exec(x); return m ? m[0].trim() : ''; };
   const title = pick(/<dc:title>[\s\S]*?<\/dc:title>/);
   const date = pick(/<dc:date>[\s\S]*?<\/dc:date>/);
@@ -315,26 +373,76 @@ function cleanXmpBytes(originalBytes) {
       ...(producer ? ['   ' + producer] : []), ...(version ? ['   ' + version] : []), '  </rdf:Description>');
   }
   head.push(' </rdf:RDF>', '</x:xmpmeta>', '');
-  const headBuf = Buffer.from(head.join('\n'), 'utf8');
   const ti = x.lastIndexOf('<?xpacket end');
-  const tail = ti >= 0 ? x.slice(ti) : '<?xpacket end="w"?>\n';
-  const tailBuf = Buffer.from(tail, 'utf8');
-  if (headBuf.length + tailBuf.length > originalBytes.length) return originalBytes;
-  return Buffer.concat([headBuf, Buffer.alloc(originalBytes.length - headBuf.length - tailBuf.length, 0x20), tailBuf]);
+  return { head: Buffer.from(head.join('\n'), 'utf8'), tail: Buffer.from(ti >= 0 ? x.slice(ti) : '<?xpacket end="w"?>\n', 'utf8') };
+}
+function redactXmp(originalBytes) {
+  let x = originalBytes.toString('latin1');
+  for (const tag of ['creator', 'description', 'Keywords', 'CreatorTool', 'Producer', 'Company', 'Printer', 'Template']) {
+    x = x.replace(new RegExp(`(<(?:[A-Za-z0-9]+:)?${tag}\\b[^>]*>)([\\s\\S]*?)(<\\/(?:[A-Za-z0-9]+:)?${tag}>)`, 'g'), (m, a, b, c) => a + b.replace(/[^\r\n]/g, ' ') + c);
+  }
+  return Buffer.from(x, 'latin1');
+}
+function cleanXmpBytes(originalBytes, targetLen = originalBytes.length) {
+  const p = xmpCleanParts(originalBytes);
+  if (!p) return originalBytes;
+  if (p.head.length + p.tail.length > targetLen) return targetLen === originalBytes.length ? redactXmp(originalBytes) : null;
+  return Buffer.concat([p.head, Buffer.alloc(targetLen - p.head.length - p.tail.length, 0x20), p.tail]);
+}
+function cleanCompressedXmp(decoded, origLen) {
+  const p = xmpCleanParts(decoded);
+  if (!p) return null;
+  for (const xml of [Buffer.concat([p.head, p.tail]), redactXmp(decoded)]) {
+    const z = zlib.deflateSync(xml);
+    if (z.length <= origLen) return Buffer.concat([z, Buffer.alloc(origLen - z.length, 0x20)]);
+  }
+  return null;
 }
 
 export function cleanPdfMetadata(buf) {
-  const out = Buffer.from(buf);
-  const info = findPdfInfo(out);
-  if (info) {
-    const keep = new Set(['Title', 'Producer', 'CreationDate', 'ModDate']);
-    for (const e of info.entries) if (!keep.has(e.key)) out.fill(0x20, e.keyStart, e.valEnd);
-  }
-  for (const st of pdfXmpStreams(out)) {
-    const original = out.subarray(st.start, st.end);
-    const cleaned = cleanXmpBytes(original);
-    if (cleaned.length !== original.length) throw new Error('cleaned XMP stream changed length');
-    cleaned.copy(out, st.start);
+  const out = Buffer.from(buf), s = buf.toString('latin1'), objs = pdfObjects(s);
+  const info = findPdfInfo(buf, objs), keep = new Set(['Title', 'Producer', 'CreationDate', 'ModDate']);
+  if (info && !info.objStm) for (const e of info.entries) if (!keep.has(e.key)) out.fill(0x20, e.keyStart, e.valEnd);
+  for (const o of objs) {
+    if (isObjStmObj(o)) {
+      const filters = pdfFilterNames(o.entries), raw = out.subarray(o.dataStart, o.dataEnd);
+      if (!filters) throw new Error('cannot open an object stream with an unreadable filter');
+      let dec;
+      try { dec = decodeObjStm(s, o); } catch { throw new Error('cannot open an object stream'); }
+      let text = dec.text, changed = false;
+      if (info?.objStm === o) {
+        const c = info.inner, chars = Buffer.from(c.body, 'latin1');
+        for (const e of c.entries) if (!keep.has(e.key)) chars.fill(0x20, e.keyStart, e.valEnd);
+        text = text.slice(0, c.bodyStart) + chars.toString('latin1') + text.slice(c.bodyStart + c.body.length);
+        changed = true;
+      }
+      if (/<x:xmpmeta/.test(text)) { text = redactXmp(Buffer.from(text, 'latin1')).toString('latin1'); changed = true; }
+      if (!changed) continue;
+      const newData = Buffer.from(text, 'latin1');
+      if (!filters.length) {
+        if (newData.length !== raw.length) throw new Error('cannot clean an object stream in place');
+        newData.copy(out, o.dataStart);
+      } else {
+        const z = zlib.deflateSync(newData);
+        if (z.length > raw.length) throw new Error('cannot clean an object stream in place');
+        Buffer.concat([z, Buffer.alloc(raw.length - z.length, 0x20)]).copy(out, o.dataStart);
+      }
+    } else if (isMetaStream(o)) {
+      const raw = out.subarray(o.dataStart, o.dataEnd), filters = pdfFilterNames(o.entries);
+      if (!filters) throw new Error('cannot open a metadata stream with an unreadable filter');
+      if (!filters.length) {
+        const cleaned = cleanXmpBytes(raw);
+        if (cleaned.length !== raw.length) throw new Error('cleaned XMP stream changed length');
+        cleaned.copy(out, o.dataStart);
+      } else {
+        let decoded;
+        try { decoded = applyPdfFilters(raw, filters); } catch { throw new Error('cannot open a metadata stream'); }
+        const cleaned = cleanCompressedXmp(decoded, raw.length);
+        if (!cleaned) { if (/<x:xmpmeta/.test(decoded.toString('utf8'))) throw new Error('cannot clean a compressed metadata stream in place'); continue; }
+        if (cleaned.length !== raw.length) throw new Error('cleaned XMP stream changed length');
+        cleaned.copy(out, o.dataStart);
+      }
+    }
   }
   return out;
 }
@@ -426,9 +534,36 @@ function readZipBounded(buf) {
   return entries;
 }
 
+function scanXmp(x, add) {
+  if (tagText(x, 'creator').length) add('author');
+  for (const v of tagText(x, 'description')) if (v) add('description');
+  for (const v of tagText(x, 'Keywords')) if (v) add('keywords');
+  for (const v of tagText(x, 'CreatorTool')) {
+    if (PATH_RE.test(v)) add('folder path');
+    if (MACHINE_RE.test(v)) add('machine name');
+    if (!PROGRAM_RE.test(v.trim())) add('creator');
+  }
+  for (const v of tagText(x, 'Producer')) {
+    if (PATH_RE.test(v)) add('folder path');
+    if (MACHINE_RE.test(v)) add('machine name');
+    if (!PROGRAM_RE.test(v.trim())) add('producer');
+  }
+  for (const v of tagText(x, 'Company')) if (v && !FICTIONAL_COMPANIES.has(v)) add('company');
+  for (const v of tagText(x, 'Printer')) if (v) add('printer');
+  for (const v of tagText(x, 'Template')) if (v) add('template path');
+  for (const m of x.matchAll(/>([^<]+)</g)) {
+    const v = m[1].trim();
+    if (!v) continue;
+    if (PATH_RE.test(v)) add('folder path');
+    if (MACHINE_RE.test(v)) add('machine name');
+  }
+}
+
 function scanPdf(buf, file, issues) {
   const add = (kind) => { if (kind && !issues.some((x) => x.kind === kind)) issues.push({ file, kind }); };
-  const info = findPdfInfo(buf);
+  const s = buf.toString('latin1'), objs = pdfObjects(s);
+  if (/(?:^|[^A-Za-z0-9])\/Encrypt\b/.test(s)) add('encrypted PDF');
+  const info = findPdfInfo(buf, objs);
   if (info) {
     for (const e of info.entries) {
       const key = e.key.toLowerCase();
@@ -461,30 +596,30 @@ function scanPdf(buf, file, issues) {
       add('document property');
     }
   }
-  for (const st of pdfXmpStreams(buf)) {
-    const x = buf.subarray(st.start, st.end).toString('utf8');
-    if (tagText(x, 'creator').length) add('author');
-    for (const v of tagText(x, 'description')) if (v) add('description');
-    for (const v of tagText(x, 'Keywords')) if (v) add('keywords');
-    for (const v of tagText(x, 'CreatorTool')) {
-      if (PATH_RE.test(v)) add('folder path');
-      if (MACHINE_RE.test(v)) add('machine name');
-      if (!PROGRAM_RE.test(v.trim())) add('creator');
+  for (const o of objs) {
+    if (!isStreamObj(o)) continue;
+    const filters = pdfFilterNames(o.entries), raw = () => Buffer.from(s.slice(o.dataStart, o.dataEnd), 'latin1');
+    if (isMetaStream(o)) {
+      try { scanXmp(applyPdfFilters(raw(), filters).toString('utf8'), add); } catch { add('unopened metadata stream'); }
+      continue;
     }
-    for (const v of tagText(x, 'Producer')) {
-      if (PATH_RE.test(v)) add('folder path');
-      if (MACHINE_RE.test(v)) add('machine name');
-      if (!PROGRAM_RE.test(v.trim())) add('producer');
+    if (isObjStmObj(o)) {
+      try {
+        const dec = decodeObjStm(s, o);
+        if (/<x:xmpmeta/.test(dec.text)) scanXmp(dec.text, add);
+        for (const c of dec.objs) if (c.entries && pdfDictName(c.entries, 'Type') === 'Metadata' && /<x:xmpmeta/.test(c.body)) scanXmp(c.body, add);
+      } catch { add('unopened object stream'); }
+      continue;
     }
-    for (const v of tagText(x, 'Company')) if (v && !FICTIONAL_COMPANIES.has(v)) add('company');
-    for (const v of tagText(x, 'Printer')) if (v) add('printer');
-    for (const v of tagText(x, 'Template')) if (v) add('template path');
-    for (const m of x.matchAll(/>([^<]+)</g)) {
-      const v = m[1].trim();
-      if (!v) continue;
-      if (PATH_RE.test(v)) add('folder path');
-      if (MACHINE_RE.test(v)) add('machine name');
-    }
+    let jpeg = null;
+    if (filters === null) { if (pdfDictName(o.entries, 'Subtype') === 'Image') add('unopened picture stream'); continue; }
+    const dctAt = filters.findIndex((f) => DCT_FILTERS.has(f));
+    if (dctAt >= 0) {
+      try { jpeg = applyPdfFilters(raw(), filters.slice(0, dctAt)); } catch { add('unopened picture stream'); }
+    } else if (filters.length === 1 && FLATE_FILTERS.has(filters[0]) && pdfDictName(o.entries, 'Subtype') === 'Image') {
+      try { const d = inflateBounded(raw()); if (d[0] === 0xff && d[1] === 0xd8) jpeg = d; } catch { /* not a declared JPEG stream */ }
+    } else if (!filters.length) { const d = raw(); if (d[0] === 0xff && d[1] === 0xd8) jpeg = d; }
+    if (jpeg) for (const k of imageKinds(jpeg)) add(k);
   }
 }
 
