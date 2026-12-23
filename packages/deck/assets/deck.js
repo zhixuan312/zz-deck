@@ -296,6 +296,13 @@ function notDrawn(s){
     const parent=el.parentElement;if(parent&&!skipped(parent)&&hidden(parent)&&wordsOf(parent).length)continue;
     const words=wordsOf(el);if(words.length)emit(el,words,'this look does not draw it');
   }
+  // A section page of theirs with no number of its own does not draw ours: one note for the whole deck.
+  const firstSec=slides.find(x=>$('.section',x));
+  if(s===firstSec){
+    const nums=[];let hid=false;
+    for(const x of slides){const n=$('.section .no',x);if(!n||getComputedStyle(n).display!=='none')continue;hid=true;const t=clean(n.textContent);if(t&&!nums.includes(t))nums.push(t)}
+    if(hid&&nums.length)out.push(`Not drawn in this look: ${nums.map(t=>`"${t}"`).join(', ')} (this look does not draw the section number).`);
+  }
   return out;
 }
 // In a learned look a night slide is their statement page: a figure or a marked layout there runs into their logo and shapes.

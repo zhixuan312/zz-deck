@@ -1081,15 +1081,20 @@ export async function readTemplate(file: string, outDir: string, pages: string |
     const fname = path.basename(src);
     const target = `fonts/${fname}`;
     result.pictures.set(target, data);
-    // A licence file beside the given font covers it: match the face name, or the one licence in its folder.
+    // A licence file beside the given font covers it: its name matches the face, or the folder holds fonts of this family only.
     let licTarget = '';
     try {
       const dir = path.dirname(src);
       const norm = (x: string): string => x.toLowerCase().replace(/[^a-z0-9]+/g, '');
       const fn = norm(faceName!);
-      const cands = fs.readdirSync(dir).filter((f) => /^(ofl|license|licence)/i.test(f) && /\.(txt|md)$/i.test(f)).sort();
+      const entries = fs.readdirSync(dir);
+      const cands = entries.filter((f) => /^(ofl|license|licence)/i.test(f) && /\.(txt|md)$/i.test(f)).sort();
       const baseOf = (f: string): string => norm(f.replace(/\.(txt|md)$/i, '')).replace(/^(ofl|license|licence)/, '');
-      const hit = cands.find((f) => baseOf(f) === fn) ?? cands.find((f) => baseOf(f).includes(fn) || fn.includes(baseOf(f))) ?? (cands.length === 1 ? cands[0] : undefined);
+      const fontBases = entries.filter((f) => /\.(ttf|otf|woff2?)$/i.test(f)).map((f) => norm(f.replace(/\.[^.]+$/, '')).replace(/^(regular|bold|semibold|demibold|italic|medium|light|black|heavy|thin|book)/, ''));
+      const onlyFamily = fontBases.length > 0 && fontBases.every((b) => b && (b.startsWith(fn) || fn.startsWith(b)));
+      const hit = cands.find((f) => baseOf(f) === fn)
+        ?? cands.find((f) => { const b = baseOf(f); return b.length >= 3 && (b.includes(fn) || fn.includes(b)); })
+        ?? (onlyFamily && cands.length === 1 ? cands[0] : undefined);
       if (hit) {
         licTarget = `fonts/${hit}`;
         if (!result.pictures.has(licTarget)) result.pictures.set(licTarget, fs.readFileSync(path.join(dir, hit)));

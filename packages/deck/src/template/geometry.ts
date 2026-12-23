@@ -46,6 +46,14 @@ const ANCHOR_ALIGN: Record<TitleAnchor, string> = { top: 'start', middle: 'cente
 export function boxedFrame(f: FrameJson): boolean {
   return KIND_NAMES.some((k) => f.kinds[k].title.from === 'read');
 }
+// Their file has a section page of its own when a PowerPoint section layout was read or a slide named with --slides is one.
+export function sectionPageTheirs(f: FrameJson): boolean {
+  return f.kinds.section?.title?.from === 'read' || (f.slides?.panels ?? []).some((p) => p.kind === 'section');
+}
+// A section page from their file draws our number only when that page has one; one arranged by us keeps our number.
+export function sectionNumberDrawn(f: FrameJson): boolean {
+  return Boolean(f.kinds.section?.number) || !sectionPageTheirs(f);
+}
 
 function resolveColour(m: MaterialJson, v: string): string | null {
   if (v.startsWith('#')) return v;
@@ -1014,8 +1022,8 @@ export function learnedCss(rt: ResolvedTemplate): string {
       else if (anchor === 'middle') rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(kb[1] + kb[3] / 2)};transform:translateY(-50%);width:${cssPx(z.width)};height:auto;max-width:none;display:grid;align-content:start;gap:32px}`);
       else rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(z.top)};width:${cssPx(z.width)};height:${cssPx(z.height)};max-width:none;display:grid;align-content:start;gap:32px}`);
       if (alignOf('section') === 'center') rules.push(`${S} .section .no{text-align:center}`);
-      // The layout has no chapter number box of theirs: do not draw our own number over their page.
-      rules.push(`${S} .section .no{display:none}`);
+      // A section page of theirs with no number of its own does not draw ours; one arranged by us keeps it.
+      if (!sectionNumberDrawn(f)) rules.push(`${S} .section .no{display:none}`);
     }
     if (spec.talk) {
       const ts = spec.talk;

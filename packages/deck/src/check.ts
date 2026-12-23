@@ -10,7 +10,7 @@ import { killGroup, killTrackedGroups, removeDir, trackDir, trackGroup, untrackD
 import { printedOverlaps } from './printcheck.ts';
 import { CdpSocket, findBrowser, isRoot, launchLimitMs, sleep } from './browser.ts';
 import { resolveTemplate } from './template/load.ts';
-import { boxedFrame, learnedLayout } from './template/geometry.ts';
+import { boxedFrame, learnedLayout, sectionNumberDrawn } from './template/geometry.ts';
 
 interface HeadlessRun extends FailureFields { error?: string }
 // Chrome prints the debugging address it was asked to open on stderr; that line is not a fault to show the person.
@@ -317,6 +317,20 @@ export function hiddenInTemplate(file: string, templateDir: string): { n: number
       }
     }
     if (notes.length) out.push({ n: i + 1, id, message: notes.join(' ') });
+  }
+  if (!sectionNumberDrawn(rt.frame)) {
+    const nums: string[] = [];
+    let first: { n: number; id: string } | null = null;
+    for (const [i, m] of sections.entries()) {
+      const attrs = m[1]!, inner = m[2]!;
+      if (!/class="[^"]*\bsection\b/.test(inner)) continue;
+      const no = /<span\b[^>]*class="[^"]*\bno\b[^"]*"[^>]*>([\s\S]*?)<\/span>/i.exec(inner);
+      const words = no ? plain(no[1]!) : '';
+      if (!words) continue;
+      if (!first) first = { n: i + 1, id: attr(attrs, 'data-slide-id') || `slide-${i + 1}` };
+      if (!nums.includes(words)) nums.push(words);
+    }
+    if (first && nums.length) out.push({ ...first, message: `Not drawn in this look: ${nums.map((w) => `"${w}"`).join(', ')} (this look does not draw the section number).` });
   }
   return out;
 }

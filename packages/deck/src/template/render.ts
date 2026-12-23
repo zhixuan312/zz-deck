@@ -634,7 +634,7 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
 
   // The parts forms (numbers, table, section mark).
   const forms = m.forms;
-  rules.push(`html:not(.reading) .table thead th{font-weight:var(--table-head-weight)}`);
+  rules.push(`html:not(.reading) .table thead th:not(.on){font-weight:var(--table-head-weight)}`);
   if (forms.table.value !== 'rules') {
     const t = forms.table.value;
     if (t === 'fill') {

@@ -146,10 +146,12 @@ for (const dir of companyDirs) {
   const checked = must(['template', 'check', template]);
   if (!/passes check/.test(checked)) throw new Error(`${id}: template check did not pass`);
   looks++;
-  lookInfos.push({ id, dir, template, dest });
+  const info = { id, dir, template, dest, sampleCheck: '' };
+  lookInfos.push(info);
   const sampleDeck = path.join(template, 'sample.html');
   if (fs.existsSync(sampleDeck)) {
     const r = cli(['deck', 'check', sampleDeck]);
+    info.sampleCheck = r.out;
     const c = countOf(r.out);
     totalDecks++;
     if (r.status === 0 && c && c.flagged === 0) { totalPass++; console.log(`${id} sample: pass`); }
@@ -1374,7 +1376,7 @@ function decodePng(buf) {
   }
   return { w, h, bpp, data: out };
 }
-function maskedDiff(a, b, rects) {
+function maskedDiff(a, b, rects, gradBoxes = []) {
   const W = Math.min(a.w, b.w), H = Math.min(a.h, b.h), mask = new Uint8Array(W * H);
   for (const [x, y, w, h] of rects) {
     const x0 = Math.max(0, Math.floor(x - 4)), x1 = Math.min(W, Math.ceil(x + w + 4)), y0 = Math.max(0, Math.floor(y - 4)), y1 = Math.min(H, Math.ceil(y + h + 4));
@@ -1410,14 +1412,24 @@ function maskedDiff(a, b, rects) {
   const da = dilate(ea), db = dilate(eb);
   // Edges and dilation are computed on the whole images; the letters' mask only skips reporting inside text,
   // so a mask boundary cannot hide a shape edge on one side only (wrenholt zh-CN page 9 was 0.68% with the old order).
-  let na = 0, nb = 0, mis = 0;
+  let na = 0, nb = 0, mis = 0, outEdges = 0, outMis = 0, inEdges = 0, inMis = 0;
   for (let y = 2; y < H - 2; y += 2) for (let x = 2; x < W - 2; x += 2) {
     const k = y * W + x;
     if (mask[k]) continue;
-    if (ea[k]) { na++; if (!db[k]) mis++; }
-    if (eb[k]) { nb++; if (!da[k]) mis++; }
+    const inGrad = gradBoxes.some(([gx, gy, gw, gh]) => x >= gx && x < gx + gw && y >= gy && y < gy + gh);
+    if (ea[k]) {
+      na++; if (inGrad) inEdges++; else outEdges++;
+      if (!db[k]) { mis++; if (inGrad) inMis++; else outMis++; }
+    }
+    if (eb[k]) {
+      nb++; if (inGrad) inEdges++; else outEdges++;
+      if (!da[k]) { mis++; if (inGrad) inMis++; else outMis++; }
+    }
   }
-  return { rate: mis / Math.max(1, na + nb), edges: na + nb, mis };
+  return {
+    rate: mis / Math.max(1, na + nb), edges: na + nb, mis,
+    outRate: outMis / Math.max(1, outEdges), inRate: inMis / Math.max(1, inEdges), outEdges, inEdges,
+  };
 }
 async function shapePrintProof() {
   const tmp = path.join(OUT, 'figure-print');
@@ -1459,13 +1471,14 @@ async function shapePrintProof() {
               const r = document.createRange(); r.selectNodeContents(node);
               for (const q of r.getClientRects()) if (q.width && q.height) out.push([(q.left - sr.left) / k, (q.top - sr.top) / k, q.width / k, q.height / k]);
             }
-            const gradient = [...s.querySelectorAll('.tpl-shape')].some((e) => (getComputedStyle(e).backgroundImage || '').includes('linear-gradient'));
-            return { rects: out, gradient };
+            const gradients = [...s.querySelectorAll('.tpl-shape')].filter((e) => (getComputedStyle(e).backgroundImage || '').includes('linear-gradient'))
+              .map((e) => { const b = e.getBoundingClientRect(); return [(b.left - sr.left) / k, (b.top - sr.top) / k, b.width / k, b.height / k]; });
+            return { rects: out, gradients };
           });
-          const d = maskedDiff(shot, pdfImg, info.rects);
+          const d = maskedDiff(shot, pdfImg, info.rects, info.gradients);
           // A translucent gradient rasterised by pdftoppm differs from screen by a unit or two over textured photographs;
-          // only a page with such a gradient gets the 1% bound, while every other page keeps the strict 0.5%.
-          ok(d.rate <= (info.gradient ? 0.01 : 0.005), `${id} ${lang} page ${i + 1} printed as on screen beyond the edges of letters`, `${(d.rate * 100).toFixed(2)}% of edges differ (${d.mis} of ${d.edges})`);
+          // only edges inside the gradient's own box get the 1% bound, while the rest of the page keeps the strict 0.5%.
+          ok(d.outRate <= 0.005 && d.inRate <= 0.01, `${id} ${lang} page ${i + 1} printed as on screen beyond the edges of letters`, `${(d.rate * 100).toFixed(2)}% of edges differ (${d.mis} of ${d.edges}); outside gradient ${(d.outRate * 100).toFixed(2)}%), inside ${(d.inRate * 100).toFixed(2)}%`);
         }
       }
     }
@@ -1805,6 +1818,10 @@ async function closingProof() {
 async function faithProof() {
   if (!lookInfos.length) return;
   const tmp = path.join(OUT, 'faith'); fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
+  const noteSlides = path.join(tmp, 'note-slides.html');
+  fs.writeFileSync(noteSlides, '<section class="slide" data-slide-id="cover" data-chapter="Open" aria-label="A cover"><div class="stage"><div class="cover"><h1>A cover</h1></div></div></section>\n'
+    + '<section class="slide" data-slide-id="section" data-chapter="Open" aria-label="A section page"><div class="stage"><div class="section"><span class="no">1</span><h1>A section page</h1></div></div></section>\n'
+    + '<section class="slide" data-slide-id="page" data-chapter="Open" aria-label="A page"><header class="head"><h2>A page</h2></header><div class="stage"><div class="copy"><p>Words.</p></div></div></section>\n', 'utf8');
   const browser = await pw.chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1440, height: 810 } });
   const fail = [];
@@ -1854,6 +1871,13 @@ async function faithProof() {
         const labAbove = slides.map((s) => s.querySelector('.tpl-label-above')).find(Boolean);
         const styleOf = (e) => e ? { ff: getComputedStyle(e).fontFamily, color: hex(getComputedStyle(e).color), tt: getComputedStyle(e).textTransform, ls: parseFloat(getComputedStyle(e).letterSpacing), fs: parseFloat(getComputedStyle(e).fontSize), text: e.textContent.trim() } : null;
         const pnos = slides.map((s) => { const no = s.querySelector(':scope>.foot .no'); if (!no || getComputedStyle(no).display === 'none' || getComputedStyle(no).visibility === 'hidden') return null; return { kind: kindOf(s), ff: getComputedStyle(no).fontFamily }; }).filter(Boolean);
+        const secEl = slides.map((s) => s.querySelector('.section')).find(Boolean);
+        const secNo = secEl ? (() => {
+          const no = secEl.querySelector('.no');
+          if (!no) return null;
+          const sl = secEl.closest('.slide'), sr = sl.getBoundingClientRect(), k = (sr.width || 1440) / 1440, b = no.getBoundingClientRect(), cs = getComputedStyle(no);
+          return { text: no.textContent.trim(), display: cs.display, vis: cs.visibility, color: hex(cs.color), x: (b.left - sr.left) / k, y: (b.top - sr.top) / k, w: b.width / k, h: b.height / k };
+        })() : null;
         const talks = slides.map((s) => s.querySelector('.talk')).filter((t) => t && getComputedStyle(t).display !== 'none').map((talk) => ({
           colour: hex(getComputedStyle(talk).color),
           spans: [...talk.querySelectorAll('span>i')].map((i) => ({ shown: i.parentElement.matches('.read,.now'), bg: hex(getComputedStyle(i).backgroundColor), op: getComputedStyle(i).opacity })),
@@ -1876,7 +1900,7 @@ async function faithProof() {
             if (e.closest('.fig') && (e.tagName === 'path' || e.tagName === 'rect' || e.tagName === 'circle' || e.tagName === 'line' || e.tagName === 'polygon' || e.tagName === 'text')) { add(hex(cs.fill)); add(hex(cs.stroke)); }
           }
         }
-        return { weights, radii: [...new Set(radii)], circles: [...new Set(circles)], barBtn: barBtn ? getComputedStyle(barBtn).borderRadius : null, table, figMain, figWColor: figW ? hex(getComputedStyle(figW).fill) : null, kicker: styleOf(kicker), labAbove: styleOf(labAbove), pnos, talks, vars, drawn: [...drawn.keys()] };
+        return { weights, radii: [...new Set(radii)], circles: [...new Set(circles)], barBtn: barBtn ? getComputedStyle(barBtn).borderRadius : null, table, figMain, figWColor: figW ? hex(getComputedStyle(figW).fill) : null, kicker: styleOf(kicker), labAbove: styleOf(labAbove), pnos, secNo, talks, vars, drawn: [...drawn.keys()] };
       });
       const wExp = String(m.parts.title.weight.value);
       ok(d.weights.length > 0 && d.weights.every((w) => w === wExp), `${info.id} built deck draws every title at the file's weight ${wExp}`, JSON.stringify(d.weights));
@@ -1912,7 +1936,31 @@ async function faithProof() {
       const mainC = resolveHex(look, m.parts.figureMain.color.value);
       ok(mainC && groundC && conOf(mainC, groundC) >= 3 - 1e-9, `${info.id} the chosen figure mark stands at least 3:1 from its ground`, `${mainC} on ${groundC} = ${mainC && groundC ? conOf(mainC, groundC).toFixed(2) : '?'}:1`);
       if (m.parts.figureMain.color.from === 'measured' || look.source.learnedFrom?.name?.includes('lumaquill')) ok(m.parts.figureMain.color.from === 'measured' && mainC === '#FFB020', `${info.id} chart chosen mark is the colour their chart draws`, JSON.stringify(m.parts.figureMain.color));
-      if (d.figWColor) ok(d.figWColor === mainC || d.figWColor === resolveHex(look, 'ink') || d.figWColor === resolveHex(look, 'on-deep'), `${info.id} words on the chosen mark take a colour that holds there`, d.figWColor);
+      if (d.figWColor) {
+        const wordChoices = [resolveHex(look, 'ink'), resolveHex(look, 'paper'), '#000000', '#FFFFFF'];
+        const markFill = d.figMain || mainC;
+        ok(wordChoices.includes(d.figWColor) && Boolean(markFill) && conOf(d.figWColor, markFill) >= 4.5 - 1e-9, `${info.id} words on the chosen mark take a colour that holds there`, `${d.figWColor} on ${markFill}`);
+      }
+      const secK = f.section;
+      const ownSec = secK?.title?.from === 'read' || (look.frame.slides?.panels ?? []).some((p) => p.kind === 'section');
+      const drawNum = Boolean(secK?.number) || !ownSec;
+      if (drawNum) {
+        ok(d.secNo && d.secNo.display !== 'none' && d.secNo.vis !== 'hidden' && d.secNo.w > 0 && d.secNo.h > 0 && d.secNo.text, `${info.id} section page draws our chapter number`, JSON.stringify(d.secNo));
+        if (secK?.number) {
+          ok(d.secNo.color === resolveHex(look, secK.number.color.value), `${info.id} section chapter number takes their read colour`, `${d.secNo?.color} vs ${resolveHex(look, secK.number.color.value)}`);
+          const [bx, by, bw, bh] = secK.number.box.box;
+          ok(d.secNo && Math.abs(d.secNo.x - bx) <= 2 && Math.abs(d.secNo.y - by) <= 2 && Math.abs(d.secNo.w - bw) <= 2 && Math.abs(d.secNo.h - bh) <= 2, `${info.id} section chapter number stands in their box`, JSON.stringify(d.secNo));
+        }
+      } else {
+        ok(d.secNo && d.secNo.display === 'none', `${info.id} section page of theirs with no number draws no chapter number`, JSON.stringify(d.secNo));
+      }
+      const noteDeck = path.join(tmp, `${info.id}-note.html`);
+      const br = cli(['deck', 'build', noteSlides, '--lang', 'en-US', '--template', info.template, '--out', noteDeck]);
+      const expectedNote = 'Not drawn in this look: "1" (this look does not draw the section number).';
+      const countOcc = (s) => String(s || '').split(expectedNote).length - 1;
+      ok(br.status === 0, `${info.id} builds a deck with a section page`, br.out.split('\n').slice(0, 2).join(' | '));
+      if (drawNum) ok(countOcc(br.out) === 0 && countOcc(info.sampleCheck) === 0, `${info.id} drawn section number leaves no not-drawn note in build or check`, JSON.stringify([countOcc(br.out), countOcc(info.sampleCheck)]));
+      else ok(countOcc(br.out) === 1 && countOcc(info.sampleCheck) === 1, `${info.id} hidden section number is noted once for the deck in build and check`, JSON.stringify([br.out.split('\n').filter((l) => l.includes('Not drawn')).slice(0, 2), info.sampleCheck.split('\n').filter((l) => l.includes('Not drawn')).slice(0, 2)]));
       const faceFirst = (role) => firstFam(m.stacks[role]?.value ?? '');
       const lab = f.cover.labelAbove;
       if (lab) {
