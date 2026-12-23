@@ -72,8 +72,8 @@ const num=(v,u='')=>{
   const value=Math.abs(v).toLocaleString('en-US',{maximumFractionDigits:15,minimumFractionDigits:currency&&v%1!==0?2:0});
   if(currency)return (v<0?'−':'')+unit+value;
   if(!unit)return (v<0?'−':'')+value;
-  // A word unit takes one space; signs, percents, degrees and scale marks stay against the number.
-  const tight=/^[%‰°×]|^(?:x|k|K|M|B|bn|tn)$/.test(unit);
+  // A word unit takes one space; signs, percents, degrees, a rate written with a slash and scale marks stay against the number.
+  const tight=/^[%‰°×/／]|^(?:x|k|K|M|B|bn|tn)$/.test(unit);
   return (v<0?'−':'')+value+(tight?'':' ')+unit;
 };
 const dot=(x,y,c='mid',r=7)=>`<circle cx="${f(x)}" cy="${f(y)}" r="${r}" class="${c}"/>`;

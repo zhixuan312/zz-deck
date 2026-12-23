@@ -9,6 +9,7 @@ import { build } from '../assemble.ts';
 import { templateReport } from './check.ts';
 import { readLook, resolveTemplate } from './load.ts';
 import { screenshot } from './pages.ts';
+import { trackDir, untrackDir } from '../cleanup.ts';
 import { htmlEsc } from './render.ts';
 import { cssColor } from './writers.ts';
 import type { From, LookJson } from './types.ts';
@@ -115,6 +116,7 @@ export async function writeProof(folder: string, lang: 'zh-CN' | 'en-US', outFil
   const rt = resolveTemplate(abs);
   const look = readLook(abs);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-deck-proof-'));
+  trackDir(tmp);
   try {
     const article = path.join(tmp, 'article.md'), slides = path.join(tmp, 'slides.html'), deck = path.join(tmp, 'proof-deck.html');
     fs.writeFileSync(article, t.article, 'utf8');
@@ -200,5 +202,6 @@ ${docHtml}
     console.log(`${outFile}  proof for ${rt.source.id} (${lang})${notes.length ? `, ${notes.length} note${notes.length === 1 ? '' : 's'}` : ''}.`);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+    untrackDir(tmp);
   }
 }

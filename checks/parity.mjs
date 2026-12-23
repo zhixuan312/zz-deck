@@ -63,6 +63,8 @@ import { spawnSync, execFileSync } from 'node:child_process';
 //    8 MB, a `Largest part: ...` line. Those additions are removed in output comparisons only; the files stay.
 // 18. Variety phase C docs: SKILL.md gains the plain-words path for a company template file (removed in the
 //    comparison only) and figures.md the one-space unit sentence (removed likewise). No other doc text changes.
+// 19. Handout coverage line: deck check now prints a line saying when no printed handout was checked (a deck without
+//    a document, or one that could not be made or read); removed in output comparisons only.
 const ROOT = path.resolve(import.meta.dirname, '..');
 const REF_COMMIT = 'a369df4';
 const REF_VERSION = '2.5.1';
@@ -161,7 +163,9 @@ function normalize(text, reference = false) {
   out = productRename(out)
     .replace(/^(  \d+  \S+\s+)ranking\s+its table \(one text column and one numeric column in one unit\) is drawn as bars \(ranking\); run npx zz-deck (?:layouts|list) records to keep it as a table$/gm, '$1records   ')
     .replace(/ Size: (?:[0-9.]+ (?:bytes|KB|MB))\.(?=\r?\n|$)/g, '')
-    .replace(/^Largest part: .*(?:\r?\n|$)/gm, '');
+    .replace(/^Largest part: .*(?:\r?\n|$)/gm, '')
+    // Normalisation 19: deck check now says when the printed handout was not checked (no document, or it could not be made or read).
+    .replace(/^Handout: .*(?:\r?\n|$)/gm, '');
   return reference ? intendedWords(out) : out;
 }
 
@@ -283,7 +287,7 @@ function fixedDoc(p, f, reference = false) {
     .replaceAll('Keep each talk in a new work folder outside it,', 'Keep each talk in a new work folder,')
     .replaceAll('The package needs no repository, network, Node or external Python modules.', 'The package needs no repository, network or external modules.');
   if (f === 'SKILL.md') text = skillTemplate(text).replace(/\n\nWhen the person says a file is their company's template[\s\S]*? on `deck build`\.\n/, '\n');
-  if (f === 'figures.md') text = text.replace(' A unit that is a word takes one space after the number when the data gives none, and never two ("42 parcels", "42 kg", "42 分钟"); no space goes before %, ‰, °, ×, x, k, K, M, B, bn, tn or what starts with one of those signs.', '');
+  if (f === 'figures.md') text = text.replace(' A unit that is a word takes one space after the number when the data gives none, and never two ("42 parcels", "42 kg", "42 分钟"); no space goes before %, ‰, °, ×, x, k, K, M, B, bn, tn, a unit that starts with a slash such as `/day`, or what starts with one of those signs.', '');
   return brandStripMap(productRename(docCommands(text)));
 }
 

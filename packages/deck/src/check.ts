@@ -8,62 +8,13 @@ import { CliExit, fail } from './fail.ts';
 import { htmlUnescape, isFile, pyResolve } from './py.ts';
 import { killGroup, killTrackedGroups, removeDir, trackDir, trackGroup, untrackDir, untrackGroup } from './cleanup.ts';
 import { printedOverlaps } from './printcheck.ts';
-
-const BROWSERS = ['Google Chrome', 'Chromium', 'Microsoft Edge', 'Brave Browser'];
-
-function which(name: string): string | null {
-  const dirs = (process.env.PATH ?? '').split(path.delimiter);
-  for (const dir of dirs) {
-    if (!dir) continue;
-    const full = path.join(dir, name);
-    try {
-      if (!fs.statSync(full).isFile()) continue;
-      fs.accessSync(full, fs.constants.X_OK);
-      return full;
-    } catch { /* keep looking */ }
-  }
-  return null;
-}
-
-function browser(): string | null {
-  const named = process.env.DECK_BROWSER;
-  if (named) return isFile(named) ? named : null;
-  let found: string[] = [];
-  if (process.platform === 'darwin') {
-    found = [];
-    for (const root of ['/Applications', path.join(os.homedir(), 'Applications')]) {
-      for (const name of BROWSERS) found.push(path.join(root, `${name}.app/Contents/MacOS/${name}`));
-    }
-  } else if (process.platform === 'win32') {
-    const roots = ['PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA'].map((k) => process.env[k]).filter((r): r is string => Boolean(r));
-    for (const r of roots) {
-      for (const sub of ['Google/Chrome/Application/chrome.exe', 'Microsoft/Edge/Application/msedge.exe', 'Chromium/Application/chrome.exe', 'BraveSoftware/Brave-Browser/Application/brave.exe']) {
-        found.push(path.join(r, sub));
-      }
-    }
-  }
-  for (const p of found) if (isFile(p)) return p;
-  for (const name of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'microsoft-edge', 'brave-browser', 'chrome']) {
-    const hit = which(name);
-    if (hit) return hit;
-  }
-  return null;
-}
+import { CdpSocket, findBrowser, isRoot, launchLimitMs, sleep } from './browser.ts';
 
 interface HeadlessRun extends FailureFields { error?: string }
 // Chrome prints the debugging address it was asked to open on stderr; that line is not a fault to show the person.
 const firstStderrLine = (stderr: string): string => stderr.split(/\r?\n/).map((line) => line.trim()).find((line) => Boolean(line) && !/^DevTools listening on /.test(line)) ?? '';
 type FailureFields = { status: number | null; signal: NodeJS.Signals | null; stderr: string };
 const noSandboxFailure = (run: FailureFields): boolean => (run.status !== 0 || run.signal !== null) && /No usable sandbox/.test(run.stderr);
-const isRoot = (): boolean => typeof process.getuid === 'function' && process.getuid() === 0;
-
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
-function launchLimitMs(): number {
-  const configured = Number(process.env.DECK_CHECK_LIMIT_MS);
-  return Number.isFinite(configured) && configured > 0 ? configured : 180000;
-}
-
 interface ReportRun extends FailureFields {
   report: string | null;
   error?: string;
@@ -88,9 +39,7 @@ function reportLaunch(exe: string, profile: string, url: string, size: [number, 
     let closed = false;
     let resolved = false;
     let stopping: { error?: string } | null = null;
-    let ws: WebSocket | null = null;
-    let nextId = 1;
-    const pending = new Map<number, { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void }>();
+    let sock: CdpSocket | null = null;
     let portReady: ((u: string) => void) | null = null;
     let portFailed: ((e: Error) => void) | null = null;
     const timer = setTimeout(() => {
@@ -107,11 +56,10 @@ function reportLaunch(exe: string, profile: string, url: string, size: [number, 
     const finish = (error?: string): void => {
       if (stopping || resolved) return;
       stopping = { error };
-      for (const p of pending.values()) p.reject(new Error('the browser closed the page'));
-      pending.clear();
-      try { ws?.close(); } catch { /* already closed */ }
-      if (closed) { resolveRun(error); return; }
+      sock?.close();
+      // End whatever is left of the group even when its leader has already closed by itself.
       killGroup(pid, 'SIGKILL');
+      if (closed) { resolveRun(error); return; }
     };
     child.on('error', (e: Error) => {
       if (child.pid === undefined) closed = true;
@@ -122,10 +70,11 @@ function reportLaunch(exe: string, profile: string, url: string, size: [number, 
       const m = /DevTools listening on (ws:\/\/\S+)/.exec(stderr);
       if (m && portReady) { const done = portReady; portReady = null; portFailed = null; done(m[1]!); }
     });
-    child.on('exit', (code, sig) => { status = code; signal = sig; });
+    child.on('exit', (code, sig) => { status = code; signal = sig; killGroup(pid, 'SIGKILL'); });
     child.on('close', (code, sig) => {
       status = code; signal = sig;
       closed = true;
+      killGroup(pid, 'SIGKILL');
       untrackGroup(pid);
       if (portFailed) { const failPort = portFailed; portReady = null; portFailed = null; failPort(new Error('the browser exited')); }
       if (stopping) resolveRun(stopping.error);
@@ -150,31 +99,10 @@ function reportLaunch(exe: string, profile: string, url: string, size: [number, 
       }
       if (closed || stopping) return;
       if (!target) throw new Error('the browser opened no page');
-      const socket = new WebSocket(target);
-      ws = socket;
-      await new Promise<void>((resolveOpen, rejectOpen) => {
-        socket.addEventListener('open', () => resolveOpen());
-        socket.addEventListener('error', () => rejectOpen(new Error('cannot speak to the browser')));
-      });
-      socket.addEventListener('message', (ev: MessageEvent) => {
-        const msg = JSON.parse(String(ev.data)) as { id?: number; result?: Record<string, unknown>; error?: { message?: string } };
-        if (msg.id === undefined) return;
-        const p = pending.get(msg.id);
-        if (!p) return;
-        pending.delete(msg.id);
-        if (msg.error) p.reject(new Error(msg.error.message ?? 'browser error')); else p.resolve(msg.result ?? {});
-      });
-      socket.addEventListener('close', () => {
-        for (const p of pending.values()) p.reject(new Error('the browser closed the page'));
-        pending.clear();
-      });
-      const send = (method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> => new Promise((resolveSend, rejectSend) => {
-        if (closed || stopping || socket.readyState !== WebSocket.OPEN) { rejectSend(new Error('the browser closed the page')); return; }
-        const id = nextId++;
-        pending.set(id, { resolve: resolveSend, reject: rejectSend });
-        socket.send(JSON.stringify({ id, method, params }));
-      });
-      await send('Page.enable', {});
+      const socket = await CdpSocket.open(target);
+      sock = socket;
+      const send = (method: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> => socket.send(method, params);
+      await send('Page.enable');
       await send('Page.navigate', { url });
       for (;;) {
         if (closed || stopping) return;
@@ -207,6 +135,7 @@ async function headless(exe: string, profile: string, url: string, size: [number
       if (done) return;
       done = true;
       clearTimeout(timer);
+      killGroup(pid, 'SIGKILL');
       untrackGroup(pid);
       resolve({ status, signal, stderr, error });
     };
@@ -217,7 +146,7 @@ async function headless(exe: string, profile: string, url: string, size: [number
     }, launchLimitMs());
     child.on('error', (e: Error) => finish(e.message));
     child.stderr.on('data', (d: Buffer) => { stderr += d.toString('utf8'); });
-    child.on('exit', (code, sig) => { status = code; signal = sig; });
+    child.on('exit', (code, sig) => { status = code; signal = sig; killGroup(pid, 'SIGKILL'); });
     child.on('close', (code, sig) => { status = code; signal = sig; finish(); });
   });
   let result = await run(state.noSandbox || isRoot());
@@ -357,7 +286,7 @@ interface Report { slides: SlideReport[]; sections?: SectionReport[]; errors?: s
 export async function check(args: { file: string; shots?: string }): Promise<void> {
   const file = pyResolve(args.file);
   if (!isFile(file)) fail(`Cannot find ${args.file}. Build it first.`);
-  const exe = browser();
+  const exe = findBrowser();
   if (!exe) notRun('no Chrome, Chromium, Edge or Brave was found on this machine. Set DECK_BROWSER to the path of one.');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'deck-check-'));
   trackDir(tmp);
@@ -398,6 +327,8 @@ export async function check(args: { file: string; shots?: string }): Promise<voi
     if (args.shots) fs.mkdirSync(args.shots, { recursive: true });
     // The printed handout is its own page: put it through the check on its words, not only on the layout measured here.
     let handoutAt = '';
+    let handoutLine = '';
+    const handoutFindings: { message: string; page?: number }[] = [];
     if (report.document) {
       const target = args.shots ? path.join(args.shots, 'handout.pdf') : path.join(tmp, 'handout.pdf');
       fs.rmSync(target, { force: true });
@@ -407,17 +338,26 @@ export async function check(args: { file: string; shots?: string }): Promise<voi
         try {
           const found = await printedOverlaps(target, file, report.slides.map((s) => ({ id: s.id, title: s.title ?? '' })));
           for (const f of found) {
+            if (f.n === 0) { handoutFindings.push({ message: f.message, page: f.page }); continue; }
             const slide = report.slides[f.n - 1];
             if (slide && !slide.bad.some(([name, what]) => name === f.name && what === f.message)) slide.bad.push([f.name, f.message]);
           }
-        } catch { /* a PDF that cannot be read adds no printed finding */ }
+        } catch (e) {
+          const why = e instanceof Error && e.message ? ` (${e.message})` : '';
+          handoutLine = `Handout: the printed handout could not be read${why}, so its pages were not checked.`;
+        }
+      } else {
+        handoutLine = 'Handout: the printed handout could not be made, so its pages were not checked.';
       }
+    } else {
+      handoutLine = 'Handout: this deck has no document, so no printed handout was checked.';
     }
     const notes = ['Fill', 'Mark', 'Number', 'Label', 'Contrast note', 'Fit note'];
     const slides = report.slides;
     const flagged = slides.filter((s) => s.bad.some(([name]) => !notes.includes(name)));
     const sections = (report.sections ?? []).map((s) => ({ ...s, bad: s.bad.filter(([name]) => !notes.includes(name)) })).filter((s) => s.bad.length);
     console.log(`${slides.length} slides measured at 1440 x 810 in ${path.basename(exe)}.`);
+    if (handoutLine) console.log(handoutLine);
     for (const s of flagged) {
       for (const [name, what] of s.bad) {
         if (!notes.includes(name)) console.log(`  ${String(s.n).padStart(2, '0')}  ${s.id}  ${name}: ${what}`);
@@ -426,11 +366,15 @@ export async function check(args: { file: string; shots?: string }): Promise<voi
     for (const s of sections) {
       for (const [name, what] of s.bad) console.log(`  \u00a7 ${s.name}  ${name}: ${what}`);
     }
+    for (const f of handoutFindings) {
+      console.log(`  Handout  Overlap: ${f.message}${f.page ? ` (printed page ${f.page}, not a slide)` : ' (not on a slide)'}`);
+    }
     for (const error of report.errors ?? []) console.log(`  The file raised a script error: ${error}`);
+    const paperApart = handoutFindings.length ? ` ${handoutFindings.length} overlap${handoutFindings.length === 1 ? '' : 's'} in the printed handout on a page that is not a slide.` : '';
     if (sections.length) {
-      console.log(`${flagged.length} flagged, ${slides.length - flagged.length} pass. ${sections.length} section${sections.length === 1 ? '' : 's'} flagged in the document or on paper.`);
+      console.log(`${flagged.length} flagged, ${slides.length - flagged.length} pass. ${sections.length} section${sections.length === 1 ? '' : 's'} flagged in the document or on paper.${paperApart}`);
     } else {
-      console.log(flagged.length ? `${flagged.length} flagged, ${slides.length - flagged.length} pass.` : `All ${slides.length} pass.`);
+      console.log((flagged.length ? `${flagged.length} flagged, ${slides.length - flagged.length} pass.` : `All ${slides.length} pass.`) + paperApart);
     }
     const noted: [SlideReport, string][] = [];
     for (const s of slides) for (const [name, what] of s.bad) if (notes.includes(name)) noted.push([s, what]);
@@ -489,7 +433,7 @@ export async function check(args: { file: string; shots?: string }): Promise<voi
       console.log('Look at every sheet, and at full size any slide that looks tight.' + (extra.includes('handout.pdf') ? ' Read the document pages of handout.pdf for a list, table or figure drawn wrong.' : ''));
     }
     console.log('The check measures fit, type size, contrast, figures and sources. It cannot judge the argument, a crop, or whether a number is right: read those yourself.');
-    const bad = flagged.length > 0 || sections.length > 0 || broken.length > 0 || (report.errors?.length ?? 0) > 0;
+    const bad = flagged.length > 0 || sections.length > 0 || broken.length > 0 || handoutFindings.length > 0 || (report.errors?.length ?? 0) > 0;
     throw new CliExit('', bad ? 1 : 0);
   } finally {
     killTrackedGroups();

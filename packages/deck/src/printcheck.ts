@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { htmlUnescape } from './py.ts';
 import { apply, mul, pdfjs, type Mat } from './template/pdf-measure.ts';
 
-interface PrintedFinding { n: number; name: string; message: string }
+interface PrintedFinding { n: number; name: string; message: string; page?: number }
 
 interface TextLine {
   str: string; x: number; y: number; w: number; h: number; font: string;
@@ -47,19 +47,22 @@ export async function printedOverlaps(pdfFile: string, htmlFile: string, slides:
   let doc: any;
   try {
     doc = await mod.getDocument({ data, isEvalSupported: false, enableScripting: false, verbosity: 0 }).promise;
-  } catch { return []; }
+  } catch (e) {
+    throw new Error(`pdf.js could not open the printed handout: ${e instanceof Error ? e.message : String(e)}`);
+  }
   const pageCount = Number(doc.numPages) || 0;
   let html = '';
   try { html = fs.readFileSync(htmlFile, 'utf8'); } catch { /* map by page when the file cannot be read */ }
   const texts = slideTexts(html, slides);
   const findings: PrintedFinding[] = [];
   const seen = new Set<string>();
-  const add = (i: number, message: string): void => {
-    if (i < 0 || !slides[i]) return;
-    const key = `${i}|${message}`;
+  const add = (i: number, message: string, page: number): void => {
+    if (i >= 0 && !slides[i]) return;
+    const key = `${i}|${page}|${message}`;
     if (seen.has(key)) return;
     seen.add(key);
-    findings.push({ n: i + 1, name: 'Overlap', message });
+    if (i < 0) findings.push({ n: 0, name: 'Overlap', message, page });
+    else findings.push({ n: i + 1, name: 'Overlap', message });
   };
 
   for (let p = 1; p <= pageCount; p++) {
@@ -152,7 +155,7 @@ export async function printedOverlaps(pdfFile: string, htmlFile: string, slides:
     }
     for (const hit of overlapsText) {
       const idx = mapToSlide(texts, [hit.a.str, hit.b.str], p, pageCount, slides.length);
-      add(idx, hit.message);
+      add(idx, hit.message, p);
     }
     for (const ln of lines) {
       for (const pic of pictures) {
@@ -163,7 +166,7 @@ export async function printedOverlaps(pdfFile: string, htmlFile: string, slides:
         const minArea = Math.min((ln.r - ln.l) * (ln.t - ln.b), pic.area);
         if (area <= minArea * 0.25) continue;
         const idx = mapToSlide(texts, [ln.str], p, pageCount, slides.length);
-        add(idx, `In the printed handout, text overlaps a picture: "${ln.str.slice(0, 30)}".`);
+        add(idx, `In the printed handout, text overlaps a picture: "${ln.str.slice(0, 30)}".`, p);
         break;
       }
     }

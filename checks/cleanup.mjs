@@ -218,7 +218,7 @@ async function main() {
     const pids = [...readPids(w.log), ...readPids(w.helpers)];
     const alive = await waitDead(pids);
     const left = readTmp(tmp);
-    ok(r.code === 0 && /All 1 pass/.test(r.stdout) && !fs.existsSync(path.join(shots, 'handout.pdf')), 'deck check ends at the handout launch limit and still reports its slides', `exit ${r.code} ${r.stdout.slice(-160)}`);
+    ok(r.code === 0 && /All 1 pass/.test(r.stdout) && /Handout: the printed handout could not be made, so its pages were not checked\./.test(r.stdout) && !fs.existsSync(path.join(shots, 'handout.pdf')), 'deck check ends at the handout launch limit, says no printed handout was checked, and still reports its slides', `exit ${r.code} ${r.stdout.slice(-200)}`);
     ok(readPids(w.helpers).length >= 1 && pids.length >= 4, 'the handout launch limit was reached', `pids ${pids.length} seconds ${seconds}`);
     ok(!alive.length, 'the handout launch limit leaves no browser process behind', `alive ${alive.join(',')}`);
     ok(!left.length, 'the handout launch limit leaves no profile folder behind', `left ${left.join(', ')}`);
@@ -233,6 +233,26 @@ async function main() {
     ok(r.code === 2 && /Not run:/.test(r.stdout) && /gave no report/.test(r.stdout), 'deck check ends as Not run at the report launch limit', `exit ${r.code} ${(r.stdout + r.stderr).slice(-160)}`);
     ok(pids.length >= 2 && !alive.length, 'the report launch limit leaves no browser process behind', `alive ${alive.join(',')}`);
     ok(!left.length, 'the report launch limit leaves no profile folder behind', `left ${left.join(', ')}`);
+  }
+
+  // 4b. A browser whose leader closes by itself leaves no helper of its process group behind.
+  {
+    const { dir, tmp } = scenario('leader-closes');
+    const log = path.join(dir, 'pids.log');
+    const helpers = path.join(dir, 'helpers.log');
+    const script = path.join(dir, 'leader-closes.sh');
+    writeExecutable(script, `#!/bin/sh
+echo "$$ $*" >> ${shQuote(log)}
+sleep 1000 & echo $! >> ${shQuote(helpers)}
+exit 0
+`);
+    const r = await runCli(['deck', 'check', deck], { TMPDIR: tmp, DECK_BROWSER: script }, 30000);
+    const pids = [...readPids(log), ...readPids(helpers)];
+    const alive = await waitDead(pids, 3000);
+    const left = readTmp(tmp);
+    ok(r.code === 2 && /Not run:/.test(r.stdout), 'deck check ends Not run when the browser leader closes by itself', `exit ${r.code} ${(r.stdout + r.stderr).slice(-160)}`);
+    ok(pids.length >= 2 && !alive.length, 'a browser helper does not outlive a leader that closed by itself', `alive ${alive.join(',')}`);
+    ok(!left.length, 'no profile folder is left when the leader closed by itself', `left ${left.join(', ')}`);
   }
 
   // 5. template read --pages: normal, SIGTERM during the draw, and the launch limit.

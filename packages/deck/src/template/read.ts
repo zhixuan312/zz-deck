@@ -866,6 +866,18 @@ export async function readTemplate(file: string, outDir: string, pages: string |
       const ws = [...new Set(f.weights.map((w) => w.weight.value))].sort();
       result.summary.push(`Stand-in: ${their} -> ${f.family.value}; give their file with --font "${their}=<file>@<weight>" (weights ${ws.join(', ')})`);
     }
+    // A face given a file joins the Faces line and needs no no-file note.
+    const withFiles = new Set(result.look.material.faces.map((f) => f.family.value));
+    result.notes = result.notes.filter((line) => {
+      const m = /^Chinese face (.+?): no font file;/.exec(line);
+      return !(m && withFiles.has(m[1]!));
+    });
+    if (isPptx || isWord) {
+      const facesLine = `Faces: ${result.look.material.faces.map((f) => `${f.family.value} (${f.weights.map((w) => w.weight.value + (w.style?.value === 'italic' ? ' italic' : '')).join(', ')})`).join('; ') || '(none)'}`;
+      const at = result.summary.findIndex((line) => line.startsWith('Faces: '));
+      if (at >= 0) result.summary[at] = facesLine;
+      else result.summary.push(facesLine);
+    }
   }
   if (logoBytes && logoExt) applyGivenLogo(result, logoExt, logoBytes, isPptx ? 'pptx' : isWord ? 'word' : 'pdf');
   let pageBuffers: Map<string, Buffer> | undefined;

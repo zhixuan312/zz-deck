@@ -260,7 +260,7 @@ for name in words shape clear nosource; do
   case "$name" in
     words) if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF 'the source line overlaps text "Four people, three months to h"' && printf '%s' "$out" | grep -qF 'Source: Three ways to shorten'; then echo "ok    a source line over other words is flagged"; else echo "FAIL  source line over words: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi;;
     shape) if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF 'the source line is covered by a shape #000000' && printf '%s' "$out" | grep -qF 'Source: Library desk rota'; then echo "ok    a source line covered by a shape is flagged"; else echo "FAIL  source line behind a shape: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi;;
-    clear) if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'All 1 pass' && ! printf '%s' "$out" | grep -q 'source line'; then echo "ok    a clear source line is not flagged"; else echo "FAIL  clear source line: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi;;
+    clear) if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'All 1 pass' && printf '%s' "$out" | grep -qF 'Handout: this deck has no document, so no printed handout was checked.' && ! printf '%s' "$out" | grep -q 'source line'; then echo "ok    a clear source line is not flagged and check says no printed handout was checked"; else echo "FAIL  clear source line: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi;;
     nosource) if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'All 1 pass' && ! printf '%s' "$out" | grep -q 'source line'; then echo "ok    a footer with only a chapter name under a full picture is not flagged"; else echo "FAIL  no-source footer under a picture: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi;;
   esac
 done
@@ -460,6 +460,21 @@ cat > "$V/pairing/people.md" <<'EOF2'
 EOF2
 out="$(pair_build people-ok people bars '{"unit":"people","items":[["A",120],["B",95],["C",40]]}')"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -q 'Labels:'; then echo "ok    an agreeing figure that names people as its unit gets no false label note"; else echo "FAIL  figure pairing people: exit $rc, got: $(printf '%s' "$out" | grep -E 'Labels|figure\)' | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+cat > "$V/pairing/rent.md" <<'EOF2'
+# Pairing
+
+## Table
+
+| Item | Cost |
+|---|---:|
+| Rent | 120 |
+| Rent | 180 |
+| Rates | 80 |
+EOF2
+out="$(pair_build rent-repeat rent bars '{"items":[["Rent",120],["Rent",180],["Rates",80]]}')"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -q 'Labels:'; then echo "ok    a row label that stands on more than one row pairs every value, with no false note"; else echo "FAIL  figure pairing repeated row label: exit $rc, got: $(printf '%s' "$out" | grep -E 'Labels|figure\)' | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(pair_build rent-second rent bars '{"items":[["Rent",180],["Rates",80]]}')"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -q 'Labels:'; then echo "ok    a value on the second of two rows with one label pairs with that label"; else echo "FAIL  figure pairing second repeated row: exit $rc, got: $(printf '%s' "$out" | grep -E 'Labels|figure\)' | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 # Amounts only: identifiers and ranks stay tables; tickets, GBP and decimals become figures; a no-unit table says how to use bars.
 mkdir -p "$V/draft-amounts"
 cat > "$V/draft-amounts/article.md" <<'EOF'
@@ -779,6 +794,11 @@ if [ -f "$V/r-look/look.json" ] && [ -f "$V/r-look/theirs/page-1.png" ]; then ec
 rm -rf "$V/r-cn"
 out="$(zz-deck template read "$S/checks/samples/companies/eskerlune/eskerlune-template.pptx" --pages "$S/checks/samples/companies/eskerlune/pages.pdf" --out "$V/r-cn" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'note Chinese face Noto Serif SC: no font file; the system' && node -e 'const l=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(l.material.faces.some(f=>f.family.value==="Noto Serif SC"))process.exit(1); if(!l.material.stacks.display.value.includes("Noto Serif SC"))process.exit(2);' "$V/r-cn/look.json"; then echo "ok    a Chinese theme face with no file is named in a note, kept in the stacks and left out of material.faces"; else echo "FAIL  read Chinese face: exit $rc, got: $(printf '%s' "$out" | grep -E 'Chinese|Faces|note' | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+rm -rf "$V/r-cn-font" "$V/r-cn-docx-font"
+out="$(zz-deck template read "$S/checks/samples/companies/eskerlune/eskerlune-template.pptx" --font "Noto Serif SC=$S/checks/samples/companies/fonts-han/NotoSerifSC.ttf@400" --out "$V/r-cn-font" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -qF 'note Chinese face Noto Serif SC' && printf '%s' "$out" | grep -qF 'Noto Serif SC (400)' && node -e 'const l=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); const f=l.material.faces.find(x=>x.family.value==="Noto Serif SC"); if(!f||!f.weights.some(w=>w.file&&w.file.value==="fonts/NotoSerifSC.ttf"))process.exit(1); if(!l.material.stacks.display.value.includes("Noto Serif SC"))process.exit(2);' "$V/r-cn-font/look.json"; then echo "ok    a Chinese face given with --font joins the faces line and drops the no-file note"; else echo "FAIL  read Chinese face --font: exit $rc, got: $(printf '%s' "$out" | grep -E 'Chinese|Faces|note' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(zz-deck template read "$S/checks/samples/companies/wrenholt/wrenholt-report.docx" --font "Noto Serif SC=$S/checks/samples/companies/fonts-han/NotoSerifSC.ttf@400" --out "$V/r-cn-docx-font" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -qF 'note Chinese face Noto Serif SC' && printf '%s' "$out" | grep -qF 'Noto Serif SC (400)' && node -e 'const l=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); const f=l.material.faces.find(x=>x.family.value==="Noto Serif SC"); if(!f||!f.weights.some(w=>w.file&&w.file.value==="fonts/NotoSerifSC.ttf"))process.exit(1); if(!l.material.stacks.display.value.includes("Noto Serif SC"))process.exit(2);' "$V/r-cn-docx-font/look.json"; then echo "ok    a Word reader given a Chinese face file lists it in the faces line with no no-file note"; else echo "FAIL  read Word Chinese face --font: exit $rc, got: $(printf '%s' "$out" | grep -E 'Chinese|Faces|note' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
 (cd "$S" && node --input-type=module -e 'import { applyAgentPass } from "'"$S"'/checks/agent-pass.mjs"; applyAgentPass(process.argv[1], { companyDir: process.argv[2], actualFonts: false });' "$V/r-cn" "$S/checks/samples/companies/eskerlune")
 out="$(zz-deck template check "$V/r-cn" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check'; then echo "ok    the bare read passes template check after the Latin stand-in step, with Chinese on the system face"; else echo "FAIL  bare Chinese look check: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
@@ -1096,6 +1116,18 @@ for k in woff2 woff ttf two.ttf; do
   out="$(zz-deck deck build "$S/checks/samples/plain.html" --doc "$S/checks/samples/memo.md" --lang en-US --template "$d" --out "$V/hostile-$k.html" 2>&1)"; rc=$?; keep "$out"
   if [ "$rc" -ne 0 ] && [ ! -e "$V/hostile-$k.html" ] && printf '%s' "$out" | grep -qF "Font fonts/hostile.$k (" && printf '%s' "$out" | grep -q 'refused:' && [ "$(printf '%s\n' "$out" | grep -c .)" -eq 1 ]; then echo "ok    a hostile $k font is refused by name in one line"; else echo "FAIL  hostile $k font: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
 done
+# Several cmap encoding records may point to one subtable: its code points are counted once, not once per record.
+node --input-type=module -e '
+const { parseCmap } = await import(process.argv[1] + "/packages/deck/dist/subset.js");
+const records = 1024, base = 4 + records * 8, sub1 = base, sub2 = base + 28;
+const b = Buffer.alloc(base + 56);
+b.writeUInt16BE(0, 0); b.writeUInt16BE(records, 2);
+for (let i = 0; i < records; i++) { const r = 4 + i * 8; b.writeUInt16BE(0, r); b.writeUInt16BE(0, r + 2); b.writeUInt32BE(i % 2 ? sub2 : sub1, r + 4); }
+for (const off of [sub1, sub2]) { b.writeUInt16BE(12, off); b.writeUInt16BE(0, off + 2); b.writeUInt32BE(28, off + 4); b.writeUInt32BE(0, off + 8); b.writeUInt32BE(1, off + 12); b.writeUInt32BE(0, off + 16); b.writeUInt32BE(4415, off + 20); b.writeUInt32BE(1, off + 24); }
+const set = parseCmap(b);
+if (set.size !== 4416) process.exit(1);
+' "$S" > /dev/null 2>&1
+if [ $? -eq 0 ]; then echo "ok    shared cmap subtables are counted once per offset, not once per encoding record"; else echo "FAIL  shared cmap subtables: parseCmap failed or wrong size"; bad=$((bad+1)); fi
 # Seal: writes fingerprints and a seal; refuses what check refuses.
 cp -R "$S/checks/samples/tessimer" "$V/seal-me"
 out="$(zz-deck template seal "$V/seal-me" --by verify --at 2026-12-22T00:00:00.000Z 2>&1)"; keep "$out"

@@ -225,11 +225,20 @@ function validateCmap(table: Buffer): CmapSelection {
     totalPoints += claimed;
     if (totalPoints > MAX_CMAP_TOTAL_CODE_POINTS) throw new FontRefusal(`the cmap table declares more than ${MAX_CMAP_TOTAL_CODE_POINTS} code points`);
   };
+  // Several encoding records may point to one subtable; its segments and groups are totalled once, not once per record.
+  const seenOffsets = new Set<number>();
   for (let i = 0; i < num; i++) {
     const rec = 4 + i * 8;
     const platform = table.readUInt16BE(rec), enc = table.readUInt16BE(rec + 2), off = table.readUInt32BE(rec + 4);
     if (off + 2 > table.length) throw new FontRefusal('a cmap subtable runs past the font');
     const format = table.readUInt16BE(off);
+    if (seenOffsets.has(off)) {
+      if ((format === 12 || format === 13) && ((platform === 3 && enc === 10) || platform === 0)) {
+        if (format === 12) sel.fmt12 = off; else sel.fmt13 = off;
+      } else if (format === 4 && ((platform === 3 && enc === 1) || platform === 0)) sel.fmt4 = off;
+      continue;
+    }
+    seenOffsets.add(off);
     if (format === 12 || format === 13) {
       if (off + 16 > table.length) throw new FontRefusal(`the cmap format ${format} is short`);
       const groups = table.readUInt32BE(off + 12);
@@ -271,7 +280,7 @@ function validateCmap(table: Buffer): CmapSelection {
   }
   return sel;
 }
-function parseCmap(table: Buffer): Set<number> {
+export function parseCmap(table: Buffer): Set<number> {
   const out = new Set<number>();
   if (!table || table.length < 4) return out;
   const sel = validateCmap(table);

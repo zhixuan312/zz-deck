@@ -364,6 +364,10 @@ try {
       build('doc-wide', ['--doc', path.join(src, 'check/doc-wide.md'), '--lang', 'en-US']);
       const drift = run(['deck', 'build', path.join(src, 'check/label-drift.html'), '--doc', path.join(src, 'check/label-drift.md'), '--lang', 'en-US', '--out', path.join(outDir, 'label-drift.html')]);
       ok('deck build warns when a figure label differs from the document', drift.status === 0 && /Labels:/.test(drift.stdout) && /"Mon" \(columns figure\)/.test(drift.stdout), drift.stdout);
+      const dayHtml = path.join(outDir, 'unit-day.html');
+      fs.writeFileSync(dayHtml, '<section class="slide" data-slide-id="rates" data-chapter="Rates" aria-label="Days per repair">\n<header class="head"><h2>Days per repair</h2></header>\n<div class="stage"><figure class="fig" data-fig="bars" aria-label="Days per repair."><script type="application/json">{"unit":"/day","items":[["A",42],["B",30]]}</script></figure></div>\n</section>\n');
+      const dayDeck = path.join(outDir, 'unit-day-deck.html');
+      const dayBuild = run(['deck', 'build', dayHtml, '--lang', 'en-US', '--out', dayDeck]);
       const dctx = await b.newContext({ viewport: { width: 1440, height: 810 }, offline: true, reducedMotion: 'reduce' });
       const dp = await dctx.newPage(); dp.setDefaultTimeout(15000); const derr = []; dp.on('pageerror', (e) => derr.push(e.message));
       const report = async (file) => {
@@ -389,6 +393,9 @@ try {
       ok('check: text leaving its box at 820 wide in the document is flagged', secBad(r, 'Fit').some((w) => /In the document at 820 wide, text leaves its box/.test(w)), JSON.stringify(secBad(r, 'Fit')));
       ok('check: text leaving its box in the print handout is flagged', secBad(r, 'Fit').some((w) => /In the print handout, text leaves its box/.test(w)), JSON.stringify(secBad(r, 'Fit')));
       r = await one('label-drift'); ok('check: a drifted figure label is kept as a note', slideBad(r, 'Label').some((w) => /"Mon" \(columns figure\)/.test(w)), JSON.stringify(slideBad(r, 'Label')));
+      await dp.goto('about:blank'); await dp.goto(pathToFileURL(dayDeck).href + '?shot=1'); await dp.evaluate(() => deck.ready);
+      const dayText = await dp.locator('figure.fig svg').textContent().catch(() => '');
+      ok('a figure unit that starts with a slash stays against the number', dayBuild.status === 0 && /42\/day/.test(dayText) && !/42 \/day/.test(dayText), dayText);
       // Every existing sample still passes with no finding on the document or paper surfaces.
       const extra = [];
       for (const f of ALL) { const q = await report(path.resolve(dir, f)); if ((q.sections || []).length || q.slides.some((s) => s.bad.some(([n]) => !['Fill', 'Mark', 'Number', 'Label', 'Fit note'].includes(n)))) extra.push(f); }

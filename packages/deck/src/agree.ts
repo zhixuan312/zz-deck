@@ -322,25 +322,37 @@ function tableLabels(head: string[], rows: string[][]): string[] {
 interface DocTable { head: string[]; rows: string[][]; labels: Set<string> }
 interface PairFailure { label: string; series: string | null; slide: string; table: string }
 const normText = (s: string): string => s.replace(/\s+/g, ' ').trim();
-const rowIndexOf = (t: DocTable, label: string): number => t.rows.findIndex((r) => normText(r[0] ?? '') === normText(label));
-const colIndexOf = (t: DocTable, label: string): number => t.head.findIndex((h, j) => j >= 1 && normText(h) === normText(label));
+// A row label or column heading may stand on more than one row or column; pairing checks every one of them.
+const rowIndexes = (t: DocTable, label: string): number[] => t.rows.flatMap((r, i) => normText(r[0] ?? '') === normText(label) ? [i] : []);
+const colIndexes = (t: DocTable, label: string): number[] => t.head.flatMap((h, j) => j >= 1 && normText(h) === normText(label) ? [j] : []);
 const rowNumbers = (t: DocTable, i: number): string[] => t.rows[i]!.slice(1).flatMap((c) => figuresIn(c));
 const colNumbers = (t: DocTable, j: number): string[] => t.rows.flatMap((r) => figuresIn(r[j] ?? ''));
-const tableNumber = (cell: string): string => { const nums = figuresIn(cell); return nums.length ? nums.join(', ') : (cell.trim() || 'no number'); };
+const uniqueNumbers = (nums: string[]): string[] => [...new Set(nums)];
 const listNumbers = (nums: string[]): string => nums.length ? nums.join(', ') : 'no number';
+const cellsOf = (t: DocTable, rows: number[], cols: number[]): string[] => rows.flatMap((i) => cols.map((j) => t.rows[i]?.[j] ?? ''));
+const cellsTableValue = (cells: string[]): string => {
+  const nums = uniqueNumbers(cells.flatMap((c) => figuresIn(c)));
+  if (nums.length) return listNumbers(nums);
+  return cells.map((c) => c.trim()).filter(Boolean).join('; ') || 'no number';
+};
+function matchingRowNumbers(t: DocTable, label: string): string[] {
+  return uniqueNumbers(rowIndexes(t, label).flatMap((i) => rowNumbers(t, i)));
+}
+function matchingColNumbers(t: DocTable, label: string): string[] {
+  return uniqueNumbers(colIndexes(t, label).flatMap((j) => colNumbers(t, j)));
+}
 function labelTableValue(t: DocTable, m: FigureMark): string {
-  const i = rowIndexOf(t, m.label);
-  if (i >= 0) { const nums = rowNumbers(t, i); if (nums.length) return listNumbers(nums); }
-  const j = colIndexOf(t, m.label);
-  if (j >= 0) { const nums = colNumbers(t, j); if (nums.length) return listNumbers(nums); }
+  const rows = matchingRowNumbers(t, m.label);
+  if (rows.length) return listNumbers(rows);
+  const cols = matchingColNumbers(t, m.label);
+  if (cols.length) return listNumbers(cols);
   return 'no matching value';
 }
 function evalRowSingle(t: DocTable, marks: FigureMark[]): PairFailure[] {
   const fails: PairFailure[] = [];
   for (const m of marks) {
-    const i = rowIndexOf(t, m.label);
-    if (i < 0) { fails.push({ ...m, slide: m.value, table: labelTableValue(t, m) }); continue; }
-    const nums = rowNumbers(t, i);
+    if (!rowIndexes(t, m.label).length) { fails.push({ ...m, slide: m.value, table: labelTableValue(t, m) }); continue; }
+    const nums = matchingRowNumbers(t, m.label);
     if (nums.includes(m.value)) continue;
     fails.push({ ...m, slide: m.value, table: listNumbers(nums) });
   }
@@ -349,37 +361,37 @@ function evalRowSingle(t: DocTable, marks: FigureMark[]): PairFailure[] {
 function evalColSingle(t: DocTable, marks: FigureMark[]): PairFailure[] {
   const fails: PairFailure[] = [];
   for (const m of marks) {
-    const j = colIndexOf(t, m.label);
-    if (j < 0) { fails.push({ ...m, slide: m.value, table: labelTableValue(t, m) }); continue; }
-    const nums = colNumbers(t, j);
+    if (!colIndexes(t, m.label).length) { fails.push({ ...m, slide: m.value, table: labelTableValue(t, m) }); continue; }
+    const nums = matchingColNumbers(t, m.label);
     if (nums.includes(m.value)) continue;
     fails.push({ ...m, slide: m.value, table: listNumbers(nums) });
   }
   return fails;
 }
-function crossValue(t: DocTable, label: string, series: string | null): { cell: string; ok: boolean; nums: string[] } | null {
-  let i = rowIndexOf(t, label), j = series ? colIndexOf(t, series) : -1;
-  if (i >= 0 && j >= 0) { const cell = t.rows[i]![j] ?? ''; return { cell, nums: figuresIn(cell), ok: true }; }
-  j = colIndexOf(t, label); i = series ? rowIndexOf(t, series) : -1;
-  if (j >= 0 && i >= 0) { const cell = t.rows[i]![j] ?? ''; return { cell, nums: figuresIn(cell), ok: true }; }
-  return null;
+function crossCells(t: DocTable, label: string, series: string): string[] {
+  const byRow = cellsOf(t, rowIndexes(t, label), colIndexes(t, series));
+  if (byRow.length) return byRow;
+  return cellsOf(t, rowIndexes(t, series), colIndexes(t, label));
 }
 function evalRowSeries(t: DocTable, marks: FigureMark[]): PairFailure[] {
   const fails: PairFailure[] = [];
   for (const m of marks) {
     if (!m.series) {
-      const i = rowIndexOf(t, m.label);
-      if (i >= 0) { const nums = rowNumbers(t, i); if (nums.includes(m.value)) continue; fails.push({ ...m, slide: m.value, table: listNumbers(nums) }); continue; }
+      if (rowIndexes(t, m.label).length) {
+        const nums = matchingRowNumbers(t, m.label);
+        if (nums.includes(m.value)) continue;
+        fails.push({ ...m, slide: m.value, table: listNumbers(nums) }); continue;
+      }
       fails.push({ ...m, slide: m.value, table: labelTableValue(t, m) }); continue;
     }
-    const i = rowIndexOf(t, m.label), j = colIndexOf(t, m.series);
-    if (i >= 0 && j >= 0) {
-      const cell = t.rows[i]![j] ?? '', nums = figuresIn(cell);
+    const rows = rowIndexes(t, m.label), cols = colIndexes(t, m.series);
+    if (rows.length && cols.length) {
+      const cells = cellsOf(t, rows, cols), nums = uniqueNumbers(cells.flatMap((c) => figuresIn(c)));
       if (nums.includes(m.value)) continue;
-      fails.push({ ...m, slide: m.value, table: tableNumber(cell) }); continue;
+      fails.push({ ...m, slide: m.value, table: cellsTableValue(cells) }); continue;
     }
-    const cross = crossValue(t, m.label, m.series);
-    fails.push({ ...m, slide: m.value, table: cross ? tableNumber(cross.cell) : labelTableValue(t, m) });
+    const cells = crossCells(t, m.label, m.series);
+    fails.push({ ...m, slide: m.value, table: cells.length ? cellsTableValue(cells) : labelTableValue(t, m) });
   }
   return fails;
 }
@@ -387,18 +399,21 @@ function evalColSeries(t: DocTable, marks: FigureMark[]): PairFailure[] {
   const fails: PairFailure[] = [];
   for (const m of marks) {
     if (!m.series) {
-      const j = colIndexOf(t, m.label);
-      if (j >= 0) { const nums = colNumbers(t, j); if (nums.includes(m.value)) continue; fails.push({ ...m, slide: m.value, table: listNumbers(nums) }); continue; }
+      if (colIndexes(t, m.label).length) {
+        const nums = matchingColNumbers(t, m.label);
+        if (nums.includes(m.value)) continue;
+        fails.push({ ...m, slide: m.value, table: listNumbers(nums) }); continue;
+      }
       fails.push({ ...m, slide: m.value, table: labelTableValue(t, m) }); continue;
     }
-    const j = colIndexOf(t, m.label), i = rowIndexOf(t, m.series);
-    if (i >= 0 && j >= 0) {
-      const cell = t.rows[i]![j] ?? '', nums = figuresIn(cell);
+    const cols = colIndexes(t, m.label), rows = rowIndexes(t, m.series);
+    if (rows.length && cols.length) {
+      const cells = cellsOf(t, rows, cols), nums = uniqueNumbers(cells.flatMap((c) => figuresIn(c)));
       if (nums.includes(m.value)) continue;
-      fails.push({ ...m, slide: m.value, table: tableNumber(cell) }); continue;
+      fails.push({ ...m, slide: m.value, table: cellsTableValue(cells) }); continue;
     }
-    const cross = crossValue(t, m.label, m.series);
-    fails.push({ ...m, slide: m.value, table: cross ? tableNumber(cross.cell) : labelTableValue(t, m) });
+    const cells = crossCells(t, m.label, m.series);
+    fails.push({ ...m, slide: m.value, table: cells.length ? cellsTableValue(cells) : labelTableValue(t, m) });
   }
   return fails;
 }
