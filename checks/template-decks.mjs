@@ -1376,7 +1376,7 @@ function decodePng(buf) {
   }
   return { w, h, bpp, data: out };
 }
-function maskedDiff(a, b, rects, gradBoxes = []) {
+function maskedDiff(a, b, rects, gradBoxes = [], picBoxes = []) {
   const W = Math.min(a.w, b.w), H = Math.min(a.h, b.h), mask = new Uint8Array(W * H);
   for (const [x, y, w, h] of rects) {
     const x0 = Math.max(0, Math.floor(x - 4)), x1 = Math.min(W, Math.ceil(x + w + 4)), y0 = Math.max(0, Math.floor(y - 4)), y1 = Math.min(H, Math.ceil(y + h + 4));
@@ -1402,33 +1402,37 @@ function maskedDiff(a, b, rects, gradBoxes = []) {
     return e;
   };
   const ea = edgesOf(lum(a)), eb = edgesOf(lum(b));
-  const dilate = (e) => {
+  const dilate = (e, r) => {
     const d = new Uint8Array(W * H);
-    for (let y = 2; y < H - 2; y++) for (let x = 2; x < W - 2; x++) if (e[y * W + x]) {
-      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (dx * dx + dy * dy <= 4) d[(y + dy) * W + x + dx] = 1;
+    for (let y = r; y < H - r; y++) for (let x = r; x < W - r; x++) if (e[y * W + x]) {
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r) d[(y + dy) * W + x + dx] = 1;
     }
     return d;
   };
-  const da = dilate(ea), db = dilate(eb);
+  const da = dilate(ea, 2), db = dilate(eb, 2), daPic = dilate(ea, 4), dbPic = dilate(eb, 4);
   // Edges and dilation are computed on the whole images; the letters' mask only skips reporting inside text,
   // so a mask boundary cannot hide a shape edge on one side only (wrenholt zh-CN page 9 was 0.68% with the old order).
+  // Chrome re-encodes raster photographs when printing to PDF, so their edges may shift a couple of pixels; inside
+  // a picture's own box edges are matched with 4 px of tolerance, and elsewhere with 2 px.
   let na = 0, nb = 0, mis = 0, outEdges = 0, outMis = 0, inEdges = 0, inMis = 0;
   for (let y = 2; y < H - 2; y += 2) for (let x = 2; x < W - 2; x += 2) {
     const k = y * W + x;
     if (mask[k]) continue;
     const inGrad = gradBoxes.some(([gx, gy, gw, gh]) => x >= gx && x < gx + gw && y >= gy && y < gy + gh);
+    const inPic = picBoxes.some(([px, py, pw, ph]) => x >= px && x < px + pw && y >= py && y < py + ph);
+    const A = inPic ? daPic : da, B = inPic ? dbPic : db;
     if (ea[k]) {
       na++; if (inGrad) inEdges++; else outEdges++;
-      if (!db[k]) { mis++; if (inGrad) inMis++; else outMis++; }
+      if (!B[k]) { mis++; if (inGrad) inMis++; else outMis++; }
     }
     if (eb[k]) {
       nb++; if (inGrad) inEdges++; else outEdges++;
-      if (!da[k]) { mis++; if (inGrad) inMis++; else outMis++; }
+      if (!A[k]) { mis++; if (inGrad) inMis++; else outMis++; }
     }
   }
   return {
     rate: mis / Math.max(1, na + nb), edges: na + nb, mis,
-    outRate: outMis / Math.max(1, na + nb), inRate: inMis / Math.max(1, inEdges), outEdges, inEdges,
+    outRate: outMis / Math.max(1, outEdges), inRate: inMis / Math.max(1, inEdges), outEdges, inEdges,
   };
 }
 async function shapePrintProof() {
@@ -1473,9 +1477,11 @@ async function shapePrintProof() {
             }
             const gradients = [...s.querySelectorAll('.tpl-shape')].filter((e) => (getComputedStyle(e).backgroundImage || '').includes('linear-gradient'))
               .map((e) => { const b = e.getBoundingClientRect(); return [(b.left - sr.left) / k, (b.top - sr.top) / k, b.width / k, b.height / k]; });
-            return { rects: out, gradients };
+            const pictures = [...s.querySelectorAll('img')].filter((e) => !e.closest('.tpl-logo'))
+              .map((e) => { const b = e.getBoundingClientRect(); return [(b.left - sr.left) / k, (b.top - sr.top) / k, b.width / k, b.height / k]; }).filter((b) => b[2] > 0 && b[3] > 0);
+            return { rects: out, gradients, pictures };
           });
-          const d = maskedDiff(shot, pdfImg, info.rects, info.gradients);
+          const d = maskedDiff(shot, pdfImg, info.rects, info.gradients, info.pictures);
           // A translucent gradient rasterised by pdftoppm differs from screen by a unit or two over textured photographs;
           // only edges inside the gradient's own box get the 1% bound, while the rest of the page keeps the strict 0.5%.
           ok(d.outRate <= 0.005 && d.inRate <= 0.01, `${id} ${lang} page ${i + 1} printed as on screen beyond the edges of letters`, `${(d.rate * 100).toFixed(2)}% of edges differ (${d.mis} of ${d.edges}); outside gradient ${(d.outRate * 100).toFixed(2)}%), inside ${(d.inRate * 100).toFixed(2)}%`);
@@ -1489,7 +1495,8 @@ async function shapePrintProof() {
 }
 // A cover's chapter row uses the section pages' line to letters: the same gap and line height on both, screen and print,
 // in both languages; its names keep away from the footer words (Lumaquill at least Tarvenby's cover), Wrenholt keeps 24 px
-// under its block and 24 px above the footer words, and our own look keeps its 14 px gap.
+// under its block and 24 px above the footer words, every cover and section page keeps the row at least 24 px under its
+// title block and above the footer words, logo and page number lying below it, and our own look keeps its 14 px gap.
 async function coverRowProof() {
   if (!lookInfos.length) return;
   const tmp = path.join(OUT, 'cover-row'); fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
@@ -1542,7 +1549,15 @@ async function coverRowProof() {
       });
       const meta = s.querySelector('.cover>.meta');
       const lbl = [...s.querySelectorAll('.tpl-label')].find((e) => getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0);
-      return { kind, talk: true, spans, talkBox: R(talk), metaBox: meta && getComputedStyle(meta).display !== 'none' && meta.getBoundingClientRect().height ? R(meta) : null, lblBox: lbl ? R(lbl) : null };
+      const vis = (e) => { if (!e) return false; const cs = getComputedStyle(e), b = e.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility !== 'hidden' && b.width > 0 && b.height > 0; };
+      const blockEls = s.querySelector('.cover') ? [...s.querySelectorAll('.cover>h1,.cover>.lede,.cover>.meta')] : [...s.querySelectorAll('.section>h1,.section>.no')];
+      const blockRect = blockEls.filter(vis).map(R);
+      const titleBottom = blockRect.length ? Math.max(...blockRect.map((b) => b.bottom)) : null;
+      const obs = [];
+      for (const e of s.querySelectorAll(':scope>.tpl-label')) if (vis(e) && e.textContent.trim()) obs.push({ name: 'footer words', box: R(e) });
+      for (const e of s.querySelectorAll(':scope>.tpl-logo')) if (vis(e)) obs.push({ name: 'logo', box: R(e) });
+      for (const e of s.querySelectorAll(':scope>.foot .no')) if (vis(e)) obs.push({ name: 'page number', box: R(e) });
+      return { kind, talk: true, spans, talkBox: R(talk), metaBox: meta && getComputedStyle(meta).display !== 'none' && meta.getBoundingClientRect().height ? R(meta) : null, lblBox: lbl ? R(lbl) : null, titleBottom, obs };
     });
     if (!dom || !dom.talk) return dom;
     const im = decodePng(await page.screenshot({ type: 'png' }));
@@ -1583,13 +1598,34 @@ async function coverRowProof() {
             ok(cov.lblBox && cov.lblBox.top - cov.talkBox.bottom >= 23.5, `wrenholt ${lang} ${media} cover chapter row keeps 24 px above the footer words`, cov.lblBox ? `${(cov.lblBox.top - cov.talkBox.bottom).toFixed(2)} px` : 'no footer');
           }
           if (cov.footDist !== null) ok(cov.footDist >= 21, `${info.id} ${lang} ${media} cover names keep clear of the footer words`, String(cov.footDist));
+          // The chapter row stands at least 24 px under the title block, and its letters end at least 24 px above
+          // the footer words, the logo and the page number where one of these lies below the row and under its width.
+          const rowRoom = (dom, which) => {
+            if (!dom?.talk) return;
+            if (dom.titleBottom !== null) {
+              const under = dom.talkBox.top - dom.titleBottom;
+              ok(under >= 24 - 0.5, `${info.id} ${lang} ${media} ${which} chapter row stands 24 px under the title block`, under.toFixed(2));
+            }
+            for (const ob of dom.obs) {
+              const below = ob.name !== 'logo' || ob.box.y + ob.box.h > dom.talkBox.top + 0.5;
+              if (below && ob.box.x + ob.box.w > dom.talkBox.x + 0.5 && ob.box.x < dom.talkBox.x + dom.talkBox.w - 0.5) {
+                const gap = ob.box.top - dom.nameBottom;
+                ok(gap >= 24 - 0.5, `${info.id} ${lang} ${media} ${which} chapter names end 24 px above their ${ob.name}`, gap.toFixed(2));
+              }
+            }
+          };
+          rowRoom(cov, 'cover');
+          if (!sec?.talk) ok(false, `${info.id} ${lang} ${media} section chapter row is drawn`, JSON.stringify(sec));
+          rowRoom(sec, 'section');
           per[`${info.id}-${lang}-${media}`] = cov;
         }
       }
     }
     for (const lang of ['en-US', 'zh-CN']) for (const media of ['screen', 'print']) {
       const tar = per[`tarvenby-${lang}-${media}`], lum = per[`lumaquill-${lang}-${media}`];
-      ok(lum?.footDist != null && tar?.footDist != null && lum.footDist >= tar.footDist, `lumaquill ${lang} ${media} cover names stand at least as far from the footer words as Tarvenby's`, JSON.stringify({ lumaquill: lum?.footDist, tarvenby: tar?.footDist }));
+      const boxFoot = (d) => d?.lblBox && d?.talkBox ? d.lblBox.top - d.talkBox.bottom : null;
+      const lg = boxFoot(lum), tg = boxFoot(tar);
+      ok(lg != null && tg != null && lg >= tg - 0.5 && lg >= 23.5 && tg >= 23.5, `lumaquill ${lang} ${media} cover names stand at least as far from the footer words as Tarvenby's`, JSON.stringify({ lumaquill: lg, tarvenby: tg }));
     }
   } finally { await browser.close(); }
   console.log('\nCover chapter row proof: the section pages\' gap and line height, room from above, clear of the footer words');

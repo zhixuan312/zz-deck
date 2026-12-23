@@ -1218,6 +1218,68 @@ function fitTalkRows(){
   }
   talkFitChoice='fit';
 }
+// The chapter row on a cover or section page ends at least 24 px above their footer words, their logo and
+// the page number where one of these lies below it, and stands at least 24 px under the title block.
+// It moves up as a whole; when there is no room for both, it is left out for the whole deck.
+function placeTalkRows(isPrint=false){
+  if(!tplLayout)return;
+  const boxOf=(r,sr,k)=>({left:(r.left-sr.left)/k,right:(r.right-sr.left)/k,top:(r.top-sr.top)/k,bottom:(r.bottom-sr.top)/k});
+  const lines=[];
+  for(const s of slides){
+    const line=$(':scope>.talk',s);
+    if(!line)continue;
+    const cover=$('.cover',s),sec=$('.section',s);
+    if(!cover&&!sec)continue;
+    if(getComputedStyle(line).display==='none')continue;
+    if(isPrint&&line.dataset.tplPlace==='fit')continue;
+    const sr=s.getBoundingClientRect(),k=(sr.width||1440)/1440;
+    const lb=boxOf(line.getBoundingClientRect(),sr,k);
+    if(!(lb.bottom>lb.top))continue;
+    // A slide that is not the one on screen is hidden by visibility, not display: its boxes still measure.
+    const slideVis=getComputedStyle(s).visibility;
+    const shows=(el)=>{const cs=getComputedStyle(el);if(cs.display==='none')return false;if(cs.visibility==='hidden'&&slideVis!=='hidden')return false;const r=el.getBoundingClientRect();return r.width>0&&r.height>0};
+    let blockBottom=0;
+    const kids=cover?$$(':scope>h1,:scope>.lede,:scope>.meta',cover):$$(':scope>h1,:scope>.no',sec);
+    for(const el of kids){
+      if(!shows(el))continue;
+      blockBottom=Math.max(blockBottom,boxOf(el.getBoundingClientRect(),sr,k).bottom);
+    }
+    const minTop=blockBottom+24;
+    let maxBottom=Infinity;
+    for(const sel of [':scope>.tpl-label',':scope>.tpl-logo',':scope>.foot .no'])for(const el of $$(sel,s)){
+      if(!shows(el))continue;
+      if(el.matches('.tpl-label')&&!(el.textContent||'').trim())continue;
+      const ob=boxOf(el.getBoundingClientRect(),sr,k);
+      // Under the row's width, footer words and the page number always ask it to stand clear above them (a long title
+      // can push the row past them); a logo asks only when it lies below the row or runs into it.
+      if(ob.right>lb.left+0.5&&ob.left<lb.right-0.5&&(!el.matches('.tpl-logo')||ob.bottom>lb.top+0.5))maxBottom=Math.min(maxBottom,ob.top-24);
+    }
+    lines.push({line,s,lb,minTop,maxBottom,static:getComputedStyle(line).position==='static'});
+  }
+  if(!lines.length)return;
+  let noRoom=false;
+  const plans=[];
+  for(const it of lines){
+    if(it.static){
+      if(it.lb.top<it.minTop-0.5||it.lb.bottom>it.maxBottom+0.5){noRoom=true;break}
+      plans.push({it,top:null});
+      continue;
+    }
+    const h=it.lb.bottom-it.lb.top;
+    const top=Math.min(it.lb.top,it.maxBottom-h);
+    if(top<it.minTop-0.5){noRoom=true;break}
+    plans.push({it,top});
+  }
+  if(noRoom){
+    for(const it of lines){it.line.style.display='none';it.line.dataset.tplRow='none';it.line.dataset.tplPlace='none'}
+    talkFitChoice='none';
+    return;
+  }
+  for(const {it,top} of plans){
+    if(top!==null)it.line.style.top=top.toFixed(2)+'px';
+    it.line.dataset.tplPlace='fit';
+  }
+}
 // The block's facts stand side by side in equal columns when each fits its column on one line; otherwise they stand under one another.
 function layoutFacts(){
   for(const meta of $$('.cover>.meta',stage)){
@@ -1284,12 +1346,6 @@ function fitTpl(isPrint=false){
       if(t&&spec.titleFit){const {maxH,maxLines}=spec.titleFit;pick(t,spec.titleFit.steps,el=>{const lh=parseFloat(getComputedStyle(el).lineHeight)||parseFloat(el.style.fontSize)*1.2;const h=el.offsetHeight;return h<=maxH+1&&h<=lh*maxLines+1})}
       const l=kind==='cover'?$('.cover>.lede',s):$('.statement .lede',s);
       if(l&&spec.ledeFit){const maxH=spec.ledeFit.maxH;pick(l,spec.ledeFit.steps,el=>el.offsetHeight<=maxH+1)}
-      // A long cover title that leaves no room for the chapter row drops the row first; nothing else is squeezed.
-      // The choice is made once from the screen's layout, in layout pixels, and print keeps it.
-      if(kind==='cover'&&spec.panel){const talk=$(':scope>.talk',s),foot=$(':scope>.tpl-label',s);if(talk&&foot){
-        if(isPrint){if(talk.dataset.tplRow)talk.style.display=talk.dataset.tplRow==='none'?'none':''}
-        else if(talk.dataset.tplRow!=='none'){const scale=(s.getBoundingClientRect().width||1440)/1440,tb=talk.getBoundingClientRect(),fb=foot.getBoundingClientRect();if(fb.height>0&&(fb.top-tb.bottom)/scale<24-0.5){talk.style.display='none';talk.dataset.tplRow='none'}}
-      }}
     }else if(kind==='section'&&spec.section){
       const sec=$('.section',s);if(!sec)continue;
       const no=$('.no',sec),h1=$('h1',sec);
@@ -1320,6 +1376,7 @@ function fitTpl(isPrint=false){
       }
     }
   }
+  placeTalkRows(isPrint);
   if(wasReading)root.classList.add('reading');
 }
 // Printing a file that has been opened freshly (the handout PDF) lays it out with the fitted sizes before the print snapshot.

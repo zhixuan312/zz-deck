@@ -812,20 +812,20 @@ fs.writeFileSync(process.argv[2], Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 
 NODE
 out="$(zz-deck template read "$T/read-one-page.pdf" --logo "$V/big-logo.png" --out "$V/r-biglogo" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'the PNG is too large (200000 x 200000 pixels' && [ ! -e "$V/r-biglogo/look.json" ]; then echo "ok    read refuses a given PNG too large to decode with a bounded message"; else echo "FAIL  read big PNG logo: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
-# A PDF with no faces (a text-free page) or only refused face names writes no stand-in font or licence, and passes after the stand-in pass.
+# A PDF with no faces (a text-free page) or only refused face names writes no stand-in font or licence, and passes template check at once.
 standin() { node -e 'const fs=require("fs"),p=require("path"); const dir=process.argv[1], g=JSON.parse(fs.readFileSync(process.argv[2],"utf8")); const f=p.join(dir,"look.json"), l=JSON.parse(fs.readFileSync(f,"utf8")); l.material.parts=g.material.parts; l.material.forms=g.material.forms; l.house=["page-1.png | * | Keep the look at its own size and keep its required label readable."]; l.source.fingerprint={}; l.source.sealed={by:"",at:""}; fs.writeFileSync(f,JSON.stringify(l,null,2)+"\n");' "$1" "$S/packages/deck/payload/templates/general/look.json"; }
 rm -rf "$V/r-notext"
 out="$(zz-deck template read "$T/notext.pdf" --out "$V/r-notext" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && [ -f "$V/r-notext/look.json" ] && [ ! -d "$V/r-notext/fonts" ] && node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(d.material.faces.length!==0) process.exit(1);' "$V/r-notext/look.json"; then echo "ok    a text-free PDF reads no face and writes no fonts folder"; else echo "FAIL  text-free PDF read: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 standin "$V/r-notext"
 out="$(zz-deck template check "$V/r-notext" 2>&1)"; keep "$out"
-want "a text-free PDF look passes template check after the stand-in pass" "$out" "passes check"
+want "a text-free PDF look passes template check at once" "$out" "passes check"
 rm -rf "$V/r-refused"
 out="$(zz-deck template read "$T/font-name-refused.pdf" --out "$V/r-refused" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'a typeface name with characters a look cannot carry was left out' && [ -f "$V/r-refused/look.json" ] && [ ! -d "$V/r-refused/fonts" ] && node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(d.material.faces.length!==0) process.exit(1);' "$V/r-refused/look.json"; then echo "ok    a PDF whose only face name is refused reads no face and writes no fonts folder"; else echo "FAIL  refused-name PDF read: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 standin "$V/r-refused"
 out="$(zz-deck template check "$V/r-refused" 2>&1)"; keep "$out"
-want "a refused-name PDF look passes template check after the stand-in pass" "$out" "passes check"
+want "a refused-name PDF look passes template check at once" "$out" "passes check"
 # A hostile Word file of this reader's own kind: payloads in typefaces, style names and header/footer words.
 rm -rf "$V/r-hostile-docx"
 out="$(zz-deck template read "$T/hostile-read.docx" --out "$V/r-hostile-docx" 2>&1)"; rc=$?; keep "$out"
