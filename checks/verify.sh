@@ -327,7 +327,7 @@ if [ -f "$V/r-pdf/look.json" ] && [ -f "$V/r-pdf/theirs/page-1.png" ]; then echo
 # --logo: a given SVG or PNG is copied into the look with from: given, and a bad file is refused.
 printf '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#000"/></svg>' > "$V/good-logo.svg"
 printf 'not a png' > "$V/not-a-png"
-node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,0]))' "$V/good-logo.png"
+node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==","base64"))' "$V/good-logo.png"
 rm -rf "$V/r-logo"
 out="$(zz-deck template read "$T/read-one-page.pdf" --logo "$V/good-logo.svg" --out "$V/r-logo" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && [ -f "$V/r-logo/pictures/logo.svg" ] && node -e 'const l=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); const m=l.material.logos; if(m.light.from!=="given"||m.dark.from!=="given") process.exit(1); if(!l.frame.kinds.cover.logos.length) process.exit(1);' "$V/r-logo/look.json"; then echo "ok    --logo copies a given SVG into the look with from: given and a logo slot on the cover"; else echo "FAIL  --logo good SVG: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
@@ -348,6 +348,17 @@ zz-deck template read "$T/read-one-page.pdf" --logo "$V/good-logo.png" --out "$V
 cp "$V/not-a-png" "$V/r-logo-png/pictures/logo.png"
 out="$(zz-deck template check "$V/r-logo-png" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'material.logos.light: the logo is not a PNG file'; then echo "ok    template check refuses a PNG that is not a PNG"; else echo "FAIL  check bad PNG logo: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+# Forced sample: a tiny PNG whose header says 200000 x 200000 with a short deflate stream and correct CRCs.
+# read must bound the pixel count before decoding and refuse the given logo at once.
+node - <<'NODE' "$V/big-logo.png"
+const fs = require('fs'), zlib = require('zlib');
+function crc32(buf) { let c = 0xffffffff; for (const b of buf) { c ^= b; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return (c ^ 0xffffffff) >>> 0; }
+function chunk(type, data) { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const t = Buffer.from(type, 'ascii'); const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(Buffer.concat([t, data]))); return Buffer.concat([len, t, data, crc]); }
+const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(200000, 0); ihdr.writeUInt32BE(200000, 4); ihdr[8] = 8; ihdr[9] = 6; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+fs.writeFileSync(process.argv[2], Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(Buffer.alloc(16))), chunk('IEND', Buffer.alloc(0))]));
+NODE
+out="$(zz-deck template read "$T/read-one-page.pdf" --logo "$V/big-logo.png" --out "$V/r-biglogo" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'the PNG is too large (200000 x 200000 pixels' && [ ! -e "$V/r-biglogo/look.json" ]; then echo "ok    read refuses a given PNG too large to decode with a bounded message"; else echo "FAIL  read big PNG logo: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 # A PDF with no faces (a text-free page) or only refused face names writes no stand-in font or licence, and passes after the stand-in pass.
 standin() { node -e 'const fs=require("fs"),p=require("path"); const dir=process.argv[1], g=JSON.parse(fs.readFileSync(process.argv[2],"utf8")); const f=p.join(dir,"look.json"), l=JSON.parse(fs.readFileSync(f,"utf8")); l.material.parts=g.material.parts; l.material.forms=g.material.forms; l.house=["page-1.png | * | Keep the look at its own size and keep its required label readable."]; l.source.fingerprint={}; l.source.sealed={by:"",at:""}; fs.writeFileSync(f,JSON.stringify(l,null,2)+"\n");' "$1" "$S/packages/deck/payload/templates/general/look.json"; }
 rm -rf "$V/r-notext"

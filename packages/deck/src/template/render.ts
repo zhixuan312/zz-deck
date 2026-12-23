@@ -110,20 +110,40 @@ function variableRange(data: Buffer): [number, number] | null {
     return null;
   };
   try {
-    if (data.toString('ascii', 0, 4) === 'wOF2') {
+    if (data.length >= 48 && data.toString('ascii', 0, 4) === 'wOF2') {
       const known = ['cmap', 'head', 'hhea', 'hmtx', 'maxp', 'name', 'OS/2', 'post', 'cvt ', 'fpgm', 'glyf', 'loca', 'prep', 'CFF ', 'VORG', 'EBDT', 'EBLC', 'gasp', 'hdmx', 'kern', 'LTSH', 'PCLT', 'VDMX', 'vhea', 'vmtx', 'BASE', 'GDEF', 'GPOS', 'GSUB', 'EBSC', 'JSTF', 'MATH', 'CBDT', 'CBLC', 'COLR', 'CPAL', 'SVG ', 'sbix', 'acnt', 'avar', 'bdat', 'bloc', 'bsln', 'cvar', 'fdsc', 'feat', 'fmtx', 'fvar', 'gvar', 'hsty', 'just', 'lcar', 'mort', 'morx', 'opbd', 'prop', 'trak', 'Zapf', 'Silf', 'Glat', 'Gloc', 'Feat', 'Sill'];
-      const u128 = (o: { p: number }): number => { let v = 0; for (let i = 0; i < 5; i++) { const c = data[o.p++]!; v = v * 128 + (c & 0x7f); if (!(c & 0x80)) return v; } throw new Error('bad u128'); };
+      const MAX_WOFF2_RAW = 32 * 1024 * 1024;
+      const u128 = (o: { p: number }): number => {
+        let v = 0;
+        for (let i = 0; i < 5; i++) {
+          const c = data[o.p++];
+          if (c === undefined) throw new Error('bad u128');
+          v = v * 128 + (c & 0x7f);
+          if (!(c & 0x80)) return v;
+        }
+        throw new Error('bad u128');
+      };
       const num = data.readUInt16BE(12), entries: { tag: string; tl: number }[] = [];
-      let pos = 48;
+      let pos = 48, total = 0;
       for (let i = 0; i < num; i++) {
+        if (pos >= data.length) throw new Error('short WOFF2 directory');
         const flags = data[pos++]!, ti = flags & 0x3f, tr = (flags >> 6) & 3;
         let tag: string;
-        if (ti === 63) { tag = data.toString('ascii', pos, pos + 4); pos += 4; } else tag = known[ti]!;
+        if (ti === 63) { if (pos + 4 > data.length) throw new Error('short WOFF2 directory'); tag = data.toString('ascii', pos, pos + 4); pos += 4; }
+        else tag = known[ti]!;
+        if (!tag) throw new Error('unknown WOFF2 table');
         const o = { p: pos }; const orig = u128(o); pos = o.p; let tl = orig;
         if ((tag === 'glyf' || tag === 'loca') ? tr !== 3 : tr !== 0) { const o2 = { p: pos }; tl = u128(o2); pos = o2.p; }
+        if (!Number.isSafeInteger(tl) || tl < 0) throw new Error('bad WOFF2 table length');
+        total += tl;
+        if (!Number.isSafeInteger(total) || total > MAX_WOFF2_RAW) throw new Error('WOFF2 table data is too large');
         entries.push({ tag, tl });
       }
-      const raw = zlib.brotliDecompressSync(data.subarray(pos, pos + data.readUInt32BE(20)));
+      const compressed = data.readUInt32BE(20);
+      if (compressed <= 0 || pos + compressed > data.length) throw new Error('short WOFF2 data');
+      // Brotli output is capped at the bytes the table directory says it holds; a short result is not a font we can read.
+      const raw = zlib.brotliDecompressSync(data.subarray(pos, pos + compressed), { maxOutputLength: total });
+      if (raw.length !== total) return null;
       let at = 0;
       for (const e of entries) { if (e.tag === 'fvar') return fvarAxis(raw.subarray(at, at + e.tl)); at += e.tl; }
       return null;
@@ -131,8 +151,10 @@ function variableRange(data: Buffer): [number, number] | null {
     const num = data.readUInt16BE(4);
     for (let i = 0; i < num; i++) {
       const p = 12 + i * 16;
+      if (p + 16 > data.length) break;
       if (data.toString('ascii', p, p + 4) === 'fvar') {
         const off = data.readUInt32BE(p + 8), len = data.readUInt32BE(p + 12);
+        if (off + len > data.length) return null;
         return fvarAxis(data.subarray(off, off + len));
       }
     }

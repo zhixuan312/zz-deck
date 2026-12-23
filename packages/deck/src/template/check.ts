@@ -14,6 +14,7 @@ import { excludedLayouts, layoutOfSection } from './fit.ts';
 import { learnedFitNotes } from './geometry.ts';
 import { build, guide } from '../assemble.ts';
 import { isColourValue, isFamilyName, isHexColour, isLengthValue, isStackValue, isStyleValue, isWeightValue, terminalText } from './writers.ts';
+import { pngIssue } from './media.ts';
 import type { FrameJson, LookJson, LookSource, MaterialJson } from './types.ts';
 
 interface Issue { file: string; item: string; message: string }
@@ -78,11 +79,16 @@ function isPngData(bytes: Buffer): boolean {
 function svgHasScript(text: string): boolean {
   return /<\s*script\b/i.test(text) || /\son[a-z]+\s*=/i.test(text) || /javascript\s*:/i.test(text);
 }
-/** A logo file's safety rule: known type, a PNG that starts as a PNG, a well-formed SVG, and for a given SVG no script. */
+/** A logo file's safety rule: known type, a PNG that starts as a PNG, a well-formed SVG, and for a given SVG no script.
+ * A given PNG is also decoded within bounds, so a huge or broken one is refused; a logo read from their file falls back instead. */
 export function logoFileIssue(file: string, bytes: Buffer, options: { given?: boolean } = {}): string | null {
   const ext = path.extname(file).toLowerCase();
   if (!['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(ext)) return 'the logo is not a known image type (png, jpg, jpeg, webp or svg)';
   if (ext === '.png' && !isPngData(bytes)) return 'the logo is not a PNG file';
+  if (ext === '.png' && options.given) {
+    const issue = pngIssue(bytes);
+    if (issue) return issue;
+  }
   if (ext === '.svg') {
     const text = bytes.toString('utf8');
     if (!wellFormedSvg(text)) return 'the logo is not a well-formed SVG';

@@ -9,7 +9,7 @@ import type { Box, FrameJson, FrameKind, KindName, LookJson, MaterialJson, Value
 import { KIND_NAMES } from './types.ts';
 import type { ReadResult } from './read.ts';
 import { softRole, type SoftName } from './soft.ts';
-import { visibleLogoSlot } from './media.ts';
+import { pngIssue, visibleLogoSlot } from './media.ts';
 
 const SLOT_ROLE: Record<string, string> = {
   dk1: 'ink', lt1: 'white', dk2: 'quiet', lt2: 'paper', accent1: 'accent', accent2: 'deep',
@@ -301,6 +301,10 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
     }
   } else {
     material.logos = { light: { value: { kind: 'none' }, from: 'ours' }, dark: { value: { kind: 'none' }, from: 'ours' } };
+  }
+  if (logoPic && logoExt === '.png') {
+    const issue = pngIssue(logoPic.bytes);
+    if (issue) notDrawn.push(`a logo picture could not be sized (${issue}); its slot keeps the default width`);
   }
 
   // Table style from the first table: header fill and ink, banding.
