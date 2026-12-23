@@ -18,7 +18,7 @@ import { completeLook } from './ready.ts';
 import { learnDocx } from './docx.ts';
 import { learnPdf } from './pdf.ts';
 import { inferFaceClass } from './standins.ts';
-import { logoFileIssue } from './check.ts';
+import { logoFileIssue, missingPagesCommand, missingPagesNote } from './check.ts';
 import type { Box, BoxValue, FrameJson, FrameKind, FrameShape, KindName, LookJson, MaterialJson, Value } from './types.ts';
 import { ALL_KIND_NAMES, KIND_NAMES, TITLE_PX } from './types.ts';
 
@@ -1151,7 +1151,7 @@ export async function readTemplate(file: string, outDir: string, pages: string |
   if (givenLogos.length) applyGivenLogo(result, givenLogos, isPptx ? 'pptx' : isWord ? 'word' : 'pdf');
   let pageBuffers: Map<string, Buffer> | undefined;
   let pageNote: string | undefined;
-  const notDrawnNote = (stderrLine: string): string => `note theirs/: the pages were not drawn because Chrome has no usable sandbox here (${stderrLine}); allow user namespaces for this Chrome, or set DECK_BROWSER to a browser that runs; template proof says what is missing and template seal refuses.`;
+  const notDrawnNote = (stderrLine: string): string => `note theirs/: no pictures of their pages were drawn because Chrome has no usable sandbox here (${stderrLine}); allow user namespaces for this Chrome, or set DECK_BROWSER to a browser that runs; then run: ${missingPagesCommand(absOut, path.basename(file))}`;
   if (isPdf) {
     const drawn = await renderPdfPages(path.resolve(file), result.slideCount);
     if (drawn.notDrawn) {
@@ -1190,7 +1190,7 @@ export async function readTemplate(file: string, outDir: string, pages: string |
   for (const line of result.summary) console.log(terminalText(line));
   for (const n of result.notes) console.log(terminalText(`note ${n}`));
   if (pageNote) console.log(terminalText(pageNote));
-  else if (!pageBuffers) console.log('note theirs/: no --pages PDF was given, so no pictures of their pages were written; template proof says what is missing and template seal refuses.');
+  else if (!pageBuffers) console.log(terminalText(missingPagesNote(absOut, path.basename(file))));
 }
 
 export function writeResult(result: ReadResult, absOut: string, pageBuffers?: Map<string, Buffer>): void {

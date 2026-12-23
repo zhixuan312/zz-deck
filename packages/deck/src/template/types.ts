@@ -174,7 +174,7 @@ export interface LookSource {
   materialOnly: boolean;
   frameHash: string | null;
   fingerprint: Record<string, string>;
-  sealed: { by: string; at: string };
+  sealed: { by: string; at: string; pages?: boolean };
 }
 
 export interface LookJson {

@@ -307,6 +307,10 @@
             },
             "at": {
               "type": "string"
+            },
+            "pages": {
+              "type": "boolean",
+              "description": "false when the look was sealed without pictures of their pages in theirs/."
             }
           }
         }

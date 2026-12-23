@@ -22,6 +22,21 @@ interface Issue { file: string; item: string; message: string }
 interface Raw { dir: string; baseDir: string; materialOnly: boolean; look: LookJson | null; material: MaterialJson | null; frame: FrameJson | null }
 
 function existsFile(p: string): boolean { return fs.existsSync(p) && fs.statSync(p).isFile(); }
+export function hasTheirsPictures(dir: string): boolean {
+  const theirs = path.join(dir, 'theirs');
+  return fs.existsSync(theirs) && templateFiles(theirs).some((f) => /\.(png|jpe?g|webp|svg|gif)$/i.test(f));
+}
+export function missingPagesCommand(dir: string, sourceName?: string): string {
+  const abs = path.resolve(dir);
+  let name = sourceName;
+  if (!name) {
+    try { name = readJson<LookJson>(path.join(abs, LOOK_FILE)).source.learnedFrom?.name; } catch { /* the look is named below */ }
+  }
+  return `zz-deck template read ${name ?? 'their-file.pptx'} --pages <their.pdf> --out ${abs}`;
+}
+export function missingPagesNote(dir: string, sourceName?: string): string {
+  return `note theirs/: no pictures of their pages were seen; run: ${missingPagesCommand(dir, sourceName)}`;
+}
 function inside(root: string, rel: unknown): string | null {
   return typeof rel === 'string' ? resolveInside(root, rel) : null;
 }
@@ -156,7 +171,9 @@ function walkValues(value: unknown, prefix: string, dir: string, issues: Issue[]
       if (!['read', 'measured', 'chosen', 'ours', 'given'].includes(from)) issues.push({ file: LOOK_FILE, item, message: `from "${from}" is not read, measured, chosen, ours or given` });
       if (from === 'chosen') {
         const page = obj.page;
-        if (typeof page !== 'string' || !page.trim()) issues.push({ file: LOOK_FILE, item, message: 'a chosen value names no page of theirs' });
+        if (page === 'none') {
+          if (hasTheirsPictures(dir)) issues.push({ file: LOOK_FILE, item, message: 'a chosen value names page "none" while theirs/ holds a picture; name the page' });
+        } else if (typeof page !== 'string' || !page.trim()) issues.push({ file: LOOK_FILE, item, message: 'a chosen value names no page of theirs' });
         else if (!existsFile(inside(path.join(dir, 'theirs'), page) ?? '')) issues.push({ file: LOOK_FILE, item, message: `the chosen page "${page}" is not in theirs/` });
       }
       if ('measure' in obj) {
@@ -238,9 +255,12 @@ function checkSource(s: LookSource, raw: Raw, look: LookJson, issues: Issue[]): 
   }
   if (!s.fingerprint || typeof s.fingerprint !== 'object' || Array.isArray(s.fingerprint)) issues.push({ file: LOOK_FILE, item: 'source.fingerprint', message: 'fingerprint must be an object of file names and hashes' });
   if (!s.sealed || typeof s.sealed !== 'object' || typeof s.sealed.by !== 'string' || typeof s.sealed.at !== 'string') issues.push({ file: LOOK_FILE, item: 'source.sealed', message: 'sealed is { by, at }' });
-  else for (const key of ['by', 'at'] as const) {
-    const v = s.sealed[key];
-    if (v.length > 120 || /[^A-Za-z0-9 .,:@_+\/-]/.test(v)) issues.push({ file: LOOK_FILE, item: `source.sealed.${key}`, message: 'the sealing line is plain letters, digits, spaces and . , : @ _ + / -' });
+  else {
+    for (const key of ['by', 'at'] as const) {
+      const v = s.sealed[key];
+      if (v.length > 120 || /[^A-Za-z0-9 .,:@_+\/-]/.test(v)) issues.push({ file: LOOK_FILE, item: `source.sealed.${key}`, message: 'the sealing line is plain letters, digits, spaces and . , : @ _ + / -' });
+    }
+    if ('pages' in s.sealed && typeof s.sealed.pages !== 'boolean') issues.push({ file: LOOK_FILE, item: 'source.sealed.pages', message: 'sealed.pages is true or false' });
   }
   const fp = s.fingerprint ?? {};
   for (const rel of templateFiles(raw.dir)) {
@@ -438,7 +458,11 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
       if (!['read', 'measured', 'chosen', 'ours', 'given'].includes(String(pair.from))) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair has no from (read, measured, chosen, ours or given)' });
       if (pair.color?.value && !(pair.color.value in colors) && !isHexColour(pair.color.value)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair colour is not a colour name or hex value' });
       if (pair.ground?.value && !(pair.ground.value in colors) && !isHexColour(pair.ground.value)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'the pair ground is not a colour name or hex value' });
-      if (pair.from === 'chosen' && (!pair.page?.trim() || !existsFile(inside(path.join(raw.dir, 'theirs'), pair.page) ?? ''))) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'a chosen pair names no page of theirs' });
+      if (pair.from === 'chosen') {
+        if (pair.page === 'none') {
+          if (hasTheirsPictures(raw.dir)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'a chosen pair names page "none" while theirs/ holds a picture; name the page' });
+        } else if (!pair.page?.trim() || !existsFile(inside(path.join(raw.dir, 'theirs'), pair.page) ?? '')) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${part}`, message: 'a chosen pair names no page of theirs' });
+      }
       pairs.push({ kind: kindName, part, pair });
     }
   }
@@ -931,11 +955,7 @@ export function templateReport(dir: string): { issues: Issue[]; notes: string[] 
         if (q && typeof q === 'object' && Number.isInteger(q.page) && Number.isInteger(q.count) && q.count >= 2) notes.push(`note ${questionLine(q.page, q.count)}`);
       }
     }
-    if (look.source?.learnedFrom) {
-      const dirTheirs = path.join(raw.dir, 'theirs');
-      const pics = templateFiles(dirTheirs).filter((f) => /\.(png|jpe?g|webp|svg|gif)$/i.test(f));
-      if (!pics.length) issues.push({ file: 'theirs/', item: 'pictures', message: 'a look learned from a file has no pictures of their pages in theirs/ and cannot be sealed' });
-    }
+    if (look.source?.learnedFrom && !hasTheirsPictures(raw.dir)) notes.push(missingPagesNote(raw.dir));
   }
   return { issues, notes };
 }
@@ -965,7 +985,8 @@ export function sealTemplate(dir: string, options: { by?: string; at?: string } 
   const look = readJson<LookJson>(path.join(abs, LOOK_FILE));
   const by = options.by ?? process.env.USER ?? os.userInfo().username;
   const at = options.at ?? new Date().toISOString();
-  const source: LookSource = { ...look.source, frameHash: look.source.materialOnly ? null : frameHash(look.frame), fingerprint: {}, sealed: { by, at } };
+  const withPics = hasTheirsPictures(abs);
+  const source: LookSource = { ...look.source, frameHash: look.source.materialOnly ? null : frameHash(look.frame), fingerprint: {}, sealed: withPics ? { by, at } : { by, at, pages: false } };
   const withSource: LookJson = { ...look, source };
   // Build the sample deck beside look.json, then stamp it with the new sealing line before fingerprinting.
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-deck-seal-'));
@@ -996,4 +1017,5 @@ export function sealTemplate(dir: string, options: { by?: string; at?: string } 
   withSource.source.fingerprint = fp;
   fs.writeFileSync(path.join(abs, LOOK_FILE), stableJson(withSource));
   console.log(terminalText(`sealed template ${rt.source.id}: ${Object.keys(fp).length} files, by ${by} at ${at}.`));
+  if (!withPics) console.log(terminalText(missingPagesNote(abs)));
 }

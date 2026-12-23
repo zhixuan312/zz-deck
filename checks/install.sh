@@ -20,6 +20,13 @@ printf '{"name":"zz-deck-install-check","private":true}\n' > "$P/package.json"
 (cd "$P" && npx --no-install zz-deck deck check "$P/product-example/talk.html" >/dev/null)
 (cd "$P" && npx --no-install zz-deck template read "$S/checks/samples/templates/read-sample.pptx" --pages "$S/checks/samples/templates/read-one-page.pdf" --out "$P/read-look" >/dev/null)
 [ -f "$P/read-look/look.json" ] && [ -f "$P/read-look/theirs/page-1.png" ] || { echo "missing template read output after install" >&2; exit 1; }
+(cd "$P" && npx --no-install zz-deck template read "$S/checks/samples/companies/hadrevin/hadrevin-template.pptx" --out "$P/read-alone" >/dev/null)
+(cd "$P" && npx --no-install zz-deck template check "$P/read-alone" >/dev/null)
+(cd "$P" && npx --no-install zz-deck template seal "$P/read-alone" --by install --at 2026-12-22T00:00:00Z >/dev/null)
+(cd "$P" && npx --no-install zz-deck template proof "$P/read-alone" --lang en-US --out "$P/proof-alone.html" >/dev/null)
+(cd "$P" && npx --no-install zz-deck example talk --lang en-US --out "$P/example-alone" >/dev/null)
+(cd "$P" && npx --no-install zz-deck deck build "$P/example-alone/slides.html" --doc "$P/example-alone/article.md" --lang en-US --template "$P/read-alone" --out "$P/example-alone/talk.html" >/dev/null)
+(cd "$P" && npx --no-install zz-deck deck check "$P/example-alone/talk.html" >/dev/null)
 (cd "$P" && npx --no-install zz-deck template proof "$P/product-example/template" --lang en-US --out "$P/proof-en.html" >/dev/null)
 (cd "$P" && npx --no-install zz-deck template proof "$P/product-example/template" --lang zh-CN --out "$P/proof-zh.html" >/dev/null)
 [ -s "$P/proof-en.html" ] && [ -s "$P/proof-zh.html" ] || { echo "missing template proof after install" >&2; exit 1; }

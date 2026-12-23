@@ -181,6 +181,52 @@ for (const dir of dirs) {
         check(rf.status === 0 && cf.ok, `${id} read with company font files passes template check at once`, cf.out.trim().split('\n').slice(0, 2).join(' | '));
       }
     }
+    // Reading a PowerPoint or Word file alone: every value still filled, check passes at once, one note names the --pages command.
+    if (kind !== 'pdf') {
+      const np = path.join(tmp, 'no-pages');
+      const rnp = spawnSync(process.execPath, [CLI, 'template', 'read', path.join(dir, sampleFile), '--out', np, ...slidesArg], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      const npOut = `${rnp.stdout || ''}${rnp.stderr || ''}`;
+      const npLook = fs.existsSync(path.join(np, 'look.json')) ? JSON.parse(fs.readFileSync(path.join(np, 'look.json'), 'utf8')) : null;
+      const cn = checkLook(np);
+      check(rnp.status === 0 && cn.ok, `${id} read without --pages passes template check at once`, cn.out.trim().split('\n').slice(0, 2).join(' | '));
+      const noteLine = /^note theirs\/: no pictures of their pages were seen; run: zz-deck template read \S+ --pages <their\.pdf> --out \S+$/m.exec(npOut);
+      check(Boolean(noteLine) && (npOut.match(/^note theirs\/:/gm) || []).length === 1, `${id} read without --pages prints one note with the --pages command`, noteLine?.[0] ?? npOut.split('\n').slice(-2).join(' | '));
+      const norm = (v) => {
+        if (Array.isArray(v)) return v.map(norm);
+        if (!v || typeof v !== 'object') return v;
+        const o = {};
+        for (const k of Object.keys(v).sort()) { if (k === 'page' && typeof v[k] === 'string') continue; o[k] = norm(v[k]); }
+        return o;
+      };
+      check(Boolean(npLook) && JSON.stringify(norm(npLook)) === JSON.stringify(norm(look)), `${id} values without --pages equal those with --pages except page fields`, '');
+      const npChosen = [];
+      (function walk(v, at) {
+        if (Array.isArray(v)) { v.forEach((x, i) => walk(x, `${at}.${i}`)); return; }
+        if (!v || typeof v !== 'object') return;
+        if (v.from === 'chosen') npChosen.push({ at, page: v.page });
+        for (const [k, x] of Object.entries(v)) walk(x, at ? `${at}.${k}` : k);
+      })(npLook ?? {}, '');
+      check(npChosen.length > 0 && npChosen.every((c) => c.page === 'none'), `${id} chosen values name page none without a picture`, JSON.stringify(npChosen.filter((c) => c.page !== 'none').slice(0, 3)));
+      if (rnp.status === 0) {
+        const rseal = spawnSync(process.execPath, [CLI, 'template', 'seal', np, '--by', 'test', '--at', '2026-12-22T00:00:00Z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+        const sealOut = `${rseal.stdout || ''}${rseal.stderr || ''}`;
+        const sealedLook = fs.existsSync(path.join(np, 'look.json')) ? JSON.parse(fs.readFileSync(path.join(np, 'look.json'), 'utf8')) : null;
+        check(rseal.status === 0 && (sealOut.match(/^note theirs\/: no pictures of their pages were seen; run: zz-deck template read \S+ --pages <their\.pdf> --out \S+$/m) || []).length === 1
+          && sealedLook?.source?.sealed?.pages === false, `${id} seal without pictures records sealed.pages false and prints one note with the --pages command`, sealOut.trim().split('\n').slice(0, 3).join(' | '));
+      }
+      if (id === 'brimmel') {
+        const rproof = spawnSync(process.execPath, [CLI, 'template', 'proof', np, '--lang', 'en-US', '--out', path.join(tmp, 'proof-alone.html')], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+        const proofOut = `${rproof.stdout || ''}${rproof.stderr || ''}`;
+        const proofHtml = fs.existsSync(path.join(tmp, 'proof-alone.html')) ? fs.readFileSync(path.join(tmp, 'proof-alone.html'), 'utf8') : '';
+        check(rproof.status === 0 && (proofHtml.match(/note theirs\/: no pictures of their pages were seen; run: zz-deck template read /g) || []).length === 1, `${id} proof without pictures shows our pages alone with one --pages note`, proofOut.trim().split('\n').slice(0, 2).join(' | '));
+        fs.mkdirSync(path.join(np, 'theirs'), { recursive: true });
+        const pic = path.join(a, 'theirs', 'page-1.png');
+        if (fs.existsSync(pic)) fs.copyFileSync(pic, path.join(np, 'theirs', 'page-1.png'));
+        const rbad = spawnSync(process.execPath, [CLI, 'template', 'check', np], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+        const badOut = `${rbad.stdout || ''}${rbad.stderr || ''}`;
+        check(rbad.status !== 0 && badOut.includes('names page "none" while theirs/ holds a picture'), `${id} page none beside a picture is refused and the page must be named`, badOut.trim().split('\n').slice(0, 2).join(' | '));
+      }
+    }
     // Point 6 facts: table header weight, gradient scrim, cover chapter names, soft unused colour, large number, Chinese class.
     {
       const colHex = (name) => {

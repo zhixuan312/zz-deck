@@ -177,7 +177,7 @@ export function completeLook(look: LookJson, pictures: Map<string, Buffer>, page
     scanned.set(hex, found);
     return found ?? fallback;
   };
-  const chosen = <T,>(value: T, page: string): Value<T> => ({ value, from: 'chosen', ...(pages.length ? { page: pages.includes(page) ? page : pages[0]! } : {}) });
+  const chosen = <T,>(value: T, page: string): Value<T> => ({ value, from: 'chosen', page: pages.length ? (pages.includes(page) ? page : pages[0]!) : 'none' });
   const pageOfRole = (role: string | null | undefined, fallback = contentPage): string => pageOfColour(role ? resolve(m, role) : null, fallback);
 
   // 3. Their palette and the chosen values, filled here with a page of theirs for each.
