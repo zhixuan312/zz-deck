@@ -206,10 +206,17 @@ for (const dir of dirs) {
           && st.length === 2 && st[0].at.value === 0 && st[0].alpha.value === 0 && st[1].at.value === 100 && Math.abs(st[1].alpha.value - 0.8) < 1e-6
           && st.every((x) => colHex(x.color.value) === '#' + gM[1].toUpperCase()), 'section scrim keeps its gradient stops, opacity and direction', JSON.stringify(grads.map((g) => g.sh.gradient)));
       }
-      const cM = /cover chapter names use the cover small words colour #([0-9A-Fa-f]{6})/.exec(factsText);
+      const cM = /cover chapter names use the furthest cover small words colour #([0-9A-Fa-f]{6})/.exec(factsText);
       if (cM) {
-        const fp = look.material.textPairs.cover.footer;
-        check(colHex(fp.color.value) === '#' + cM[1].toUpperCase() && (fp.from === 'read' || fp.from === 'measured'), 'cover small words colour matches facts for the chapter names', JSON.stringify(fp));
+        const tp = look.material.textPairs.cover;
+        const lum = (hex) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+        const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+        const ground = look.frame.kinds.cover.ground.value;
+        const gHex = colHex(ground);
+        const small = [tp.body, tp.footer].map((p) => ({ p, h: colHex(p.color.value) })).filter((x) => x.h);
+        const best = small.sort((a, b) => contrast(b.h, gHex) - contrast(a.h, gHex))[0];
+        const theirs = small.every((x) => x.p.from === 'read' || x.p.from === 'measured');
+        check(Boolean(best) && best.h === '#' + cM[1].toUpperCase() && theirs && contrast(best.h, gHex) >= 3, 'cover small words colour matches facts for the chapter names (furthest from the cover ground)', JSON.stringify(small.map((x) => [x.h, x.p.from])));
       }
       const sM = /soft pale is our tint #([0-9A-Fa-f]{6})/.exec(factsText);
       if (sM) check(look.material.colors.pale.from === 'ours' && look.material.colors.pale.value === '#' + sM[1].toUpperCase() && /not drawn on any slide, layout, chart or table/.test(out), 'soft pale takes our tint when their theme colour is not drawn', JSON.stringify(look.material.colors.pale));

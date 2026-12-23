@@ -635,8 +635,8 @@ async function drawnProof() {
       }
       if (got.talkGap !== null) ok(got.talkGap >= 11.5, `${id} chapter names and footer words keep 12 px apart`, got.talkGap);
       if (got.coverTalk && got.h1 && got.coverTalk.w > 0) ok(Math.abs(got.coverTalk.x - got.h1.x) <= 1.5, `${id} cover chapter line starts at the title's left edge`, `${got.coverTalk.x} vs ${got.h1.x}`);
-      // (a) Cover chapter names take the colour of the other small words on that cover (its footer words when their
-      // ground is the chapter ground); a read pair that is weak is a note, not a failure. Otherwise they hold 4.5:1.
+      // (a) Cover chapter names take the furthest from that cover's ground among the colours it draws for its small
+      // words (subtitle, facts, footer), at full strength; when none holds 3:1, the look's ink or paper.
       if (got.talkSlot) {
         ok(got.coverTalk && got.coverTalk.w > 0 && got.talkColor, `${id} cover chapter line is drawn`);
         let groundHex = hexOfLook(look, cover.ground.value);
@@ -662,15 +662,20 @@ async function drawnProof() {
         };
         const talkHex = colorHexOver(got.talkColor, groundHex);
         const tpair = look.material.textPairs.cover, fpair = tpair.footer;
-        const footerTheirs = (fpair.from === 'read' || fpair.from === 'measured') && (fpair.color.from === 'read' || fpair.color.from === 'measured');
-        const footerGround = hexOfLook(look, fpair.ground.value);
-        if (footerTheirs && footerGround === groundHex) {
-          const want = fullOver(fullHexOf(fpair.color.value), groundHex);
-          ok(talkHex === want, `${id} cover chapter names take the colour of the other small words on the cover (${fullHexOf(fpair.color.value)})`, `${talkHex} vs ${want}`);
-        } else {
-          const ratio = contrastOf(talkHex, groundHex);
-          ok(ratio >= 4.5 - 0.01, `${id} cover chapter names hold 4.5:1 on the cover ground`, `${ratio.toFixed(2)}:1 (${talkHex} on ${groundHex})`);
-        }
+        const opaque = (full) => { const m = /^#([0-9a-fA-F]{6})/.exec(String(full || '')); return m ? '#' + m[1].toLowerCase() : ''; };
+        const pickFurthest = (list) => {
+          let best = '', bestRatio = -1;
+          for (const h of list.filter(Boolean)) { const r = contrastOf(h, groundHex); if (r > bestRatio) { best = h; bestRatio = r; } }
+          return { best, bestRatio };
+        };
+        const small = pickFurthest([opaque(fullHexOf(tpair.body.color.value)), opaque(fullHexOf(fpair.color.value))]);
+        const want = (small.best && small.bestRatio >= 3 - 1e-9)
+          ? small.best
+          : pickFurthest(['ink', 'paper'].map((n) => opaque(fullHexOf(n)))).best;
+        ok(talkHex === want, `${id} cover chapter names take the furthest small-words colour at full strength (${want})`, `${talkHex} vs ${want}`);
+        const footerDrawn = colorHexOver(got.labelColor, groundHex) || fullOver(fullHexOf(fpair.color.value), groundHex);
+        const talkRatio = contrastOf(talkHex, groundHex), footerRatio = footerDrawn ? contrastOf(footerDrawn, groundHex) : 0;
+        ok(talkRatio >= footerRatio - 0.01, `${id} cover chapter names stand at least as far from the ground as the footer words`, `${talkRatio.toFixed(2)}:1 vs ${footerRatio.toFixed(2)}:1 (${talkHex} vs ${footerDrawn} on ${groundHex})`);
       }
       if (String(cover.label?.text?.value ?? '').trim()) {
         const pair = look.material.textPairs.cover;

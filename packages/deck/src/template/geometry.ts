@@ -2,7 +2,6 @@
 import { cssColor, cssCustomName, cssLength, cssPx, isLengthValue } from './writers.ts';
 import { CORNER_NAMES } from './schema.ts';
 import { KIND_NAMES, ALL_KIND_NAMES, type Box, type FrameJson, type FrameKind, type KindName, type MaterialJson, type ResolvedTemplate } from './types.ts';
-import { mixHex } from './soft.ts';
 
 export interface FitSpec { left: number; top: number; width: number; maxH: number; maxLines: number; steps: number[] }
 export interface LedeFit { left: number; top: number; width: number; maxH: number; steps: number[] }
@@ -157,38 +156,28 @@ function clearOfShapes(m: MaterialJson, k: FrameKind, ground: string, r: Box, in
   }
   return true;
 }
-// Chapter names on a cover are our words: they take the colour of the other small words on that cover
-// (its footer words when their ground is this ground), even when that read pair is weak (a note, not a refusal);
-// without them they take the cover's own text colour when it holds 4.5:1, or a soft form mixed until it holds.
+// Chapter names on a cover are our words: they take, among the colours that cover draws for its small words
+// (subtitle, facts, footer), the one that stands furthest from the ground, at full strength; when none of them
+// holds 3:1, the look's ink or paper, whichever stands further from the ground.
+const COVER_TALK_MIN = 3;
 function coverTalkColour(m: MaterialJson, ground: string): string {
   const g = hex6(ground) ?? '#FFFFFF';
   const pair = m.textPairs.cover;
-  const footerFull = resolveColour(m, pair.footer.color.value);
-  const footerGround = hex6(resolveColour(m, pair.footer.ground.value));
-  const footerTheirs = (pair.footer.from === 'read' || pair.footer.from === 'measured')
-    && (pair.footer.color.from === 'read' || pair.footer.color.from === 'measured');
-  if (footerFull && footerTheirs && footerGround && footerGround === g) return colourCss(footerFull);
-  const title = hex6(resolveColour(m, pair.title.color.value));
-  const body = hex6(resolveColour(m, pair.body.color.value));
-  const footer = hex6(footerFull);
-  const inkHex = hex6(resolveColour(m, 'ink')) ?? '#000000';
-  for (const c of [title, body, footer]) {
-    if (c && contrastHex(c, g) >= TEXT_MIN - 1e-9) return colourCss(c);
+  const small = [hex6(resolveColour(m, pair.body.color.value)), hex6(resolveColour(m, pair.footer.color.value))]
+    .filter((c): c is string => Boolean(c));
+  let best: string | null = null, bestRatio = -1;
+  for (const c of small) {
+    const r = contrastHex(c, g);
+    if (r > bestRatio) { best = c; bestRatio = r; }
   }
-  const base = title ?? body ?? inkHex;
-  for (let i = 19; i >= 0; i--) {
-    const c = mixHex(inkHex, base, i / 20);
-    if (contrastHex(c, g) >= TEXT_MIN - 1e-9) return colourCss(c);
+  if (best && bestRatio >= COVER_TALK_MIN - 1e-9) return colourCss(best);
+  for (const name of ['ink', 'paper']) {
+    const c = hex6(resolveColour(m, name));
+    if (!c) continue;
+    const r = contrastHex(c, g);
+    if (r > bestRatio) { best = c; bestRatio = r; }
   }
-  for (let i = 1; i <= 20; i++) {
-    const c = mixHex('#000000', inkHex, i / 20);
-    if (contrastHex(c, g) >= TEXT_MIN - 1e-9) return colourCss(c);
-  }
-  for (let i = 1; i <= 20; i++) {
-    const c = mixHex('#FFFFFF', inkHex, i / 20);
-    if (contrastHex(c, g) >= TEXT_MIN - 1e-9) return colourCss(c);
-  }
-  return colourCss(base);
+  return colourCss(best ?? hex6(resolveColour(m, 'ink')) ?? '#000000');
 }
 function fillHex(m: MaterialJson, fill: string): string | null {
   return hex6(resolveColour(m, fill));

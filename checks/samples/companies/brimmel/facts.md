@@ -82,7 +82,7 @@ Ground: Oat Cream (FFF3E0). The master has no date placeholder.
 Read by `template read`: shape Arc 4 arc, colour #E95F1C, weight 4.5 px, angles 50 to 130, round ends.
 Read by `template read`: footer words align center; closing page from the Goodbye layout (the last slide's layout).
 Read by `template read`: cover footer words: their read colour #FFFFFF.
-Read by `template read`: cover chapter names use the cover small words colour #FFFFFF.
+Read by `template read`: cover chapter names use the furthest cover small words colour #FFFFFF.
 Read by `template read`: soft pale is our tint #F7BF9B (their accent4 #B9D3A8 is not drawn on any slide, layout, chart or table).
 
 | Brimmel logo | `Picture 5` | picture `logo.png` | 0.052 | 0.896 | 0.137 | 0.061 | 1.82 x 0.46 in |
