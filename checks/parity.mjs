@@ -61,6 +61,8 @@ import { spawnSync, execFileSync } from 'node:child_process';
 //    to the 2.5.1 form in the talk draft comparison only.
 // 17. Build size report: `deck build` now prints ` Size: <n> <bytes|KB|MB>.` on the line naming the file and, over
 //    8 MB, a `Largest part: ...` line. Those additions are removed in output comparisons only; the files stay.
+// 18. Variety phase C docs: SKILL.md gains the plain-words path for a company template file (removed in the
+//    comparison only) and figures.md the one-space unit sentence (removed likewise). No other doc text changes.
 const ROOT = path.resolve(import.meta.dirname, '..');
 const REF_COMMIT = 'a369df4';
 const REF_VERSION = '2.5.1';
@@ -280,7 +282,8 @@ function fixedDoc(p, f, reference = false) {
     .replaceAll('Run Python 3 from this folder.', 'Run Node 22.18 or newer with `npx zz-deck`.')
     .replaceAll('Keep each talk in a new work folder outside it,', 'Keep each talk in a new work folder,')
     .replaceAll('The package needs no repository, network, Node or external Python modules.', 'The package needs no repository, network or external modules.');
-  if (f === 'SKILL.md') text = skillTemplate(text);
+  if (f === 'SKILL.md') text = skillTemplate(text).replace(/\n\nWhen the person says a file is their company's template[\s\S]*? on `deck build`\.\n/, '\n');
+  if (f === 'figures.md') text = text.replace(' A unit that is a word takes one space after the number when the data gives none, and never two ("42 parcels", "42 kg", "42 分钟"); no space goes before %, ‰, °, ×, x, k, K, M, B, bn, tn or what starts with one of those signs.', '');
   return brandStripMap(productRename(docCommands(text)));
 }
 

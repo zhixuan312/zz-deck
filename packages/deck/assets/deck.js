@@ -364,11 +364,38 @@ function sourceFindings(root,prefix){
   return out;
 }
 // A mark or label laid over a title, or text painted over another run of text.
-function overMark(root){
+function overMark(root,prefix=''){
+  const pre=prefix?prefix+', ':'';
   const titles=$$('.head h2,.cover h1,.statement h1,.section h1,.quote blockquote',root),lines=textLines(root);
   for(const t of titles){const tr=textLines(t).map(x=>x[1]),tt=t.textContent.trim();if(!tr.length)continue;
-    for(const [p,b,tx] of lines)if(!t.contains(p)&&!p.contains(t)&&tr.some(a=>collide(a,b)))return `A mark or label sits over the title "${tt.slice(0,40)}": "${tx.slice(0,30)}".`;
-    for(const el of $$('svg,img,.tag,.pin,.figure-no,.kicker,.chip,.chips span',root)){if(t.contains(el)||el.contains(t)||el.closest('.visual,.tpl-picture'))continue;const b=el.getBoundingClientRect();if(b.width&&b.height&&tr.some(a=>collide(a,b)))return `A mark or label sits over the title "${tt.slice(0,40)}"${el.textContent.trim()?': "'+el.textContent.trim().slice(0,30)+'"':''}.`}}
+    for(const [p,b,tx] of lines)if(!t.contains(p)&&!p.contains(t)&&tr.some(a=>collide(a,b)))return `${pre}A mark or label sits over the title "${tt.slice(0,40)}": "${tx.slice(0,30)}".`;
+    for(const el of $$('svg,img,.tag,.pin,.figure-no,.kicker,.chip,.chips span',root)){if(t.contains(el)||el.contains(t)||el.closest('.visual,.tpl-picture'))continue;const b=el.getBoundingClientRect();if(b.width&&b.height&&tr.some(a=>collide(a,b)))return `${pre}A mark or label sits over the title "${tt.slice(0,40)}"${el.textContent.trim()?': "'+el.textContent.trim().slice(0,30)+'"':''}.`}}
+  return '';
+}
+// A printed rule or border that crosses a word: a line whose box runs through the middle of a text line.
+function ruleCrossesWords(root,prefix=''){
+  const pre=prefix?prefix+', ':'',lines=textLines(root),k=(root.getBoundingClientRect().width||1440)/1440;
+  for(const el of $$('*',root)){
+    if(el.closest('script,style,.notes,details,summary,.sr'))continue;
+    const cs=getComputedStyle(el);if(cs.display==='none'||cs.visibility==='hidden'||cs.opacity==='0')continue;
+    const b=el.getBoundingClientRect();if(!b.width||!b.height)continue;
+    const edges=[];
+    const add=(l,t,r,bo,axis)=>{if(r-l>.5&&bo-t>.5)edges.push({l,t,r,bo,axis})};
+    const bw=[parseFloat(cs.borderTopWidth)||0,parseFloat(cs.borderRightWidth)||0,parseFloat(cs.borderBottomWidth)||0,parseFloat(cs.borderLeftWidth)||0];
+    const bc=[col(cs.borderTopColor),col(cs.borderRightColor),col(cs.borderBottomColor),col(cs.borderLeftColor)];
+    const bs=[cs.borderTopStyle,cs.borderRightStyle,cs.borderBottomStyle,cs.borderLeftStyle];
+    const solid=i=>bw[i]>0&&bc[i]&&bc[i][3]>0&&bs[i]!=='none'&&bs[i]!=='hidden';
+    if(solid(0))add(b.left,b.top,b.right,b.top+bw[0]*k,'h');
+    if(solid(2))add(b.left,b.bottom-bw[2]*k,b.right,b.bottom,'h');
+    if(solid(3))add(b.left,b.top,b.left+bw[3]*k,b.bottom,'v');
+    if(solid(1))add(b.right-bw[1]*k,b.top,b.right,b.bottom,'v');
+    const bgc=col(cs.backgroundColor);
+    if(bgc&&bgc[3]>0){if(b.height<=5&&b.width>=12)add(b.left,b.top,b.right,b.bottom,'h');if(b.width<=5&&b.height>=12)add(b.left,b.top,b.right,b.bottom,'v')}
+    for(const e of edges)for(const [,tr,tx] of lines){
+      if(e.axis==='h'){const y=(e.t+e.bo)/2,w=Math.min(e.r,tr.right)-Math.max(e.l,tr.left);if(y>tr.top+1&&y<tr.bottom-1&&w>4)return `${pre}a rule crosses words: "${tx.slice(0,30)}".`}
+      else{const x=(e.l+e.r)/2,h=Math.min(e.bo,tr.bottom)-Math.max(e.t,tr.top);if(x>tr.left+1&&x<tr.right-1&&h>4)return `${pre}a rule crosses words: "${tx.slice(0,30)}".`}
+    }
+  }
   return '';
 }
 // CSS content writes a label where the check cannot read it: only the deck's own style sheets are at fault; the engine's labels are known.
@@ -401,8 +428,13 @@ function surfaceBad(root,prefix,o){
       say(['Fit',`${prefix}, text leaves its box: "${tx.slice(0,50)}".`]);break}}
   for(const el of $$('svg,img',root)){if(el.closest('.notes,details'))continue;const r=el.getBoundingClientRect();if(!r.width||!r.height)continue;const c=el.closest('.doc-fig,.fig,.shot,.panel,.app,.cell')?.getBoundingClientRect()||box;
     if(r.left<c.left-2||r.right>c.right+2||r.top<c.top-2||r.bottom>c.bottom+2){say(['Fit',`${prefix}, a ${el.tagName==='IMG'?'picture':'figure'} leaves its box.`]);break}}
-  outer:for(let i=0;i<lines.length;i++)for(let j=i+1;j<lines.length;j++){const [p,a,ta]=lines[i],[q,b,tb]=lines[j];if(p===q)continue;const w=Math.min(a.right,b.right)-Math.max(a.left,b.left),h=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);
-    if(w>3&&h>3&&w*h>.25*Math.min(a.width*a.height,b.width*b.height)){say(['Overlap',`${prefix}, two pieces of text overlap: "${ta.slice(0,30)}" and "${tb.slice(0,30)}".`]);break outer}}
+  const blocks=lines.map(([p])=>p.closest('h1,h2,h3,h4,h5,h6,p,li,td,th,blockquote,figcaption'));
+  outer:for(let i=0;i<lines.length;i++)for(let j=i+1;j<lines.length;j++){const [p,a,ta]=lines[i],[q,b,tb]=lines[j];if(p===q||(blocks[i]&&blocks[i]===blocks[j]))continue;const w=Math.min(a.right,b.right)-Math.max(a.left,b.left),h=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);
+    if(w>3&&h>3&&w*h>(o.surface==='print'?.1:.25)*Math.min(a.width*a.height,b.width*b.height)){say(['Overlap',`${prefix}, two pieces of text overlap: "${ta.slice(0,30)}" and "${tb.slice(0,30)}".`]);break outer}}
+  if(o.surface==='print'){
+    const om=overMark(root,prefix);if(om&&!bad.some(x=>x[0]==='Overlap'&&x[1]===om))say(['Overlap',om]);
+    const rc=ruleCrossesWords(root,prefix);if(rc&&!bad.some(x=>x[0]==='Overlap'&&x[1]===rc))say(['Overlap',rc]);
+  }
   if(!bad.some(x=>x[0]==='Overlap'))outer2:for(const [,a,ta] of lines)for(const el of $$('svg,img',root)){if(el.closest('.notes,details,.tpl-picture')||(o.kind==='slide'&&el.closest('.slide.full>.visual')))continue;const b=el.getBoundingClientRect();if(!b.width||!b.height||!hits(a,b,3))continue;say(['Overlap',`${prefix}, text overlaps a picture or figure: "${ta.slice(0,30)}".`]);break outer2}
   if(o.kind==='slide')for(const f of frameOverlap(root,prefix))if(!bad.some(x=>x[0]===f[0]&&x[1]===f[1]))bad.push(f);
   if(o.kind==='slide')for(const f of sourceFindings(root,prefix))if(!bad.some(x=>x[0]===f[0]&&x[1]===f[1]))bad.push(f);
@@ -484,7 +516,8 @@ function repetitionFindings(slides,comps){
   if(n<3)return out;
   const excluded=slides.map((_,i)=>{
     const c=comps[i];
-    return i===0||c==='cover'||c==='cover-picture'||c==='section'||c==='statement'||c==='verdict';
+    const closing=i===n-1&&(c==='statement'||c==='verdict'||c==='closing');
+    return i===0||c==='cover'||c==='cover-picture'||c==='section'||closing;
   });
   const body=slides.map((_,i)=>i).filter(i=>!excluded[i]);
   const limit=Math.max(2,Math.ceil(body.length/3));
@@ -1045,6 +1078,7 @@ const ready=Promise.all([...[...document.fonts].map(f=>f.load().catch(()=>{})),
       });
     }
   }else if(qa)toggle('check');else if(view==='deck'&&upright()&&mode==='slide'&&!presenting()&&side.hidden)setMode('reading',at);
+  root.dataset.deckReady='1';
 });
 window.deck={slides,show,present,setMode,check,ready,open,view:()=>view};
 })();

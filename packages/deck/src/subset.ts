@@ -64,7 +64,11 @@ function chassisText(): string {
 function unescapeJs(s: string): string {
   return s.slice(1, -1).replace(/\\(.)/g, (_, c: string) => ({ n: '\n', r: '\r', t: '\t' }[c] ?? c));
 }
-/** The viewer's own words in one language, read from the bundled viewer script. */
+function unescapeCss(s: string): string {
+  return s.replace(/\\([0-9a-fA-F]{1,6})\s?|\\(.)/g, (_, hex: string | undefined, c: string | undefined) =>
+    hex ? String.fromCodePoint(parseInt(hex, 16)) : c ?? '');
+}
+/** The viewer's own words in one language, read from the bundled viewer script and style sheets. */
 export function viewerCharacters(lang: string): Set<number> {
   const zh = lang.toLowerCase().startsWith('zh');
   const text = chassisText();
@@ -77,6 +81,18 @@ export function viewerCharacters(lang: string): Set<number> {
   while ((m = reAssign.exec(text))) pick(m[1]!, m[2]!);
   const reFig = /lang\.startsWith\('zh'\)\?('(?:[^'\\]|\\.)*'):('(?:[^'\\]|\\.)*')/g;
   while ((m = reFig.exec(text))) pick(unescapeJs(m[1]!), unescapeJs(m[2]!));
+  // CSS content writes some viewer words, such as the document callout labels (说明, 提示, 重要, 警告, 注意).
+  const reCss = /content\s*:\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/g;
+  while ((m = reCss.exec(text))) {
+    const before = text.slice(Math.max(0, m.index - 500), m.index);
+    const open = before.lastIndexOf('{');
+    if (open < 0) continue;
+    const prev = before.lastIndexOf('}', open);
+    const sel = before.slice(prev + 1, open);
+    if (/:lang\(\s*zh\b/i.test(sel) && !zh) continue;
+    const raw = m[1]!;
+    addCodePoints(out, unescapeCss(raw.slice(1, -1)));
+  }
   return out;
 }
 
@@ -88,6 +104,9 @@ const WOFF2_TAGS = ['cmap', 'head', 'hhea', 'hmtx', 'maxp', 'name', 'OS/2', 'pos
   'Silf', 'Glat', 'Gloc', 'Feat', 'Sill'];
 export const MAX_FONT_TABLES_BYTES = 32 * 1024 * 1024;
 const MAX_CMAP_CODE_POINTS = 0x110000;
+const MAX_CMAP_TOTAL_CODE_POINTS = MAX_CMAP_CODE_POINTS * 4;
+const MAX_CMAP_UNITS = 65536;
+const MAX_CMAP_RECORDS = 1024;
 /** A font file whose declared sizes or cmap ranges run past their bounds is refused, never expanded. */
 export class FontRefusal extends Error {}
 
@@ -193,55 +212,84 @@ export function readFontTables(data: Buffer): Map<string, Buffer> {
   }
 }
 
+interface CmapSelection { fmt12: number; fmt13: number; fmt4: number }
+/** Bound the whole cmap table once: every format 4, 12 and 13 subtable is checked by its real code points. */
+function validateCmap(table: Buffer): CmapSelection {
+  const sel: CmapSelection = { fmt12: -1, fmt13: -1, fmt4: -1 };
+  if (!table || table.length < 4) return sel;
+  const num = table.readUInt16BE(2);
+  if (num > MAX_CMAP_RECORDS) throw new FontRefusal(`the cmap table declares more than ${MAX_CMAP_RECORDS} encoding records`);
+  if (4 + num * 8 > table.length) throw new FontRefusal('the cmap directory runs past the font');
+  let totalPoints = 0, totalUnits = 0;
+  const addPoints = (claimed: number): void => {
+    totalPoints += claimed;
+    if (totalPoints > MAX_CMAP_TOTAL_CODE_POINTS) throw new FontRefusal(`the cmap table declares more than ${MAX_CMAP_TOTAL_CODE_POINTS} code points`);
+  };
+  for (let i = 0; i < num; i++) {
+    const rec = 4 + i * 8;
+    const platform = table.readUInt16BE(rec), enc = table.readUInt16BE(rec + 2), off = table.readUInt32BE(rec + 4);
+    if (off + 2 > table.length) throw new FontRefusal('a cmap subtable runs past the font');
+    const format = table.readUInt16BE(off);
+    if (format === 12 || format === 13) {
+      if (off + 16 > table.length) throw new FontRefusal(`the cmap format ${format} is short`);
+      const groups = table.readUInt32BE(off + 12);
+      if (groups > Math.floor((table.length - off - 16) / 12)) throw new FontRefusal(`the cmap format ${format} claims more groups than the font holds`);
+      totalUnits += groups;
+      if (totalUnits > MAX_CMAP_UNITS) throw new FontRefusal(`the cmap table declares more than ${MAX_CMAP_UNITS} segments and groups`);
+      let claimed = 0;
+      for (let j = 0; j < groups; j++) {
+        const g = off + 16 + j * 12;
+        const start = table.readUInt32BE(g), end = table.readUInt32BE(g + 4);
+        if (start > end || end > 0x10ffff) throw new FontRefusal(`the cmap format ${format} has a range past U+10FFFF`);
+        claimed += end - start + 1;
+        if (claimed > MAX_CMAP_CODE_POINTS) throw new FontRefusal(`the cmap format ${format} declares more than ${MAX_CMAP_CODE_POINTS} code points`);
+      }
+      addPoints(claimed);
+      if (format === 12 && ((platform === 3 && enc === 10) || platform === 0)) sel.fmt12 = off;
+      if (format === 13 && ((platform === 3 && enc === 10) || platform === 0)) sel.fmt13 = off;
+    } else if (format === 4) {
+      if (off + 14 > table.length) throw new FontRefusal('the cmap format 4 is short');
+      const segCountX2 = table.readUInt16BE(off + 6);
+      if (segCountX2 % 2) throw new FontRefusal('the cmap format 4 has a bad segment count');
+      const segCount = segCountX2 / 2;
+      totalUnits += segCount;
+      if (totalUnits > MAX_CMAP_UNITS) throw new FontRefusal(`the cmap table declares more than ${MAX_CMAP_UNITS} segments and groups`);
+      const endBase = off + 14, startBase = endBase + segCount * 2 + 2;
+      const deltaBase = startBase + segCount * 2, rangeBase = deltaBase + segCount * 2;
+      if (rangeBase + segCount * 2 > table.length) throw new FontRefusal('the cmap format 4 runs past the font');
+      let claimed = 0;
+      for (let j = 0; j < segCount; j++) {
+        const end = table.readUInt16BE(endBase + j * 2), start = table.readUInt16BE(startBase + j * 2);
+        if (end >= start && !(start === 0xffff && end === 0xffff)) {
+          claimed += end - start + 1;
+          if (claimed > MAX_CMAP_CODE_POINTS) throw new FontRefusal(`the cmap format 4 declares more than ${MAX_CMAP_CODE_POINTS} code points`);
+        }
+      }
+      addPoints(claimed);
+      if ((platform === 3 && enc === 1) || platform === 0) sel.fmt4 = off;
+    }
+  }
+  return sel;
+}
 function parseCmap(table: Buffer): Set<number> {
   const out = new Set<number>();
   if (!table || table.length < 4) return out;
-  const num = table.readUInt16BE(2);
-  const records = Math.min(num, Math.floor((table.length - 4) / 8));
-  let fmt12 = -1, fmt4 = -1;
-  for (let i = 0; i < records; i++) {
-    const rec = 4 + i * 8;
-    const platform = table.readUInt16BE(rec), enc = table.readUInt16BE(rec + 2), off = table.readUInt32BE(rec + 4);
-    if (off + 2 > table.length) continue;
-    const format = table.readUInt16BE(off);
-    if (format === 12 && ((platform === 3 && enc === 10) || platform === 0)) fmt12 = off;
-    if (format === 4 && ((platform === 3 && enc === 1) || platform === 0)) fmt4 = off;
-  }
-  if (fmt12 >= 0 && fmt12 + 16 <= table.length) {
-    const groups = table.readUInt32BE(fmt12 + 12);
-    if (groups > Math.floor((table.length - fmt12 - 16) / 12)) throw new FontRefusal('the cmap format 12 claims more groups than the font holds');
-    let claimed = 0;
+  const sel = validateCmap(table);
+  const off = sel.fmt12 >= 0 ? sel.fmt12 : sel.fmt13 >= 0 ? sel.fmt13 : sel.fmt4;
+  if (off < 0) return out;
+  const format = table.readUInt16BE(off);
+  if (format === 12 || format === 13) {
+    const groups = table.readUInt32BE(off + 12);
     for (let i = 0; i < groups; i++) {
-      const g = fmt12 + 16 + i * 12;
-      const start = table.readUInt32BE(g), end = table.readUInt32BE(g + 4), glyph = table.readUInt32BE(g + 8);
-      if (start > end || end > 0x10ffff) throw new FontRefusal('the cmap format 12 has a range past U+10FFFF');
-      if (!glyph) continue;
-      claimed += end - start + 1;
-      if (claimed > MAX_CMAP_CODE_POINTS) throw new FontRefusal(`the cmap format 12 declares more than ${MAX_CMAP_CODE_POINTS} code points`);
-    }
-    for (let i = 0; i < groups; i++) {
-      const g = fmt12 + 16 + i * 12;
+      const g = off + 16 + i * 12;
       const start = table.readUInt32BE(g), end = table.readUInt32BE(g + 4), glyph = table.readUInt32BE(g + 8);
       if (!glyph) continue;
       for (let cp = start; cp <= end; cp++) out.add(cp);
     }
-    return out;
-  }
-  if (fmt4 >= 0 && fmt4 + 14 <= table.length) {
-    const segCountX2 = table.readUInt16BE(fmt4 + 6);
-    if (segCountX2 % 2) throw new FontRefusal('the cmap format 4 has a bad segment count');
-    const segCount = segCountX2 / 2;
-    const endBase = fmt4 + 14, startBase = endBase + segCount * 2 + 2;
+  } else if (format === 4) {
+    const segCount = table.readUInt16BE(off + 6) / 2;
+    const endBase = off + 14, startBase = endBase + segCount * 2 + 2;
     const deltaBase = startBase + segCount * 2, rangeBase = deltaBase + segCount * 2;
-    if (rangeBase + segCount * 2 > table.length) throw new FontRefusal('the cmap format 4 runs past the font');
-    let claimed = 0;
-    for (let i = 0; i < segCount; i++) {
-      const end = table.readUInt16BE(endBase + i * 2), start = table.readUInt16BE(startBase + i * 2);
-      if (end >= start && !(start === 0xffff && end === 0xffff)) {
-        claimed += end - start + 1;
-        if (claimed > MAX_CMAP_CODE_POINTS) throw new FontRefusal(`the cmap format 4 declares more than ${MAX_CMAP_CODE_POINTS} code points`);
-      }
-    }
     for (let i = 0; i < segCount; i++) {
       const end = table.readUInt16BE(endBase + i * 2), start = table.readUInt16BE(startBase + i * 2);
       const delta = table.readUInt16BE(deltaBase + i * 2), range = table.readUInt16BE(rangeBase + i * 2);
@@ -326,56 +374,58 @@ export function reservedFontNames(licence: string): string[] {
   return [...names];
 }
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-function replaceCI(s: string, from: string, to: string): string {
-  return from ? s.replace(new RegExp(escapeRe(from), 'gi'), to) : s;
+// A reserved name changes only as a whole word: a word that merely contains it stays.
+function replaceName(s: string, from: string, to: string): string {
+  if (!from) return s;
+  return s.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRe(from)}(?![\\p{L}\\p{N}_])`, 'giu'), to);
 }
+// Name IDs a viewer shows or that name the family and instance: only these change. Copyright, trademark, vendor,
+// licence and all other records keep their exact bytes.
+const RENAME_IDS = new Set([1, 2, 3, 4, 6, 16, 17, 21, 22]);
 function renamedNameTable(table: Buffer, reserved: string[]): Buffer {
   const oldFamily = nameFamily(table);
   let newFamily = oldFamily;
-  for (const r of reserved) newFamily = replaceCI(newFamily, r, 'Deck');
+  for (const r of reserved) newFamily = replaceName(newFamily, r, 'Deck');
   newFamily = newFamily.replace(/\s+/g, ' ').trim();
   if (!newFamily || newFamily === oldFamily) newFamily = `${oldFamily} Subset`.trim();
   const count = table.readUInt16BE(2), strOff = table.readUInt16BE(4);
-  const records: { platform: number; enc: number; lang: number; id: number; text: string }[] = [];
+  const entries: { platform: number; enc: number; lang: number; id: number; raw: Buffer }[] = [];
   for (let i = 0; i < count; i++) {
     const r = 6 + i * 12;
+    if (r + 12 > table.length) break;
     const platform = table.readUInt16BE(r), enc = table.readUInt16BE(r + 2), lang = table.readUInt16BE(r + 4), id = table.readUInt16BE(r + 6);
     const len = table.readUInt16BE(r + 8), off = strOff + table.readUInt16BE(r + 10);
-    const raw = table.subarray(off, off + len);
+    const original = table.subarray(off, off + len);
+    if (!RENAME_IDS.has(id)) { entries.push({ platform, enc, lang, id, raw: original }); continue; }
     let s: string;
     if (platform === 3 || platform === 0) {
-      const b = Buffer.from(raw);
+      const b = Buffer.from(original);
       for (let j = 0; j + 1 < b.length; j += 2) { const x = b[j]!; b[j] = b[j + 1]!; b[j + 1] = x; }
       s = b.toString('utf16le');
-    } else s = raw.toString('latin1');
-    for (const rn of reserved) s = replaceCI(s, rn, 'Deck');
-    s = replaceCI(s, oldFamily, newFamily);
+    } else s = original.toString('latin1');
+    for (const rn of reserved) s = replaceName(s, rn, 'Deck');
+    s = replaceName(s, oldFamily, newFamily);
     const compactOld = oldFamily.replace(/\s+/g, ''), compactNew = newFamily.replace(/\s+/g, '');
-    if (compactOld && compactOld !== oldFamily) s = replaceCI(s, compactOld, compactNew);
-    if (id === 1 || id === 16) s = newFamily;
+    if (compactOld && compactOld !== oldFamily) s = replaceName(s, compactOld, compactNew);
+    if (id === 1 || id === 16 || id === 21) s = newFamily;
     if (id === 6) s = s.replace(/[^A-Za-z0-9-]/g, '');
-    records.push({ platform, enc, lang, id, text: s });
+    const raw = platform === 3 || platform === 0
+      ? (() => { const b = Buffer.from(s, 'utf16le'); for (let j = 0; j + 1 < b.length; j += 2) { const x = b[j]!; b[j] = b[j + 1]!; b[j + 1] = x; } return b; })()
+      : Buffer.from(s, 'latin1');
+    entries.push({ platform, enc, lang, id, raw });
   }
-  const chunks: Buffer[] = [];
   let off = 0;
-  const entries: { platform: number; enc: number; lang: number; id: number; len: number; off: number }[] = [];
-  for (const r of records) {
-    const raw = r.platform === 3 || r.platform === 0
-      ? (() => { const b = Buffer.from(r.text, 'utf16le'); for (let j = 0; j + 1 < b.length; j += 2) { const x = b[j]!; b[j] = b[j + 1]!; b[j + 1] = x; } return b; })()
-      : Buffer.from(r.text, 'latin1');
-    chunks.push(raw);
-    entries.push({ ...r, len: raw.length, off });
-    off += raw.length;
-  }
+  for (const e of entries) off += e.raw.length;
   const out = Buffer.alloc(6 + entries.length * 12 + off);
   out.writeUInt16BE(0, 0); out.writeUInt16BE(entries.length, 2); out.writeUInt16BE(6 + entries.length * 12, 4);
+  let str = 6 + entries.length * 12;
   entries.forEach((e, i) => {
     const r = 6 + i * 12;
     out.writeUInt16BE(e.platform, r); out.writeUInt16BE(e.enc, r + 2); out.writeUInt16BE(e.lang, r + 4); out.writeUInt16BE(e.id, r + 6);
-    out.writeUInt16BE(e.len, r + 8); out.writeUInt16BE(e.off, r + 10);
+    out.writeUInt16BE(e.raw.length, r + 8); out.writeUInt16BE(str - (6 + entries.length * 12), r + 10);
+    e.raw.copy(out, str);
+    str += e.raw.length;
   });
-  let pos = 6 + entries.length * 12;
-  for (const c of chunks) { c.copy(out, pos); pos += c.length; }
   return out;
 }
 
@@ -519,6 +569,14 @@ export function subsetFontFile(data: Buffer, rel: string, chars: Set<number>, we
   if (!sfnt) return whole(sig === 'wOF2' ? 'WOFF2 input' : sig === 'wOFF' ? 'WOFF input' : 'not a TrueType or OpenType file');
   let tables: Map<string, Buffer>;
   try { tables = sfntTables(data); } catch { return whole('unreadable font tables'); }
+  try {
+    const cm = tables.get('cmap');
+    if (cm) validateCmap(cm);
+  } catch (e) {
+    if (e instanceof FontRefusal) fail(`Font ${rel} (${formatBytes(data.length)}) refused: ${e.message}.`);
+    throw e;
+  }
+  const originalName = tables.get('name');
   const axis = fvarWeightAxis(tables.get('fvar') ?? Buffer.alloc(0));
   const features = layoutFeatures(tables);
   let out: Buffer | null;
@@ -527,10 +585,10 @@ export function subsetFontFile(data: Buffer, rel: string, chars: Set<number>, we
   const lostKern = tables.has('kern') && !sfntTables(out).has('kern');
   try {
     const woff = woffFromSfnt(out, (t) => {
-      if (reserved.length) {
-        const name = t.get('name');
-        if (name) t.set('name', renamedNameTable(name, reserved));
-      }
+      // Keep the original name table so only the naming records change: copyright, trademark, vendor and licence
+      // records stay byte for byte. With a reserved name, rename only the records a viewer shows.
+      const name = originalName ?? t.get('name');
+      if (name) t.set('name', reserved.length ? renamedNameTable(name, reserved) : name);
       if (lostKern) {
         const gpos = t.get('GPOS');
         if (gpos) { const fixed = dfltLangSysFromLatn(gpos); if (fixed) t.set('GPOS', fixed); }
@@ -597,7 +655,7 @@ export function prepareLearnedFonts(rt: ResolvedTemplate, opts: LearnedFontOptio
       }
     }
   }
-  const files = new Map<string, { weights: Set<number>; licences: Set<string> }>();
+  const files = new Map<string, { weights: Set<number>; licences: Set<string>; theirs: boolean }>();
   const deckWeights = new Set<number>([400, 500, 600]);
   for (const v of [rt.material.parts.title?.weight?.value, rt.material.parts.label?.weight?.value]) {
     const n = Number(v);
@@ -607,11 +665,12 @@ export function prepareLearnedFonts(rt: ResolvedTemplate, opts: LearnedFontOptio
     if (!drawnFamilies.has(face.family.value.toLowerCase())) continue;
     for (const w of face.weights) {
       const rel = w.file.value;
-      const info = files.get(rel) ?? { weights: new Set<number>(), licences: new Set<string>() };
+      const info = files.get(rel) ?? { weights: new Set<number>(), licences: new Set<string>(), theirs: false };
       for (const n of deckWeights) info.weights.add(n);
       const wn = Number(w.weight.value);
       if (Number.isFinite(wn)) info.weights.add(wn);
       if (w.licence?.value) info.licences.add(w.licence.value);
+      if (!face.standIn?.value) info.theirs = true;
       files.set(rel, info);
     }
   }
@@ -632,7 +691,7 @@ export function prepareLearnedFonts(rt: ResolvedTemplate, opts: LearnedFontOptio
     try { data = fs.readFileSync(fontPath(rt, rel)); } catch { continue; }
     const result = subsetFontFile(data, rel, chars, [...info.weights], reservedFor(info.licences));
     byFile.set(rel, result);
-    if (!result.cut) {
+    if (!result.cut && info.theirs) {
       opts.log?.(`Font ${rel} (${formatBytes(data.length)}) could not be cut (${result.reason}); embedded whole.`);
     }
   }

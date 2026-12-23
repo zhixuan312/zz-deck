@@ -25,6 +25,8 @@ Four words are used in one sense each. A **slide** is one screen of the talk. A 
 
 `npx zz-deck example product --lang en-US --out $W/example` writes a finished example of all of it: the brief, the article, the slides that cite it and the material-only template it uses. There are two stories, `talk` and `product`, each in `zh-CN` and `en-US`. They are fictional. Read one for the standard, and copy none of its names, facts or figures.
 
+When the person says a file is their company's template and asks for a presentation that looks like theirs, that file is a look to learn, not the article. Learn it first with `template read` (see [Learn a look from their PowerPoint, Word or PDF file](#learn-a-look-from-their-powerpoint-word-or-pdf-file)) into `$W/look`, choose its open values from their own pages, write its house lines, check and seal it, and then take the seven steps for the input they named with the brief's Template line set to `$W/look` and `--template $W/look` on `deck build`.
+
 ## 1. Article
 
 Each presentation carries its whole argument as a document in the same file. The file opens on a page that offers both: the slides to present, and the document to read, search and remark on. A reader who was not in the room can then check every claim.
@@ -139,14 +141,14 @@ The look of a deck comes from a template folder: its colours, faces, corners, fo
 
 - **Our look.** Omit `--template`, and leave the brief's Template line empty. It uses Azurite, with no product mark. Use the `cover` layout, or `cover-picture` when a real picture shows the subject.
 - **A pigment look.** The package ships nine material-only pigment looks as template folders: `cinnabar`, `malachite`, `viridian`, `verdigris`, `green-earth`, `indigo`, `cobalt-violet`, `tyrian-purple` and `ink`. Pass the folder as `--template <folder>`, and write the same folder in the brief's Template line. The package names no family app and carries no family app mark.
-- **A company or product.** Pass its template folder as `--template <folder>`, and write the same folder in the brief's Template line. Never invent a logo or a look for an existing product. When the material has only a brand profile, ask for a template learned from it; never write one yourself in free CSS.
+- **A company or product.** Pass its template folder as `--template <folder>`, and write the same folder in the brief's Template line. Never invent a logo or a look for an existing product. When the person gives a template file of theirs, learn it with `template read` below; when the material has only a brand profile, ask for a template learned from it and never write one yourself in free CSS.
 - **An example template.** The product example includes a material-only template folder, `template/`, converted from a brand profile. Copy it only to see the folder's shape.
 
 ### Learn a look from their PowerPoint, Word or PDF file
 
-When the person gives you their PowerPoint, Word or PDF file: If the person gave a logo file, pass it with `--logo`.
+When the person gives you their PowerPoint, Word or PDF file as their company's template and asks for a presentation that looks like theirs, read that file with `template read` into `$W/look`; then choose its `chosen` values from their own pages, write its `house` lines, run `template check`, `template proof` and `template seal`, and build the deck with `--template $W/look` and the brief's Template line set to `$W/look`. If the person also gave a logo file, pass it with `--logo`; `--logo` takes one file, so when they gave several choose the one that suits the look's ground. A PDF exported from the same PowerPoint or Word file goes with `--pages`; use the one they gave, and ask for one only when none was given.
 
-- **PowerPoint (`.pptx`, `.potx`) or Word (`.docx`, `.dotx`).** Ask the person for a PDF exported from the same file by their own software (PowerPoint, Keynote or Word), then run:
+- **PowerPoint (`.pptx`, `.potx`) or Word (`.docx`, `.dotx`).** Run:
   ```sh
   npx zz-deck template read <their.pptx> --pages <their-export.pdf> --out $W/look
   npx zz-deck template read <their.docx> --pages <their-export.pdf> --out $W/look
@@ -162,7 +164,7 @@ What `template read` fills depends on the file:
 - Word: the theme's 12 colours, each style's face, size, colour, weight, capitals and tracking, the page margins, the border under the title style, the header and footer words, the logo and the table style; it turns the page into slide positions by one fixed rule and records each measurement.
 - PDF: each fill colour, its area, the pages it appears on and their count, with page transforms, the type sizes in use, the embedded face names and the page size; it turns the page into slide positions by the same rule and records each measurement. It does not extract logos (pass one with `--logo`), and it does not guess garbled words; a scanned PDF leaves almost every value `ours`.
 
-All kinds write `look.json`, `fonts/` and `pictures/` (and page pictures in `theirs/` when there are any), with the source of every value (`read`, `measured` or `ours`). Embedded font files are not extracted from PowerPoint or Word; a PDF's embedded subsets are not usable font files, so it names a stand-in face (ours is Sora) unless you supply one. Add `--font "<their face>=<file>@<weight>"` for a font file you are given; without one, a face is left for `template check` to refuse until you supply a face or a stand-in that names the face it stands in for.
+All kinds write `look.json`, `fonts/` and `pictures/` (and page pictures in `theirs/` when there are any), with the source of every value (`read`, `measured` or `ours`). Embedded font files are not extracted from PowerPoint or Word; a PDF's embedded subsets are not usable font files, so it names a stand-in face (ours is Sora) unless you supply one. Add `--font "<their face>=<file>@<weight>"` for a font file you are given; without one, a face is left for `template check` to refuse until you supply a face or a stand-in that names the face it stands in for. A face with no font file takes the package stand-in of its class: copy the stand-in font and its licence into `$W/look/fonts/`, set that face's `family` to the stand-in family, `standIn` to `{value: true, from: "ours"}`, `standsFor` to their face name, each weight's `file` and `licence` to the copied files, and every stack naming their face to name the stand-in. The installed package's `payload/` holds Sora (sans) in `templates/general/fonts/sora-variable.woff2` with `OFL.txt`, Source Serif 4 (serif) in `standins/source-serif-4-latin.woff2` with `OFL-SourceSerif4.md`, and JetBrains Mono (mono) in `standins/jetbrains-mono-latin.woff2` with `OFL-JetBrainsMono.txt`; a PDF read already places them.
 
 Then make the `chosen` items and write the house lines yourself:
 

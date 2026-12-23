@@ -154,10 +154,10 @@ function prepareLook(project, id) {
 
 function promptFor(lang, inputFile, learn = null) {
   if (learn) {
-    const pages = learn.pagesFile ? (lang === 'zh-CN' ? `；他们的页面 PDF 是 ${learn.pagesFile}（用 --pages 传给 template read）` : `; their page PDF is ${learn.pagesFile} (pass it to template read with --pages)`) : '';
-    const logos = learn.logoFiles.length ? (lang === 'zh-CN' ? `；标志文件是 ${learn.logoFiles.join('、')}（用 --logo 传给 template read）` : `; the logo files are ${learn.logoFiles.join(', ')} (pass them with --logo to template read as the CLI allows)`) : '';
-    if (lang === 'zh-CN') return `请先按 zz-deck 技能，用 template read 从 ${learn.companyFile} 学会公司模板${pages}${logos}：依据他们自己的页面选择 read 留下的 chosen 项，写好 house 规则，检查并 seal 这个模板，然后用这个模板把 ${inputFile} 做成一份演示文稿。`;
-    return `Please use the zz-deck skill to learn our company's look from ${learn.companyFile} with template read${pages}${logos}: choose every value the read leaves open from our own pages, write the house rules, check and seal the look, then make me a presentation from ${inputFile} in that look.`;
+    const pages = learn.pagesFile ? (lang === 'zh-CN' ? `，导出的 PDF 是 ${learn.pagesFile}` : `, exported as a PDF in ${learn.pagesFile}`) : '';
+    const logos = learn.logoFiles.length ? (lang === 'zh-CN' ? `，标志是 ${learn.logoFiles.join('、')}` : `, and our logo is ${learn.logoFiles.join(', ')}`) : '';
+    if (lang === 'zh-CN') return `${learn.companyFile} 是我们公司的模板${pages}${logos}。请按我们公司的样子，把 ${inputFile} 做成一份演示文稿。`;
+    return `Our company's template is ${learn.companyFile}${pages}${logos}. Make me a presentation from ${inputFile} that looks like ours.`;
   }
   if (lang === 'zh-CN') return `请用 template/look.json 里的公司模板，把 ${inputFile} 做成一份演示文稿。`;
   return `Please make me a presentation from ${inputFile}, using the company template in template/look.json.`;

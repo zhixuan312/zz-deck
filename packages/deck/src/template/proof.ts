@@ -98,7 +98,7 @@ function dataUri(file: string): string {
   return `data:${mime};base64,${fs.readFileSync(file).toString('base64')}`;
 }
 
-export function writeProof(folder: string, lang: 'zh-CN' | 'en-US', outFile: string): void {
+export async function writeProof(folder: string, lang: 'zh-CN' | 'en-US', outFile: string): Promise<void> {
   const abs = path.resolve(folder);
   const t = TEXT[lang];
   if (!fs.existsSync(path.join(abs, 'look.json'))) throw new CliExit(`template proof: ${folder} has no look.json.`, 1);
@@ -123,14 +123,15 @@ export function writeProof(folder: string, lang: 'zh-CN' | 'en-US', outFile: str
     const base = pathToFileURL(deck).href;
     const ours: Record<string, string> = {};
     const ids = ['cover', 'section', 'content', 'dark'];
-    ids.forEach((kind, i) => {
+    for (let i = 0; i < ids.length; i++) {
+      const kind = ids[i]!;
       const shot = path.join(tmp, `ours-${kind}.png`);
-      if (screenshot(base + `?shot=${i + 1}`, [1440, 810], shot)) ours[kind] = dataUri(shot);
-    });
+      if (await screenshot(base + `?shot=${i + 1}`, [1440, 810], shot)) ours[kind] = dataUri(shot);
+    }
     const docShot = path.join(tmp, 'ours-doc.png');
-    if (screenshot(base + '?shot=doc', [1440, 1600], docShot)) ours.doc = dataUri(docShot);
+    if (await screenshot(base + '?shot=doc', [1440, 1600], docShot)) ours.doc = dataUri(docShot);
     const phoneShot = path.join(tmp, 'ours-phone.png');
-    if (screenshot(base + '#sample-content', [390, 844], phoneShot)) ours.phone = dataUri(phoneShot);
+    if (await screenshot(base + '#sample-content', [390, 844], phoneShot)) ours.phone = dataUri(phoneShot);
 
     const theirPage = (name: string): string | null => {
       const file = path.join(abs, 'theirs', name);

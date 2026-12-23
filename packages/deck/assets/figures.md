@@ -18,6 +18,6 @@ A figure is drawn from JSON by its **figure type**, the word in `data-fig` on a 
 | `venn` | `overlap` | Two or three circles. Name the overlap. |
 | `map` | `lanes`, `states`, `tree`, `flow`, `entities` | A grid, with each node's `at` field holding a column and row index. Write the nodes in the order a person should read them: a phone shows them as a list in that order. |
 
-The unit field is appended to labels. S$, US$, $, €, £ and ¥ go before the number. Use JSON numbers without separators. A true zero is a measurement. A missing observation is null. Use the word for missing data in the deck language. If a figure type has no missing-data representation, use a table with an em dash and a reason. Never make up a point or interpolate a period.
+The unit field is appended to labels. S$, US$, $, €, £ and ¥ go before the number. A unit that is a word takes one space after the number when the data gives none, and never two ("42 parcels", "42 kg", "42 分钟"); no space goes before %, ‰, °, ×, x, k, K, M, B, bn, tn or what starts with one of those signs. Use JSON numbers without separators. A true zero is a measurement. A missing observation is null. Use the word for missing data in the deck language. If a figure type has no missing-data representation, use a table with an em dash and a reason. Never make up a point or interpolate a period.
 
 Describe the start, branches and outcome of a diagram for anyone who cannot read the drawing.

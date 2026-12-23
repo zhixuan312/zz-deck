@@ -391,7 +391,7 @@ async function main(argv: string[]): Promise<void> {
       if (!['zh-CN', 'en-US'].includes(lang)) argFail(`error: argument --lang: invalid choice: '${lang}' (choose from 'zh-CN', 'en-US')`);
       const out = a.values['--out'] as string;
       const folder = a.pos[0]!;
-      writeProof(folder, lang as 'zh-CN' | 'en-US', out);
+      await writeProof(folder, lang as 'zh-CN' | 'en-US', out);
       return;
     }
     if (sub === 'check' || sub === 'seal') {

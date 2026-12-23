@@ -67,9 +67,14 @@ const missing=document.documentElement.lang.startsWith('zh')?'没有数据':'No 
 const num=(v,u='')=>{
   if(v==null)return '—';
   if(!Number.isFinite(v))throw Error('Expected a number or null.');
-  const currency=/^[$€£¥]|^S\$|^US\$/.test(u);
+  const unit=u.trim();
+  const currency=/^(?:[$€£¥￥]|S\$|US\$)/.test(unit);
   const value=Math.abs(v).toLocaleString('en-US',{maximumFractionDigits:15,minimumFractionDigits:currency&&v%1!==0?2:0});
-  return (v<0?'−':'')+(currency?u+value:value+u);
+  if(currency)return (v<0?'−':'')+unit+value;
+  if(!unit)return (v<0?'−':'')+value;
+  // A word unit takes one space; signs, percents, degrees and scale marks stay against the number.
+  const tight=/^[%‰°×]|^(?:x|k|K|M|B|bn|tn)$/.test(unit);
+  return (v<0?'−':'')+value+(tight?'':' ')+unit;
 };
 const dot=(x,y,c='mid',r=7)=>`<circle cx="${f(x)}" cy="${f(y)}" r="${r}" class="${c}"/>`;
 const axisMax=(d,values)=>{

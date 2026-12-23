@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { CliExit } from '../fail.ts';
 import { PAYLOAD } from '../config.ts';
@@ -17,18 +17,130 @@ function firstStderrLine(stderr: string): string {
   return stderr.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? '';
 }
 
-export function screenshot(url: string, size: [number, number], outFile: string, extra: string[] = []): boolean {
+// The page state the screenshot was asked for: the slide alone, the opening page, the document, or the named slide.
+function shotState(url: string): string {
+  try {
+    const u = new URL(url);
+    const what = u.searchParams.get('shot');
+    if (what === 'doc') return "document.documentElement.classList.contains('doc')";
+    if (what === 'door') return "document.documentElement.classList.contains('door')";
+    if (what && /^\d+$/.test(what)) {
+      const n = Number(what);
+      return `document.documentElement.classList.contains('presenting') && !!document.querySelectorAll('.slide')[${n - 1}]?.classList.contains('active')`;
+    }
+    const hash = decodeURIComponent(u.hash.slice(1));
+    if (hash && !hash.startsWith('/')) return `document.querySelector('.slide.active')?.dataset.slideId === ${JSON.stringify(hash)}`;
+  } catch { /* use the general ready state */ }
+  return 'true';
+}
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+interface ShotRun { ok: boolean; status: number | null; signal: NodeJS.Signals | null; stderr: string; error?: string }
+/** Take one picture over the DevTools protocol, waiting for the page state that was asked for and not for a time. */
+function screenshotOnce(exe: string, profile: string, url: string, size: [number, number], outFile: string, extra: string[], noSandbox: boolean): Promise<ShotRun> {
+  const args = ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
+    `--user-data-dir=${profile}`, `--window-size=${size[0]},${size[1]}`, '--remote-debugging-port=0', ...extra, 'about:blank'];
+  if (noSandbox || (typeof process.getuid === 'function' && process.getuid() === 0)) args.unshift('--no-sandbox');
+  return new Promise<ShotRun>((resolve) => {
+    const child = spawn(exe, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '', status: number | null = null, signal: NodeJS.Signals | null = null, closed = false, resolved = false, ok = false;
+    let stopping: { error?: string } | null = null, ws: WebSocket | null = null, nextId = 1, portReady: ((u: string) => void) | null = null, portFailed: ((e: Error) => void) | null = null;
+    const pending = new Map<number, { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void }>();
+    const configured = Number(process.env.DECK_CHECK_LIMIT_MS);
+    const limitMs = Number.isFinite(configured) && configured > 0 ? configured : 180000;
+    const timer = setTimeout(() => finish('the page did not reach the requested view'), limitMs);
+    const resolveRun = (error?: string): void => { if (resolved) return; resolved = true; clearTimeout(timer); resolve({ ok, status, signal, stderr, error }); };
+    const finish = (error?: string): void => {
+      if (stopping || resolved) return;
+      stopping = { error };
+      for (const p of pending.values()) p.reject(new Error('the browser closed the page'));
+      pending.clear();
+      try { ws?.close(); } catch { /* already closed */ }
+      if (closed) { resolveRun(error); return; }
+      try { child.kill('SIGKILL'); } catch { /* already gone */ }
+    };
+    child.on('error', (e: Error) => { if (child.pid === undefined) closed = true; finish(e.message); });
+    child.stderr.on('data', (d: Buffer) => {
+      stderr += d.toString('utf8');
+      const m = /DevTools listening on (ws:\/\/\S+)/.exec(stderr);
+      if (m && portReady) { const done = portReady; portReady = null; portFailed = null; done(m[1]!); }
+    });
+    child.on('exit', (code, sig) => { status = code; signal = sig; });
+    child.on('close', (code, sig) => {
+      status = code; signal = sig; closed = true;
+      if (portFailed) { const failPort = portFailed; portReady = null; portFailed = null; failPort(new Error('the browser exited')); }
+      if (stopping) resolveRun(stopping.error); else finish();
+    });
+    const run = async (): Promise<void> => {
+      const wsUrl = await new Promise<string>((resolveUrl, rejectUrl) => {
+        const m = /DevTools listening on (ws:\/\/\S+)/.exec(stderr);
+        if (m) { resolveUrl(m[1]!); return; }
+        if (closed || stopping) { rejectUrl(new Error('the browser exited')); return; }
+        portReady = resolveUrl; portFailed = rejectUrl;
+      });
+      const host = /ws:\/\/[^/]+/.exec(wsUrl)![0];
+      let target: string | null = null;
+      while (!closed && !stopping && !target) {
+        try {
+          const list = await (await fetch(`http://${host.slice(5)}/json/list`)).json() as { type: string; webSocketDebuggerUrl?: string }[];
+          target = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)?.webSocketDebuggerUrl ?? null;
+        } catch { /* keep waiting */ }
+        if (!target) await sleep(50);
+      }
+      if (closed || stopping) return;
+      if (!target) throw new Error('the browser opened no page');
+      const socket = new WebSocket(target); ws = socket;
+      await new Promise<void>((resolveOpen, rejectOpen) => {
+        socket.addEventListener('open', () => resolveOpen());
+        socket.addEventListener('error', () => rejectOpen(new Error('cannot speak to the browser')));
+      });
+      socket.addEventListener('message', (ev: MessageEvent) => {
+        const msg = JSON.parse(String(ev.data)) as { id?: number; result?: Record<string, unknown>; error?: { message?: string } };
+        if (msg.id === undefined) return;
+        const p = pending.get(msg.id); if (!p) return; pending.delete(msg.id);
+        if (msg.error) p.reject(new Error(msg.error.message ?? 'browser error')); else p.resolve(msg.result ?? {});
+      });
+      socket.addEventListener('close', () => { for (const p of pending.values()) p.reject(new Error('the browser closed the page')); pending.clear(); });
+      const send = (method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> => new Promise((resolveSend, rejectSend) => {
+        if (closed || stopping || socket.readyState !== WebSocket.OPEN) { rejectSend(new Error('the browser closed the page')); return; }
+        const id = nextId++; pending.set(id, { resolve: resolveSend, reject: rejectSend });
+        socket.send(JSON.stringify({ id, method, params }));
+      });
+      await send('Page.enable', {});
+      await send('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: 1, mobile: false });
+      await send('Page.navigate', { url });
+      const expected = shotState(url);
+      const expression = `document.documentElement.dataset.deckReady==='1'&&(${expected})`;
+      for (;;) {
+        if (closed || stopping) return;
+        const r = await send('Runtime.evaluate', { expression, returnByValue: true });
+        if (closed || stopping) return;
+        if ((r.result as { value?: unknown } | undefined)?.value === true) break;
+        await sleep(25);
+      }
+      const shot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false });
+      if (closed || stopping) return;
+      const data = (shot.data as string | undefined) ?? '';
+      if (!data) throw new Error('the browser returned no picture');
+      fs.writeFileSync(outFile, Buffer.from(data, 'base64'));
+      ok = true;
+      finish();
+    };
+    run().catch((e: unknown) => { if (!closed && !stopping) finish(e instanceof Error ? e.message : String(e)); });
+  });
+}
+export async function screenshot(url: string, size: [number, number], outFile: string, extra: string[] = []): Promise<boolean> {
   const exe = findBrowser();
   if (!exe) return false;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-deck-shot-'));
   try {
-    const profile = path.join(tmp, 'profile');
-    const cmd = ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
-      `--user-data-dir=${profile}`, `--window-size=${size[0]},${size[1]}`, '--virtual-time-budget=8000', ...extra, `--screenshot=${outFile}`, url];
-    if (typeof process.getuid === 'function' && process.getuid() === 0) cmd.unshift('--no-sandbox');
-    spawnSync(exe, cmd, { timeout: 120000, maxBuffer: 64 * 1024 * 1024 });
-    return fs.existsSync(outFile) && fs.statSync(outFile).size > 0;
-  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+    fs.rmSync(outFile, { force: true });
+    const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+    let run = await screenshotOnce(exe, path.join(tmp, 'profile-1'), url, size, outFile, extra, isRoot);
+    if (!run.ok && /No usable sandbox/.test(run.stderr) && !isRoot) {
+      run = await screenshotOnce(exe, path.join(tmp, 'profile-2'), url, size, outFile, extra, true);
+    }
+    return run.ok && fs.existsSync(outFile) && fs.statSync(outFile).size > 0;
+  } finally { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* the browser may still be closing */ } }
 }
 const BROWSERS = ['Google Chrome', 'Chromium', 'Microsoft Edge', 'Brave Browser'];
 

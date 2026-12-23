@@ -307,6 +307,16 @@ fs.writeFileSync(dir+"/six.html",slides.join("\n\n")+"\n");
 out="$(zz-deck deck build "$V/variety-sections/six.html" --lang en-US --out "$V/variety-sections/six-deck.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ]; then out="$(zz-deck deck check "$V/variety-sections/six-deck.html" 2>&1)"; rc=$?; keep "$out"; fi
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'All 14 pass' && ! printf '%s' "$out" | grep -q 'Repeat'; then echo "ok    a six-chapter deck with section pages and varied content is not flagged"; else echo "FAIL  section repetition: exit $rc, got: $(printf '%s' "$out" | grep -E 'Repeat|flagged|All |Not run' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+# Only the closing page joins cover and section pages outside the repetition count: statements in a row are flagged.
+mkdir -p "$V/variety-statements"
+node -e '
+const fs=require("fs"),dir=process.argv[1]; let s=`<section class="slide" data-slide-id="cover" data-chapter="Open" data-ground="paper" aria-label="Statements"><div class="stage"><div class="cover"><h1>Statements</h1><p class="lede">A short talk.</p></div></div></section>\n`;
+for(let n=1;n<=7;n++) s+=`<section class="slide" data-slide-id="s${n}" data-chapter="Body" data-ground="night" aria-label="Statement ${n}"><div class="stage"><div class="statement"><h1>Statement ${n}</h1><p class="lede">One line below the title.</p></div></div></section>\n`;
+fs.writeFileSync(dir+"/statements.html",s);
+' "$V/variety-statements"
+out="$(zz-deck deck build "$V/variety-statements/statements.html" --lang en-US --out "$V/variety-statements/statements-deck.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ]; then out="$(zz-deck deck check "$V/variety-statements/statements-deck.html" 2>&1)"; rc=$?; keep "$out"; fi
+if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'Repeat:.*statement' && printf '%s' "$out" | grep -q 'Slides 2, 3, 4, 5, 6 and 7'; then echo "ok    a cover and seven statement slides are flagged for repetition, leaving only the closing page out"; else echo "FAIL  statement repetition: exit $rc, got: $(printf '%s' "$out" | grep -E 'Repeat|flagged|All |Not run' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
 # An article table no slide cites, and a deck with no figure beside side-by-side numbers, are notes without a flag.
 mkdir -p "$V/article-notes"
 cat > "$V/article-notes/article.md" <<'EOF'
@@ -371,6 +381,58 @@ out="$(zz-deck deck build "$V/draft-table/label.html" --doc "$V/draft-table/arti
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Labels:' && printf '%s' "$out" | grep -q '"Central depot" (bars figure)' && printf '%s' "$out" | grep -qF 'is not in "Returns by depot"' ; then echo "ok    a table-derived figure with a changed label is noted against its table"; else echo "FAIL  table label drift: exit $rc, got: $(printf '%s' "$out" | grep -E 'Labels|not in' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(zz-deck deck build "$V/draft-table/number.html" --doc "$V/draft-table/article.md" --lang en-US --out "$V/draft-table/talk-number.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Numbers:' && printf '%s' "$out" | grep -q '43 (figure) is not in' && printf '%s' "$out" | grep -qF '"Returns by depot"'; then echo "ok    a table-derived figure with a changed number is noted against its table"; else echo "FAIL  table number drift: exit $rc, got: $(printf '%s' "$out" | grep -E 'Numbers|not in' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+# Figure labels and values pair with the cited table by row or by column; swapped values and a renamed label get a note.
+mkdir -p "$V/pairing"
+cat > "$V/pairing/row.md" <<'EOF'
+# Pairing
+
+## Table
+
+| Team | Tickets |
+|---|---:|
+| A | 120 |
+| B | 95 |
+| C | 40 |
+EOF
+cat > "$V/pairing/col.md" <<'EOF'
+# Pairing
+
+## Table
+
+| Quarter | A | B | C |
+|---|---|---:|---:|
+| Tickets | 120 | 95 | 40 |
+EOF
+cat > "$V/pairing/two.md" <<'EOF'
+# Pairing
+
+## Table
+
+| Team | Q1 | Q2 |
+|---|---:|---:|
+| A | 10 | 20 |
+| B | 30 | 40 |
+EOF
+pair_build() { # name doc kind json
+  cat > "$V/pairing/$1.html" <<HTML
+<section class="slide" data-slide-id="tickets" data-chapter="Tickets" aria-label="Tickets by team">
+<header class="head"><h2>Tickets by team</h2></header>
+<div class="stage"><figure class="fig" data-fig="$3" aria-label="Tickets by team."><script type="application/json">$4</script></figure></div>
+<p class="source">Source: <a href="#/doc/table">Table</a></p>
+</section>
+HTML
+  zz-deck deck build "$V/pairing/$1.html" --doc "$V/pairing/$2.md" --lang en-US --out "$V/pairing/$1-deck.html" 2>&1
+}
+out="$(pair_build row-ok row bars '{"items":[["A",120],["B",95],["C",40]]}')"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -q 'Labels:'; then echo "ok    figure values that stand in the table's rows pair with it"; else echo "FAIL  figure pairing by row: exit $rc, got: $(printf '%s' "$out" | grep -E 'Labels|figure\)' | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(pair_build row-swapped row bars '{"items":[["A",95],["B",120],["C",40]]}')"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Labels:' && printf '%s' "$out" | grep -q '"A" (bars figure) has 95 on the slide, but the table gives 120'; then echo "ok    two rows' values swapped get a note naming each label, slide value and table value"; else echo "FAIL  figure pairing swapped: exit $rc, got: $(printf '%s' "$out" | grep -E 'Labels|figure\)' | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(pair_build row-renamed row bars '{"items":[["A",120],["B",95],["Tickets",40]]}')"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Labels:' && printf '%s' "$out" | grep -q '"Tickets" (bars figure) has 40 on the slide, but the table gives 120, 95, 40'; then echo "ok    a bar label renamed to a column heading gets a note naming its slide and table values"; else echo "FAIL  figure pairing renamed: exit $rc, got: $(printf '%s' "$out" | grep -E 'Labels|figure\)' | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(pair_build col-ok col bars '{"items":[["A",120],["B",95],["C",40]]}')"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -q 'Labels:'; then echo "ok    figure values that stand in the table's columns pair with it"; else echo "FAIL  figure pairing by column: exit $rc, got: $(printf '%s' "$out" | grep -E 'Labels|figure\)' | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(pair_build two-series two grouped '{"series":["Q1","Q2"],"items":[["A",[10,20]],["B",[30,40]]]}')"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -q 'Labels:'; then echo "ok    a figure with two series pairs each value at its label's row and series' column"; else echo "FAIL  figure pairing two series: exit $rc, got: $(printf '%s' "$out" | grep -E 'Labels|figure\)' | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 # Amounts only: identifiers and ranks stay tables; tickets, GBP and decimals become figures; a no-unit table says how to use bars.
 mkdir -p "$V/draft-amounts"
 cat > "$V/draft-amounts/article.md" <<'EOF'
@@ -425,6 +487,22 @@ cat > "$V/draft-amounts/article.md" <<'EOF'
 | A | 12.5 |
 | B | 9.4 |
 | C | 7.1 |
+
+## Revenue
+
+| Team | Revenue (2025) |
+|---|---|
+| A | 120 |
+| B | 95 |
+| C | 40 |
+
+## Internal extensions
+
+| Team | Extension (internal) |
+|---|---|
+| A | 4021 |
+| B | 4088 |
+| C | 4107 |
 EOF
 cat > "$V/draft-amounts/brief.md" <<'EOF'
 Audience: Managers
@@ -434,7 +512,7 @@ Time: 8
 Language: en-US
 EOF
 out="$(zz-deck deck draft "$V/draft-amounts/article.md" --brief "$V/draft-amounts/brief.md" --out "$V/draft-amounts/slides.html" 2>&1)"; rc=$?; keep "$out"
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'its numbers have no unit; when they are amounts, draw them as bars (ranking)' && node -e 'const fs=require("fs"),s=fs.readFileSync(process.argv[1],"utf8"); const secs=s.split("<section").slice(1).map((x)=>"<section"+x.split("</section>")[0]+"</section>"); const sec=(id)=>secs.find((x)=>x.includes(`data-slide-id="${id}"`))||""; for(const id of ["extensions","years","ranks"]){if(!/<table\b/.test(sec(id))||/<figure\b/.test(sec(id)))process.exit(1)} for(const id of ["tickets","gbp-amounts","decimals"]){if(!/<figure[^>]*data-fig="bars"/.test(sec(id)))process.exit(1)}' "$V/draft-amounts/slides.html"; then echo "ok    draft draws only amounts as figures and leaves identifiers and ranks as tables"; else echo "FAIL  draft amounts: exit $rc, got: $(printf '%s' "$out" | grep -E 'extensions|years|ranks|tickets|gbp|decimals|no unit' | head -6 | cut -c1-300)"; bad=$((bad+1)); fi
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'its numbers have no unit; when they are amounts, draw them as bars (ranking)' && node -e 'const fs=require("fs"),s=fs.readFileSync(process.argv[1],"utf8"); const secs=s.split("<section").slice(1).map((x)=>"<section"+x.split("</section>")[0]+"</section>"); const sec=(id)=>secs.find((x)=>x.includes(`data-slide-id="${id}"`))||""; for(const id of ["extensions","years","ranks","internal-extensions"]){if(!/<table\b/.test(sec(id))||/<figure\b/.test(sec(id)))process.exit(1)} for(const id of ["tickets","gbp-amounts","decimals","revenue"]){if(!/<figure[^>]*data-fig="bars"/.test(sec(id)))process.exit(1)} const rj=JSON.parse(sec("revenue").match(/<script type="application\/json">([\s\S]*?)<\/script>/)[1]); if(rj.unit)process.exit(1); const gj=JSON.parse(sec("gbp-amounts").match(/<script type="application\/json">([\s\S]*?)<\/script>/)[1]); if(gj.unit!=="GBP")process.exit(1);' "$V/draft-amounts/slides.html"; then echo "ok    draft draws only amounts as figures and leaves identifiers and ranks as tables"; else echo "FAIL  draft amounts: exit $rc, got: $(printf '%s' "$out" | grep -E 'extensions|years|ranks|tickets|gbp|decimals|revenue|internal|no unit' | head -6 | cut -c1-300)"; bad=$((bad+1)); fi
 # A document table wider than its box, with real scrolling, is a note; hidden overflow and a table cut in print stay flagged.
 mkdir -p "$V/doc-scroll"
 cat > "$V/doc-scroll/slides.html" <<'EOF'
@@ -695,6 +773,57 @@ node -e 'const fs=require("fs"),f=process.argv[1]; const l=JSON.parse(fs.readFil
 zz-deck template seal "$V/look-learned-big" --by verify --at 2026-12-22T00:00:00.000Z > /dev/null 2>&1
 out="$(zz-deck deck build "$S/checks/samples/plain.html" --doc "$S/checks/samples/memo.md" --lang en-US --template "$V/look-learned-big" --out "$V/learned-big.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Largest part: the embedded font Outfit (' && printf '%s' "$out" | grep -q 'Size: [0-9][0-9.]* MB'; then echo "ok    a deck over 8 MB names its largest part in one plain line"; else echo "FAIL  over 8 MB largest part: exit $rc, got: $(printf '%s' "$out" | grep -E 'Largest|Size' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+# A cut font changes only its naming records: copyright, vendor and licence records keep their exact bytes, and a reserved name is not replaced inside a longer word.
+cp -R "$V/look-learned-ttf" "$V/look-learned-rename"; rm -f "$V/look-learned-rename/sample.html"
+printf "Copyright 2024 Outfit Authors, with Reserved Font Name 'Out'.\n\nThis Font Software is licensed under the SIL Open Font License, Version 1.1.\n" > "$V/look-learned-rename/fonts/OFL-Outfit.txt"
+node -e 'const fs=require("fs"),f=process.argv[1]; const l=JSON.parse(fs.readFileSync(f,"utf8")); l.source.fingerprint={}; l.source.sealed={by:"",at:""}; fs.writeFileSync(f,JSON.stringify(l,null,2)+"\n");' "$V/look-learned-rename/look.json"
+zz-deck template seal "$V/look-learned-rename" --by verify --at 2026-12-22T00:00:00.000Z > /dev/null 2>&1
+out="$(zz-deck deck build "$S/checks/samples/plain.html" --doc "$S/checks/samples/memo.md" --lang en-US --template "$V/look-learned-rename" --out "$V/learned-rename.html" 2>&1)"; rc=$?; keep "$out"
+cat > "$V/check-name.mjs" <<'EOF'
+import fs from 'node:fs';
+const { readFontTables } = await import(process.argv[2] + '/packages/deck/dist/subset.js');
+const deck = fs.readFileSync(process.argv[3], 'utf8');
+const b64 = /data:font\/woff;base64,([^)]*)/.exec(deck)?.[1];
+if (!b64) process.exit(2);
+const cutName = readFontTables(Buffer.from(b64, 'base64')).get('name');
+const srcName = readFontTables(fs.readFileSync(process.argv[4])).get('name');
+if (!cutName || !srcName) process.exit(3);
+const records = (t) => {
+  const count = t.readUInt16BE(2), strOff = t.readUInt16BE(4), out = [];
+  for (let i = 0; i < count; i++) {
+    const r = 6 + i * 12;
+    const platform = t.readUInt16BE(r), enc = t.readUInt16BE(r + 2), lang = t.readUInt16BE(r + 4), id = t.readUInt16BE(r + 6);
+    const len = t.readUInt16BE(r + 8), off = strOff + t.readUInt16BE(r + 10);
+    const raw = t.subarray(off, off + len);
+    let text = '';
+    if (platform === 3 || platform === 0) { const b = Buffer.from(raw); for (let j = 0; j + 1 < b.length; j += 2) { const x = b[j]; b[j] = b[j + 1]; b[j + 1] = x; } text = b.toString('utf16le'); }
+    else text = raw.toString('latin1');
+    out.push({ key: `${platform}:${enc}:${lang}:${id}`, id, raw: Buffer.from(raw), text });
+  }
+  return out;
+};
+const src = records(srcName), cut = records(cutName);
+const rename = new Set([1, 2, 3, 4, 6, 16, 17, 21, 22]);
+for (const r of src) {
+  const c = cut.find((x) => x.key === r.key);
+  if (!c) process.exit(4);
+  if (!rename.has(r.id) && !r.raw.equals(c.raw)) process.exit(5);
+}
+const family = cut.find((r) => r.id === 1 && r.key.startsWith('3:1:'));
+if (!family || !/Outfit Subset/.test(family.text) || /Deckfit/.test(family.text)) process.exit(6);
+const copyright = src.find((r) => r.id === 0);
+const cutCopyright = cut.find((r) => r.id === 0);
+if (copyright && (!cutCopyright || !copyright.raw.equals(cutCopyright.raw) || /Deck/.test(cutCopyright.text))) process.exit(7);
+EOF
+if [ "$rc" -eq 0 ] && node "$V/check-name.mjs" "$S" "$V/learned-rename.html" "$V/look-learned-rename/fonts/Outfit-Bold.ttf"; then echo "ok    a cut font keeps copyright, vendor and licence records byte for byte and changes only naming records"; else echo "FAIL  cut font name table: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+# The viewer's own callout labels live in CSS content; a zh-CN deck needs their characters and an en-US deck does not.
+if node --input-type=module -e "import { viewerCharacters } from 'file://$S/packages/deck/dist/subset.js'; const zh = viewerCharacters('zh-CN'), en = viewerCharacters('en-US'); const chars = [...'说明提示重要警告注意']; if (!chars.every((c) => zh.has(c.codePointAt(0)))) process.exit(1); if (chars.some((c) => en.has(c.codePointAt(0)))) process.exit(2);"; then echo "ok    the viewer's zh-CN callout labels are included and kept out of en-US"; else echo "FAIL  viewer callout labels: viewerCharacters missed a label"; bad=$((bad+1)); fi
+# Our own stand-in font is embedded whole without a line a person cannot act on.
+cp -R "$V/look-learned-woff2" "$V/look-learned-standin"; rm -f "$V/look-learned-standin/sample.html"
+node -e 'const fs=require("fs"),f=process.argv[1]; const l=JSON.parse(fs.readFileSync(f,"utf8")); l.material.faces[0].standIn={value:true,from:"ours"}; l.material.faces[0].standsFor={value:"Outfit",from:"ours"}; l.source.fingerprint={}; l.source.sealed={by:"",at:""}; fs.writeFileSync(f,JSON.stringify(l,null,2)+"\n");' "$V/look-learned-standin/look.json"
+zz-deck template seal "$V/look-learned-standin" --by verify --at 2026-12-22T00:00:00.000Z > /dev/null 2>&1
+out="$(zz-deck deck build "$S/checks/samples/plain.html" --doc "$S/checks/samples/memo.md" --lang en-US --template "$V/look-learned-standin" --out "$V/learned-standin.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -q 'could not be cut' && grep -q 'data:font/woff2;' "$V/learned-standin.html"; then echo "ok    our own stand-in font is embedded whole with no could-not-be-cut line"; else echo "FAIL  stand-in font line: exit $rc, got: $(printf '%s' "$out" | grep -E 'could not|Size' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
 # Hostile fonts: declared WOFF/WOFF2 table lengths and cmap ranges are bounded and refused by name in one line.
 cat > "$V/make-hostile-font.mjs" <<'EOF'
 import fs from 'node:fs';
@@ -711,6 +840,21 @@ if (kind === 'woff2') {
   b.write('wOFF', 0, 'latin1'); b.writeUInt32BE(0x00010000, 4); b.writeUInt32BE(b.length, 8);
   b.writeUInt16BE(1, 12); b.writeUInt16BE(0, 14); b.writeUInt32BE(0, 16);
   b.write('cmap', 44, 'latin1'); b.writeUInt32BE(64, 48); b.writeUInt32BE(16, 52); b.writeUInt32BE(0x40000000, 56); b.writeUInt32BE(0, 60);
+} else if (kind === 'two.ttf') {
+  // A hostile (3,10) format 12 first, then a benign (0,6) format 12 that the old check picked alone.
+  const groups = 100000, cmapLen = 4 + 16 + 16 + groups * 12 + 16 + 12;
+  b = Buffer.alloc(28 + cmapLen);
+  b.writeUInt32BE(0x00010000, 0); b.writeUInt16BE(1, 4);
+  b.write('cmap', 12, 'latin1'); b.writeUInt32BE(0, 16); b.writeUInt32BE(28, 20); b.writeUInt32BE(cmapLen, 24);
+  b.writeUInt16BE(0, 28); b.writeUInt16BE(2, 30);
+  b.writeUInt16BE(3, 32); b.writeUInt16BE(10, 34); b.writeUInt32BE(20, 36);
+  b.writeUInt16BE(0, 40); b.writeUInt16BE(6, 42); b.writeUInt32BE(20 + 16 + groups * 12, 44);
+  const a = 28 + 20;
+  b.writeUInt16BE(12, a); b.writeUInt16BE(0, a + 2); b.writeUInt32BE(16 + groups * 12, a + 4); b.writeUInt32BE(0, a + 8); b.writeUInt32BE(groups, a + 12);
+  for (let i = 0; i < groups; i++) { const g = a + 16 + i * 12; b.writeUInt32BE(0, g); b.writeUInt32BE(0x10ffff, g + 4); b.writeUInt32BE(1, g + 8); }
+  const z = a + 16 + groups * 12;
+  b.writeUInt16BE(12, z); b.writeUInt16BE(0, z + 2); b.writeUInt32BE(28, z + 4); b.writeUInt32BE(0, z + 8); b.writeUInt32BE(1, z + 12);
+  b.writeUInt32BE(0x20, z + 16); b.writeUInt32BE(0x7e, z + 20); b.writeUInt32BE(1, z + 24);
 } else {
   const groups = 100000, cmapLen = 12 + 16 + groups * 12;
   b = Buffer.alloc(28 + cmapLen);
@@ -723,7 +867,7 @@ if (kind === 'woff2') {
 }
 fs.writeFileSync(file, b);
 EOF
-for k in woff2 woff ttf; do
+for k in woff2 woff ttf two.ttf; do
   d="$V/look-hostile-$k"; rm -rf "$d"; mkdir -p "$d/theirs" "$d/fonts"; cp -R "$T/dark/." "$d/"; cp "$V/r-pdf/theirs/page-1.png" "$d/theirs/page-1.png"
   rm -f "$d/fonts/sora-variable.woff2"
   node "$V/make-hostile-font.mjs" "$d/fonts/hostile.$k" "$k"

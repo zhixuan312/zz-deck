@@ -5,6 +5,7 @@ import { fail, pyOsError } from './fail.ts';
 import { Document, type ListEntry, type Part } from './markdown.ts';
 import { Pages } from './assemble.ts';
 import { meta } from './config.ts';
+import { amountsOf, cellNumber, headingUnit, type CellNumber } from './units.ts';
 import {
   cpLen, htmlEscape, pyJsonDumps, pyResolve, pyRound, splitWhitespace, stripChars,
 } from './py.ts';
@@ -109,33 +110,6 @@ let WORDS = meta().draftWords['en-US']!;
 let cut = 0;
 let zhLang = false;
 
-interface CellNumber { value: number; unit: string; raw: string }
-function cellNumber(cell: string): CellNumber | null {
-  const s = cell.trim();
-  const m = /^([-\u2212+]?)\s*(S\$|US\$|[$\u20ac\u00a3\u00a5])?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(%|[A-Za-z\u4e00-\u9fff]{1,12})?$/.exec(s);
-  if (!m) return null;
-  const value = Number(m[3]!.replaceAll(',', ''));
-  if (!Number.isFinite(value)) return null;
-  const sign = m[1] === '-' || m[1] === '\u2212' ? -1 : 1;
-  return { value: sign * value, unit: `${m[2] ?? ''}${m[4] ?? ''}`.trim(), raw: s };
-}
-function headingUnit(heading: string): string {
-  const bracket = /(?:[(\uff08])([^()\uff08\uff09]+)(?:[)\uff09])/.exec(heading);
-  if (bracket && bracket[1]!.trim()) return bracket[1]!.trim();
-  if (/%/.test(heading)) return '%';
-  const cur = /(S\$|US\$|[$\u20ac\u00a3\u00a5]|\b(?:GBP|USD|EUR|JPY|CNY|RMB|AUD|CAD|CHF)\b)/.exec(heading);
-  return cur ? cur[1]! : '';
-}
-function amountsOf(nums: CellNumber[], unit: string): boolean {
-  if (unit) return true;
-  if (nums.some((n) => /[.,]/.test(n.raw))) return true;
-  const values = nums.map((n) => n.value);
-  if (!values.every((v) => Number.isInteger(v))) return false;
-  const digits = values.map((v) => String(Math.abs(v)).length);
-  if (new Set(digits).size < 2) return false;
-  const followByOne = values.every((v, i) => i === 0 || Math.abs(v - values[i - 1]!) === 1);
-  return !followByOne;
-}
 function periodRun(values: string[]): boolean {
   const v = values.map((x) => x.trim());
   if (v.length < 3) return false;

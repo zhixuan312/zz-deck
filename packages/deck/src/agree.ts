@@ -2,6 +2,7 @@
 // It reads digits only, and it is a note, not a failure.
 import { HTMLParser, type Attr } from './htmlparser.ts';
 import { Document } from './markdown.ts';
+import { cellUnit, headingUnit } from './units.ts';
 import { isPyFloat, isPyNumber, pyFormatFixed, pyJsonLoads, splitWhitespace } from './py.ts';
 
 const FULL_WIDTH = new Map([...'０１２３４５６７８９．，：％'].map((ch, i) => [ch, '0123456789.,:%'[i]!] as [string, string]));
@@ -252,8 +253,44 @@ export function agree(pages: string, entries: { number: number; id: string | nul
 }
 
 // Figure labels: the words a figure draws must stand in the document's figure of the same type in the section the slide cites.
-interface FigureLabels { kind: string; labels: string[] }
+interface FigureMark { label: string; series: string | null; value: string }
+interface FigureLabels { kind: string; labels: string[]; marks: FigureMark[] }
 
+function figureNumber(v: unknown): string {
+  if (!isPyNumber(v)) return '';
+  const text = isPyFloat(v) ? pyFormatFixed(v.value) : Number.isInteger(v) ? String(v) : pyFormatFixed(v);
+  return figuresIn(text)[0] ?? '';
+}
+function figureMarks(kind: string, data: unknown): FigureMark[] {
+  const marks: FigureMark[] = [];
+  try {
+    const rec = data as Record<string, unknown>;
+    const seriesNames = Array.isArray(rec.series) ? rec.series : [];
+    const multi = seriesNames.length > 1;
+    const add = (label: unknown, value: unknown, series?: unknown): void => {
+      if (typeof label !== 'string' || !label.trim()) return;
+      const v = figureNumber(value);
+      if (!v) return;
+      marks.push({ label: label.trim(), series: multi && typeof series === 'string' ? series.trim() : null, value: v });
+    };
+    if (['bars', 'columns', 'funnel', 'waterfall'].includes(kind) && Array.isArray(rec.items)) {
+      for (const row of rec.items as unknown[]) if (Array.isArray(row)) add(row[0], row[1]);
+    } else if (['grouped', 'stacked'].includes(kind) && Array.isArray(rec.items)) {
+      for (const row of rec.items as unknown[]) {
+        if (Array.isArray(row) && Array.isArray(row[1])) (row[1] as unknown[]).forEach((v, j) => add(row[0], v, seriesNames[j]));
+      }
+    } else if (kind === 'line' && Array.isArray(rec.series) && Array.isArray(rec.x)) {
+      const xs = rec.x as unknown[];
+      for (const s of rec.series as unknown[]) {
+        if (!s || typeof s !== 'object') continue;
+        const q = s as Record<string, unknown>;
+        const values = Array.isArray(q.values) ? q.values : [];
+        values.forEach((v, i) => add(xs[i], v, q.name));
+      }
+    }
+  } catch { /* no marks to pair */ }
+  return marks;
+}
 function labelStrings(value: unknown, out: string[] = []): string[] {
   if (typeof value === 'string') {
     if (value.trim()) out.push(value);
@@ -268,30 +305,113 @@ function labelStrings(value: unknown, out: string[] = []): string[] {
   return out;
 }
 // The units a table heading or a numeric cell names, matching what deck draft puts in a figure's unit.
-function tableHeadingUnit(heading: string): string {
-  const bracket = /(?:[(\uff08])([^()\uff08\uff09]+)(?:[)\uff09])/.exec(heading);
-  if (bracket && bracket[1]!.trim()) return bracket[1]!.trim();
-  if (/%/.test(heading)) return '%';
-  const cur = /(S\$|US\$|[$\u20ac\u00a3\u00a5]|\b(?:GBP|USD|EUR|JPY|CNY|RMB|AUD|CAD|CHF)\b)/.exec(heading);
-  return cur ? cur[1]! : '';
-}
-function tableCellUnit(cell: string): string {
-  const m = /^([-\u2212+]?)\s*(S\$|US\$|[$\u20ac\u00a3\u00a5])?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(%|[A-Za-z\u4e00-\u9fff]{1,12})?$/.exec(cell.trim());
-  return m ? `${m[2] ?? ''}${m[4] ?? ''}`.trim() : '';
-}
 function tableLabels(head: string[], rows: string[][]): string[] {
   const out = new Set<string>();
   for (const h of head) {
     out.add(h);
-    const unit = tableHeadingUnit(h);
+    const unit = headingUnit(h);
     if (unit) out.add(unit);
   }
   for (const row of rows) for (const cell of row) {
     out.add(cell);
-    const unit = tableCellUnit(cell);
+    const unit = cellUnit(cell);
     if (unit) out.add(unit);
   }
   return [...out];
+}
+
+interface DocTable { head: string[]; rows: string[][]; labels: Set<string> }
+interface PairFailure { label: string; series: string | null; slide: string; table: string }
+const normText = (s: string): string => s.replace(/\s+/g, ' ').trim();
+const rowIndexOf = (t: DocTable, label: string): number => t.rows.findIndex((r) => normText(r[0] ?? '') === normText(label));
+const colIndexOf = (t: DocTable, label: string): number => t.head.findIndex((h, j) => j >= 1 && normText(h) === normText(label));
+const rowNumbers = (t: DocTable, i: number): string[] => t.rows[i]!.slice(1).flatMap((c) => figuresIn(c));
+const colNumbers = (t: DocTable, j: number): string[] => t.rows.flatMap((r) => figuresIn(r[j] ?? ''));
+const tableNumber = (cell: string): string => { const nums = figuresIn(cell); return nums.length ? nums.join(', ') : (cell.trim() || 'no number'); };
+const listNumbers = (nums: string[]): string => nums.length ? nums.join(', ') : 'no number';
+function labelTableValue(t: DocTable, m: FigureMark): string {
+  const i = rowIndexOf(t, m.label);
+  if (i >= 0) { const nums = rowNumbers(t, i); if (nums.length) return listNumbers(nums); }
+  const j = colIndexOf(t, m.label);
+  if (j >= 0) { const nums = colNumbers(t, j); if (nums.length) return listNumbers(nums); }
+  return 'no matching value';
+}
+function evalRowSingle(t: DocTable, marks: FigureMark[]): PairFailure[] {
+  const fails: PairFailure[] = [];
+  for (const m of marks) {
+    const i = rowIndexOf(t, m.label);
+    if (i < 0) { fails.push({ ...m, slide: m.value, table: labelTableValue(t, m) }); continue; }
+    const nums = rowNumbers(t, i);
+    if (nums.includes(m.value)) continue;
+    fails.push({ ...m, slide: m.value, table: listNumbers(nums) });
+  }
+  return fails;
+}
+function evalColSingle(t: DocTable, marks: FigureMark[]): PairFailure[] {
+  const fails: PairFailure[] = [];
+  for (const m of marks) {
+    const j = colIndexOf(t, m.label);
+    if (j < 0) { fails.push({ ...m, slide: m.value, table: labelTableValue(t, m) }); continue; }
+    const nums = colNumbers(t, j);
+    if (nums.includes(m.value)) continue;
+    fails.push({ ...m, slide: m.value, table: listNumbers(nums) });
+  }
+  return fails;
+}
+function crossValue(t: DocTable, label: string, series: string | null): { cell: string; ok: boolean; nums: string[] } | null {
+  let i = rowIndexOf(t, label), j = series ? colIndexOf(t, series) : -1;
+  if (i >= 0 && j >= 0) { const cell = t.rows[i]![j] ?? ''; return { cell, nums: figuresIn(cell), ok: true }; }
+  j = colIndexOf(t, label); i = series ? rowIndexOf(t, series) : -1;
+  if (j >= 0 && i >= 0) { const cell = t.rows[i]![j] ?? ''; return { cell, nums: figuresIn(cell), ok: true }; }
+  return null;
+}
+function evalRowSeries(t: DocTable, marks: FigureMark[]): PairFailure[] {
+  const fails: PairFailure[] = [];
+  for (const m of marks) {
+    if (!m.series) {
+      const i = rowIndexOf(t, m.label);
+      if (i >= 0) { const nums = rowNumbers(t, i); if (nums.includes(m.value)) continue; fails.push({ ...m, slide: m.value, table: listNumbers(nums) }); continue; }
+      fails.push({ ...m, slide: m.value, table: labelTableValue(t, m) }); continue;
+    }
+    const i = rowIndexOf(t, m.label), j = colIndexOf(t, m.series);
+    if (i >= 0 && j >= 0) {
+      const cell = t.rows[i]![j] ?? '', nums = figuresIn(cell);
+      if (nums.includes(m.value)) continue;
+      fails.push({ ...m, slide: m.value, table: tableNumber(cell) }); continue;
+    }
+    const cross = crossValue(t, m.label, m.series);
+    fails.push({ ...m, slide: m.value, table: cross ? tableNumber(cross.cell) : labelTableValue(t, m) });
+  }
+  return fails;
+}
+function evalColSeries(t: DocTable, marks: FigureMark[]): PairFailure[] {
+  const fails: PairFailure[] = [];
+  for (const m of marks) {
+    if (!m.series) {
+      const j = colIndexOf(t, m.label);
+      if (j >= 0) { const nums = colNumbers(t, j); if (nums.includes(m.value)) continue; fails.push({ ...m, slide: m.value, table: listNumbers(nums) }); continue; }
+      fails.push({ ...m, slide: m.value, table: labelTableValue(t, m) }); continue;
+    }
+    const j = colIndexOf(t, m.label), i = rowIndexOf(t, m.series);
+    if (i >= 0 && j >= 0) {
+      const cell = t.rows[i]![j] ?? '', nums = figuresIn(cell);
+      if (nums.includes(m.value)) continue;
+      fails.push({ ...m, slide: m.value, table: tableNumber(cell) }); continue;
+    }
+    const cross = crossValue(t, m.label, m.series);
+    fails.push({ ...m, slide: m.value, table: cross ? tableNumber(cross.cell) : labelTableValue(t, m) });
+  }
+  return fails;
+}
+function pairTable(t: DocTable, marks: FigureMark[], multi: boolean): { ok: boolean; failures: PairFailure[] } {
+  const tries = multi ? [() => evalRowSeries(t, marks), () => evalColSeries(t, marks)] : [() => evalRowSingle(t, marks), () => evalColSingle(t, marks)];
+  let best: PairFailure[] | null = null;
+  for (const fn of tries) {
+    const failures = fn();
+    if (!failures.length) return { ok: true, failures: [] };
+    if (!best || failures.length < best.length) best = failures;
+  }
+  return { ok: false, failures: best ?? [] };
 }
 
 export function labelAgree(pages: string, entries: { number: number; id: string | null }[], cites: [number, string][], document: Document): [string[], Finding[]] {
@@ -317,7 +437,10 @@ export function labelAgree(pages: string, entries: { number: number; id: string 
     override handle_endtag(tag: string): void {
       if (!this.now) return;
       if (tag === 'script' && this.json !== null && this.kind !== null) {
-        try { this.now.figures.push({ kind: this.kind, labels: [...new Set(labelStrings(pyJsonLoads(this.json)))] }); } catch { /* skip */ }
+        try {
+          const data = pyJsonLoads(this.json);
+          this.now.figures.push({ kind: this.kind, labels: [...new Set(labelStrings(data))], marks: figureMarks(this.kind, data) });
+        } catch { /* skip */ }
         this.json = null;
       }
       if (tag === 'figure') this.kind = null;
@@ -329,12 +452,18 @@ export function labelAgree(pages: string, entries: { number: number; id: string 
   }
   const slides = new SlideLabels(pages).slides;
   const docLabels = new Map<string, Map<string, Set<string>>>();
+  const tablesByAnchor = new Map<string, DocTable[]>();
   const addDoc = (anchor: string, kind: string, labels: string[]): void => {
     let kinds = docLabels.get(anchor);
     if (!kinds) docLabels.set(anchor, kinds = new Map());
     let set = kinds.get(kind);
     if (!set) kinds.set(kind, set = new Set());
     for (const label of labels) set.add(label);
+  };
+  const addTable = (anchor: string, table: DocTable): void => {
+    const list = tablesByAnchor.get(anchor) ?? [];
+    list.push(table);
+    tablesByAnchor.set(anchor, list);
   };
   const stack: [number, string][] = [];
   for (const part of document.parts) {
@@ -345,12 +474,18 @@ export function labelAgree(pages: string, entries: { number: number; id: string 
       const labels = [...new Set(labelStrings(part[3]))];
       for (const [, anchor] of stack) addDoc(anchor, part[1], labels);
     } else if (part[0] === 'table') {
-      const labels = tableLabels(part[1], part[2]);
-      for (const [, anchor] of stack) for (const kind of ['bars', 'columns']) addDoc(anchor, kind, labels);
+      const head = part[1], rows = part[2];
+      const labels = tableLabels(head, rows);
+      const table: DocTable = { head, rows, labels: new Set(labels) };
+      for (const [, anchor] of stack) {
+        for (const kind of ['bars', 'columns', 'grouped', 'stacked', 'funnel', 'waterfall', 'line']) addDoc(anchor, kind, labels);
+        addTable(anchor, table);
+      }
     }
   }
   const names = new Map(document.headings.map((h) => [h[2], h[1]]));
-  interface LabelFinding extends Finding { label: string; kind: string }
+  interface PairInfo { slide: string; table: string; series: string | null }
+  interface LabelFinding extends Finding { label: string; kind: string; pair?: PairInfo }
   const findings: LabelFinding[] = [];
   let compared = 0, cited = 0;
   const total = Math.min(entries.length, slides.length);
@@ -368,6 +503,26 @@ export function labelAgree(pages: string, entries: { number: number; id: string 
         if (known.has(label)) continue;
         findings.push({ n: entry.number, id: entry.id ?? '', value: label, places: ['figure'], cites: namesOf, elsewhere: '', label, kind: figure.kind });
       }
+      if (!figure.marks.length) continue;
+      const tables = anchors.flatMap((a) => tablesByAnchor.get(a) ?? []);
+      if (!tables.length) continue;
+      const multi = figure.marks.some((m) => m.series !== null);
+      let best: { table: DocTable; failures: PairFailure[] } | null = null;
+      let passed = false;
+      for (const table of tables) {
+        if (!figure.labels.every((label) => table.labels.has(label))) continue;
+        const result = pairTable(table, figure.marks, multi);
+        if (result.ok) { passed = true; break; }
+        if (!best || result.failures.length < best.failures.length) best = { table, failures: result.failures };
+      }
+      if (!passed && best) {
+        for (const f of best.failures) {
+          findings.push({
+            n: entry.number, id: entry.id ?? '', value: f.slide, places: ['figure'], cites: namesOf, elsewhere: '',
+            label: f.label, kind: figure.kind, pair: { slide: f.slide, table: f.table, series: f.series },
+          });
+        }
+      }
     }
   }
   if (!findings.length) return [[], []];
@@ -379,11 +534,20 @@ export function labelAgree(pages: string, entries: { number: number; id: string 
   const lines = [`Labels: ${by.size} slide${by.size !== 1 ? 's' : ''} carr${by.size !== 1 ? 'y' : 'ies'} a figure label that the section it cites does not have. `
     + 'Change the slide, change the document, or cite the section that holds the label.'];
   for (const [n, group] of by) {
-    const one = (f: LabelFinding): string => `"${f.label}" (${f.kind} figure)`;
-    const say = group.length <= 3
-      ? group.slice(0, -1).map(one).join(', ') + (group.length > 1 ? ' and ' : '') + one(group[group.length - 1]!) + ` ${group.length === 1 ? 'is' : 'are'} not in ${group[0]!.cites}.`
-      : `${group.length} figure labels (${[...new Set(group.map((f) => f.kind))].join(', ')} figure) are not in ${group[0]!.cites}: `
-        + group.slice(0, 8).map((f) => `"${f.label}"`).join(', ') + (group.length > 8 ? ` and ${group.length - 8} more` : '') + '.';
+    const one = (f: LabelFinding): string => {
+      if (f.pair) {
+        const series = f.pair.series ? ` series "${f.pair.series}"` : '';
+        return `"${f.label}"${series} (${f.kind} figure) has ${f.pair.slide} on the slide, but the table gives ${f.pair.table} in ${f.cites}`;
+      }
+      return `"${f.label}" (${f.kind} figure)`;
+    };
+    const paired = group.some((f) => f.pair);
+    const say = paired
+      ? `${group.map(one).join('; ')}.`
+      : group.length <= 3
+        ? group.slice(0, -1).map(one).join(', ') + (group.length > 1 ? ' and ' : '') + one(group[group.length - 1]!) + ` ${group.length === 1 ? 'is' : 'are'} not in ${group[0]!.cites}.`
+        : `${group.length} figure labels (${[...new Set(group.map((f) => f.kind))].join(', ')} figure) are not in ${group[0]!.cites}: `
+          + group.slice(0, 8).map((f) => `"${f.label}"`).join(', ') + (group.length > 8 ? ` and ${group.length - 8} more` : '') + '.';
     group[0]!.say = say;
     lines.push(`  ${String(n).padStart(2, '0')}  ${group[0]!.id}  ${say}`);
   }
