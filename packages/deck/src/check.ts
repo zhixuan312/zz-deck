@@ -2,10 +2,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { CliExit, fail } from './fail.ts';
 import { htmlUnescape, isFile, pyResolve } from './py.ts';
+import { killGroup, killTrackedGroups, removeDir, trackDir, trackGroup, untrackDir, untrackGroup } from './cleanup.ts';
 
 const BROWSERS = ['Google Chrome', 'Chromium', 'Microsoft Edge', 'Brave Browser'];
 
@@ -48,9 +49,7 @@ function browser(): string | null {
   return null;
 }
 
-type HeadlessRun = ReturnType<typeof spawnSync>;
-const outputText = (x: unknown): string => Buffer.isBuffer(x) ? x.toString('utf8') : typeof x === 'string' ? x : '';
-const stderrText = (run: HeadlessRun): string => outputText(run.stderr);
+interface HeadlessRun extends FailureFields { error?: string }
 // Chrome prints the debugging address it was asked to open on stderr; that line is not a fault to show the person.
 const firstStderrLine = (stderr: string): string => stderr.split(/\r?\n/).map((line) => line.trim()).find((line) => Boolean(line) && !/^DevTools listening on /.test(line)) ?? '';
 type FailureFields = { status: number | null; signal: NodeJS.Signals | null; stderr: string };
@@ -58,6 +57,11 @@ const noSandboxFailure = (run: FailureFields): boolean => (run.status !== 0 || r
 const isRoot = (): boolean => typeof process.getuid === 'function' && process.getuid() === 0;
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+function launchLimitMs(): number {
+  const configured = Number(process.env.DECK_CHECK_LIMIT_MS);
+  return Number.isFinite(configured) && configured > 0 ? configured : 180000;
+}
 
 interface ReportRun extends FailureFields {
   report: string | null;
@@ -74,7 +78,8 @@ function reportLaunch(exe: string, profile: string, url: string, size: [number, 
     `--user-data-dir=${profile}`, `--window-size=${size[0]},${size[1]}`, '--remote-debugging-port=0', 'about:blank'];
   if (noSandbox || isRoot()) args.unshift('--no-sandbox');
   return new Promise<ReportRun>((resolve) => {
-    const child = spawn(exe, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawn(exe, args, { stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' });
+    const pid = trackGroup(child.pid);
     let stderr = '';
     let status: number | null = null;
     let signal: NodeJS.Signals | null = null;
@@ -87,9 +92,11 @@ function reportLaunch(exe: string, profile: string, url: string, size: [number, 
     const pending = new Map<number, { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void }>();
     let portReady: ((u: string) => void) | null = null;
     let portFailed: ((e: Error) => void) | null = null;
-    const configured = Number(process.env.DECK_CHECK_LIMIT_MS);
-    const limitMs = Number.isFinite(configured) && configured > 0 ? configured : 180000;
-    const timer = setTimeout(() => finish(), limitMs);
+    const timer = setTimeout(() => {
+      finish();
+      // SIGKILL ends the group at once; this guards only a pipe held outside it.
+      setTimeout(() => { killGroup(pid, 'SIGKILL'); if (!resolved) { stopping ??= {}; resolveRun(stopping.error); } }, 2000).unref?.();
+    }, launchLimitMs());
     const resolveRun = (error?: string): void => {
       if (resolved) return;
       resolved = true;
@@ -103,7 +110,7 @@ function reportLaunch(exe: string, profile: string, url: string, size: [number, 
       pending.clear();
       try { ws?.close(); } catch { /* already closed */ }
       if (closed) { resolveRun(error); return; }
-      try { child.kill('SIGKILL'); } catch { /* already gone */ }
+      killGroup(pid, 'SIGKILL');
     };
     child.on('error', (e: Error) => {
       if (child.pid === undefined) closed = true;
@@ -118,6 +125,7 @@ function reportLaunch(exe: string, profile: string, url: string, size: [number, 
     child.on('close', (code, sig) => {
       status = code; signal = sig;
       closed = true;
+      untrackGroup(pid);
       if (portFailed) { const failPort = portFailed; portReady = null; portFailed = null; failPort(new Error('the browser exited')); }
       if (stopping) resolveRun(stopping.error);
       else finish();
@@ -183,25 +191,45 @@ function reportLaunch(exe: string, profile: string, url: string, size: [number, 
   });
 }
 
-function headless(exe: string, profile: string, url: string, size: [number, number], state: { noSandbox: boolean; retried: boolean }, ...flags: string[]): HeadlessRun {
-  const run = (noSandbox: boolean): HeadlessRun => {
+async function headless(exe: string, profile: string, url: string, size: [number, number], state: { noSandbox: boolean; retried: boolean }, ...flags: string[]): Promise<HeadlessRun> {
+  const run = (noSandbox: boolean): Promise<HeadlessRun> => new Promise((resolve) => {
     const cmd = ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
       `--user-data-dir=${profile}`, `--window-size=${size[0]},${size[1]}`, '--virtual-time-budget=12000', ...flags, url];
     if (noSandbox || isRoot()) cmd.unshift('--no-sandbox');
-    return spawnSync(exe, cmd, { timeout: 180000, maxBuffer: 256 * 1024 * 1024 });
-  };
-  let result = run(state.noSandbox || isRoot());
-  const fields = (r: HeadlessRun): FailureFields => ({ status: r.status, signal: r.signal, stderr: stderrText(r) });
-  if (noSandboxFailure(fields(result)) && !state.noSandbox && !isRoot()) {
+    const child = spawn(exe, cmd, { stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' });
+    const pid = trackGroup(child.pid);
+    let stderr = '';
+    let status: number | null = null;
+    let signal: NodeJS.Signals | null = null;
+    let done = false;
+    const finish = (error?: string): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      untrackGroup(pid);
+      resolve({ status, signal, stderr, error });
+    };
+    const timer = setTimeout(() => {
+      killGroup(pid, 'SIGKILL');
+      // SIGKILL ends the group at once; the fallback guards only a pipe a process outside the group still holds.
+      setTimeout(() => { killGroup(pid, 'SIGKILL'); finish('the browser launch passed its limit'); }, 2000).unref?.();
+    }, launchLimitMs());
+    child.on('error', (e: Error) => finish(e.message));
+    child.stderr.on('data', (d: Buffer) => { stderr += d.toString('utf8'); });
+    child.on('exit', (code, sig) => { status = code; signal = sig; });
+    child.on('close', (code, sig) => { status = code; signal = sig; finish(); });
+  });
+  let result = await run(state.noSandbox || isRoot());
+  if (noSandboxFailure(result) && !state.noSandbox && !isRoot()) {
     state.noSandbox = true;
     state.retried = true;
-    result = run(true);
+    result = await run(true);
   }
   return result;
 }
 
-function picture(exe: string, profile: string, url: string, size: [number, number], state: { noSandbox: boolean; retried: boolean }, ...flags: string[]): void {
-  try { headless(exe, profile, url, size, state, ...flags); } catch { /* a picture is extra */ }
+async function picture(exe: string, profile: string, url: string, size: [number, number], state: { noSandbox: boolean; retried: boolean }, ...flags: string[]): Promise<void> {
+  try { await headless(exe, profile, url, size, state, ...flags); } catch { /* a picture is extra */ }
 }
 
 function notRun(reason: string): never {
@@ -331,6 +359,7 @@ export async function check(args: { file: string; shots?: string }): Promise<voi
   const exe = browser();
   if (!exe) notRun('no Chrome, Chromium, Edge or Brave was found on this machine. Set DECK_BROWSER to the path of one.');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'deck-check-'));
+  trackDir(tmp);
   const profile = path.join(tmp, 'profile');
   const base = pathToFileURL(file).href;
   const state = { noSandbox: false, retried: false };
@@ -407,7 +436,7 @@ export async function check(args: { file: string; shots?: string }): Promise<voi
         const safe = s.id.replace(/[^A-Za-z0-9_-]/g, '') || 'slide';
         const shot = path.join(out, `${String(s.n).padStart(2, '0')}-${safe}.png`);
         fs.rmSync(shot, { force: true });
-        picture(exe, profile, base + `?shot=${s.n}`, [1440, 810], state, `--screenshot=${shot}`);
+        await picture(exe, profile, base + `?shot=${s.n}`, [1440, 810], state, `--screenshot=${shot}`);
         if (isFile(shot)) shots.push(shot);
       }
       const sheets: string[] = [];
@@ -419,18 +448,18 @@ export async function check(args: { file: string; shots?: string }): Promise<voi
           + group.map((x) => `<img style="width:100%;display:block" src="${pathToFileURL(pyResolve(x)).href}">`).join('') + '</body>', 'utf8');
         const rows = Math.ceil(group.length / 3);
         fs.rmSync(sheet, { force: true });
-        picture(exe, profile, pathToFileURL(page).href, [2000, 10 + rows * 383], state, `--screenshot=${sheet}`);
+        await picture(exe, profile, pathToFileURL(page).href, [2000, 10 + rows * 383], state, `--screenshot=${sheet}`);
         if (isFile(sheet)) sheets.push(sheet);
       }
       const extra: string[] = [];
       if (report.document) {
         for (const [name, what, size] of [['opening.png', 'door', [1440, 810]], ['document.png', 'doc', [1440, 2600]]] as [string, string, [number, number]][]) {
           fs.rmSync(path.join(out, name), { force: true });
-          picture(exe, profile, base + `?shot=${what}`, size, state, `--screenshot=${path.join(out, name)}`);
+          await picture(exe, profile, base + `?shot=${what}`, size, state, `--screenshot=${path.join(out, name)}`);
           if (isFile(path.join(out, name))) extra.push(name);
         }
         fs.rmSync(path.join(out, 'handout.pdf'), { force: true });
-        picture(exe, profile, base + '#/doc', [1440, 810], state, '--no-pdf-header-footer', `--print-to-pdf=${path.join(out, 'handout.pdf')}`);
+        await picture(exe, profile, base + '#/doc', [1440, 810], state, '--no-pdf-header-footer', `--print-to-pdf=${path.join(out, 'handout.pdf')}`);
         if (isFile(path.join(out, 'handout.pdf'))) extra.push('handout.pdf');
       }
       if (shots.length < slides.length) {
@@ -447,6 +476,8 @@ export async function check(args: { file: string; shots?: string }): Promise<voi
     const bad = flagged.length > 0 || sections.length > 0 || broken.length > 0 || (report.errors?.length ?? 0) > 0;
     throw new CliExit('', bad ? 1 : 0);
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    killTrackedGroups();
+    removeDir(tmp);
+    untrackDir(tmp);
   }
 }

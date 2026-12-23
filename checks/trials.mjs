@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { applyAgentPass } from './agent-pass.mjs';
 
@@ -176,7 +176,23 @@ function claudeResult(stdout) {
   return result === null ? null : result.trim();
 }
 
-function runAgent(agent, prompt, project, runDir, timeoutMs) {
+// The process group of a child spawned with detached: true has its PID as the group id.
+function killGroup(pid, signal = 'SIGKILL') {
+  if (!pid) return;
+  if (process.platform === 'win32') {
+    try { spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 5000 }); } catch { /* gone */ }
+    return;
+  }
+  try { process.kill(-pid, signal); return; } catch (e) { if (e?.code === 'ESRCH') return; }
+  try { process.kill(pid, signal); } catch { /* the leader may already be gone */ }
+}
+
+function groupAlive(pid) {
+  if (!pid || process.platform === 'win32') return false;
+  try { process.kill(-pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; }
+}
+
+async function runAgent(agent, prompt, project, runDir, timeoutMs) {
   const started = Date.now();
   const lastFile = path.join(runDir, 'last-message.txt');
   let cmd, args;
@@ -187,17 +203,63 @@ function runAgent(agent, prompt, project, runDir, timeoutMs) {
     cmd = 'codex';
     args = ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '--ephemeral', '--ignore-user-config', '--color', 'never', '-o', lastFile, prompt];
   }
-  const r = run(cmd, args, { cwd: project, timeout: timeoutMs, env: agentEnv() });
+  const outcome = await new Promise((resolve) => {
+    let stdout = '', stderr = '', status = null, signal = null, spawnError = null, timedOut = false, closed = false, done = false;
+    let child;
+    try {
+      child = spawn(cmd, args, { cwd: project, env: agentEnv(), stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+    } catch (e) {
+      resolve({ stdout: '', stderr: '', status: null, timedOut: false, error: String(e?.message || e) });
+      return;
+    }
+    const pid = child.pid;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      resolve({ stdout, stderr, status, signal, timedOut, error: spawnError ? String(spawnError.message || spawnError) : (timedOut ? 'ETIMEDOUT' : null) });
+    };
+    let killTimer = null;
+    const maybeFinish = () => {
+      if (!closed || done) return;
+      if (timedOut && groupAlive(pid)) return;
+      finish();
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killGroup(pid, 'SIGTERM');
+      // Give commands that handle SIGTERM (deck check, template read) time to end their browsers; then end all that is left.
+      killTimer = setTimeout(() => {
+        killGroup(pid, 'SIGKILL');
+        const poll = setInterval(() => {
+          if (!groupAlive(pid)) { clearInterval(poll); maybeFinish(); }
+        }, 50);
+        setTimeout(() => { clearInterval(poll); maybeFinish(); }, 1000).unref?.();
+      }, 2000);
+    }, timeoutMs);
+    child.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
+    child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
+    child.on('error', (e) => {
+      spawnError = e;
+      if (child.pid === undefined || e?.code === 'ENOENT') { closed = true; maybeFinish(); }
+    });
+    child.on('close', (code, sig) => {
+      status = code; signal = sig; closed = true;
+      if (!timedOut && groupAlive(pid)) killGroup(pid, 'SIGKILL');
+      maybeFinish();
+    });
+  });
   const seconds = Math.round((Date.now() - started) / 100) / 10;
-  const timedOut = r.error?.code === 'ETIMEDOUT' || (r.status === null && Boolean(r.signal));
-  const transcript = `$ ${cmd} ${args.map((a) => JSON.stringify(a)).join(' ')}\n\n--- stdout ---\n${r.stdout || ''}\n--- stderr ---\n${r.stderr || ''}\n--- exit ${r.status ?? 'none'}${timedOut ? ' (timeout)' : ''} ---\n`;
+  const timedOut = outcome.timedOut || (outcome.status === null && Boolean(outcome.signal));
+  const transcript = `$ ${cmd} ${args.map((a) => JSON.stringify(a)).join(' ')}\n\n--- stdout ---\n${outcome.stdout}\n--- stderr ---\n${outcome.stderr}\n--- exit ${outcome.status ?? 'none'}${timedOut ? ' (timeout)' : ''} ---\n`;
   fs.writeFileSync(path.join(runDir, 'transcript.txt'), transcript, 'utf8');
   let lastMessage = '';
   if (agent === 'codex' && fs.existsSync(lastFile)) lastMessage = fs.readFileSync(lastFile, 'utf8').trim();
-  else if (agent === 'claude') lastMessage = claudeResult(r.stdout || '') ?? `${r.stdout || ''}`.trim();
-  else lastMessage = `${r.stdout || ''}`.trim();
+  else if (agent === 'claude') lastMessage = claudeResult(outcome.stdout) ?? `${outcome.stdout}`.trim();
+  else lastMessage = `${outcome.stdout}`.trim();
   if (agent === 'claude') fs.writeFileSync(lastFile, lastMessage, 'utf8');
-  return { seconds, timedOut, exitCode: r.status, stdout: r.stdout || '', stderr: r.stderr || '', error: r.error ? String(r.error.message || r.error) : null, lastMessage };
+  return { seconds, timedOut, exitCode: outcome.status, stdout: outcome.stdout, stderr: outcome.stderr, error: outcome.error, lastMessage };
 }
 
 function deckFiles(project) {
@@ -518,7 +580,7 @@ async function runTrials(argv) {
           }
           const before = new Set(listFiles(project, project, new Set(['node_modules', '.agents', '.claude'])));
           const prompt = promptFor(lang, inputName, learn);
-          const agentRun = runAgent(args.agent, prompt, project, runDir, args.timeout * 1000);
+          const agentRun = await runAgent(args.agent, prompt, project, runDir, args.timeout * 1000);
           Object.assign(entry, { seconds: agentRun.seconds, timedOut: agentRun.timedOut, exitCode: agentRun.exitCode });
           const after = listFiles(project, project, new Set(['node_modules', '.agents', '.claude']));
           entry.createdFiles = after.filter((f) => !before.has(f));
