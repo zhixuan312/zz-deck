@@ -59,6 +59,8 @@ import { spawnSync, execFileSync } from 'node:child_process';
 //    (mapped on the 2.5.1 side by INTENDED_WORDS); deck draft now draws the talk example's one-unit two-column table
 //    as a `bars` figure instead of a `records` table, so its printed draft line and that slide's stage are mapped
 //    to the 2.5.1 form in the talk draft comparison only.
+// 17. Build size report: `deck build` now prints ` Size: <n> <bytes|KB|MB>.` on the line naming the file and, over
+//    8 MB, a `Largest part: ...` line. Those additions are removed in output comparisons only; the files stay.
 const ROOT = path.resolve(import.meta.dirname, '..');
 const REF_COMMIT = 'a369df4';
 const REF_VERSION = '2.5.1';
@@ -155,7 +157,9 @@ function normalize(text, reference = false) {
   out = guideWording(out);
   for (const root of new Set([ROOT_REF, ROOT_NEW, fs.realpathSync(ROOT_REF), fs.realpathSync(ROOT_NEW)])) out = out.split(root).join('<ROOT>');
   out = productRename(out)
-    .replace(/^(  \d+  \S+\s+)ranking\s+its table \(one text column and one numeric column in one unit\) is drawn as bars \(ranking\); run npx zz-deck (?:layouts|list) records to keep it as a table$/gm, '$1records   ');
+    .replace(/^(  \d+  \S+\s+)ranking\s+its table \(one text column and one numeric column in one unit\) is drawn as bars \(ranking\); run npx zz-deck (?:layouts|list) records to keep it as a table$/gm, '$1records   ')
+    .replace(/ Size: (?:[0-9.]+ (?:bytes|KB|MB))\.(?=\r?\n|$)/g, '')
+    .replace(/^Largest part: .*(?:\r?\n|$)/gm, '');
   return reference ? intendedWords(out) : out;
 }
 

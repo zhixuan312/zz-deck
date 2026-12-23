@@ -15,6 +15,7 @@ import { templateIssues } from './template/check.ts';
 import { injectDocument, injectFrame, renderCss, renderFonts, signMarkup, templateMetaTags } from './template/render.ts';
 import { excludedLayouts, layoutOfSection, slideSections } from './template/fit.ts';
 import { htmlAttr } from './template/writers.ts';
+import { formatBytes } from './subset.ts';
 import { KIND_NAMES, type FrameKind, type ResolvedTemplate } from './template/types.ts';
 
 export interface BuildArgs {
@@ -331,12 +332,14 @@ export function build(args: BuildArgs): void {
   }
   if (wrong.length) fail('Not built.\n- ' + [...new Set(wrong)].join('\n- '));
   const templateLogo = signMarkup(rt);
+  const documentHtml = document ? injectDocument(document.article(args.docLang || args.lang), rt) : '';
+  const fontText = [pages, documentHtml, JSON.stringify(rt.frame), JSON.stringify(rt.material.logos), args.title ?? '', rt.source.name ?? ''].join('\n');
   base = base.replace('/*TEMPLATE_LOGO*/""', () => JSON.stringify(templateLogo).replaceAll('<', '\\u003c'))
     .replace('/*TEMPLATE*/', () => renderCss(rt))
-    .replace('<!--TEMPLATE_FONTS-->', () => renderFonts(rt))
+    .replace('<!--TEMPLATE_FONTS-->', () => renderFonts(rt, { lang: args.lang, text: fontText, log: (line) => console.log(line) }))
     .replace('<!--TEMPLATE_META-->', () => templateMetaTags(rt) + templateTheirsMeta(rt))
     .replace('/*TEMPLATE_FONTS*/', () => '');
-  base = base.replace('<!-- deck:doc -->', () => (document ? injectDocument(document.article(args.docLang || args.lang), rt) : ''));
+  base = base.replace('<!-- deck:doc -->', () => documentHtml);
   const about: Record<string, unknown> = document ? { doc: { title: document.title, file: path.basename(document.path) } } : {};
   const [said, unmatched]: [string[], Finding[]] = document ? agree(pages, entries, parsed.cites, document) : [[], []];
   if (unmatched.length) about.numbers = unmatched.map((f) => ({ n: f.n, id: f.id, say: f.say }));
@@ -354,7 +357,21 @@ export function build(args: BuildArgs): void {
     const tail = audience
       ? `without their ${notes} notes. Everything else is in it${document ? ', the whole document included' : ''}: read it before it is sent.`
       : `${notes} notes.`;
-    log(`${pyResolve(outPath)}  ${entries.length} slides, ${tail}`);
+    const size = Buffer.byteLength(deck, 'utf8');
+    log(`${pyResolve(outPath)}  ${entries.length} slides, ${tail} Size: ${formatBytes(size)}.`);
+    if (size > 8 * 1024 * 1024) {
+      const parts: { name: string; size: number }[] = [
+        { name: 'the document', size: Buffer.byteLength(documentHtml, 'utf8') },
+        { name: 'the slides', size: Buffer.byteLength(body, 'utf8') },
+      ];
+      const fontRe = /@font-face\{font-family:([^;]+);src:url\(data:[^;]+;base64,([^)]*)\)/g;
+      let m: RegExpExecArray | null;
+      while ((m = fontRe.exec(deck))) parts.push({ name: `the embedded font ${m[1]!.replace(/^["']|["']$/g, '')}`, size: Math.floor(m[2]!.length * 3 / 4) });
+      const imgRe = /src="data:image\/[^;]+;base64,([^"]+)"/g;
+      while ((m = imgRe.exec(deck))) parts.push({ name: 'a picture', size: Math.floor(m[1]!.length * 3 / 4) });
+      const largest = parts.sort((x, y) => y.size - x.size)[0]!;
+      log(`Largest part: ${largest.name} (${formatBytes(largest.size)}).`);
+    }
   };
   write(args.out, injectFrame(pages, rt), false);
   if (args.audienceOut) write(args.audienceOut, injectFrame(parsed.audience(), rt), true);

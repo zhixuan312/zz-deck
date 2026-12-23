@@ -3,11 +3,11 @@
 ## Folder map
 
 - `packages/deck/`: the `zz-deck` npm package.
-  - `src/`: the TypeScript sources: the command line, the build, the document, draft, assemble, check and agree engines, the guide pages, the sample scene, the template schema, loader, renderer and checker, and Python-compatible helpers.
+  - `src/`: the TypeScript sources: the command line, the build, the document, draft, assemble, check and agree engines, the guide pages, the sample scene, the template schema, loader, renderer, checker, the learned-look font subsetter (`subset.ts`), and Python-compatible helpers.
   - `assets/`: the viewer files in JavaScript (`deck.js`, `door.js`, `figures.js`, `remarks.js`, `forms.js`, the CSS), `templates/` (our look `general` and the pigment looks), `standins/` (the package stand-in serif and mono fonts with their licences), `template/schema/`, `family.json`, `SKILL.md`, `article.md`, `figures.md`, `openai.yaml`, and `locales/`.
-  - `payload/`: the built payload (templates, chassis, guidebook, metadata, the skill's files, examples, agents settings), written by the package build and never committed.
+  - `payload/`: the built payload (templates, chassis, guidebook, metadata, pdf.js, the HarfBuzz subsetter and its licence, the skill's files, examples, agents settings), written by the package build and never committed.
   - `dist/`: the compiled bin, written by `tsc` and never committed.
-  - `package.json`, `tsconfig.json`, `README.md`, `LICENSE`, `CHANGELOG.md`.
+  - `package.json`, `tsconfig.json`, `README.md`, `LICENSE`, `NOTICE`, `CHANGELOG.md`.
 - `checks/`: the check scripts and their samples in `checks/samples/`.
 - `scripts/`: `gen.sh`, `release.mjs`, and `family-snapshot.mjs`.
 - `out/`: everything a build or check writes. Never committed: the samples, verification folders and their work folders.
@@ -29,7 +29,7 @@ The packaged commands (`node packages/deck/dist/cli.js <command>` or `npx zz-dec
 - `zz-deck deck start --out $W` writes `$W/brief.md`, its lines to fill first, including which template to build with (empty means ours).
 - `zz-deck deck outline $W/article.md` prints the document's headings with their addresses and shapes, and whether it can be included.
 - `zz-deck deck draft $W/article.md --brief $W/brief.md --out $W/slides.html` writes one slide for each section.
-- `zz-deck deck build $W/slides.html --doc $W/article.md --lang en-US --out $W/talk.html` builds the file, with the whole document behind the slides; `--template <folder>` draws it in a template's look (left out: ours).
+- `zz-deck deck build $W/slides.html --doc $W/article.md --lang en-US --out $W/talk.html` builds the file, with the whole document behind the slides; `--template <folder>` draws it in a template's look (left out: ours). For a learned look it cuts the look's fonts to the characters the built file draws (slides, document, notes, the viewer's words in that language, printable ASCII and common Chinese punctuation), leaves out a face that draws nothing and cuts a variable face to the weights used, embedding WOFF cut with the bundled HarfBuzz subsetter; a font it cannot cut (for example WOFF2 input) is embedded whole with one line naming the file and its size. It prints the size of each file it wrote, and over 8 MB adds one line naming the largest part.
 - `zz-deck deck check $W/talk.html --shots $W/shots` prints what the file's own checks found on each slide.
 - `zz-deck layouts` prints every layout with its use and limits.
 - `zz-deck layouts <layout or figure type>` prints the markup of a layout, or of the layout that draws a figure type.
@@ -53,7 +53,7 @@ The full statement, with R4 and the one list of capabilities, is in `docs/spec.m
 
 ## Checks
 
-- `sh checks/verify.sh`: runs the commands of the built package as a person runs them: each example through `example`, `deck outline`, `deck draft`, `deck build` and `deck check`, then `template check` and `template seal` with every refusal sample and the dark test template, the colour-literal grep over the engine files, what `deck build` refuses and what it says when the document's numbers change, draft tables drawn as bars or columns, repetition flags, hidden source lines, article table and figure notes, and every id in the skill's claim table. It calls `deck check`, which opens a browser.
+- `sh checks/verify.sh`: runs the commands of the built package as a person runs them: each example through `example`, `deck outline`, `deck draft`, `deck build` and `deck check`, then `template check` and `template seal` with every refusal sample and the dark test template, learned-look font cutting (WOFF from TrueType, whole WOFF2 with its named line, deterministic bytes, the size report and the line naming the largest part over 8 MB), the colour-literal grep over the engine files, what `deck build` refuses and what it says when the document's numbers change, draft tables drawn as bars or columns, repetition flags, hidden source lines, article table and figure notes, and every id in the skill's claim table. It calls `deck check`, which opens a browser.
 - `node checks/verify.mjs out <chromium|webkit>`: what a release must do, in one browser engine: every sample opens offline with no script error, every slide passes the file's own checks in that engine, every figure is drawn by every way in, the opening page, the slides and the document lead to each other, a remark is kept, the audience copy holds no notes, a phone gets its column, and paper gets its pages.
 - `node checks/parity.mjs`: builds the 2.5.1 reference from commit `a369df4` and runs the same sequence with the new `zz-deck`, comparing messages, exit codes and every file written; prints `same` or `DIFF <file or command>` per comparison and a total.
 - `node checks/baseline.mjs`: builds every sample at `28103d9` and with this tree (ours and each pigment look as templates) and compares in Chromium a picture of every slide, the opening page and the document page, pixel for pixel; prints `same` or `DIFF <deck> <view>` and a total. Run it through `browser-slot.mjs`.

@@ -74,6 +74,15 @@ export function writePayload(): void {
     if (!fs.existsSync(src)) throw new Error(`pdfjs-dist is not installed at ${pdfjs}`);
     fs.copyFileSync(src, path.join(pdfOut, to));
   }
+  // HarfBuzz's subsetter and its licence, bundled the same way for cutting learned look fonts.
+  const harfbuzz = path.resolve(PACKAGE_ROOT, '../../node_modules/harfbuzzjs');
+  const hbOut = path.join(PAYLOAD, 'harfbuzz');
+  fs.mkdirSync(hbOut, { recursive: true });
+  for (const [from, to] of [['dist/harfbuzz-subset.wasm', 'harfbuzz-subset.wasm'], ['LICENSE', 'LICENSE']] as const) {
+    const src = path.join(harfbuzz, from);
+    if (!fs.existsSync(src)) throw new Error(`harfbuzzjs is not installed at ${harfbuzz}`);
+    fs.copyFileSync(src, path.join(hbOut, to));
+  }
   fs.writeFileSync(path.join(PAYLOAD, 'deck-chassis.html'), chassisTemplate);
   fs.copyFileSync(path.join(assets, 'openai.yaml'), path.join(PAYLOAD, 'agents', 'openai.yaml'));
   // A finished example for each story and language: its brief, its article, its slides, and the template it uses.

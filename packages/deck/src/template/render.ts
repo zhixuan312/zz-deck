@@ -13,6 +13,7 @@ import {
 import type { FrameJson, FrameKind, KindName, LogoValue, MaterialJson, ResolvedTemplate } from './types.ts';
 import { KIND_NAMES } from './types.ts';
 import { isDarkColour } from './pptx.ts';
+import { prepareLearnedFonts } from '../subset.ts';
 
 export const htmlEsc = htmlAttr;
 const kebab = (s: string): string => s.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
@@ -97,7 +98,7 @@ function boxCss(b: [number, number, number, number]): string {
   return `left:${cssPx(b[0])};top:${cssPx(b[1])};width:${cssPx(b[2])};height:${cssPx(b[3])}`;
 }
 
-// The weight range a variable font holds (its fvar 'wght' axis), read from an sfnt or WOFF2 file; null when it holds one weight.
+// The weight range a variable font holds (its fvar 'wght' axis), read from an sfnt, WOFF or WOFF2 file; null when it holds one weight.
 function variableRange(data: Buffer): [number, number] | null {
   const fvarAxis = (t: Buffer): [number, number] | null => {
     if (t.length < 16 || t.toString('ascii', 0, 4) !== '\x00\x01\x00\x00') return null;
@@ -110,6 +111,20 @@ function variableRange(data: Buffer): [number, number] | null {
     return null;
   };
   try {
+    if (data.length >= 44 && data.toString('ascii', 0, 4) === 'wOFF') {
+      const num = data.readUInt16BE(12);
+      for (let i = 0; i < num; i++) {
+        const r = 44 + i * 20;
+        if (r + 20 > data.length) break;
+        if (data.toString('latin1', r, r + 4) === 'fvar') {
+          const off = data.readUInt32BE(r + 4), comp = data.readUInt32BE(r + 8), orig = data.readUInt32BE(r + 12);
+          if (off + comp > data.length) return null;
+          const raw = data.subarray(off, off + comp);
+          return fvarAxis(comp < orig ? zlib.inflateSync(raw) : raw);
+        }
+      }
+      return null;
+    }
     if (data.length >= 48 && data.toString('ascii', 0, 4) === 'wOF2') {
       const known = ['cmap', 'head', 'hhea', 'hmtx', 'maxp', 'name', 'OS/2', 'post', 'cvt ', 'fpgm', 'glyf', 'loca', 'prep', 'CFF ', 'VORG', 'EBDT', 'EBLC', 'gasp', 'hdmx', 'kern', 'LTSH', 'PCLT', 'VDMX', 'vhea', 'vmtx', 'BASE', 'GDEF', 'GPOS', 'GSUB', 'EBSC', 'JSTF', 'MATH', 'CBDT', 'CBLC', 'COLR', 'CPAL', 'SVG ', 'sbix', 'acnt', 'avar', 'bdat', 'bloc', 'bsln', 'cvar', 'fdsc', 'feat', 'fmtx', 'fvar', 'gvar', 'hsty', 'just', 'lcar', 'mort', 'morx', 'opbd', 'prop', 'trak', 'Zapf', 'Silf', 'Glat', 'Gloc', 'Feat', 'Sill'];
       const MAX_WOFF2_RAW = 32 * 1024 * 1024;
@@ -162,27 +177,41 @@ function variableRange(data: Buffer): [number, number] | null {
   return null;
 }
 
-export function renderFonts(rt: ResolvedTemplate): string {
+export interface RenderFontsOptions { lang?: string; text?: string; log?: (line: string) => void }
+export function renderFonts(rt: ResolvedTemplate, opts?: RenderFontsOptions): string {
   const faces: string[] = [], licences: string[] = [];
   const learned = rt.source.learnedFrom !== null;
+  // A learned look's fonts are cut when the build gives the words it draws; without words the look's files stay whole.
+  const prepared = learned && typeof opts?.text === 'string'
+    ? prepareLearnedFonts(rt, { lang: opts.lang ?? 'en', text: opts.text, log: opts.log })
+    : null;
   const ranges = new Map<string, [number, number] | null>();
   for (const face of rt.material.faces) {
+    if (prepared && !prepared.drawnFamilies.has(face.family.value.toLowerCase())) continue;
     const family = cssFamily(face.family.value);
-    const groups = new Map<string, { file: string; mime: string; style: string; weights: string[] }>();
+    const groups = new Map<string, { file: string; mime: string; style: string; weights: string[]; data: string; bytes: Buffer }>();
     for (const w of face.weights) {
-      const file = fontPath(rt, w.file.value);
-      const ext = path.extname(file).toLowerCase();
-      const mime = ext === '.woff2' ? 'font/woff2' : ext === '.woff' ? 'font/woff' : ext === '.otf' ? 'font/otf' : 'font/ttf';
+      let file: string, mime: string, bytes: Buffer, data: string;
+      const cut = prepared?.byFile.get(w.file.value);
+      if (cut) { file = w.file.value; mime = cut.mime; bytes = cut.data; data = bytes.toString('base64'); }
+      else if (prepared) continue;
+      else {
+        const abs = fontPath(rt, w.file.value);
+        const ext = path.extname(abs).toLowerCase();
+        file = w.file.value;
+        mime = ext === '.woff2' ? 'font/woff2' : ext === '.woff' ? 'font/woff' : ext === '.otf' ? 'font/otf' : 'font/ttf';
+        bytes = fs.readFileSync(abs);
+        data = bytes.toString('base64');
+      }
       const styleValue = cssStyle(w.style.value);
       const style = styleValue !== 'normal' ? `;font-style:${styleValue}` : '';
       if (learned) {
         // Weights of one variable file are declared once with the range of weights the file holds.
         const key = `${file}|${style}`;
-        const g = groups.get(key) ?? { file, mime, style, weights: [] };
+        const g = groups.get(key) ?? { file, mime, style, weights: [], data, bytes };
         g.weights.push(cssWeight(w.weight.value));
         groups.set(key, g);
       } else {
-        const data = fs.readFileSync(file).toString('base64');
         faces.push(`@font-face{font-family:${family};src:url(data:${mime};base64,${data});font-weight:${cssWeight(w.weight.value)}${style};font-display:swap}`);
       }
       if (w.licence && w.licence.value) {
@@ -191,12 +220,10 @@ export function renderFonts(rt: ResolvedTemplate): string {
       }
     }
     for (const g of groups.values()) {
-      if (!ranges.has(g.file)) ranges.set(g.file, variableRange(fs.readFileSync(g.file)));
+      if (!ranges.has(g.file)) ranges.set(g.file, variableRange(g.bytes));
       const range = ranges.get(g.file);
-      const data = fs.readFileSync(g.file).toString('base64');
-      const style = g.style;
-      if (range) faces.push(`@font-face{font-family:${family};src:url(data:${g.mime};base64,${data});font-weight:${range[0]} ${range[1]}${style};font-display:swap}`);
-      else for (const wt of g.weights) faces.push(`@font-face{font-family:${family};src:url(data:${g.mime};base64,${data});font-weight:${wt}${style};font-display:swap}`);
+      if (range) faces.push(`@font-face{font-family:${family};src:url(data:${g.mime};base64,${g.data});font-weight:${range[0]} ${range[1]}${g.style};font-display:swap}`);
+      else for (const wt of g.weights) faces.push(`@font-face{font-family:${family};src:url(data:${g.mime};base64,${g.data});font-weight:${wt}${g.style};font-display:swap}`);
     }
   }
   // Licence text is never raw in the document: it is base64 inside a JSON script; a display decodes it if it shows it.

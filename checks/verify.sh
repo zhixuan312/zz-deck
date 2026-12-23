@@ -583,6 +583,29 @@ out="$(zz-deck deck build "$S/checks/samples/plain.html" --doc "$S/checks/sample
 want "a deck builds with the dark test template" "$out" "5 slides"
 out="$(zz-deck deck check "$V/Dark.html" 2>&1)"; keep "$out"
 want "the dark test deck passes the file's check" "$out" "All [0-9]* pass"
+# Learned look fonts: a TrueType face is cut to WOFF (same bytes twice), a WOFF2 face is embedded whole with a line naming it and its size, and the build prints the file size with a largest-part line over 8 MB.
+for d in "$V/look-learned-woff2" "$V/look-learned-ttf"; do
+  mkdir -p "$d/theirs" "$d/fonts"; cp -R "$T/dark/." "$d/"; cp "$V/r-pdf/theirs/page-1.png" "$d/theirs/page-1.png"
+done
+node -e 'const fs=require("fs"),f=process.argv[1],kind=process.argv[2]; const l=JSON.parse(fs.readFileSync(f,"utf8")); l.source.learnedFrom={name:"their-file.pptx",sha256:"a".repeat(64)}; l.source.fingerprint={}; l.source.sealed={by:"",at:""}; if(kind==="ttf"){ const face=l.material.faces[0]; face.family={value:"Outfit",from:"ours"}; face.standIn={value:false,from:"ours"}; delete face.standsFor; for(const w of face.weights){ w.file={value:"fonts/Outfit-Bold.ttf",from:"ours"}; w.licence={value:"fonts/OFL-Outfit.txt",from:"ours"}; } for(const s of Object.values(l.material.stacks)) if(/Sora/.test(s.value)) s.value="Outfit,sans-serif"; } fs.writeFileSync(f,JSON.stringify(l,null,2)+"\n");' "$V/look-learned-woff2/look.json" woff2
+node -e 'const fs=require("fs"),f=process.argv[1],kind=process.argv[2]; const l=JSON.parse(fs.readFileSync(f,"utf8")); l.source.learnedFrom={name:"their-file.pptx",sha256:"a".repeat(64)}; l.source.fingerprint={}; l.source.sealed={by:"",at:""}; if(kind==="ttf"){ const face=l.material.faces[0]; face.family={value:"Outfit",from:"ours"}; face.standIn={value:false,from:"ours"}; delete face.standsFor; for(const w of face.weights){ w.file={value:"fonts/Outfit-Bold.ttf",from:"ours"}; w.licence={value:"fonts/OFL-Outfit.txt",from:"ours"}; } for(const s of Object.values(l.material.stacks)) if(/Sora/.test(s.value)) s.value="Outfit,sans-serif"; } fs.writeFileSync(f,JSON.stringify(l,null,2)+"\n");' "$V/look-learned-ttf/look.json" ttf
+rm -f "$V/look-learned-ttf"/fonts/*; cp "$S/checks/samples/companies/brimmel/fonts/Outfit-Bold.ttf" "$S/checks/samples/companies/brimmel/fonts/OFL-Outfit.txt" "$V/look-learned-ttf/fonts/"
+for d in look-learned-woff2 look-learned-ttf; do
+  out="$(zz-deck template seal "$V/$d" --by verify --at 2026-12-22T00:00:00.000Z 2>&1)"; rc=$?; keep "$out"
+  if [ "$rc" -eq 0 ]; then echo "ok    a learned look for the $d font test seals"; else echo "FAIL  $d seal: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+done
+out="$(zz-deck deck build "$S/checks/samples/plain.html" --doc "$S/checks/samples/memo.md" --lang en-US --template "$V/look-learned-woff2" --out "$V/learned-woff2.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'Font fonts/sora-variable.woff2 (33 KB) could not be cut (WOFF2 input); embedded whole.' && printf '%s' "$out" | grep -q 'Size: [0-9]' && grep -q 'data:font/woff2;' "$V/learned-woff2.html" && ! grep -q 'data:font/woff;' "$V/learned-woff2.html"; then echo "ok    a WOFF2 face is embedded whole with one line naming the file and its size"; else echo "FAIL  WOFF2 learned face: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(zz-deck deck build "$S/checks/samples/plain.html" --doc "$S/checks/samples/memo.md" --lang en-US --template "$V/look-learned-ttf" --out "$V/learned-ttf.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -q 'could not be cut' && printf '%s' "$out" | grep -q 'Size: [0-9]' && grep -q 'data:font/woff;' "$V/learned-ttf.html" && ! grep -q 'data:font/ttf;' "$V/learned-ttf.html"; then echo "ok    a TrueType learned face is cut to WOFF and the build prints the file size"; else echo "FAIL  TTF learned face: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+zz-deck deck build "$S/checks/samples/plain.html" --doc "$S/checks/samples/memo.md" --lang en-US --template "$V/look-learned-ttf" --out "$V/learned-ttf2.html" > /dev/null 2>&1
+if cmp -s "$V/learned-ttf.html" "$V/learned-ttf2.html"; then echo "ok    two builds of one learned deck give the same bytes"; else echo "FAIL  two builds of one learned deck differ"; bad=$((bad+1)); fi
+cp -R "$V/look-learned-ttf" "$V/look-learned-big"; rm -f "$V/look-learned-big/fonts/Outfit-Bold.ttf" "$V/look-learned-big/sample.html"
+node -e 'const fs=require("fs"); const src=fs.readFileSync(process.argv[1]); const b=Buffer.alloc(8600000); src.copy(b); fs.writeFileSync(process.argv[2], b);' "$T/dark/fonts/sora-variable.woff2" "$V/look-learned-big/fonts/big.woff2"
+node -e 'const fs=require("fs"),f=process.argv[1]; const l=JSON.parse(fs.readFileSync(f,"utf8")); l.source.fingerprint={}; l.source.sealed={by:"",at:""}; for(const w of l.material.faces[0].weights) w.file={value:"fonts/big.woff2",from:"ours"}; fs.writeFileSync(f,JSON.stringify(l,null,2)+"\n");' "$V/look-learned-big/look.json"
+zz-deck template seal "$V/look-learned-big" --by verify --at 2026-12-22T00:00:00.000Z > /dev/null 2>&1
+out="$(zz-deck deck build "$S/checks/samples/plain.html" --doc "$S/checks/samples/memo.md" --lang en-US --template "$V/look-learned-big" --out "$V/learned-big.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Largest part: the embedded font Outfit (' && printf '%s' "$out" | grep -q 'Size: [0-9][0-9.]* MB'; then echo "ok    a deck over 8 MB names its largest part in one plain line"; else echo "FAIL  over 8 MB largest part: exit $rc, got: $(printf '%s' "$out" | grep -E 'Largest|Size' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
 # Seal: writes fingerprints and a seal; refuses what check refuses.
 cp -R "$S/checks/samples/tessimer" "$V/seal-me"
 out="$(zz-deck template seal "$V/seal-me" --by verify --at 2026-12-22T00:00:00.000Z 2>&1)"; keep "$out"
@@ -651,7 +674,7 @@ if printf '%s' "$allout" | grep -q 'python3'; then echo "FAIL  no command output
 colour_bad="$(node -e '
 const fs = require("fs"), path = require("path");
 const dir = process.argv[1];
-const files = ["deck.css", "viewer.css", "doc.css", "figures.js", "door.js", "remarks.js", "forms.js", "deck.js", "../src/template/proof.ts"];
+const files = ["deck.css", "viewer.css", "doc.css", "figures.js", "door.js", "remarks.js", "forms.js", "deck.js", "../src/template/proof.ts", "../src/subset.ts"];
 const colour = /#[0-9a-fA-F]{3,8}\b|(?:rgba?|hsla?)\(\s*[0-9]|(?<![-\w])(white|black|red|blue|green|gray|grey|silver|navy|teal|olive|maroon|purple|orange|yellow|currentColor|transparent)(?![-\w])/g;
 const allow = new Set(["transparent", "currentColor"]);
 const bad = [];
