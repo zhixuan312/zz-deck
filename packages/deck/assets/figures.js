@@ -75,7 +75,7 @@ const num=(v,u='')=>{
     const prefix=(v<0?'−':'')+sign;
     const tail=rest.trim();
     if(!tail)return prefix+value;
-    const tight=/^\s/.test(rest)?false:/^(?:[kKmMbB]|bn|tn|mn|万|亿|千|百|兆)$/.test(tail);
+    const tight=/^\s/.test(rest)?false:/^[/／]|^(?:[kKmMbB]|bn|tn|mn|万|亿|千|百|兆)$/.test(tail);
     return prefix+value+(tight?'':' ')+tail;
   }
   if(!unit)return (v<0?'−':'')+value;

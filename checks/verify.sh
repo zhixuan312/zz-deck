@@ -875,10 +875,10 @@ let src=fs.readFileSync(process.argv[1],"utf8");
 src=src.replace("return{draw,types:Object.keys(T)};","return{draw,types:Object.keys(T),num};");
 if(!src.includes("Object.keys(T),num")){console.error("num not reachable");process.exit(2)}
 const Fig=new Function("document",src+";return Fig;")({documentElement:{lang:"en",classList:{contains:()=>false}},createElement:()=>({getContext:()=>({measureText:()=>({width:0})})})});
-const want=[["£168.9m",Fig.num(168.9,"£m")],["£168.9 million",Fig.num(168.9,"£ million")],["¥168.9万",Fig.num(168.9,"¥万")],["−£168.9m",Fig.num(-168.9,"£m")],["£168.90",Fig.num(168.9,"£")],["£5 /kg",Fig.num(5,"£/kg")],["$5 /day",Fig.num(5,"$/day")],["5/day",Fig.num(5,"/day")]];
+const want=[["£168.9m",Fig.num(168.9,"£m")],["£168.9 million",Fig.num(168.9,"£ million")],["¥168.9万",Fig.num(168.9,"¥万")],["−£168.9m",Fig.num(-168.9,"£m")],["£168.90",Fig.num(168.9,"£")],["£5/kg",Fig.num(5,"£/kg")],["$5/day",Fig.num(5,"$/day")],["5/day",Fig.num(5,"/day")]];
 for(const [a,b] of want) if(a!==b){console.error(JSON.stringify(a)+" !== "+JSON.stringify(b));process.exit(1)}
 ' "$S/packages/deck/assets/figures.js" 2>&1)"; rc=$?; keep "$out"
-if [ "$rc" -eq 0 ]; then echo "ok    a money unit keeps its currency sign before the number and its scale after it, a slash unit keeps its space after a sign, and a plain sign is unchanged"; else echo "FAIL  money unit: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+if [ "$rc" -eq 0 ]; then echo "ok    a money unit keeps its currency sign before the number and its scale or slash unit after it, and a plain sign is unchanged"; else echo "FAIL  money unit: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 # Forced browser failures: check retries only on "No usable sandbox"; page draw never retries.
 cat > "$V/fake-sandbox-chrome" <<'EOF'
 #!/bin/sh
