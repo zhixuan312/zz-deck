@@ -122,8 +122,9 @@ for (const dir of dirs) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-read-check-'));
   const a = path.join(tmp, 'a'), b = path.join(tmp, 'b');
   try {
+    const slidesArg = id === 'lumaquill' && kind === 'pdf' ? ['--slides', '6'] : [];
     const run = (out) => {
-      const args = [CLI, 'template', 'read', path.join(dir, sampleFile), '--out', out];
+      const args = [CLI, 'template', 'read', path.join(dir, sampleFile), '--out', out, ...slidesArg];
       if (pages) args.push('--pages', pages);
       return spawnSync(process.execPath, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     };
@@ -226,6 +227,28 @@ for (const dir of dirs) {
     // Words of a page's body never become frame: only a tagline beside their logo stays as a text shape.
     if (id === 'hadrevin') check(!(look.frame.kinds.closing?.fixed ?? []).some((f) => /Questions/i.test(f.text.value)), 'Hadrevin closing body words are not carried into the look', JSON.stringify(look.frame.kinds.closing?.fixed));
     if (id === 'brimmel') check((look.frame.kinds.cover?.fixed ?? []).some((f) => /Oat drinks for the whole table/.test(f.text.value)), 'Brimmel tagline beside the logo stays as frame', JSON.stringify(look.frame.kinds.cover?.fixed));
+    const slidesM = /slides measured from page (\d+): (\d+) panels \(([^)]*)\); slides ground cover #([0-9A-Fa-f]{6}), content #([0-9A-Fa-f]{6}), section #([0-9A-Fa-f]{6}), dark #([0-9A-Fa-f]{6}); document page ground #([0-9A-Fa-f]{6}), ink #([0-9A-Fa-f]{6}); footer words "([^"]+)"/.exec(factsText);
+    if (slidesM) {
+      const sm = look.frame?.slides;
+      check(sm?.answer === 'slides' && sm.pages?.includes(Number(slidesM[1])) && sm.panels?.length === Number(slidesM[2]) && sm.panels.map((x) => x.kind).join(', ') === slidesM[3], 'slides read with --slides: answer, page, panel count and kinds match facts', JSON.stringify(sm));
+      const gk = (k) => colHex(look.frame.kinds[k]?.ground?.value);
+      check(gk('cover') === '#' + slidesM[4].toUpperCase() && gk('content') === '#' + slidesM[5].toUpperCase() && gk('section') === '#' + slidesM[6].toUpperCase() && gk('dark') === '#' + slidesM[7].toUpperCase(), 'slide grounds per kind match facts', JSON.stringify(KINDS.map((k) => [k, gk(k)])));
+      check(colHex(look.material.shell.doc.ground.value) === '#' + slidesM[8].toUpperCase() && colHex(look.material.shell.doc.ink.value) === '#' + slidesM[9].toUpperCase(), 'document page ground and ink keep the guide pages of facts', JSON.stringify([look.material.shell.doc.ground, look.material.shell.doc.ink]));
+      check(look.frame.kinds.content.label.text.value === slidesM[10] && look.frame.kinds.cover.label.text.value === slidesM[10], 'slide footer words match facts', JSON.stringify([look.frame.kinds.content.label.text.value, look.frame.kinds.cover.label.text.value]));
+      for (const pm of factsText.matchAll(new RegExp('(content|cover) (?:logo place|page number) \\[([\\d., ]+)\\]', 'g'))) {
+        const what = pm[0].includes('logo') ? 'logos' : 'page';
+        const box = pm[2].split(',').map(Number);
+        const kindName = pm[1];
+        const got = what === 'logos' ? look.frame.kinds[kindName].logos?.[0]?.box : look.frame.kinds[kindName].page?.box;
+        check(Array.isArray(got) && boxMatches(got, [box]), `slide ${kindName} ${what} place matches facts`, JSON.stringify(got));
+      }
+      const lines = out.split('\n').filter((l) => /^\s+slide \d+: page \d+, panel \[.*\] pt, taken for (cover|content)$/.test(l));
+      check(lines.length === Number(slidesM[2]), 'one line per slide panel printed with page, box and kind', lines.join(' | '));
+      const twM = /slide title weight (\d+)/.exec(factsText);
+      if (twM) check(Number(look.material.parts.title.weight.value) === Number(twM[1]) && look.material.parts.title.weight.from === 'measured', 'slide title weight matches facts', JSON.stringify(look.material.parts.title.weight));
+      const pnCover = look.frame.kinds.cover.page?.measure?.source === 'slide panels' && look.frame.kinds.content.page?.measure?.source === 'slide panels';
+      check(pnCover, 'page numbers are measured from the slide panels');
+    }
     const coverFooterM = /cover footer words: (their read colour|none read, our footer takes the cover text colour) #([0-9A-Fa-f]{6})/i.exec(factsText);
     if (coverFooterM) {
       const cp = look.material.textPairs.cover;
@@ -348,7 +371,8 @@ for (const dir of dirs) {
         const k = look.frame.kinds[kindName];
         check(k.title.box[0] === body.box[0] && k.title.box[0] + k.title.box[2] === body.box[0] + body.box[2], `PDF ${kindName} title box shares the body's edges`);
         check(k.label.box[0] === body.box[0] && k.source.box[0] === body.box[0], `PDF ${kindName} footer and source start at the body's left edge`);
-        check(k.page.box[0] + k.page.box[2] === body.box[0] + body.box[2], `PDF ${kindName} page number ends at the body's right edge`);
+        if (k.page.measure?.source === 'slide panels') check(k.page.from === 'measured', `PDF ${kindName} page number is measured from the slide panel`);
+        else check(k.page.box[0] + k.page.box[2] === body.box[0] + body.box[2], `PDF ${kindName} page number ends at the body's right edge`);
       }
       const title = look.material.parts.title;
       for (const field of ['color', 'face', 'weight', 'align', 'caps']) {
@@ -420,7 +444,7 @@ if (fs.existsSync(logoPdf) && fs.existsSync(path.join(logoDir, 'facts.md'))) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-read-logo-'));
     const a = path.join(tmp, 'a'), b = path.join(tmp, 'b');
     try {
-      const run = (out) => spawnSync(process.execPath, [CLI, 'template', 'read', logoPdf, '--logo', logoFile, '--out', out], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      const run = (out) => spawnSync(process.execPath, [CLI, 'template', 'read', logoPdf, '--slides', '6', '--logo', logoFile, '--out', out], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
       const ra = run(a), rb = run(b);
       console.log(`lumaquill --logo ${logoName}: [pdf]`);
       if (ra.status !== 0 || rb.status !== 0) {
@@ -450,8 +474,9 @@ if (fs.existsSync(logoPdf) && fs.existsSync(path.join(logoDir, 'facts.md'))) {
       check(Boolean(light?.value?.file) && fs.readFileSync(path.join(a, light.value.file)).equals(fs.readFileSync(logoFile)), 'given logo bytes are copied unchanged');
       for (const kindName of [...KINDS, 'closing']) {
         const k = look.frame.kinds[kindName];
-        if (kindName === 'content') check(k.logos?.length === 1 && k.logos[0].box?.[0] + k.logos[0].box[2] === k.body.box[0] + k.body.box[2] && k.logos[0].box?.[1] === k.title.box[1], 'given logo sits at the right end of the title line on content');
-        else check(k.logos?.length === 1 && k.logos[0].box?.[0] === k.body.box[0], `given logo has a slot at the frame left edge on ${kindName}`);
+        const isContentPlace = kindName === 'content' || kindName === 'section' || kindName === 'dark';
+        if (isContentPlace) check(k.logos?.length === 1 && k.logos[0].box?.[0] > 720 && k.logos[0].box?.[1] > 700 && k.logos[0].from === 'measured', `given logo keeps the measured slide place bottom right on ${kindName}`, JSON.stringify(k.logos));
+        else check(k.logos?.length === 1 && k.logos[0].box?.[0] < 200 && k.logos[0].box?.[1] < 200 && k.logos[0].from === 'measured', `given logo keeps the measured slide place top left on ${kindName}`, JSON.stringify(k.logos));
       }
       check(/Logo: given \(pictures\//.test(out), 'read says the logo is given');
       const pass = agentPass(a);
@@ -638,6 +663,76 @@ function writeZip(entries) {
         check(!fixed.some((f) => /\u2039#\u203a/.test(f.text.value)), 'a slide-number field box is never words in the frame');
         check(!fixed.some((f) => /14\/03\/2019/.test(f.text.value)), 'a date field box is never words in the frame');
       }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  }
+}
+// Slides shown inside a PDF's pages: --slides names them, --slides none answers no, an unanswered question stays in the look and is printed.
+function simplePdf(content, extraObjs = [], extraRes = '') {
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 5 0 R >>' + extraRes + ' >> /Contents 4 0 R >>',
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ...extraObjs,
+  ];
+  let out = '%PDF-1.4\n'; const offs = [0];
+  objs.forEach((o, i) => { offs.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offs.slice(1).map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+{
+  const lumDir = path.join(SAMPLES, 'lumaquill'), lumPdf = path.join(lumDir, 'lumaquill-brand-guidelines.pdf');
+  if (fs.existsSync(lumPdf)) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-read-slides-'));
+    const run = (args) => spawnSync(process.execPath, [CLI, 'template', 'read', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    const lookOf = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'look.json'), 'utf8'));
+    const check = (ok, item, detail = '') => { if (ok) { console.log(`  match ${item}`); totalMatch++; } else { console.log(`  MISMATCH ${item}${detail ? ` (${detail})` : ''}`); totalMismatch++; } };
+    try {
+      console.log('lumaquill without --slides, and with --slides none');
+      const q = path.join(tmp, 'q');
+      const rq = run([lumPdf, '--out', q]);
+      const lq = rq.status === 0 ? lookOf(q) : null;
+      const expectedLine = 'note theirs/page-6.png: 3 panels in the shape of a slide. If these are their slides, read the file again with --slides 6; if not, with --slides none.';
+      check(rq.status === 0 && (rq.stdout || '').includes(expectedLine), 'without --slides it prints the open question line');
+      check(lq?.frame?.slides?.answer === '' && lq.frame.slides.questions?.some((x) => x.page === 6 && x.count === 3), 'the open question is written into the look (page, count)', JSON.stringify(lq?.frame?.slides));
+      const qa = path.join(tmp, 'qa'); fs.cpSync(q, qa, { recursive: true }); applyAgentPass(qa, { companyDir: lumDir, actualFonts: true });
+      const rc = spawnSync(process.execPath, [CLI, 'template', 'check', qa], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      check(rc.status === 0 && (rc.stdout || '').includes(expectedLine), 'template check prints the open question line', (rc.stdout || rc.stderr || '').trim().split('\n').slice(0, 3).join(' | '));
+      spawnSync(process.execPath, [CLI, 'template', 'seal', qa, '--by', 'zz-deck', '--at', '2026-12-22T00:00:00.000Z'], { encoding: 'utf8' });
+      const proof = path.join(tmp, 'q-proof.html');
+      const rp = spawnSync(process.execPath, [CLI, 'template', 'proof', qa, '--lang', 'en-US', '--out', proof], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      check(rp.status === 0 && fs.existsSync(proof) && fs.readFileSync(proof, 'utf8').includes('3 panels in the shape of a slide'), 'template proof prints the open question line', (rp.stdout || rp.stderr || '').trim().slice(0, 200));
+      const ex = path.join(tmp, 'ex');
+      spawnSync(process.execPath, [CLI, 'example', 'talk', '--lang', 'en-US', '--out', ex], { encoding: 'utf8' });
+      const rb = spawnSync(process.execPath, [CLI, 'deck', 'build', path.join(ex, 'slides.html'), '--doc', path.join(ex, 'article.md'), '--lang', 'en-US', '--template', qa, '--out', path.join(tmp, 'q-deck.html')], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      check(rb.status === 0 && (rb.stdout || '').includes(expectedLine), 'deck build prints the open question line', (rb.stdout || rb.stderr || '').trim().slice(0, 200));
+      const n = path.join(tmp, 'none');
+      const rn = run([lumPdf, '--slides', 'none', '--out', n]);
+      const ln = rn.status === 0 ? lookOf(n) : null;
+      check(rn.status === 0 && ln?.frame?.slides?.answer === 'none' && !(rn.stdout || '').includes('panels in the shape of a slide'), '--slides none answers no and prints no question', JSON.stringify(ln?.frame?.slides));
+      const r5 = run([lumPdf, '--slides', '5', '--out', path.join(tmp, 'p5')]);
+      check(r5.status !== 0 && `${r5.stdout || ''}${r5.stderr || ''}`.includes('page 5'), '--slides on a page with no slide-shaped panel is refused and names the page', (r5.stderr || r5.stdout || '').trim().slice(0, 160));
+      const pp = path.join(SAMPLES, 'eskerlune', 'eskerlune-template.pptx');
+      if (fs.existsSync(pp)) {
+        const rx = run([pp, '--slides', '2', '--out', path.join(tmp, 'pp')]);
+        check(rx.status !== 0 && /PowerPoint or Word/.test(`${rx.stdout || ''}${rx.stderr || ''}`), '--slides with a PowerPoint file is refused', (rx.stderr || rx.stdout || '').trim().slice(0, 160));
+      }
+      const one = path.join(tmp, 'one.pdf');
+      fs.writeFileSync(one, simplePdf('q 0.043 0.122 0.118 rg 100 200 320 180 re f Q BT /F1 18 Tf 1 1 1 rg 120 360 Td (A slide) Tj ET'));
+      const ro = run([one, '--out', path.join(tmp, 'one')]);
+      const lo = ro.status === 0 ? lookOf(path.join(tmp, 'one')) : null;
+      check(ro.status === 0 && !/panels in the shape of a slide/.test(ro.stdout || '') && !lo?.frame?.slides, 'one slide-shaped panel alone prints no question line');
+      const pic = path.join(tmp, 'pic.pdf');
+      fs.writeFileSync(pic, simplePdf('q 320 0 0 180 100 200 cm /Im1 Do Q', ['<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length 3 >>\nstream\n\x00\x00\x00\nendstream'], ' /XObject << /Im1 6 0 R >>'));
+      const ri = run([pic, '--out', path.join(tmp, 'pic')]);
+      check(ri.status === 0 && /page 1: a slide-shaped panel is a picture and cannot be measured; give the slide file/.test(ri.stdout || ''), 'a slide pasted as one picture is named, not guessed', (ri.stdout || ri.stderr || '').trim().split('\n').slice(-3).join(' | '));
+      const rpi = run([pic, '--slides', '1', '--out', path.join(tmp, 'pic2')]);
+      check(rpi.status !== 0 && /picture and cannot be measured/.test(`${rpi.stdout || ''}${rpi.stderr || ''}`), '--slides on a picture panel is refused and asks for the slide file', (rpi.stderr || rpi.stdout || '').trim().slice(0, 160));
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }

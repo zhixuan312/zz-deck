@@ -149,10 +149,17 @@ export interface FrameKind {
   panel?: CoverPanel;
 }
 
+export interface SlidesMeta {
+  answer: '' | 'slides' | 'none';
+  pages?: number[];
+  questions?: { page: number; count: number }[];
+  panels?: { page: number; box: [number, number, number, number]; kind: KindName; page_pt: [number, number] }[];
+}
 export interface FrameJson {
   canvas: [number, number];
   kinds: Record<KindName, FrameKind>;
   not_drawn: string[];
+  slides?: SlidesMeta;
 }
 
 export interface LookSource {

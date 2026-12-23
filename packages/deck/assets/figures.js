@@ -112,8 +112,9 @@ function cell(v,max,x,y,w,h,show,unit,peak){
   const level=v==null?-1:Math.max(0,Math.min(5,Math.round(5*v/(max||1)))),c=peak&&v>0&&v===max?'vv':'v';
   let s=`<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" rx="${RB*CF}" style="fill:${level<0?'var(--white)':`color-mix(in oklab,var(--part-line) ${level*20}%,var(--whisper))`}"/>`;
   if(show){const label=v==null?'\u2014':num(v,unit),cx=x+w/2,cy=y+h/2;
+    const onPlate=(level<0||level>=4)&&inTpl();
     if(level>=4){const pw=width(label,c)+(peak?20:12),ph=lead(c)+(peak?10:-2);s+=rect(cx-pw/2,cy-ph/2,pw,ph,RB,'plate')}
-    s+=mid(cx,cy,label,c,'middle')}
+    s+=mid(cx,cy,label,onPlate?c+' g-ink':c,'middle')}
   return s;
 }
 

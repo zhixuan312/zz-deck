@@ -11,7 +11,7 @@ import {
 import { PAYLOAD, meta } from './config.ts';
 import { agree, labelAgree, type Finding } from './agree.ts';
 import { resolveTemplate } from './template/load.ts';
-import { templateIssues } from './template/check.ts';
+import { templateReport } from './template/check.ts';
 import { injectDocument, injectFrame, renderCss, renderFonts, signMarkup, templateMetaTags } from './template/render.ts';
 import { excludedLayouts, layoutOfSection, slideSections } from './template/fit.ts';
 import { htmlAttr } from './template/writers.ts';
@@ -269,10 +269,12 @@ export function build(args: BuildArgs): void {
   } catch (e) {
     fail(`Cannot read the template ${args.template ?? 'ours'}. ${e instanceof Error ? e.message : String(e)}`);
   }
-  const lookIssues = templateIssues(lookDir).filter((x) => !(args.ignoreMissingPages && x.file === 'theirs/'));
+  const lookReport = templateReport(lookDir);
+  const lookIssues = lookReport.issues.filter((x) => !(args.ignoreMissingPages && x.file === 'theirs/'));
   if (lookIssues.length) {
     fail(`Not built.\n- template check refused ${lookDir}:\n${lookIssues.map((x) => `  - ${x.file}: ${x.item}: ${x.message}`).join('\n')}`);
   }
+  for (const n of lookReport.notes) if (n.startsWith('note theirs/page-')) console.log(n);
   if (new Set(paths).size !== paths.length) fail('Use separate paths for input files, presentation and audience copy.');
   // Layouts that do not fit this look's body box are left out: build refuses a slide that uses one.
   {

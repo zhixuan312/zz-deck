@@ -10,8 +10,9 @@ import { contrast, softRole } from './soft.ts';
 import { STAND_INS } from './standins.ts';
 import { placeDerivedClosingRule } from './closing.ts';
 import { deriveShell } from './shell.ts';
+import { findSlidePanels, measureSlideLook, questionLine, slideGroundHex, slideShape, type SlidePanel } from './slides.ts';
 import type { Box, FaceClass, FrameJson, FrameKind, FrameShape, KindName, LookJson, MaterialJson, Value } from './types.ts';
-import { KIND_NAMES, TITLE_PX } from './types.ts';
+import { ALL_KIND_NAMES, KIND_NAMES, TITLE_PX } from './types.ts';
 import type { ReadResult } from './read.ts';
 import {
   IDENT, apply, cmykHex, faceFromFont, isControl, isPua, luminance, mul, pathArea, pdfjs, rgbHex, saturation,
@@ -56,7 +57,10 @@ function median(values: number[]): number {
 const COLOUR_AREA_SHARE = 0.001;
 function shareText(share: number): string { return `${Number((share * 100).toPrecision(2))}%`; }
 
-export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult> {
+export interface PdfFillRect { hex: string; alpha: number; area: number; box: [number, number, number, number] }
+export interface PdfImageRect { page: number; box: [number, number, number, number] }
+
+export async function learnPdf(file: string, bytes: Buffer, slidePages?: number[] | null): Promise<ReadResult> {
   const mod = await pdfjs();
   const OPS = mod.OPS;
   let doc: any;
@@ -80,6 +84,8 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
   const pageSizes: { w: number; h: number }[] = [];
   let gradientCover1 = false, pictureCover1 = false;
   const pageDominant: { [page: number]: string | null } = {};
+  const pageFillRects = new Map<number, PdfFillRect[]>();
+  const pageImages: PdfImageRect[] = [];
 
   for (let n = 1; n <= numPages; n++) {
     const page = await doc.getPage(n);
@@ -129,9 +135,11 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
             const rec = pageFills.get(key) ?? { hex: key, alpha: state.alpha, area: 0 };
             rec.area += ar; pageFills.set(key, rec);
             allFills.push({ hex: key, alpha: state.alpha, area: ar, pages: [n], transform: [...state.ctm] as Mat });
-            if (n === 1 && state.alpha >= 0.9) {
-              const b = pathBounds(a[1][0] as ArrayLike<number>, state.ctm);
-              if (b) shapeCandidates.push({ hex: key, alpha: state.alpha, box: [b.minx, b.miny, b.maxx, b.maxy], area: ar });
+            const b = pathBounds(a[1][0] as ArrayLike<number>, state.ctm);
+            if (b) {
+              const rect: PdfFillRect = { hex: key, alpha: state.alpha, area: ar, box: [b.minx, b.miny, b.maxx, b.maxy] };
+              const list = pageFillRects.get(n) ?? []; list.push(rect); pageFillRects.set(n, list);
+              if (n === 1 && state.alpha >= 0.9) shapeCandidates.push({ hex: key, alpha: state.alpha, box: [b.minx, b.miny, b.maxx, b.maxy], area: ar });
             }
           }
         } else if (fillOps.has(op) && state.fill === null && n === 1) {
@@ -141,6 +149,11 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
       } else if (nm === 'paintImageXObject' || nm === 'paintInlineImageXObject' || nm === 'paintImageMaskXObject') {
         const det = Math.abs(state.ctm[0] * state.ctm[3] - state.ctm[1] * state.ctm[2]);
         if (n === 1 && det >= pageArea * 0.6) pictureCover1 = true;
+        {
+          const pts = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => apply(state.ctm, x!, y!));
+          const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+          pageImages.push({ page: n, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] });
+        }
       } else if (nm === 'shadingFill') {
         if (n === 1) gradientCover1 = true;
       }
@@ -163,41 +176,36 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
       if (!isFamilyName(face.family)) notDrawn.push('a typeface name with characters a look cannot carry was left out');
     }
     // Text runs: getTextContent items, with colour, alpha, font and size from the operator walk.
-    let ei = 0, lastState: RunState | null = null;
-    const advance = (): void => { while (ei < events.length && events[ei]!.ci >= events[ei]!.str.length) ei++; };
-    const stateOf = (ev: typeof events[number] | undefined): RunState | null => ev ? { fill: ev.fill, alpha: ev.alpha, fontId: ev.fontId, size: ev.size } : null;
+    // Each item takes the state of the showText event at its own place, since a page's items and operators need not share an order.
+    const evByPos = new Map<string, typeof events>();
+    for (const ev of events) {
+      const key = `${Math.round(ev.x)}|${Math.round(ev.y)}`;
+      const list = evByPos.get(key) ?? []; list.push(ev); evByPos.set(key, list);
+    }
+    const stateAt = (x: number, y: number, ch: string): RunState | null => {
+      const rx = Math.round(x), ry = Math.round(y);
+      let best: typeof events[number] | null = null, bestD = Infinity;
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        for (const ev of evByPos.get(`${rx + dx}|${ry + dy}`) ?? []) {
+          const d = Math.abs(ev.x - x) + Math.abs(ev.y - y);
+          if (d > 2.5) continue;
+          const starts = ev.str.startsWith(ch) || ev.str[0] === ch;
+          if (starts && d < bestD) { best = ev; bestD = d; }
+        }
+      }
+      if (!best) return null;
+      return { fill: best.fill, alpha: best.alpha, fontId: best.fontId, size: best.size };
+    };
+    let lastState: RunState | null = null;
     for (const item of tc.items as any[]) {
       if (!item.str) continue;
-      let got: RunState | null = null;
-      for (const ch of String(item.str)) {
-        advance();
-        if (ch === ' ') {
-          if (ei < events.length && events[ei]!.str[events[ei]!.ci] === ' ') {
-            if (!got) got = stateOf(events[ei]);
-            events[ei]!.ci++;
-          }
-          continue;
-        }
-        if (ei < events.length && events[ei]!.str[events[ei]!.ci] === ch) {
-          if (!got) got = stateOf(events[ei]);
-          events[ei]!.ci++;
-          continue;
-        }
-        if (ei < events.length && events[ei]!.str[events[ei]!.ci] === ' ') {
-          events[ei]!.ci++; advance();
-          if (ei < events.length && events[ei]!.str[events[ei]!.ci] === ch) {
-            if (!got) got = stateOf(events[ei]);
-            events[ei]!.ci++;
-            continue;
-          }
-        }
-        if (!got && ei < events.length) got = stateOf(events[ei]);
-      }
-      if (!got) got = stateOf(events[ei]) ?? lastState;
-      if (!got) continue;
-      lastState = got;
       const str = String(item.str);
       const tr = item.transform as number[];
+      const tx = Number(tr[4]), ty = Number(tr[5]);
+      const firstCh = str.trim()[0] ?? str[0] ?? '';
+      const got: RunState | null = stateAt(tx, ty, firstCh) ?? lastState ?? stateAt(tx, ty, ' ');
+      if (!got) continue;
+      lastState = got;
       const size = Number(item.height) > 0 ? Number(item.height) : got.size;
       let trackingEm: number | null = null;
       const fm = fontMetrics.get(got.fontId);
@@ -213,7 +221,7 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
         if (letters > 1) trackingEm = (Number(item.width ?? 0) - natural) / (letters - 1) / size;
       }
       runs.push({
-        page: n, str, raw: str, x: Number(tr[4]), y: Number(tr[5]), width: Number(item.width ?? 0),
+        page: n, str, raw: str, x: tx, y: ty, width: Number(item.width ?? 0),
         size, colour: got.fill, alpha: got.alpha, fontId: got.fontId, face: faces.get(got.fontId) ?? null, trackingEm,
       });
     }
@@ -257,6 +265,45 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
       continue;
     }
     r.words = Array.from(r.str).filter((c) => !isPua(c) && !isControl(c)).join('').trim();
+  }
+
+  // Slide-shaped panels shown inside a PDF's pages, found before the guide's own repeat and margin rules run.
+  const panelsByPage = new Map<number, SlidePanel[]>();
+  for (let n = 1; n <= numPages; n++) {
+    const ps = findSlidePanels(n, pageFillRects.get(n) ?? [], runs, pageSizes[n - 1]!.w, pageSizes[n - 1]!.h);
+    if (ps.length) panelsByPage.set(n, ps);
+  }
+  const picturePanels = pageImages.filter((pic) => {
+    const sz = pageSizes[pic.page - 1];
+    return !!sz && slideShape(pic.box, sz.w, sz.h) && !runs.some((r) => r.page === pic.page && !r.mark && r.words && r.x >= pic.box[0] - 1 && r.x <= pic.box[2] + 1 && r.y >= pic.box[1] - 1 && r.y <= pic.box[3] + 1);
+  });
+  if (slidePages) {
+    for (const pg of slidePages) {
+      if (!Number.isInteger(pg) || pg < 1 || pg > numPages) throw new CliExit(`template read: refused ${path.basename(file)}: --slides names page ${pg}, which the PDF does not have (it has ${numPages} pages).`, 1);
+      if (!panelsByPage.get(pg)?.length) {
+        if (picturePanels.some((p) => p.page === pg)) throw new CliExit(`template read: refused ${path.basename(file)}: --slides ${pg}: the slide-shaped panel on page ${pg} is a picture and cannot be measured; give the slide file for the slides.`, 1);
+        throw new CliExit(`template read: refused ${path.basename(file)}: --slides ${pg}: page ${pg} has no filled panel in the shape of a slide that holds words.`, 1);
+      }
+    }
+  }
+  const pictureNotes = picturePanels.map((p) => `page ${p.page}: a slide-shaped panel is a picture and cannot be measured; give the slide file for the slides.`);
+  const slideQuestions: { page: number; count: number }[] = [];
+  for (const [pg, ps] of [...panelsByPage.entries()].sort((a, b) => a[0] - b[0])) {
+    const sizes = new Map<string, number>();
+    for (const p of ps) { const key = `${Math.round(p.pw)}x${Math.round(p.ph)}`; sizes.set(key, (sizes.get(key) ?? 0) + 1); }
+    const count = Math.max(...sizes.values());
+    if (count >= 2) slideQuestions.push({ page: pg, count });
+  }
+  const slideGround = slidePages?.length ? slideGroundHex(slidePages.flatMap((n) => panelsByPage.get(n) ?? [])) : null;
+  let slidesMeta: FrameJson['slides'] | undefined;
+  const slideExtraNotes: string[] = [];
+  if (slidePages === undefined) {
+    if (slideQuestions.length) {
+      slidesMeta = { answer: '', questions: slideQuestions };
+      for (const q of slideQuestions) slideExtraNotes.push(questionLine(q.page, q.count));
+    }
+  } else if (slidePages && slidePages.length === 0) {
+    slidesMeta = { answer: 'none' };
   }
 
   // Header and footer: runs that repeat in the same place on more than half the pages (digits count as the same).
@@ -346,6 +393,7 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
   for (const [hex, c] of domCounts) if (c > contentCount) { contentCount = c; contentHex = hex; }
   const contentGround = contentHex && contentCount * 2 > numPages ? contentHex : null;
 
+  const guideContentGround = contentGround;
   // Material: start from our own look; measured fills and faces replace what the rule reads.
   const general = resolveTemplate(OURS_DIR);
   const material: MaterialJson = JSON.parse(JSON.stringify(general.material)) as MaterialJson;
@@ -374,7 +422,7 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
     measuredColours.push({ hex: rec.hex, role, rec });
   };
   // The content page's ground, before the roles are chosen: the soft names are measured against it.
-  const contentGroundHex = contentGround ?? (() => {
+  const contentGroundHex = slideGround ?? contentGround ?? (() => {
     const v = frameBase.kinds.content.ground.value;
     return v.startsWith('#') ? v : (general.material.colors[v]?.value ?? '#FFFFFF');
   })();
@@ -412,6 +460,12 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
       // A colour that lost a soft name is not a chart series: it stays a measured colour in a role no figure draws.
       const rec = role === 'part-1' || role === 'part-2' || role === 'part-3' || role === 'part-4' ? queue.shift() : (queue.shift() ?? ((role === 'focus' || role === 'press') ? deferred.shift() : undefined));
       if (rec) pick(role, rec);
+    }
+    // Every measured colour of theirs keeps a role; a colour that declined a soft name goes on to another role no figure draws.
+    for (const rec of deferred) {
+      if (used.has(rec.hex)) continue;
+      const free = ['part-1', 'part-2', 'part-3', 'part-4', 'part-line', 'hair', 'shell', 'focus', 'press'].find((r) => !roleByHex.has(rec.hex) && !used.has(rec.hex) && (!material.colors[r] || !Object.values(roleByHex).includes(r)));
+      if (free) pick(free, rec);
     }
     for (const t of tints) {
       const slot = roleByHex.get(t.src.hex);
@@ -739,9 +793,37 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
   closingPdf.shapes = closingPdf.shapes.filter((sh) => !(sh.rect.measure?.place === 'bottom of cover above footer' || (pdfPanelBox && sh.rect.box.every((v, i) => v === pdfPanelBox[i]))));
   placeDerivedClosingRule(closingPdf);
   kinds.closing = closingPdf;
+  let slideSummary: string[] = [];
+  let slideNotes: string[] = [];
+  let guideDoc: { ground: string; ink: string } | null = null;
+  if (slidePages?.length) {
+    const selected = slidePages.flatMap((n) => panelsByPage.get(n) ?? []);
+    const allFills: PdfFillRect[] = [];
+    for (const [pg, list] of pageFillRects) for (const f of list) allFills.push({ ...f, page: pg } as PdfFillRect & { page: number });
+    const fillsWithPage = allFills.map((f) => ({ ...f, page: (f as PdfFillRect & { page?: number }).page ?? 0 }));
+    const guideInkHex = material.colors.ink?.value && material.colors.ink.value.startsWith('#') ? material.colors.ink.value : '#000000';
+    guideDoc = { ground: guideContentGround ?? '#FFFFFF', ink: guideInkHex };
+    const measured = measureSlideLook({
+      panels: selected, pictures: pageImages, runs, fills: fillsWithPage, material, kinds,
+      base: kinds, refOf, guideGroundHex: guideDoc.ground, guideInkHex: guideDoc.ink,
+      fillsSorted, softNotes: [],
+    });
+    for (const k of ALL_KIND_NAMES) if (measured.kinds[k]) kinds[k] = measured.kinds[k]!;
+    slidesMeta = { answer: 'slides', pages: slidePages, panels: measured.panels.map((x) => ({ page: x.page, box: x.box, kind: x.kind, page_pt: x.page_pt })) };
+    slideSummary = measured.summary;
+    slideNotes = measured.notes;
+  }
   const not_drawn = [...new Set(notDrawn)].sort();
-  const frame: FrameJson = { canvas: [CANVAS_W, CANVAS_H], kinds, not_drawn };
-  material.shell = deriveShell(material, frame);
+  const frame: FrameJson = { canvas: [CANVAS_W, CANVAS_H], kinds, not_drawn, ...(slidesMeta ? { slides: slidesMeta } : {}) };
+  // When the slides were measured, the shell derives from them, while the document page keeps the ground and ink of the guide's own pages.
+  const shellFrame: FrameJson = guideDoc
+    ? { ...frame, kinds: { ...frame.kinds, content: { ...frame.kinds.content, ground: { value: guideDoc.ground, from: 'measured', measure: { hex: guideDoc.ground, source: 'guide pages' } } } } }
+    : frame;
+  material.shell = deriveShell(material, shellFrame);
+  if (guideDoc) {
+    material.shell.doc.ground = { value: guideDoc.ground, from: 'measured', measure: { hex: guideDoc.ground, source: 'guide pages' } };
+    material.shell.doc.ink = { value: guideDoc.ink, from: 'measured', measure: { hex: guideDoc.ink, source: 'guide pages' } };
+  }
   const id = slugName(file);
   const look: LookJson = {
     source: {
@@ -786,7 +868,17 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
   summary.push(`Grounds: cover ${coverGroundValue}${coverGround ? ` (measured, ${Math.round(coverShare * 100)}% of page 1)` : ' (ours)'}, content ${contentGroundValue}${contentGround ? ' (measured)' : ' (ours)'}`);
   summary.push(`Logos: none (a PDF logo picture is not extracted in this version)`);
   summary.push(`Not drawn: ${not_drawn.length ? not_drawn.join('; ') : 'none'}`);
-  const notes = [...contrastNotesPdf(material), ...softNotes, 'closing: no closing page in the file, so the closing page is the cover\'s frame without its facts and chapter line.'];
+  if (slidesMeta?.answer === 'slides') {
+    const drop = /^(Grounds:|Margins:|Title:|Header words:|Footer words:|Page number side:|Logos:|Not drawn:)/;
+    for (let i = summary.length - 1; i >= 0; i--) if (drop.test(summary[i]!)) summary.splice(i, 1);
+    summary.push(...slideSummary);
+    const bm = kinds.content.body.measure ?? {};
+    summary.push(`Margins (slides): left ${((Number(bm.margin_left) || 0) * 100).toFixed(1)}%, right ${((Number(bm.margin_right) || 0) * 100).toFixed(1)}%, used ${((Number(bm.margin_used) || 0) * 100).toFixed(1)}% of the slide width; body inset ${Number(bm.inset_px) || inset} px`);
+    summary.push(`Title (slides): align ${material.parts.title.align?.value ?? 'left'}, weight ${material.parts.title.weight.value}, caps ${material.parts.title.caps?.value ? 'yes' : 'no'}, tracking ours (0)`);
+    summary.push(`Page number side: right (from the slides)`);
+    summary.push(`Not drawn: ${not_drawn.length ? not_drawn.join('; ') : 'none'}`);
+  }
+  const notes = [...contrastNotesPdf(material), ...softNotes, 'closing: no closing page in the file, so the closing page is the cover\'s frame without its facts and chapter line.', ...slideExtraNotes, ...slideNotes, ...pictureNotes];
   for (const [hex, share] of leftOut) {
     const f = agg.get(hex)!;
     notes.push(`fill ${hex}: seen once, on page ${f.pages[0]}, ${shareText(share)} of the coloured area (area ${Math.round(f.area * 100) / 100} pt2); left out of the named colours`);

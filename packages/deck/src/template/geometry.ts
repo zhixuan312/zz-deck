@@ -508,7 +508,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     return a === 'middle' || a === 'bottom' ? a : 'top';
   };
   // A section page's chapter name: one line at the chapter line, or under the title when no chapter line is drawn.
-  const secChapStyle = `position:absolute;left:0;top:0;width:auto;right:auto;height:auto;margin:0;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;clip-path:inset(0);color:${ink(pairOfKind('section').footer.color.value)};text-align:${alignOf('section')};font-size:var(--t1);line-height:1.2`;
+  const secChapStyle = `position:absolute;left:0;top:0;width:auto;right:auto;height:auto;margin:0;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;clip-path:inset(0);color:${pairColour(m, 'section', hex6(resolveColour(m, frameOf('section').ground.value)) ?? '#FFFFFF').css};text-align:${alignOf('section')};font-size:var(--t1);line-height:1.2`;
   rules.push(`${NR} .slide[data-zz-kind="section"]:not(:has(>.talk))>.foot{display:flex}`);
   rules.push(`${NR} .slide[data-zz-kind="section"]:not(:has(>.talk))>.foot .source.only-chapter{${secChapStyle}}`);
   // Their page number stays in its frame box when the chapter line takes the foot: the chapter line is ours.
@@ -518,12 +518,16 @@ export function learnedCss(rt: ResolvedTemplate): string {
   for (const kind of cssKinds) {
     const k = frameOf(kind);
     const pair = pairOfKind(kind);
-    rules.push(`${sel[kind]}{--bg:${ink(k.ground.value)};--fg:${ink(pair.title.color.value)};--sub:${ink(pair.footer.color.value)};--body:${ink(pair.body.color.value)}${k.dark.value ? ';--rule:var(--on-deep-rule);--em:var(--on-deep)' : ''}}`);
+    const groundH = hex6(resolveColour(m, k.ground.value)), footH = hex6(resolveColour(m, pair.footer.color.value)), bodyH = hex6(resolveColour(m, pair.body.color.value));
+    const subV = k.dark.value && groundH && footH && bodyH && contrastHex(footH, groundH) + 1e-9 < TEXT_MIN ? pair.body.color.value : pair.footer.color.value;
+    rules.push(`${sel[kind]}{--bg:${ink(k.ground.value)};--fg:${ink(pair.title.color.value)};--sub:${ink(subV)};--body:${ink(pair.body.color.value)}${k.dark.value ? ';--rule:var(--on-deep-rule);--em:var(--on-deep)' : ''}}`);
   }
   // The cover's chapter line (and the cover's footer-role words) take the cover words tint; deck check notes it as their pair.
   // A closing page keeps its source line visible even when it borrows the cover's frame; its page number is not drawn.
   rules.push(`${NR} .slide[data-zz-kind="closing"]>.foot{visibility:visible!important;display:flex}`);
   rules.push(`${NR} .slide[data-zz-kind="closing"]>.foot .no{display:none!important}`);
+  // A slide panel measured with a page number on the cover draws it there; our own cover keeps its foot hidden.
+  if (f.kinds.cover.page.measure?.source === 'slide panels') rules.push(`${NR} .slide:has(.cover)>.foot .no{visibility:visible}`);
   const coverTalkSpec = layout.kinds.cover?.talk;
   if (coverTalkSpec && coverTalkSpec.color.startsWith('#')) {
     rules.push(`${sel.cover}{--sub:${coverTalkSpec.color}}`);
@@ -553,8 +557,16 @@ export function learnedCss(rt: ResolvedTemplate): string {
   rules.push(`${P} .slide .stage .verdict>header{gap:12px}`);
   // Our labels and figure words inside the body take the body pair, never the title pair (they are not titles).
   rules.push(`${P} .slide .stage .label{color:var(--body)}`);
-  rules.push(`${P} .slide .stage :is(.panel--deep,.option.on,.layer.on,.quad>.cell.on,.tag--on,.app .line.on) .label{color:inherit}`);
+  rules.push(`${P} .slide .stage :is(.panel--deep,.panel--mist,.option.on,.layer.on,.quad>.cell.on,.tag--on,.app,.app .line.on) .label{color:inherit}`);
   rules.push(`${P} .slide .stage .app .line.on{background:var(--key-ground);color:var(--key-ink);--sub:var(--key-ink)}`);
+  // A look whose content ground is dark draws our light panels and tags with words that hold on them, and our
+  // step numbers and open tags in the body colour rather than dark ink on dark.
+  if (f.kinds.content.dark?.value) {
+    rules.push(`${NR} .slide .stage .panel--mist{background:var(--white);color:var(--ink);--body:var(--ink);--sub:var(--quiet);--rule:var(--hair);--em:var(--ink);--fg:var(--ink)}`);
+    rules.push(`${P} .slide .stage .app{--body:var(--ink);--sub:var(--quiet);--rule:var(--hair);--em:var(--ink);--fg:var(--ink)}`);
+    rules.push(`${P} .slide .stage .step:not(.on) .no{color:var(--body)}`);
+    rules.push(`${P} .slide .stage .tag--open{color:var(--body)}`);
+  }
   rules.push(`:where(${P} .slide) .fig text{fill:var(--body)}`);
   // Words on a fill of ours take the look's ink or light colour, or a ground of the look on which one of them holds.
   // A marked surface also stands off the ground behind it by 1.25:1, taking deep, then ink, then accent when its own ground is too close.
@@ -800,9 +812,11 @@ export function learnedCss(rt: ResolvedTemplate): string {
         const ss = sourceSlot(m, k, 'closing', ground);
         const padLeft = k.title.box[0], padRight = Math.max(0, 1440 - (padLeft + k.title.box[2]));
         const padBottom = Math.max(0, 810 - (ss.top + SOURCE_H));
-        const padTop = k.title.box[1] + SOURCE_H + CLOSING_LINE_GAP;
+        // A measured frame's closing title starts its stack; the stage carries 8 px of room for the first line's glyphs.
+        const tuck = k.title.from === 'measured' ? 8 : 0;
+        const padTop = k.title.box[1] + SOURCE_H + CLOSING_LINE_GAP - tuck;
         rules.push(`${S}{display:flex!important;flex-direction:column;align-items:stretch;row-gap:0!important;padding:${cssPx(padTop)} ${cssPx(padRight)} ${cssPx(padBottom)} ${cssPx(padLeft)}}`);
-        rules.push(`${S}>.stage{position:static!important;inset:auto!important;display:flex!important;flex-direction:column;flex:1 0 auto;width:auto;height:auto!important;min-height:0;padding:0;margin:0}`);
+        rules.push(`${S}>.stage{position:static!important;inset:auto!important;display:flex!important;flex-direction:column;flex:1 0 auto;width:auto;height:auto!important;min-height:0;padding:${tuck ? cssPx(tuck) : '0'} 0 0;margin:0}`);
         rules.push(`${S} .statement{display:flex;flex-direction:column;align-items:${al === 'center' ? 'center' : 'flex-start'};gap:24px;width:100%;max-width:${cssPx(k.title.box[2])};height:auto;margin:auto 0;text-align:${al}}`);
         rules.push(`${S} .statement h1{font-size:var(--t7);color:var(--fg);text-align:${al};width:100%}`);
         rules.push(`${S} .statement .lede{color:var(--body);text-align:${al};width:100%;max-width:820px}`);

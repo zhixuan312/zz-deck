@@ -33,6 +33,6 @@ export const SHELL_DOC_NAMES = [
 ] as const;
 export const LOOK_KEYS = ['source', 'frame', 'material', 'house'] as const;
 export const SOURCE_KEYS = ['id', 'name', 'learnedFrom', 'materialOnly', 'frameHash', 'fingerprint', 'sealed'] as const;
-export const FRAME_KEYS = ['canvas', 'kinds', 'not_drawn'] as const;
+export const FRAME_KEYS = ['canvas', 'kinds', 'not_drawn', 'slides'] as const;
 export const KIND_KEYS = ['ground', 'dark', 'title', 'body', 'logos', 'label', 'titleMark', 'page', 'pageStyle', 'source', 'shapes', 'pictures', 'fixed', 'number', 'labelAbove', 'panel'] as const;
 export const MIN_BODY = { width: 720, height: 360 } as const;

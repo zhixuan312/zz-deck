@@ -50,13 +50,13 @@ ${DECK_STEP_LINES}
       A finished example to read: brief, article, slides.
   npx zz-deck skill [--global]
       Install the agent skill in this project, or with --global in your home folder.
-  npx zz-deck template read <their.pptx|their.docx|their.pdf> [--pages <their.pdf>] [--font "<face>=<file>@<weight>"]... [--logo <their.svg|their.png>] --out <folder>
+  npx zz-deck template read <their.pptx|their.docx|their.pdf> [--pages <their.pdf>] [--slides <page>[,<page>...]|none] [--font "<face>=<file>@<weight>"]... [--logo <their.svg|their.png>] --out <folder>
       Learn a look from a company's PowerPoint (.pptx, .potx), Word (.docx, .dotx) or PDF (.pdf) file into a new folder:
       PowerPoint gives theme colours and slots, faces and weights, title/body/footer boxes, logos, pictures, text pairs and table form;
       Word gives theme colours, styles, margins, title border, header and footer words, logo and table style;
       PDF gives measured fills, type sizes, embedded face names and page size. --pages <their.pdf>, exported
       from the same PowerPoint or Word file, gives their page pictures; a PDF draws its own pages and needs
-      no --pages. Embedded font files are not extracted from any file, and a PDF does not extract logos or guess garbled words.
+      no --pages. --slides names the pages of a PDF that show their slides (panels in the shape of a slide); --slides none says the panels are not their slides. Embedded font files are not extracted from any file, and a PDF does not extract logos or guess garbled words.
       --logo <file> gives their logo as an SVG or PNG; it is used wherever the look places a logo and replaces any logo read from the file.
   npx zz-deck template check <folder>
       Check a template folder: schema, frame, contrast, fonts and house rules.
@@ -380,10 +380,10 @@ async function main(argv: string[]): Promise<void> {
   if (command === 'template') {
     const sub = rest[0];
     if (sub === 'read') {
-      const a = parseArgs(rest.slice(1), { '--out': 'value', '--pages': 'value', '--font': 'list', '--logo': 'list' });
-      if (a.help) { cliLog('usage: zz-deck template read [-h] [--pages PDF] [--font "FACE=FILE@WEIGHT"]... [--logo FILE] --out DIR their.pptx|their.docx|their.pdf\n  Reads PowerPoint (.pptx, .potx), Word (.docx, .dotx) or PDF (.pdf) files.\n  --pages PDF: a PDF exported from the same PowerPoint or Word file (one page per slide for PowerPoint); a PDF is its own pages and needs none.\n  --logo FILE: their logo as an SVG or PNG; it may be given twice (two variants chosen by the ground of each page) and replaces any logo read from the file.'); return; }
+      const a = parseArgs(rest.slice(1), { '--out': 'value', '--pages': 'value', '--slides': 'value', '--font': 'list', '--logo': 'list' });
+      if (a.help) { cliLog('usage: zz-deck template read [-h] [--pages PDF] [--slides PAGE[,PAGE]|none] [--font "FACE=FILE@WEIGHT"]... [--logo FILE] --out DIR their.pptx|their.docx|their.pdf\n  Reads PowerPoint (.pptx, .potx), Word (.docx, .dotx) or PDF (.pdf) files.\n  --slides PAGES: pages of a PDF that show their slides (slide-shaped panels); \'none\' says the panels are not slides.\n  --pages PDF: a PDF exported from the same PowerPoint or Word file (one page per slide for PowerPoint); a PDF is its own pages and needs none.\n  --logo FILE: their logo as an SVG or PNG; it may be given twice (two variants chosen by the ground of each page) and replaces any logo read from the file.'); return; }
       requirePos(a.pos, 1, 'their.pptx|their.docx|their.pdf'); required(a.values, ['--out']);
-      await readTemplate(a.pos[0]!, a.values['--out'] as string, a.values['--pages'] as string | undefined, a.lists['--font'] ?? [], a.lists['--logo'] ?? []);
+      await readTemplate(a.pos[0]!, a.values['--out'] as string, a.values['--pages'] as string | undefined, a.lists['--font'] ?? [], a.lists['--logo'] ?? [], a.values['--slides'] as string | undefined);
       return;
     }
     if (sub === 'proof') {

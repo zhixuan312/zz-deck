@@ -331,7 +331,10 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
     const sel = kindSelector(kindName, learned);
     const pair = m.textPairs[kindName] ?? m.textPairs.cover;
     const ink = (name: string): string => name.startsWith('#') ? cssColor(name) : color(name);
-    const inkVars = `--bg:${ink(k.ground.value)};--fg:${ink(pair.title.color.value)};--sub:${ink(pair.footer.color.value)};--body:${ink(pair.body.color.value)}${k.dark.value ? ';--rule:var(--on-deep-rule);--em:var(--on-deep)' : ''}`;
+    // Our secondary words take the footer pair when it holds 4.5:1 on the kind's ground, else the body pair.
+    const groundHex = colourHexOf(m, k.ground.value), footHex = colourHexOf(m, pair.footer.color.value), bodyHex = colourHexOf(m, pair.body.color.value);
+    const subValue = k.dark.value && groundHex && footHex && colourContrast(footHex, groundHex) + 1e-9 < 4.5 && bodyHex ? pair.body.color.value : pair.footer.color.value;
+    const inkVars = `--bg:${ink(k.ground.value)};--fg:${ink(pair.title.color.value)};--sub:${ink(subValue)};--body:${ink(pair.body.color.value)}${k.dark.value ? ';--rule:var(--on-deep-rule);--em:var(--on-deep)' : ''}`;
     rules.push(`${sel}{${inkVars}}`);
     if (k.label.text.value) {
       rules.push(`${sel} .tpl-label{color:${ink(pair.footer.color.value)}}`);

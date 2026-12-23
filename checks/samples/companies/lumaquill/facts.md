@@ -56,9 +56,12 @@ Every slide and every document page carries "LUMAQUILL · INTERNAL · lumaquill.
 - A mono, letter-spaced amber kicker with a section number ("02 / FAILOVER") above a sentence-case sans title.
 - A serif body face on slides, which is unusual for a tech brand.
 - An 8 px amber bar on the cover's left edge.
-- Read by `template read`: cover label above title colour #FFB020, caps yes, tracking 0.16 em; cover shapes 1 edge bar (#FFB020).
+- Read by `template read`: cover label above title colour #FFB020, caps yes, tracking 0.14 em; cover shapes 1 edge bar (#FFB020).
 - Read by `template read`: footer words align left; closing page derived from the cover.
 - Read by `template read`: cover footer words: their read colour #5E7270.
+- Read by `template read` (--slides 6): slides measured from page 6: 3 panels (cover, content, content); slides ground cover #0B1F1E, content #0B1F1E, section #0B1F1E, dark #0B1F1E; document page ground #F3EEE3, ink #0B1F1E; footer words "LUMAQUILL · INTERNAL · lumaquill.example.com".
+- Read by `template read` (--slides 6): content logo place [1231.5, 738, 124.89, 33], cover logo place [84, 72, 248.15, 66]; content page number [1175.7, 748.5, 20.47, 24], cover page number [1333.95, 754.5, 20.47, 24].
+- Read by `template read` (--slides 6): slide title weight 500 (Space Grotesk Medium), align left, caps no.
 
 - Square, flat, hairline-ruled shapes.
 - Plain voice that states numbers; banned words include "blazing fast", "seamless" and "revolutionary".
@@ -80,4 +83,4 @@ The PDF embeds subsets of SpaceGrotesk-Medium, SpaceGrotesk-Regular, SourceSerif
 
 ## Soft palette names (`pale`, `mist`, `whisper`)
 
-These names are soft tints in the engine, so a colour of theirs holds one only when its contrast with the content ground (Bone, #F3EEE3) is 2:1 or less, and a colour with a clear hue left after `mid` never takes one; this requirement changed for this rule. Measured: `mist` keeps Tide (#8FD0C3, 1.52:1, area 10143 pt2 on page 3); `whisper` keeps Fog (#D9DFD6, 1.17:1, area 10711.69 pt2 on pages 3 and 4); `pale` is our tint #A9CBBE made from Signal Red (#D8472B, 3.74:1, area 12506.06 pt2 on pages 3 and 7) with Lagoon (mid, #1F8A7A) at 35%, and Signal Red stays unchanged as a measured colour (recorded as `focus`, which no figure draws), not a chart series.
+These names are soft tints in the engine, so a colour of theirs holds one only when its contrast with the slide ground (Deep Ink, #0B1F1E, measured from the slides) is 2:1 or less, and a colour with a clear hue left after `mid` never takes one. Measured on the slides' ground: `mist` (#8FD0C3 Tide, 9.75:1), `whisper` (#D9DFD6 Fog, 12.59:1) and `pale` (Signal Red #D8472B, 3.95:1, a clear hue) are each over 2:1, so pale, mist and whisper are our tint of Lagoon (mid, #1F8A7A) at 1% in Deep Ink `#0B201F`; their colours stay unchanged as measured colours `focus` (Signal Red), `press` (Tide) and `part-1` (Fog).

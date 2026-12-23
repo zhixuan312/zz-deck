@@ -1213,7 +1213,10 @@ function fitTpl(isPrint=false){
       if(ch){
         if(ch.dataset.tplOut){ch.style.display='';ch.removeAttribute('data-tpl-out')}
         const card=closingCard(s),sr=s.getBoundingClientRect(),k=card?card.k:(sr.width||1440)/1440,b=ch.getBoundingClientRect();
-        const limit=card?card.bottom-24*k+0.5*k:sr.bottom-12*k+0.5;
+        let limit=card?card.bottom-24*k+0.5*k:sr.bottom-12*k+0.5;
+        // The chapter line also leaves before it reaches the frame's footer words.
+        const lab=$(':scope>.tpl-label',s);
+        if(lab&&lab.textContent.trim()&&getComputedStyle(lab).display!=='none'){const lb=lab.getBoundingClientRect();if(lb.height>0)limit=Math.min(limit,lb.top-2*k)}
         if(b.height>0&&b.bottom>limit){ch.style.display='none';ch.dataset.tplOut='1'}
       }
     }else if(kind==='cover'||kind==='dark'){

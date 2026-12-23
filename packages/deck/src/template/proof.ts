@@ -142,11 +142,28 @@ export async function writeProof(folder: string, lang: 'zh-CN' | 'en-US', outFil
     const k = rt.frame.kinds;
     const darkPage = k.section.dark.value && k.dark.ground.value === k.section.ground.value ? 2 : 1;
     const pageOf: Record<string, number> = { cover: 1, section: 2, content: 3, dark: darkPage };
+    const slidePanels = look.frame?.slides?.answer === 'slides' ? look.frame.slides!.panels ?? [] : [];
+    const panelOf = (kind: string): { page: number; box: [number, number, number, number]; page_pt: [number, number] } | null => {
+      if (kind === 'cover') return slidePanels.find((x) => x.kind === 'cover') ?? null;
+      if (kind === 'content') return slidePanels.find((x) => x.kind === 'content') ?? null;
+      return null;
+    };
     const rows = ids.map((kind) => {
-      const their = theirPage(`page-${pageOf[kind]}.png`);
-      const left = their ? `<img alt="${t.kinds[kind]} — ${t.their}" src="${their}">` : `<p class="missing">${htmlEsc(t.missing)}</p>`;
+      const panel = panelOf(kind);
+      let left: string;
+      if (panel) {
+        const their = theirPage(`page-${panel.page}.png`);
+        const [x0, y0, x1, y1] = panel.box, [pw, ph] = panel.page_pt;
+        const pwPx = x1 - x0, phPx = y1 - y0;
+        left = their
+          ? `<div class="panel" style="aspect-ratio:${pwPx}/${phPx}"><img alt="${t.kinds[kind]} — ${t.their}" src="${their}" style="position:absolute;left:-${(x0 / pwPx * 100).toFixed(3)}%;width:${(pw / pwPx * 100).toFixed(3)}%;transform:translateY(-${((ph - y1) / ph * 100).toFixed(3)}%)"></div>`
+          : `<p class="missing">${htmlEsc(t.missing)}</p>`;
+      } else {
+        const their = theirPage(`page-${pageOf[kind]}.png`);
+        left = their ? `<img alt="${t.kinds[kind]} — ${t.their}" src="${their}">` : `<p class="missing">${htmlEsc(t.missing)}</p>`;
+      }
       const right = ours[kind] ? `<img alt="${t.kinds[kind]} — ${t.ours}" src="${ours[kind]}">` : `<p class="missing">${htmlEsc(t.missing)}</p>`;
-      return `<section class="pair"><h2>${htmlEsc(t.kinds[kind] ?? kind)}</h2><div class="two"><figure><figcaption>${htmlEsc(t.their)} · page ${pageOf[kind]}</figcaption>${left}</figure><figure><figcaption>${htmlEsc(t.ours)}</figcaption>${right}</figure></div></section>`;
+      return `<section class="pair"><h2>${htmlEsc(t.kinds[kind] ?? kind)}</h2><div class="two"><figure><figcaption>${htmlEsc(t.their)} · ${panel ? `page ${panel.page}, panel` : `page ${pageOf[kind]}`}</figcaption>${left}</figure><figure><figcaption>${htmlEsc(t.ours)}</figcaption>${right}</figure></div></section>`;
     }).join('\n');
     const docHtml = `<section class="pair"><h2>${htmlEsc(t.doc)}</h2>${ours.doc ? `<img alt="${htmlEsc(t.doc)}" src="${ours.doc}">` : `<p class="missing">${htmlEsc(t.missing)}</p>`}</section>
 <section class="pair"><h2>${htmlEsc(t.phone)}</h2><div class="phone">${ours.phone ? `<img alt="${htmlEsc(t.phone)}" src="${ours.phone}">` : `<p class="missing">${htmlEsc(t.missing)}</p>`}</div></section>`;
@@ -178,6 +195,7 @@ h1{font-size:34px;margin:0 0 6px}h2{font-size:20px;margin:34px 0 12px}
 figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px}
 figcaption{font-weight:600;margin-bottom:8px}
 img{display:block;width:100%;height:auto;border-radius:4px}
+.panel{position:relative;overflow:hidden;border-radius:4px}.panel img{position:absolute;border-radius:0}
 .phone{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;width:min(390px,100%)}
 .source,.notes{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 20px}
 .source p,.notes p,.notes li{margin:0 0 6px}

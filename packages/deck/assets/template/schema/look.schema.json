@@ -716,6 +716,93 @@
               "items": {
                 "type": "string"
               }
+            },
+            "slides": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "answer"
+              ],
+              "properties": {
+                "answer": {
+                  "enum": [
+                    "",
+                    "slides",
+                    "none"
+                  ]
+                },
+                "pages": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "questions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "page",
+                      "count"
+                    ],
+                    "properties": {
+                      "page": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 2
+                      }
+                    }
+                  }
+                },
+                "panels": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "page",
+                      "box",
+                      "kind"
+                    ],
+                    "properties": {
+                      "page": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "box": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 4,
+                        "maxItems": 4
+                      },
+                      "kind": {
+                        "enum": [
+                          "content",
+                          "cover",
+                          "dark",
+                          "section",
+                          "closing"
+                        ]
+                      },
+                      "page_pt": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         }

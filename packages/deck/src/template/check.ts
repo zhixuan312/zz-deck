@@ -12,6 +12,7 @@ import {
 import { ALL_KIND_NAMES, KIND_NAMES, TITLE_PX } from './types.ts';
 import { excludedLayouts, layoutOfSection } from './fit.ts';
 import { learnedFitNotes } from './geometry.ts';
+import { questionLine } from './slides.ts';
 import { build, guide } from '../assemble.ts';
 import { isColourValue, isFamilyName, isHexColour, isLengthValue, isStackValue, isStyleValue, isWeightValue, terminalText } from './writers.ts';
 import { pngIssue, svgLogoIssue } from './media.ts';
@@ -797,6 +798,20 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
     });
   }
   if (!Array.isArray(fileFrame.not_drawn) || fileFrame.not_drawn.some((x) => typeof x !== 'string')) issues.push({ file: F, item: `${P}.not_drawn`, message: 'not_drawn is a list of words' });
+  {
+    const sl = (fileFrame as unknown as { slides?: unknown }).slides;
+    if (sl !== undefined) {
+      if (!sl || typeof sl !== 'object' || Array.isArray(sl)) issues.push({ file: F, item: `${P}.slides`, message: 'slides must be an object with answer and its pages or questions' });
+      else {
+        const o = sl as Record<string, unknown>;
+        for (const key of Object.keys(o)) if (!['answer', 'pages', 'questions', 'panels'].includes(key)) issues.push({ file: F, item: `${P}.slides.${key}`, message: `the name "${key}" is not in the schema` });
+        if (!['', 'slides', 'none'].includes(String(o.answer))) issues.push({ file: F, item: `${P}.slides.answer`, message: 'slides.answer must be "", slides or none' });
+        if (o.pages !== undefined && (!Array.isArray(o.pages) || o.pages.some((x) => !Number.isInteger(x) || (x as number) < 1))) issues.push({ file: F, item: `${P}.slides.pages`, message: 'slides.pages must be a list of page numbers' });
+        if (o.questions !== undefined && (!Array.isArray(o.questions) || o.questions.some((q) => !q || typeof q !== 'object' || !Number.isInteger((q as { page?: unknown }).page) || !Number.isInteger((q as { count?: unknown }).count) || ((q as { count?: number }).count ?? 0) < 2))) issues.push({ file: F, item: `${P}.slides.questions`, message: 'slides.questions must be a list of { page, count } with count at least 2' });
+        if (o.panels !== undefined && (!Array.isArray(o.panels) || o.panels.some((q) => !q || typeof q !== 'object' || !Number.isInteger((q as { page?: unknown }).page) || !Array.isArray((q as { box?: unknown }).box) || ((q as { box?: unknown[] }).box ?? []).length !== 4 || !['content', 'cover', 'dark', 'section', 'closing'].includes(String((q as { kind?: unknown }).kind))))) issues.push({ file: F, item: `${P}.slides.panels`, message: 'slides.panels must be a list of { page, box, kind }' });
+      }
+    }
+  }
 }
 
 function checkHouse(lines: unknown, raw: Raw, issues: Issue[]): void {
@@ -845,6 +860,10 @@ export function templateReport(dir: string): { issues: Issue[]; notes: string[] 
     }
     if (look.source?.learnedFrom && look.frame && look.material) {
       try { notes.push(...learnedFitNotes(resolveTemplate(raw.dir))); } catch { /* the frame issues are already reported */ }
+    }
+    const slMeta = look.frame?.slides;
+    if (slMeta && slMeta.answer === '' && slMeta.questions?.length) {
+      for (const q of slMeta.questions) notes.push(`note ${questionLine(q.page, q.count)}`);
     }
     if (look.source?.learnedFrom) {
       const dirTheirs = path.join(raw.dir, 'theirs');

@@ -132,6 +132,7 @@ for (const dir of companyDirs) {
   const args = ['template', 'read', path.join(dir, sample.file), '--out', template];
   const pages = path.join(dir, 'pages.pdf');
   if (sample.kind !== 'pdf' && fs.existsSync(pages)) args.push('--pages', pages);
+  if (id === 'lumaquill' && sample.kind === 'pdf') args.push('--slides', '6');
   if (sample.kind === 'pdf') {
     for (const logoName of ['logo.svg', 'logo-light.svg']) {
       const f = path.join(dir, logoName);
@@ -1604,12 +1605,18 @@ async function closingProof() {
     if (srcOn) for (const sl of d.srcLines) for (const f of d.fw) { const o = rectOver(sl, f); if (o.w > 3 && o.h > 3 && o.w * o.h > 0.1 * Math.min((sl.right - sl.left) * (sl.bottom - sl.top), (f.right - f.left) * (f.bottom - f.top))) bad.push('line overlaps footer words'); }
     const words = [...d.h1Lines, ...d.ledeLines, ...(srcOn ? d.srcLines : [])];
     if (words.some((w) => w.bottom > d.slideH - 12 + 0.5)) bad.push('words past slide bottom');
+    const baseLim = d.card ? d.card.bottom - 24 + 0.5 : d.slideH - 12 + 0.5;
+    const footerTop = d.fw.length ? Math.min(...d.fw.map((f) => f.top)) : null;
+    // A chapter line stands above the frame's footer words (8 px clear); a source line may stand lower but never over them.
+    const lineLim = footerTop !== null ? Math.min(baseLim, footerTop - 2 + 0.5) : baseLim;
     if (d.card) {
-      const lim = d.card.bottom - 24 + 0.5;
-      for (const w of [...d.h1Lines, ...d.ledeLines]) if (w.bottom > lim) { bad.push('words past card'); cardWords.push(w.text.slice(0, 20)); }
-      if (srcOn && d.src.bottom > lim) { bad.push('line past card'); cardWords.push(d.src.text.slice(0, 20)); }
-      if (!srcOn && d.src && d.src.display === 'none' && d.ledeLines.length && Math.max(...d.ledeLines.map((w) => w.bottom)) + 40 <= lim) bad.push('chapter line left out with room');
-    } else if (!srcOn && d.src && d.src.display === 'none' && d.ledeLines.length && Math.max(...d.ledeLines.map((w) => w.bottom)) + 40 <= d.slideH - 12 + 0.5) bad.push('chapter line left out with room');
+      for (const w of [...d.h1Lines, ...d.ledeLines]) if (w.bottom > baseLim) { bad.push('words past card'); cardWords.push(w.text.slice(0, 20)); }
+      if (srcOn && !d.srcChapter && d.src.bottom > baseLim) { bad.push('line past card'); cardWords.push(d.src.text.slice(0, 20)); }
+    }
+    if (d.srcChapter) {
+      if (srcOn) { if (d.src.bottom > lineLim) bad.push('chapter line near footer words'); }
+      else if (d.src && d.src.display === 'none' && d.ledeLines.length && Math.max(...d.ledeLines.map((w) => w.bottom)) + 40 <= lineLim) bad.push('chapter line left out with room');
+    }
     return { bad, cardWords, logoWords };
   };
   const moved = {};
@@ -1632,15 +1639,17 @@ async function closingProof() {
               ok(overlap(d.h1, d.lede) === 0, `${tag} title and lede do not overlap`, String(overlap(d.h1, d.lede)));
               const srcOn = d.src && d.src.display !== 'none' && d.src.height > 0;
               const limit = d.card ? d.card.bottom - 24 : d.slideH - 12;
+              const fwTop = d.fw.length ? Math.min(...d.fw.map((f) => f.top)) : null;
+              const chapLimit = fwTop !== null ? Math.min(limit, fwTop - 2) : limit;
               if (src) ok(srcOn, `${tag} source line stays in the stack`);
               if (srcOn) {
                 ok(overlap(d.lede, d.src) === 0, `${tag} lede and line under it do not overlap`, String(overlap(d.lede, d.src)));
                 ok(d.src.top - d.lede.bottom >= 15.5, `${tag} line under the lede keeps its space`, `${(d.src.top - d.lede.bottom).toFixed(1)} px`);
               }
               if (!src && d.srcChapter) {
-                // A chapter line is left out first; when it stays it keeps the room (24 px above the card, else 12 px on the slide).
-                if (srcOn) ok(d.src.bottom <= limit + 0.5, `${tag} chapter line that stays keeps its room`, JSON.stringify({ bottom: d.src.bottom, limit, card: !!d.card }));
-                else ok(d.lede.bottom + 40 > limit - 0.5, `${tag} chapter line is left out only when it has no room`, JSON.stringify({ ledeBottom: d.lede.bottom, limit, card: !!d.card }));
+                // A chapter line is left out first; when it stays it keeps the room (24 px above the card, 12 px on the slide, clear of the footer words).
+                if (srcOn) ok(d.src.bottom <= chapLimit + 0.5, `${tag} chapter line that stays keeps its room`, JSON.stringify({ bottom: d.src.bottom, limit: chapLimit, card: !!d.card }));
+                else ok(d.lede.bottom + 40 > chapLimit - 0.5, `${tag} chapter line is left out only when it has no room`, JSON.stringify({ ledeBottom: d.lede.bottom, limit: chapLimit, card: !!d.card }));
               }
               if (info.id === 'eskerlune' && src && (lang === 'en-US' || lang === 'zh-CN')) {
                 moved[`${lang}-${media}-${n}`] = d.src.top;
@@ -1722,6 +1731,82 @@ async function closingProof() {
   console.log(`closing flow proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}`);
   if (fail.length) failures.push('closing flow proof');
 }
+// Lumaquill's slides shown on page 6 of its guide: every slide kind dark, the document page light, the footer words
+// and logo place of the slides, the title weight of the slides, and no word under our contrast standard on the dark slides.
+async function lumaquillSlidesProof() {
+  const info = lookInfos.find((i) => i.id === 'lumaquill');
+  if (!info) return;
+  const tmp = path.join(OUT, 'lumaquill-slides'); fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
+  const browser = await pw.chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 810 } });
+  const fail = [];
+  let checks = 0;
+  const ok = (cond, label, extra) => { checks++; if (!cond) fail.push(label + (extra !== undefined ? ` (${extra})` : '')); };
+  try {
+    for (const lang of ['en-US', 'zh-CN']) {
+      const ex = path.join(tmp, `ex-${lang}`);
+      must(['example', 'talk', '--lang', lang, '--out', ex]);
+      const secTitle = lang === 'zh-CN' ? '今天发生了什么' : 'What happens today';
+      const secHtml = `<section class="slide" data-slide-id="part" data-chapter="The problem" data-ground="mist" aria-label="${secTitle}">\n<div class="stage"><div class="section"><span class="no">01</span><h1>${secTitle}</h1></div></div>\n</section>\n\n`;
+      const srcSlides = fs.readFileSync(path.join(ex, 'slides.html'), 'utf8');
+      const withSec = srcSlides.replace(/(<section class="slide" data-slide-id="reason")/, (m) => `${secHtml}${m}`);
+      const slidesPath = path.join(tmp, `lum-${lang}-slides.html`);
+      fs.writeFileSync(slidesPath, withSec, 'utf8');
+      const deck = path.join(tmp, `lum-${lang}-deck.html`);
+      must(['deck', 'build', slidesPath, '--doc', path.join(ex, 'article.md'), '--lang', lang, '--template', info.template, '--out', deck]);
+      const r = cli(['deck', 'check', deck]);
+      const c = countOf(r.out);
+      ok(r.status === 0 && c && c.flagged === 0 && c.pass > 0, `lumaquill ${lang} deck passes deck check`, r.out.trim().split('\n').filter((l) => /flagged|All \d+ pass|^\s+\d+/.test(l)).slice(0, 4).join(' | '));
+      ok(!/^\s+\d+\s+\S+\s+Contrast:/m.test(r.out), `lumaquill ${lang} has no Contrast flag on the dark slides, figures included`, r.out.split('\n').filter((l) => /Contrast:/.test(l)).slice(0, 3).join(' | '));
+      await page.goto('file://' + path.resolve(deck) + '?shot=1');
+      await page.evaluate(() => window.deck?.ready);
+      const total = await page.evaluate(() => document.querySelectorAll('#stage .slide').length);
+      const d = { grounds: [], docGround: '', docInk: '', labelText: '', labelColour: '', coverLabelColour: '', contentLogo: null, coverLogo: null, edge: null, weights: [] };
+      const kindOf = (s) => s.getAttribute('data-zz-kind') === 'closing' ? 'closing' : s.querySelector('.cover') ? 'cover' : s.querySelector('.section') ? 'section' : s.getAttribute('data-ground') === 'night' ? 'dark' : s.querySelector('.statement') && !s.querySelector('.head') ? 'dark' : 'content';
+      const R = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, bg: getComputedStyle(e).backgroundColor }; };
+      for (let i = 1; i <= total; i++) {
+        await page.goto('file://' + path.resolve(deck) + '?shot=' + i);
+        await page.evaluate(() => window.deck?.ready);
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForTimeout(60);
+        const step = await page.evaluate(() => {
+          const s = document.querySelector('#stage .slide.active'); if (!s) return null;
+          const kindOf = (x) => x.getAttribute('data-zz-kind') === 'closing' ? 'closing' : x.querySelector('.cover') ? 'cover' : x.querySelector('.section') ? 'section' : x.getAttribute('data-ground') === 'night' ? 'dark' : x.querySelector('.statement') && !x.querySelector('.head') ? 'dark' : 'content';
+          const R = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, bg: getComputedStyle(e).backgroundColor }; };
+          const root = getComputedStyle(document.documentElement);
+          const lbl = s.querySelector('.tpl-label');
+          const head = s.querySelector('.head h2'), cov = s.querySelector('.cover>h1'), sec = s.querySelector('.section h1');
+          return {
+            kind: kindOf(s), bg: getComputedStyle(s).backgroundColor, docGround: root.getPropertyValue('--doc-ground').trim(), docInk: root.getPropertyValue('--doc-ink').trim(),
+            labelText: lbl?.textContent.trim() ?? '', labelColour: lbl ? getComputedStyle(lbl).color : '',
+            contentLogo: R(s.querySelector('.tpl-logo')), coverLogo: R(s.querySelector('.tpl-logo')), edge: R(s.querySelector('.tpl-shape')),
+            weights: [head, cov, sec].filter(Boolean).map((e) => getComputedStyle(e).fontWeight),
+          };
+        });
+        if (!step) continue;
+        d.grounds.push([step.kind, step.bg]);
+        if (step.docGround) d.docGround = step.docGround;
+        if (step.docInk) d.docInk = step.docInk;
+        if (step.kind === 'cover' && step.labelText) { d.labelText = step.labelText; d.coverLabelColour = step.labelColour; d.coverLogo = step.coverLogo; d.edge = step.edge; }
+        if (step.kind === 'content') { d.contentLogo = step.contentLogo; if (!d.labelColour && step.labelColour) d.labelColour = step.labelColour; if (!d.labelText && step.labelText) d.labelText = step.labelText; }
+        d.weights.push(...step.weights);
+      }
+      ok(d.grounds.length > 0 && d.grounds.every(([k, bg]) => bg === 'rgb(11, 31, 30)'), `lumaquill ${lang} every slide kind is dark (Deep Ink)`, JSON.stringify([...new Set(d.grounds.map((x) => x.join('=')))]));
+      ok(d.grounds.some(([k]) => k === 'content') && d.grounds.some(([k]) => k === 'section'), `lumaquill ${lang} content and section slides are present`, JSON.stringify(d.grounds.map((x) => x[0])));
+      ok(d.docGround.toUpperCase() === '#F3EEE3' && d.docInk.toUpperCase() === '#0B1F1E', `lumaquill ${lang} document page keeps the guide's light ground and dark ink`, JSON.stringify([d.docGround, d.docInk]));
+      ok(d.labelText === 'LUMAQUILL · INTERNAL · lumaquill.example.com', `lumaquill ${lang} footer words are the slides' words`, d.labelText);
+      ok(d.labelColour === 'rgb(94, 114, 112)' && d.coverLabelColour === 'rgb(94, 114, 112)', `lumaquill ${lang} footer words take the slides' Slate`, JSON.stringify([d.labelColour, d.coverLabelColour]));
+      ok(d.contentLogo && d.contentLogo.x > 1150 && d.contentLogo.y > 700 && d.contentLogo.w > 60 && d.contentLogo.h > 20 && d.contentLogo.h < 60, `lumaquill ${lang} content logo stands bottom right on the slides`, JSON.stringify(d.contentLogo));
+      ok(d.coverLogo && d.coverLogo.x < 120 && d.coverLogo.y < 120 && d.coverLogo.h > 50, `lumaquill ${lang} cover logo stands top left on the slides`, JSON.stringify(d.coverLogo));
+      ok(d.edge && d.edge.x === 0 && d.edge.w < 20 && d.edge.h > 700 && d.edge.bg === 'rgb(255, 176, 32)', `lumaquill ${lang} cover keeps the amber edge bar`, JSON.stringify(d.edge));
+      ok(d.weights.every((w) => w === '500'), `lumaquill ${lang} slide titles take the file's weight 500`, JSON.stringify(d.weights));
+    }
+  } finally { await browser.close(); }
+  console.log('\nLumaquill slides: dark slide kinds, a light document page, the slides\' footer, logo and title weight');
+  console.log(`lumaquill slides proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}`);
+  if (fail.length) failures.push('lumaquill slides proof');
+}
+await lumaquillSlidesProof();
 await closingProof();
 await coverRowProof();
 await coverFactsProof();

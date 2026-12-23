@@ -923,7 +923,7 @@ function applyGivenLogo(result: ReadResult, files: { ext: string; bytes: Buffer 
   if (oldFiles.size) result.notes.push('logo: the given file is used; the logo read from their file is left out.');
 }
 
-export async function readTemplate(file: string, outDir: string, pages: string | undefined, fonts: string[], logos: string[] = []): Promise<void> {
+export async function readTemplate(file: string, outDir: string, pages: string | undefined, fonts: string[], logos: string[] = [], slides?: string): Promise<void> {
   const ext = path.extname(file).toLowerCase();
   const isPptx = ext === '.pptx' || ext === '.potx';
   const isWord = ext === '.docx' || ext === '.dotx';
@@ -932,6 +932,14 @@ export async function readTemplate(file: string, outDir: string, pages: string |
   const absOut = path.resolve(outDir);
   if (fs.existsSync(absOut)) {
     if (!fs.statSync(absOut).isDirectory() || fs.readdirSync(absOut).length) throw new CliExit(`template read: --out ${outDir} must be new or empty.`, 1);
+  }
+  let slidePages: number[] | null | undefined;
+  if (slides !== undefined) {
+    const raw = slides.trim().toLowerCase();
+    if (!isPdf) throw new CliExit(terminalText('template read: refused --slides: --slides names the pages of a PDF that show its slides; a PowerPoint or Word file has its own slides.'), 1);
+    if (raw === 'none') slidePages = [];
+    else if (!/^\d+(?:\s*,\s*\d+)*$/.test(raw)) throw new CliExit(terminalText(`template read: refused --slides ${slides}: give comma-separated page numbers or none.`), 1);
+    else slidePages = [...new Set(raw.split(',').map((x) => Number(x.trim())))];
   }
   if (logos.length > 2) throw new CliExit(terminalText('template read: --logo may be given at most twice (one for light grounds, one for dark).'), 1);
   const givenLogos: { ext: string; bytes: Buffer }[] = [];
@@ -948,7 +956,7 @@ export async function readTemplate(file: string, outDir: string, pages: string |
   let result: ReadResult;
   try {
     const bytes = fs.readFileSync(path.resolve(file));
-    result = isPptx ? learnPptx(path.resolve(file), bytes) : isWord ? learnDocx(path.resolve(file), bytes) : await learnPdf(path.resolve(file), bytes);
+    result = isPptx ? learnPptx(path.resolve(file), bytes) : isWord ? learnDocx(path.resolve(file), bytes) : await learnPdf(path.resolve(file), bytes, slidePages);
   } catch (e) {
     if (e instanceof ZipRefusal) throw new CliExit(terminalText(`template read: refused ${path.basename(file)}: ${e.message}`), 1);
     if (e instanceof CliExit) throw e;
