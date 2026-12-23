@@ -681,8 +681,22 @@ export function templateMetaTags(rt: ResolvedTemplate): string {
     };
     return [kind, slot];
   }));
+  // Which logo variants their own file places straight on a frame kind's ground, whatever slides a deck holds.
+  const directLogos: Record<'light' | 'dark', string[]> = { light: [], dark: [] };
+  for (const k of Object.values(rt.frame.kinds)) {
+    if (!k?.logos?.length) continue;
+    const kg = colourHexOf(rt.material, k.ground.value);
+    if (!kg) continue;
+    const lg = logoGroundHex(rt.material, k);
+    if (lg.toLowerCase() !== kg.toLowerCase()) continue;
+    const key = isDarkColour(lg) ? 'dark' : 'light';
+    if (rt.material.logos[key]?.from === 'read') {
+      const h = lg.toLowerCase();
+      if (!directLogos[key].includes(h)) directLogos[key].push(h);
+    }
+  }
   const extra = learned
-    ? `\n<meta name="zz-template-frame" content="learned">\n<script type="application/json" id="zz-template-layout">${JSON.stringify(learnedLayout(rt)).replace(/</g, '\\u003c')}</script>\n<script type="application/json" id="zz-template-slots">${JSON.stringify({ kinds: slots }).replace(/</g, '\\u003c')}</script>`
+    ? `\n<meta name="zz-template-frame" content="learned">\n<script type="application/json" id="zz-template-layout">${JSON.stringify(learnedLayout(rt)).replace(/</g, '\\u003c')}</script>\n<script type="application/json" id="zz-template-slots">${JSON.stringify({ kinds: slots }).replace(/</g, '\\u003c')}</script>\n<script type="application/json" id="zz-template-logos">${JSON.stringify({ direct: directLogos }).replace(/</g, '\\u003c')}</script>`
     : '';
   return `<meta name="zz-template" content="${htmlAttr(rt.source.id)}">\n<meta name="zz-template-seal" content="${htmlAttr(seal)}">\n<script type="application/json" id="zz-template-pairs">${json}</script>${extra}`;
 }

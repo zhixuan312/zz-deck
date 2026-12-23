@@ -413,12 +413,28 @@ async function prepareDecks() {
         '--doc', path.join(ROOT, 'checks/samples/sample-set', lang, 'article.md'),
         '--lang', lang, '--template', template, '--out', deck]);
     }
+    if (id === 'brimmel') {
+      // Brimmel's four part-* chapter slides put the logo straight on Butter; without them the look still does.
+      const full = fs.readFileSync(path.join(ROOT, 'checks/samples/sample-set', 'en-US', 'slides.html'), 'utf8');
+      const without = full.replace(/<section\b[^>]*\bdata-slide-id="part-[^"]*"[^>]*>[\s\S]*?<\/section>\s*/g, '');
+      const before = (full.match(/data-slide-id="part-/g) || []).length;
+      const after = (without.match(/data-slide-id="part-/g) || []).length;
+      if (before !== 4 || after !== 0) throw new Error(`brimmel without part slides: expected to remove 4, removed ${before - after}`);
+      const slidesFile = path.join(OUT, id, 'decks', 'en-US-no-parts.slides.html');
+      fs.writeFileSync(slidesFile, without);
+      const deck = path.join(OUT, id, 'decks', 'en-US-no-parts.html');
+      must(['deck', 'build', slidesFile,
+        '--doc', path.join(ROOT, 'checks/samples/sample-set', 'en-US', 'article.md'),
+        '--lang', 'en-US', '--template', template, '--out', deck]);
+      looks[id].noPartsDeck = deck;
+    }
   }
   return looks;
 }
 
 // Fictional cases for faults the six samples do not reach: a dark theme whose bar blue must hold, a plate
-// whose logo variant must hold on the plate ground, and a cover ground carrying two colours both over 4.5:1.
+// whose logo variant must hold on the plate ground, a cover ground carrying two colours both over 4.5:1,
+// and a one-colour cover ground that must fall through to the next ground where two distinct colours hold.
 async function prepareProbes(looks) {
   const root = path.join(OUT, 'probes');
   fs.mkdirSync(root, { recursive: true });
@@ -501,10 +517,23 @@ async function prepareProbes(looks) {
     ok(hex6(sh.door.ground.value) === '#ffffff',
       'probe opening ground: the cover ground is chosen when two colours both hold 4.5:1 and 3:1', `${sh.door.ground.value}`);
   }
+  // 4. One-colour cover: cover ground #B4B4B4 has only ink #111111 holding 4.5:1 (deep #646464 holds 2.85:1);
+  //    the next ground, section #B9B9B9, has ink #111111 at 9.62:1 and deep #646464 at 3.02:1.
+  {
+    const mat = JSON.parse(JSON.stringify(GENERAL.material));
+    const frame = JSON.parse(JSON.stringify(GENERAL.frame));
+    mat.colors.ink = { value: '#111111', from: 'read' };
+    mat.colors.deep = { value: '#646464', from: 'read' };
+    frame.kinds.cover.ground = { value: '#B4B4B4', from: 'read' };
+    frame.kinds.section.ground = { value: '#B9B9B9', from: 'read' };
+    const sh = deriveShell(mat, frame);
+    ok(hex6(sh.door.ground.value) === '#b9b9b9',
+      'probe opening ground: one colour holding on the cover falls through to the section ground where two hold', `${sh.door.ground.value}`);
+  }
   return plateDeck;
 }
 
-async function auditProbePlate(browser, probe) {
+async function auditOpeningLogo(browser, probe) {
   if (!probe) return;
   const page = await browser.newPage({ viewport: { width: 1440, height: 810 }, reducedMotion: 'reduce' });
   const errors = [];
@@ -525,18 +554,22 @@ async function auditProbePlate(browser, probe) {
         gaps: { left: r.left - sr.left, top: r.top - sr.top, right: sr.right - r.right, bottom: sr.bottom - r.bottom } };
     }).filter((x) => x.w > 0 && x.h > 0);
     const bg = getComputedStyle(sign).backgroundColor;
-    return { plate: sign.classList.contains('plate'), bg, bgAlpha: bg.startsWith('rgba') ? Number(bg.split(',').pop().replace(')', '').trim()) : 1, imgs };
+    return { plate: sign.classList.contains('plate'), bg, bgAlpha: bg.startsWith('rgba') ? Number(bg.split(',').pop().replace(')', '').trim()) : 1, imgs,
+      ground: getComputedStyle(document.querySelector('#door')).backgroundColor };
   });
   ok(logo && logo.imgs.length === 1, `${probe.id}: opening page draws one visible logo`, JSON.stringify(logo));
+  if (logo) ok(hex6(logo.ground) === probe.info.ground, `${probe.id}: opening page ground is the look's opening ground`, `${logo.ground} want ${probe.info.ground}`);
   if (logo && logo.imgs.length === 1) {
     const img = logo.imgs[0];
-    ok(logo.plate === probe.info.expectedPlate, `${probe.id}: plate is shown when neither variant holds`, `got ${logo.plate}`);
-    ok(img.variant === probe.info.expectedVariant, `${probe.id}: plated logo shows the variant that holds on the plate ground`, `got ${img.variant} want ${probe.info.expectedVariant}`);
+    ok(logo.plate === probe.info.expectedPlate, `${probe.id}: plate is ${probe.info.expectedPlate ? 'shown when neither variant holds' : 'absent when a variant holds'}`, `got ${logo.plate}`);
+    ok(img.variant === probe.info.expectedVariant, `${probe.id}: opening logo shows the ${probe.info.expectedVariant} variant for its ground`, `got ${img.variant} want ${probe.info.expectedVariant}`);
     if (logo.plate) {
       ok(logo.bgAlpha > 0.9, `${probe.id}: plate has its ground`, logo.bg);
       const pad = img.h / 4;
       ok(Object.values(img.gaps).every((g) => g + 0.75 >= pad), `${probe.id}: plate keeps a quarter of the logo height free on every side`,
         `need ${pad.toFixed(1)}: ${JSON.stringify(img.gaps)}`);
+    } else {
+      ok(logo.bgAlpha === 0, `${probe.id}: logo plate is transparent when not needed`, logo.bg);
     }
   }
   ok(errors.length === 0, `${probe.id}: no script error`, errors.join('; '));
@@ -722,7 +755,9 @@ try {
       await auditDeck(browser, id, lang, deck, info, shots);
     }
   }
-  await auditProbePlate(browser, probePlate);
+  await auditOpeningLogo(browser, probePlate);
+  // The same opening logo plate and variant for Brimmel whatever slides the deck holds (here: none of its four part-* chapters).
+  await auditOpeningLogo(browser, { id: 'brimmel without part slides', deck: looks.brimmel.noPartsDeck, info: looks.brimmel.shell });
 } finally {
   await browser.close();
 }

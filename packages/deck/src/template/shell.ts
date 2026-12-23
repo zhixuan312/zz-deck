@@ -232,7 +232,9 @@ function openingGround(m: MaterialJson, f: FrameJson, swatches: Swatch[]): { hex
     const others = swatches.filter((s) => s.hex !== g);
     const small = others.filter((s) => contrastOf(s.hex, g) + 1e-9 >= 4.5);
     const title = others.filter((s) => contrastOf(s.hex, g) + 1e-9 >= 3);
-    return small.length > 0 && title.length > 0;
+    // One colour at 4.5:1 is not two: another distinct colour of theirs must hold at 3:1 or more.
+    const titleHexes = new Set(title.map((s) => s.hex));
+    return small.length > 0 && [...titleHexes].some((h) => small.some((s) => s.hex !== h));
   };
   const picked = row.find((c) => holdsTwo(c.hex)) ?? row.find((c) => swatches.some((s) => s.hex !== c.hex && contrastOf(s.hex, c.hex) + 1e-9 >= 4.5)) ?? row[0];
   const hex = picked?.hex ?? '#FFFFFF';

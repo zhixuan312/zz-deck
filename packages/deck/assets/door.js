@@ -29,42 +29,15 @@ function doorLogoSrc(img){
     im.onload=()=>res(im);im.onerror=()=>res(null);im.src=src;
   });
 }
-function doorColourHex(bg){
-  const m=/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+\s*([\d.]+))?/.exec(bg||'');
-  if(!m)return null;
-  if(m[4]!==undefined&&Number(m[4])===0)return null;
-  return '#'+[m[1],m[2],m[3]].map(n=>Math.max(0,Math.min(255,Math.round(Number(n)))).toString(16).padStart(2,'0')).join('');
-}
-// A variant their own file places directly on a ground (no plate or shape of another colour under it) holds on that ground.
-function doorLogoDirect(img,ground){
-  const src=img&&(img.currentSrc||img.src);if(!src||!ground)return false;
-  const goal=ground.toLowerCase();
-  for(const slide of document.querySelectorAll('.slide')){
-    const cs=getComputedStyle(slide);
-    if(cs.backgroundImage&&cs.backgroundImage!=='none')continue;
-    const base=doorColourHex(cs.backgroundColor);if(!base)continue;
-    for(const logo of slide.querySelectorAll('.tpl-logo')){
-      const im=logo.querySelector('img');if(!im)continue;
-      if((im.currentSrc||im.src)!==src)continue;
-      if(logo.classList.contains('tpl-logo-plate'))continue;
-      const before=getComputedStyle(logo,'::before');
-      if(before&&before.content&&before.content!=='none'&&before.content!=='normal'&&doorColourHex(before.backgroundColor))continue;
-      const lr=logo.getBoundingClientRect();if(lr.width<=0||lr.height<=0)continue;
-      const cx=lr.left+lr.width/2,cy=lr.top+lr.height/2;
-      let under=base,blocked=false;
-      for(const sh of slide.querySelectorAll('.tpl-shape,.tpl-picture')){
-        const r=sh.getBoundingClientRect();if(r.width<=0||r.height<=0)continue;
-        if(cx<r.left||cx>r.right||cy<r.top||cy>r.bottom)continue;
-        const scs=getComputedStyle(sh);
-        if(sh.classList.contains('tpl-picture')||(scs.backgroundImage&&scs.backgroundImage!=='none')||/gradient/.test(scs.backgroundColor)){blocked=true;break}
-        const sc=doorColourHex(scs.backgroundColor);
-        if(sc)under=sc;
-      }
-      if(blocked)continue;
-      if(under.toLowerCase()===goal)return true;
-    }
+let doorDirectLogos=null;
+// A variant their own file places directly on a frame kind's ground holds on that ground, whatever slides a deck holds.
+function doorLogoDirect(key,ground){
+  const goal=String(ground||'').toLowerCase();if(!goal)return false;
+  if(doorDirectLogos===null){
+    try{const el=document.getElementById('zz-template-logos');doorDirectLogos=el?(JSON.parse(el.textContent||'{}').direct||{}):{}}catch{doorDirectLogos={}}
   }
-  return false;
+  if(key)return (doorDirectLogos[key]||[]).includes(goal);
+  return ['light','dark'].some(k=>(doorDirectLogos[k]||[]).includes(goal));
 }
 function doorLogoScore(img,ground){
   if(!img||!ground)return Promise.resolve(null);
@@ -98,13 +71,13 @@ function dressDoorLogo(sign,door,ground){
   const li=lw?$('img',lw):null,di=dw?$('img',dw):null,single=(!lw&&!dw)?$('img',sign):null;
   const plateGround=(()=>{const raw=(getComputedStyle(document.documentElement).getPropertyValue('--door-plate-ground')||'').trim();const m=/^#([0-9a-f]{6})/i.exec(raw);return m?'#'+m[1]:ground})();
   if(single){
-    if(doorLogoDirect(single,ground))return;
+    if(doorLogoDirect(null,ground))return;
     doorLogoScore(single,ground).then(score=>{if(score===null||score<1.25)sign.classList.add('plate')});
     return;
   }
   if(!li&&!di)return;
-  const lDirect=doorLogoDirect(li,ground),dDirect=doorLogoDirect(di,ground);
-  const lPlateDirect=doorLogoDirect(li,plateGround),dPlateDirect=doorLogoDirect(di,plateGround);
+  const lDirect=doorLogoDirect('light',ground),dDirect=doorLogoDirect('dark',ground);
+  const lPlateDirect=doorLogoDirect('light',plateGround),dPlateDirect=doorLogoDirect('dark',plateGround);
   Promise.all([doorLogoScore(li,ground),doorLogoScore(di,ground),doorLogoScore(li,plateGround),doorLogoScore(di,plateGround)]).then(([ls,ds,lps,dps])=>{
     const lHolds=lDirect||(ls!==null&&ls>=1.25),dHolds=dDirect||(ds!==null&&ds>=1.25);
     let dark;
