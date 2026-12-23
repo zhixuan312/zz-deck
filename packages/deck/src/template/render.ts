@@ -26,6 +26,52 @@ function colourContrast(a: string, b: string): number {
   const x = colourLuminance(a), y = colourLuminance(b);
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
+// Derived figure colours are mixed only between one of their colours and the ground it stands on.
+function hexToRgb(hex: string): [number, number, number] {
+  const h = hex.replace('#', '').slice(0, 6);
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+}
+function rgbToHex(rgb: number[]): string {
+  return '#' + rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+}
+function mixHex(a: string, b: string, t: number): string {
+  const ra = hexToRgb(a), rb = hexToRgb(b);
+  return rgbToHex(ra.map((v, i) => v * t + rb[i]! * (1 - t)));
+}
+// Mix colour a into b until it stands at least target contrast from b.
+function mixToContrast(a: string, b: string, target: number): string {
+  const full = colourContrast(a, b);
+  if (!(target > 1) || !Number.isFinite(full)) return b;
+  if (full + 1e-9 <= target) return a;
+  let lo = 0, hi = 1;
+  for (let k = 0; k < 45; k++) {
+    const mid = (lo + hi) / 2;
+    if (colourContrast(mixHex(a, b, mid), b) < target) lo = mid; else hi = mid;
+  }
+  let t = hi, out = rgbToHex(hexToRgb(mixHex(a, b, t)));
+  for (let k = 0; k < 12 && colourContrast(out, b) + 1e-9 < target; k++) {
+    t = Math.min(1, t + 0.004);
+    out = rgbToHex(hexToRgb(mixHex(a, b, t)));
+  }
+  return out;
+}
+// Mix colour a into b to reach a target relative luminance between the two.
+function mixToLuminance(a: string, b: string, targetL: number): string {
+  const la = colourLuminance(a), lb = colourLuminance(b);
+  if (targetL <= Math.min(la, lb) + 1e-9) return la < lb ? a : b;
+  if (targetL >= Math.max(la, lb) - 1e-9) return la > lb ? a : b;
+  let lo = 0, hi = 1;
+  for (let k = 0; k < 50; k++) {
+    const mid = (lo + hi) / 2;
+    const l = colourLuminance(mixHex(a, b, mid));
+    if (la > lb ? l < targetL : l > targetL) lo = mid; else hi = mid;
+  }
+  return rgbToHex(hexToRgb(mixHex(a, b, (lo + hi) / 2)));
+}
+function targetLuminanceForContrast(ground: string, mark: string, ratio: number): number {
+  const lg = colourLuminance(ground), lm = colourLuminance(mark);
+  return lm > lg ? ratio * (lg + 0.05) - 0.05 : (lg + 0.05) / ratio - 0.05;
+}
 
 function colourHexOf(m: MaterialJson, v: string): string | null {
   if (v.startsWith('#')) return isHexColour(v) ? v : null;
@@ -331,6 +377,71 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
       }
       rules.push(`.fig text.p${i + 1},.fig text.p${i + 1}.l{fill:${text}}`);
     });
+  }
+
+  // In a learned look one chosen mark, a timeline dot, a heat grid and share pieces keep their company's own colours:
+  // the chosen mark keeps their first chart series (or the chart mark their file measured), the other marks mix it
+  // only with the ground, and a heat grid or a share bar without four chart colours of theirs steps its main colour
+  // between the ground and the chosen colour.
+  if (learned) {
+    const contentGround = f.kinds.content ? colourHexOf(m, f.kinds.content.ground.value) : null;
+    if (contentGround) {
+      const readParts = ['part-1', 'part-2', 'part-3', 'part-4'].some((k) => m.colors[k]?.from === 'read');
+      const partNames = ['part-1', 'part-2', 'part-3', 'part-4'];
+      const palette = m.theme ? (readParts ? partNames : ['accent', 'deep', 'mid', 'pale']) : partNames;
+      const figMainColor = p.figureMain.color;
+      const figMainHex = colourHexOf(m, figMainColor.value);
+      const mainFromFile = figMainColor.from === 'read' || figMainColor.from === 'measured';
+      // A chart their file draws with one mark in another colour keeps that mark and its other colour.
+      const keepFromFile = !m.theme && mainFromFile && figMainHex !== null;
+      let markHex = keepFromFile ? figMainHex : null;
+      if (!markHex) {
+        const firstHex = m.theme
+          ? colourHexOf(m, readParts ? 'part-1' : 'accent')
+          : (figMainHex ?? colourHexOf(m, 'part-1') ?? colourHexOf(m, 'accent'));
+        const groundInk = colourHexOf(m, m.textPairs.content?.body.color.value ?? m.textPairs.cover?.body.color.value ?? 'ink') ?? colourHexOf(m, 'ink');
+        const candidates = [firstHex, colourHexOf(m, 'accent'), groundInk, colourHexOf(m, 'ink')];
+        const held = candidates.find((h) => h && colourContrast(h, contentGround) + 1e-9 >= 3);
+        markHex = held ?? candidates.find((h) => h !== null) ?? contentGround;
+      }
+      const mark = markHex;
+      const maxContrast = colourContrast(mark, contentGround);
+      const other = keepFromFile
+        ? (colourHexOf(m, 'mid') ?? mark)
+        : mixToContrast(mark, contentGround, Math.min(2, Math.sqrt(1.5 * maxContrast / 1.6)));
+      rules.push(`:root{--fig-mark:${cssColor(mark)};--fig-other:${cssColor(other)}}`);
+      // Single-series columns and bars: the chosen bar keeps their first chart series, the others take it mixed with the ground.
+      rules.push(`.fig[data-fig="columns"] .deep.s1,.fig[data-fig="bars"] .deep.s1{fill:var(--fig-mark)}`);
+      rules.push(`.fig[data-fig="columns"]:has(.deep.s1) .mid.s1,.fig[data-fig="bars"]:has(.deep.s1) .mid.s1{fill:var(--fig-other)}`);
+      // Heat grid: six steps from just above the ground to the chosen mark, evenly spaced in contrast.
+      const minContrast = 1.3;
+      const heat: string[] = [];
+      for (let k = 0; k < 5; k++) {
+        const ck = minContrast * Math.pow(maxContrast / minContrast, k / 5);
+        heat.push(mixToLuminance(mark, contentGround, targetLuminanceForContrast(contentGround, mark, ck)));
+      }
+      heat.push(mark);
+      rules.push(`:root{${heat.map((h, i) => `--fig-heat-${i}:${cssColor(h)}`).join(';')}}`);
+      // Share pieces: when their file gives no four chart colours that hold on the ground, or a piece is a colour of ours,
+      // four steps of the chosen colour from the lightest visible step to the chosen colour itself.
+      const partOurs = partNames.some((k) => m.colors[k]?.from === 'ours');
+      const theirFour = palette.every((name) => {
+        const c = m.colors[name];
+        if (!c || (c.from !== 'read' && c.from !== 'measured')) return false;
+        const h = colourHexOf(m, name);
+        return Boolean(h && colourContrast(h, contentGround) + 1e-9 >= 1.25);
+      });
+      if (!theirFour || partOurs) {
+        const shares: string[] = [];
+        for (let j = 0; j < 3; j++) {
+          const cj = minContrast * Math.pow(maxContrast / minContrast, j / 3);
+          shares.push(mixToLuminance(mark, contentGround, targetLuminanceForContrast(contentGround, mark, cj)));
+        }
+        shares.push(mark);
+        rules.push(`:root{${shares.map((h, i) => `--fig-share-${i + 1}:${cssColor(h)}`).join(';')}}`);
+        rules.push(`.fig .part-1{fill:var(--fig-share-1)}.fig .part-2{fill:var(--fig-share-2)}.fig .part-3{fill:var(--fig-share-3)}.fig .part-4{fill:var(--fig-share-4)}`);
+      }
+    }
   }
 
   // Material names that drive figure drawing.

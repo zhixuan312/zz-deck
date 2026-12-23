@@ -158,6 +158,7 @@ p{text-wrap:pretty}
 .table--fill tbody tr:last-child :is(th,td){border-bottom:0}
 .tag{display:inline-block;padding:3px 14px;border-radius:var(--corner-pill);font-size:var(--t1);font-weight:500;line-height:1.5;background:var(--mist);color:var(--deep);white-space:nowrap}
 .tag--on{background:var(--key-ground);color:var(--key-ink)}
+html.tpl-frame .slide .stage .table .tag--on,html.tpl-frame .slide .stage .table .on .tag{box-shadow:inset 0 0 0 1.5px var(--body)}
 .tag--open{background:none;box-shadow:inset 0 0 0 1.5px var(--mid);color:var(--ink)}
 
 /* 7. Matrices, layers and rings. A two by two is drawn by its two axes: four open corners, and a tile only on the one to act on. */
@@ -215,6 +216,8 @@ p{text-wrap:pretty}
 .fig :is(.part-1,.part-2,.part-3,.part-4){stroke:var(--part-line);stroke-width:2}
 .fig .part-1{fill:var(--part-1)}.fig .part-2{fill:var(--part-2)}
 .fig .part-3{fill:var(--part-3)}.fig .part-4{fill:var(--part-4)}
+/* In a learned look the gap between share pieces shows the ground, with no outline; the key dots carry their piece's colour. */
+html.tpl-frame .fig :is(.part-1,.part-2,.part-3,.part-4){stroke:none;stroke-width:0}
 
 /* 9. A drawn interface, for screens that are not ready to photograph */
 .app{border-radius:var(--r1);background:var(--white);box-shadow:0 0 0 1.5px var(--hair),0 18px 44px var(--shadow-app);display:grid;grid-template-rows:64px minmax(0,1fr);overflow:hidden;min-height:0;position:relative;corner-shape:squircle;color:var(--ink)}
@@ -246,6 +249,11 @@ p{text-wrap:pretty}
 .timeline>div:first-child::before{background:linear-gradient(transparent 50%,var(--mid) 50%)}.timeline>div:last-child::before{background:linear-gradient(var(--mid) 50%,transparent 50%)}
 .timeline>div::after{content:"";grid-column:2;grid-row:1;place-self:center;width:24px;height:24px;border-radius:var(--corner-circle);background:var(--mid);box-shadow:0 0 0 8px var(--bg)}
 .timeline>.on::after{width:36px;height:36px;background:var(--deep)}
+html.tpl-frame .timeline>div::before{background:var(--fig-other,var(--mid))}
+html.tpl-frame .timeline>div:first-child::before{background:linear-gradient(transparent 50%,var(--fig-other,var(--mid)) 50%)}
+html.tpl-frame .timeline>div:last-child::before{background:linear-gradient(var(--fig-other,var(--mid)) 50%,transparent 50%)}
+html.tpl-frame .timeline>div::after{background:var(--fig-other,var(--mid))}
+html.tpl-frame .timeline>.on::after{background:var(--fig-mark,var(--deep))}
 .timeline .when{grid-column:1;grid-row:1;justify-self:end;font-size:var(--t3);font-weight:500}
 .timeline>.on :is(.when,h3){color:var(--em);font-weight:600}
 .key{display:flex;align-items:center;gap:14px}.key i{width:54px;height:0;border-top:5px solid var(--deep);border-radius:var(--corner-small)}.key--dash i{border-top:5px dotted var(--mid);border-radius:0}

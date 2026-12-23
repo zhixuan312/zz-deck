@@ -111,13 +111,22 @@ function cell(v,max,x,y,w,h,show,unit,peak){
   if(v<0)throw Error('Use bars for signed values.');
   const level=v==null?-1:Math.max(0,Math.min(5,Math.round(5*v/(max||1)))),c=peak&&v>0&&v===max?'vv':'v';
   const tplCell=inTpl();
-  const cellFill=level<0?'var(--white)':(tplCell?'var(--whisper)':`color-mix(in oklab,var(--part-line) ${level*20}%,var(--whisper))`);
-  const cellOpacity=tplCell&&level>=0?`;fill-opacity:${Math.min(1,0.35+level*0.13).toFixed(2)}`:'';
+  const heatVar=tplCell&&level>=0&&varRgb('--fig-heat-'+level)?`var(--fig-heat-${level})`:null;
+  const cellFill=level<0?'var(--white)':(heatVar||(tplCell?'var(--whisper)':`color-mix(in oklab,var(--part-line) ${level*20}%,var(--whisper))`));
+  const cellOpacity=tplCell&&!heatVar&&level>=0?`;fill-opacity:${Math.min(1,0.35+level*0.13).toFixed(2)}`:'';
   let s=`<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" rx="${RB*CF}" style="fill:${cellFill}${cellOpacity}"/>`;
   if(show){const label=v==null?'\u2014':num(v,unit),cx=x+w/2,cy=y+h/2;
-    const onPlate=(level<0||level>=4)&&inTpl();
-    if(level>=4){const pw=width(label,c)+(peak?20:12),ph=lead(c)+(peak?10:-2);s+=rect(cx-pw/2,cy-ph/2,pw,ph,RB,'plate')}
-    s+=mid(cx,cy,label,onPlate?c+' g-ink':c,'middle')}
+    let plate=level>=4,cls=c;
+    if(heatVar){
+      const fill=varRgb('--fig-heat-'+level),ink=varRgb('--ink'),light=varRgb('--on-deep');
+      if(fill&&ink&&light){
+        const ci=contrastRgb(ink,fill),cl=contrastRgb(light,fill);
+        if(Math.max(ci,cl)>=MIN_CONTRAST){plate=false;cls=c+(ci>=cl?' g-ink':' g-light')}
+        else {plate=true;cls=c+' g-ink'}
+      } else if(tplCell) cls=plate?c+' g-ink':c;
+    } else if(tplCell) cls=(level<0||level>=4)?c+' g-ink':c;
+    if(plate){const pw=width(label,c)+(peak?20:12),ph=lead(c)+(peak?10:-2);s+=rect(cx-pw/2,cy-ph/2,pw,ph,RB,'plate')}
+    s+=mid(cx,cy,label,cls,'middle')}
   return s;
 }
 
@@ -176,7 +185,7 @@ grouped(d,W,H){
 stacked(d,W,H){
   const n=d.items.length,lw=Math.max(...d.items.map(i=>width(i[0],'s')))+32,band=H/n,h=Math.min(band*.78,144),pw=W-lw;let s='';
   const tpl=inTpl(),maxParts=Math.max(...d.items.map(i=>i[1].length),0),picks=[];
-  if(tpl)for(let j=0;j<maxParts;j++)picks.push(onFillPick(varRgb('--fig-part-'+(j+1))?'--fig-part-'+(j+1):'--part-'+(j+1)));
+  if(tpl)for(let j=0;j<maxParts;j++)picks.push(onFillPick(varRgb('--fig-share-'+(j+1))?'--fig-share-'+(j+1):varRgb('--fig-part-'+(j+1))?'--fig-part-'+(j+1):'--part-'+(j+1)));
   const legend=tpl&&picks.some(x=>!x);
   if(legend){
     // A part that holds neither ink nor light keeps its colour; its name and value stand in a legend under the bar.
