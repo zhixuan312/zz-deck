@@ -49,6 +49,28 @@ function logoGroundHex(m: MaterialJson, k: FrameKind): string {
   }
   return ground;
 }
+// The ground where their own file places the logo directly, or null when a picture or a non-hex shape (an arc's gradient) is in between.
+function logoDirectGround(m: MaterialJson, k: FrameKind): string | null {
+  const base = colourHexOf(m, k.ground.value);
+  if (!base) return null;
+  const slot = k.logos[0]?.box;
+  if (!slot) return base;
+  const cx = slot[0] + slot[2] / 2, cy = slot[1] + slot[3] / 2;
+  const covers = (b: number[]): boolean => cx >= b[0]! && cx <= b[0]! + b[2]! && cy >= b[1]! && cy <= b[1]! + b[3]!;
+  let picture = false;
+  for (const p of k.pictures) if (covers(p.box.box)) { picture = true; break; }
+  let ground = base, panel = false;
+  for (const s of k.shapes) {
+    if (!covers(s.rect.box)) continue;
+    if (s.arc) return null;
+    const f = colourHexOf(m, s.fill.value);
+    if (!f) return null;
+    ground = f;
+    panel = true;
+  }
+  if (picture && !panel) return null;
+  return ground;
+}
 // Their logo keeps its face: choose the light or dark logo by the ground under its own slot, not by the kind's flag.
 function logoDarkFor(m: MaterialJson, k: FrameKind): boolean {
   return isDarkColour(logoGroundHex(m, k));
@@ -687,8 +709,8 @@ export function templateMetaTags(rt: ResolvedTemplate): string {
     if (!k?.logos?.length) continue;
     const kg = colourHexOf(rt.material, k.ground.value);
     if (!kg) continue;
-    const lg = logoGroundHex(rt.material, k);
-    if (lg.toLowerCase() !== kg.toLowerCase()) continue;
+    const lg = logoDirectGround(rt.material, k);
+    if (!lg || lg.toLowerCase() !== kg.toLowerCase()) continue;
     const key = isDarkColour(lg) ? 'dark' : 'light';
     if (rt.material.logos[key]?.from === 'read') {
       const h = lg.toLowerCase();

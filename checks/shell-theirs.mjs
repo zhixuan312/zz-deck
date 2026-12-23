@@ -8,6 +8,7 @@ import { applyAgentPass } from './agent-pass.mjs';
 import { logoMinContrast } from '../packages/deck/dist/template/media.js';
 import { readZip } from '../packages/deck/dist/template/zip.js';
 import { deriveShell } from '../packages/deck/dist/template/shell.js';
+import { frameHash } from '../packages/deck/dist/template/load.js';
 import { zip } from './samples/companies/lib/ooxml.mjs';
 
 const ROOT = process.cwd();
@@ -180,21 +181,25 @@ function shellChecks(id, look, templateDir) {
     const c = m.colors?.[v];
     return c ? hex6(c.value) : null;
   };
-  const kindLogoGround = (m, k) => {
-    let g = colourOf(m, k.ground?.value);
+  const kindDirectGround = (m, k) => {
+    const base = colourOf(m, k.ground?.value);
+    if (!base) return null;
     const slot = k.logos?.[0]?.box;
-    if (slot && Array.isArray(slot)) {
-      const cx = slot[0] + slot[2] / 2, cy = slot[1] + slot[3] / 2;
-      for (const sh of k.shapes || []) {
-        if (sh.arc) continue;
-        const b = sh.rect?.box;
-        if (!b) continue;
-        if (cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3]) {
-          const f = colourOf(m, sh.fill?.value);
-          if (f) g = f;
-        }
-      }
+    if (!slot || !Array.isArray(slot)) return base;
+    const cx = slot[0] + slot[2] / 2, cy = slot[1] + slot[3] / 2;
+    const covers = (b) => Array.isArray(b) && b.length >= 4 && cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3];
+    let picture = false;
+    for (const p of k.pictures || []) if (covers(p.box?.box)) { picture = true; break; }
+    let g = base, panel = false;
+    for (const sh of k.shapes || []) {
+      if (!covers(sh.rect?.box)) continue;
+      if (sh.arc) return null;
+      const f = colourOf(m, sh.fill?.value);
+      if (!f) return null;
+      g = f;
+      panel = true;
     }
+    if (picture && !panel) return null;
     return g;
   };
   const directOnGround = (key, on) => {
@@ -204,8 +209,8 @@ function shellChecks(id, look, templateDir) {
       if (!k?.logos?.length) continue;
       const kg = colourOf(look.material, k.ground?.value);
       if (!kg || kg !== on) continue;
-      const lg = kindLogoGround(look.material, k);
-      if (lg !== on) continue;
+      const lg = kindDirectGround(look.material, k);
+      if (!lg || lg !== on) continue;
       if ((lum(lg) < 0.3 ? 'dark' : 'light') === key) return true;
     }
     return false;
@@ -433,8 +438,9 @@ async function prepareDecks() {
 }
 
 // Fictional cases for faults the six samples do not reach: a dark theme whose bar blue must hold, a plate
-// whose logo variant must hold on the plate ground, a cover ground carrying two colours both over 4.5:1,
-// and a one-colour cover ground that must fall through to the next ground where two distinct colours hold.
+// whose logo variant must hold on the plate ground, a logo over a picture or under a gradient shape getting a
+// plate, a cover ground carrying two colours both over 4.5:1, and a one-colour cover ground that must fall
+// through to the next ground where two distinct colours hold.
 async function prepareProbes(looks) {
   const root = path.join(OUT, 'probes');
   fs.mkdirSync(root, { recursive: true });
@@ -466,8 +472,8 @@ async function prepareProbes(looks) {
       && contrast(hex6(bar.primaryGround.value), hex6(bar.primaryInk.value)) + 1e-9 >= 4.5,
       'probe dark theme: bar blue holds 4.5:1 on both the chosen and primary button grounds', JSON.stringify(bar.activeInk));
   }
+  const logoProbes = [];
   // 2. Plate: the Tarvenby look with two SVG logos whose wordmarks differ on the white plate ground.
-  let plateDeck = null;
   {
     const dir = path.join(root, 'plate-logo');
     fs.rmSync(dir, { recursive: true, force: true });
@@ -501,9 +507,92 @@ async function prepareProbes(looks) {
     must(['deck', 'build', path.join(ROOT, 'checks/samples/sample-set', 'en-US', 'slides.html'),
       '--doc', path.join(ROOT, 'checks/samples/sample-set', 'en-US', 'article.md'),
       '--lang', 'en-US', '--template', template, '--out', deck]);
-    plateDeck = { id: 'probe plate', deck, info };
+    logoProbes.push({ id: 'probe plate', deck, info });
   }
-  // 3. Opening ground: cover ground #FFFFFF carries ink #111111 and deep #0A2A66, both over 4.5:1; section is #3A6AD0.
+  // 3. Picture over the cover logo: a full-bleed light picture sits over the slot with no shape over it; the ink logo
+  //    must not be counted as direct on the ink ground, so it gets a plate and stays visible.
+  {
+    const dir = path.join(root, 'picture-logo');
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    const template = path.join(dir, 'template');
+    fs.cpSync(looks.tarvenby.template, template, { recursive: true });
+    const lookFile = path.join(template, 'look.json');
+    const look = JSON.parse(fs.readFileSync(lookFile, 'utf8'));
+    const ink = String(look.material.colors.ink?.value || '#0E1F33');
+    const picDir = path.join(template, 'pictures');
+    fs.mkdirSync(picDir, { recursive: true });
+    const logoFile = 'pictures/logo-ink.svg';
+    const picFile = 'pictures/light-picture.svg';
+    fs.writeFileSync(path.join(template, logoFile), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80"><rect width="240" height="80" fill="${ink}"/></svg>\n`);
+    fs.writeFileSync(path.join(template, picFile), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 810"><rect width="1440" height="810" fill="#FFFFFF"/></svg>\n');
+    look.material.logos.light = { value: { kind: 'img', file: logoFile }, from: 'read' };
+    look.material.logos.dark = { value: { kind: 'img', file: logoFile }, from: 'read' };
+    const cover = look.frame.kinds.cover;
+    cover.pictures = [{ file: { value: picFile, from: 'read' }, box: { box: [0, 0, 1440, 810], from: 'read' } }];
+    cover.shapes = [];
+    for (const kind of ['closing', 'dark', 'section']) look.frame.kinds[kind].logos = [];
+    look.frame.kinds.section.ground = { value: 'ink', from: 'read' };
+    look.frame.kinds.content.ground = { value: 'white', from: 'read' };
+    look.source.frameHash = frameHash(look.frame);
+    look.source.fingerprint = {};
+    look.source.sealed = { by: '', at: '' };
+    fs.writeFileSync(lookFile, JSON.stringify(look, null, 2) + '\n');
+    must(['template', 'seal', template, '--by', 'zz-deck', '--at', '2026-12-22T00:00:00.000Z']);
+    const checked = must(['template', 'check', template]);
+    if (!/passes check/.test(checked)) throw new Error(`probe picture logo: template check did not pass\n${checked}`);
+    const info = shellChecks('probe picture logo', look, template);
+    ok(hex6(info.ground) === '#0e1f33', 'probe picture logo: opening ground is ink', info.ground);
+    ok(info.expectedPlate, 'probe picture logo: a logo over a picture is not counted as direct and gets a plate', JSON.stringify(info));
+    const deck = path.join(dir, 'en-US.html');
+    must(['deck', 'build', path.join(ROOT, 'checks/samples/sample-set', 'en-US', 'slides.html'),
+      '--doc', path.join(ROOT, 'checks/samples/sample-set', 'en-US', 'article.md'),
+      '--lang', 'en-US', '--template', template, '--out', deck]);
+    logoProbes.push({ id: 'probe picture logo', deck, info });
+  }
+  // 4. Gradient shape over the cover logo: an arc shape (drawn as a conic gradient) covers the slot; no direct placement.
+  {
+    const dir = path.join(root, 'gradient-logo');
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    const template = path.join(dir, 'template');
+    fs.cpSync(looks.tarvenby.template, template, { recursive: true });
+    const lookFile = path.join(template, 'look.json');
+    const look = JSON.parse(fs.readFileSync(lookFile, 'utf8'));
+    const ink = String(look.material.colors.ink?.value || '#0E1F33');
+    const picDir = path.join(template, 'pictures');
+    fs.mkdirSync(picDir, { recursive: true });
+    const logoFile = 'pictures/logo-ink.svg';
+    fs.writeFileSync(path.join(template, logoFile), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80"><rect width="240" height="80" fill="${ink}"/></svg>\n`);
+    look.material.logos.light = { value: { kind: 'img', file: logoFile }, from: 'read' };
+    look.material.logos.dark = { value: { kind: 'img', file: logoFile }, from: 'read' };
+    const cover = look.frame.kinds.cover;
+    cover.pictures = [];
+    cover.shapes = [{
+      rect: { box: [0, 0, 300, 200], from: 'read' },
+      fill: { value: 'accent', from: 'read' },
+      arc: { from: { value: 0, from: 'read' }, to: { value: 180, from: 'read' }, weight: { value: 8, from: 'read' } },
+    }];
+    for (const kind of ['closing', 'dark', 'section']) look.frame.kinds[kind].logos = [];
+    look.frame.kinds.section.ground = { value: 'ink', from: 'read' };
+    look.frame.kinds.content.ground = { value: 'white', from: 'read' };
+    look.source.frameHash = frameHash(look.frame);
+    look.source.fingerprint = {};
+    look.source.sealed = { by: '', at: '' };
+    fs.writeFileSync(lookFile, JSON.stringify(look, null, 2) + '\n');
+    must(['template', 'seal', template, '--by', 'zz-deck', '--at', '2026-12-22T00:00:00.000Z']);
+    const checked = must(['template', 'check', template]);
+    if (!/passes check/.test(checked)) throw new Error(`probe gradient logo: template check did not pass\n${checked}`);
+    const info = shellChecks('probe gradient logo', look, template);
+    ok(hex6(info.ground) === '#0e1f33', 'probe gradient logo: opening ground is ink', info.ground);
+    ok(info.expectedPlate, 'probe gradient logo: a logo under a gradient shape is not counted as direct and gets a plate', JSON.stringify(info));
+    const deck = path.join(dir, 'en-US.html');
+    must(['deck', 'build', path.join(ROOT, 'checks/samples/sample-set', 'en-US', 'slides.html'),
+      '--doc', path.join(ROOT, 'checks/samples/sample-set', 'en-US', 'article.md'),
+      '--lang', 'en-US', '--template', template, '--out', deck]);
+    logoProbes.push({ id: 'probe gradient logo', deck, info });
+  }
+  // 5. Opening ground: cover ground #FFFFFF carries ink #111111 and deep #0A2A66, both over 4.5:1; section is #3A6AD0.
   {
     const mat = JSON.parse(JSON.stringify(GENERAL.material));
     const frame = JSON.parse(JSON.stringify(GENERAL.frame));
@@ -517,7 +606,7 @@ async function prepareProbes(looks) {
     ok(hex6(sh.door.ground.value) === '#ffffff',
       'probe opening ground: the cover ground is chosen when two colours both hold 4.5:1 and 3:1', `${sh.door.ground.value}`);
   }
-  // 4. One-colour cover: cover ground #B4B4B4 has only ink #111111 holding 4.5:1 (deep #646464 holds 2.85:1);
+  // 6. One-colour cover: cover ground #B4B4B4 has only ink #111111 holding 4.5:1 (deep #646464 holds 2.85:1);
   //    the next ground, section #B9B9B9, has ink #111111 at 9.62:1 and deep #646464 at 3.02:1.
   {
     const mat = JSON.parse(JSON.stringify(GENERAL.material));
@@ -530,7 +619,7 @@ async function prepareProbes(looks) {
     ok(hex6(sh.door.ground.value) === '#b9b9b9',
       'probe opening ground: one colour holding on the cover falls through to the section ground where two hold', `${sh.door.ground.value}`);
   }
-  return plateDeck;
+  return logoProbes;
 }
 
 async function auditOpeningLogo(browser, probe) {
@@ -562,7 +651,7 @@ async function auditOpeningLogo(browser, probe) {
   if (logo && logo.imgs.length === 1) {
     const img = logo.imgs[0];
     ok(logo.plate === probe.info.expectedPlate, `${probe.id}: plate is ${probe.info.expectedPlate ? 'shown when neither variant holds' : 'absent when a variant holds'}`, `got ${logo.plate}`);
-    ok(img.variant === probe.info.expectedVariant, `${probe.id}: opening logo shows the ${probe.info.expectedVariant} variant for its ground`, `got ${img.variant} want ${probe.info.expectedVariant}`);
+    if (!probe.info.sameLogos) ok(img.variant === probe.info.expectedVariant, `${probe.id}: opening logo shows the ${probe.info.expectedVariant} variant for its ground`, `got ${img.variant} want ${probe.info.expectedVariant}`);
     if (logo.plate) {
       ok(logo.bgAlpha > 0.9, `${probe.id}: plate has its ground`, logo.bg);
       const pad = img.h / 4;
@@ -737,7 +826,7 @@ async function makeSheet(shots) {
 }
 
 const looks = await prepareDecks();
-const probePlate = await prepareProbes(looks);
+const probeLogos = await prepareProbes(looks);
 const shotsDir = path.join(OUT, 'shots');
 fs.mkdirSync(shotsDir, { recursive: true });
 const browser = await pw.chromium.launch();
@@ -755,7 +844,7 @@ try {
       await auditDeck(browser, id, lang, deck, info, shots);
     }
   }
-  await auditOpeningLogo(browser, probePlate);
+  for (const probe of probeLogos) await auditOpeningLogo(browser, probe);
   // The same opening logo plate and variant for Brimmel whatever slides the deck holds (here: none of its four part-* chapters).
   await auditOpeningLogo(browser, { id: 'brimmel without part slides', deck: looks.brimmel.noPartsDeck, info: looks.brimmel.shell });
 } finally {
