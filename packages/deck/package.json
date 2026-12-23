@@ -1,6 +1,6 @@
 {
   "name": "zz-deck",
-  "version": "3.0.0-dev",
+  "version": "3.0.0",
   "description": "Create a standalone offline HTML presentation with its whole document behind it.",
   "license": "MIT",
   "type": "module",

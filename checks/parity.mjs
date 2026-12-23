@@ -19,7 +19,7 @@
 //    `npx zz-deck deck start` -> `npx zz-deck start`, and likewise outline, draft, build and check;
 //    `npx zz-deck layouts` -> `npx zz-deck list` (the old show's failure hint names list), except the draft hint
 //    `with npx zz-deck layouts.` -> `with show.`, because that old hint pointed at show. Nothing wider is replaced.
-// 5. Version stamps: the reference (2.5.1) and the new package (3.0.0-dev, read from packages/deck/package.json) each
+// 5. Version stamps: the reference (2.5.1) and the new package (read from packages/deck/package.json) each
 //    stamp their own version in three places parity compares: the chassis comment, the deck manifest `"version"` and
 //    SKILL.md's `Version <version>.`. Only those exact stamped strings become <VERSION>.
 // 6. Viewer files for WORDS: the viewer's copied-in CSS and scripts (deck.js, door.js, remarks.js, forms.js,
@@ -424,7 +424,7 @@ try {
   {
     const slides = path.join(newWork, 'talk.en-US', 'slides.html');
     for (const flag of ['--brand', '--product']) {
-      const arg = flag === '--brand' ? path.join(ROOT_NEW, 'brand.json') : 'wish';
+      const arg = flag === '--brand' ? path.join(ROOT_NEW, 'brand.json') : 'sample';
       const r = run(NEW_BUILD[0], [NEW_BUILD[1], 'deck', 'build', slides, flag, arg, '--out', path.join(ROOT_NEW, 'refused.html')], ROOT_NEW);
       same(`new: ${flag} is refused`, r.status !== 0 && (`${r.stdout}\n${r.stderr}`).includes(`unrecognized arguments: ${flag}`));
     }

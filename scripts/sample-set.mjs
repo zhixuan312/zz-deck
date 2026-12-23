@@ -449,6 +449,26 @@ try {
     }
   }
 
+  // Count only what the reader sees, through the package's own document reader: its rendered HTML holds the
+  // headings, paragraphs, list items, table cells, quotes, captions and code, with marks, link targets, picture
+  // paths, figure data and front matter gone. Block boundaries become spaces so neighbouring cells stay apart.
+  const pkgFile = (name) => pathToFileURL(path.join(PROJECT, 'node_modules/zz-deck/dist', name)).href;
+  const { Document } = await import(pkgFile('markdown.js'));
+  const { htmlUnescape, splitWhitespace } = await import(pkgFile('py.js'));
+  const readerText = (file) => {
+    const doc = new Document(file);
+    if (doc.errors.length) throw new Error(`${path.basename(file)}: ${doc.errors.join('; ')}`);
+    let html = doc.html
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<!--[\s\S]*?-->/g, ' ');
+    html = html.replace(/<\/?(?:p|h[1-6]|li|ul|ol|table|thead|tbody|tr|td|th|blockquote|div|figure|figcaption|pre|dl|dt|dd|br|hr)\b[^>]*>/gi, ' ');
+    return htmlUnescape(html.replace(/<[^>]*>/g, ''));
+  };
+  const articleCount = (file, lang) => {
+    const text = readerText(file);
+    if (lang === 'en-US') return splitWhitespace(text).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+    return [...text].filter((c) => !/\s/.test(c)).length;
+  };
   const articleDir = path.join(OUT, 'article');
   fs.mkdirSync(articleDir, { recursive: true });
   const article = {};
@@ -456,10 +476,7 @@ try {
     const src = path.join(SAMPLE, lang, 'article.md');
     const dst = path.join(articleDir, `${lang}.md`);
     fs.copyFileSync(src, dst);
-    const text = fs.readFileSync(src, 'utf8');
-    const count = lang === 'en-US'
-      ? (text.trim().match(/\S+/g) ?? []).length
-      : [...text].filter((c) => !/\s/.test(c)).length;
+    const count = articleCount(src, lang);
     article[lang] = { file: rel(dst), count, unit: lang === 'en-US' ? 'words' : 'characters' };
   }
   const manifest = {
