@@ -39,6 +39,22 @@ function onFillPick(fillName){
   if(ci>=MIN_CONTRAST||cl>=MIN_CONTRAST)return ci>=cl?'g-ink':'g-light';
   return null;
 }
+/* In a learned look a number beside a mark takes that mark's own colour when it holds 4.5:1 on its ground,
+   and the ink when it does not. Our own look keeps the classes it draws with. */
+function markFillCss(markVar){
+  if(!inTpl()||!markVar)return '';
+  const docFig=HOST&&HOST.closest&&HOST.closest('.doc-fig');
+  const fill=varRgb(markVar),ground=docFig?(varRgb('--bg')||varRgb('--doc-figure-ground')):(varRgb('--fig-ground')||varRgb('--bg')),ink=varRgb('--body')||varRgb('--fg')||varRgb('--ink');
+  const good=fill&&ground&&contrastRgb(fill,ground)+1e-9>=MIN_CONTRAST;
+  return ` style="fill:${good?`var(${markVar})`:'var(--body,var(--fg))'}"`;
+}
+function markText(x,y,s,cls='',a='start',markVar=''){
+  return `<text x="${f(x)}" y="${f(y)}" class="${cls}" text-anchor="${a}"${markFillCss(markVar)}>${esc(clean(s))}</text>`;
+}
+function markMid(x,y,s,cls='',a='start',markVar=''){
+  return markText(x,y+sizeOf(cls)*.35,s,cls,a,markVar);
+}
+const hasSeriesCss=()=>Boolean(varRgb('--fig-part-1'));
 
 const width=(s,c='')=>{ctx.font=`${weightOf(c)} ${sizeOf(c)}px ${FF}`;return ctx.measureText(clean(s).replace(/\d/g,'0')).width};
 /* Words that need two lines are shared between them, so no line is left with one word or one character. */
@@ -136,6 +152,7 @@ columns(d,W,H){
   const band=W/d.items.length,w=Math.min(band*.56,154),max=axisMax(d,[...d.items.map(i=>i[1]),d.target?.value]);
   const c=fit(d.items.map(i=>i[0]),band-14),lab=d.items.map(i=>wrap(i[0],band-14,c)),foot=18+lead(c)*Math.max(...lab.map(l=>l.length)),top=d.target?94:58,ph=H-foot-top,y=v=>top+ph*(1-v/max);
   const vc=fit(d.items.filter(i=>i[1]!=null).map(i=>num(i[1],d.unit)),band-8,'v',1);
+  const anyOn=d.items.some(i=>i[2]);
   let s=line(0,top+ph,W,top+ph,'axis');
   d.items.forEach(([name,v,on],k)=>{
     const x=band*(k+.5),fill=(on?'deep':'mid')+' s1';
@@ -143,7 +160,7 @@ columns(d,W,H){
     if(v==null)s+=text(x,top+ph-18,d.none||missing,tone(c),'middle');
     else {
       s+=v===0?dot(x,y(0),fill):col(x-w/2,y(v),w,y(0)-y(v),fill);
-      s+=text(x,y(v)-(v?14:22),num(v,d.unit),on?(vc==='v'?'vv e':vc+' e'):vc,'middle');
+      s+=markText(x,y(v)-(v?14:22),num(v,d.unit),on?(vc==='v'?'vv e':vc+' e'):vc,'middle',on?'--fig-mark':anyOn?'--fig-other':hasSeriesCss()?'--fig-series-1':'--mid');
     }
     s+=lines(x,top+ph+sizeOf(c)+12,lab[k],tone(c,on),'middle');
   });
@@ -167,7 +184,7 @@ bars(d,W,H){
     if(v===0)s+=dot(origin,y,fill);
     else if(v<0)s+='<g transform="translate('+2*origin+' 0) scale(-1 1)">'+bar(origin,y-h/2,w,h,fill)+'</g>';
     else s+=bar(origin,y-h/2,w,h,fill);
-    s+=mid(origin+(v<0?-1:1)*(w+16),y,num(v,d.unit),on?'vv e':'v',v<0?'end':'start');
+    s+=markMid(origin+(v<0?-1:1)*(w+16),y,num(v,d.unit),on?'vv e':'v',v<0?'end':'start',on?'--fig-mark':items.some(i=>i[2])?'--fig-other':hasSeriesCss()?'--fig-series-1':'--mid');
   });
   return s;
 },
@@ -176,10 +193,11 @@ grouped(d,W,H){
   const c=fit(d.items.map(i=>i[0]),band-14),lab=d.items.map(i=>wrap(i[0],band-14,c)),foot=18+lead(c)*Math.max(...lab.map(l=>l.length)),top=92,ph=H-foot-top;
   const vc=fit(d.items.flatMap(i=>i[1]).filter(v=>v!=null).map(v=>num(v,d.unit)),w+g-4,'v',1);
   const fill=k=>(k===d.focus?'deep':['mid','pale'][(k-(k>d.focus?1:0))%2])+' s'+(k+1);
+  const mvar=j=>hasSeriesCss()?`--fig-series-${j+1}`:(j===d.focus?'--fig-main':(['mid','pale'][(j-(j>d.focus?1:0))%2]==='mid'?'--mid':'--pale'));
   let s='',lx=0;d.series.forEach((q,k)=>{s+=dot(lx+9,11,fill(k),9)+text(lx+28,17,q,k===d.focus?'l s':'l');lx+=width(q,'l s')+64});
   d.items.forEach((i,k)=>{const x0=band*k+(band-(w*m+g*(m-1)))/2;
     i[1].forEach((v,j)=>{const h=v==null?0:ph*v/max,x=x0+j*(w+g);if(v<0)throw Error('Use bars for signed values.');
-      s+=(v==null?'':v===0?dot(x+w/2,top+ph,fill(j)):col(x,top+ph-h,w,h,fill(j)))+text(x+w/2,top+ph-h-14,v==null?'—':num(v,d.unit),j===d.focus?vc+' e':has(vc,'l')?'l':'q','middle')});
+      s+=(v==null?'':v===0?dot(x+w/2,top+ph,fill(j)):col(x,top+ph-h,w,h,fill(j)))+markText(x+w/2,top+ph-h-14,v==null?'—':num(v,d.unit),j===d.focus?vc+' e':has(vc,'l')?'l':'q','middle',mvar(j))});
     s+=lines(band*(k+.5),top+ph+sizeOf(c)+12,lab[k],tone(c),'middle')});
   return s+line(0,top+ph,W,top+ph,'axis');
 },
@@ -223,7 +241,7 @@ waterfall(d,W,H){
   b.forEach((o,k)=>{const x=band*k+(band-w)/2,hi=Math.max(o.a,o.e),lo=Math.min(o.a,o.e),on=k===d.focus,fill=on?'deep':o.t?'mid':'pale';
     s+=o.t?col(x,y(hi),w,y(lo)-y(hi),fill):rect(x,y(hi),w,y(lo)-y(hi),RB,fill);
     if(k<n-1)s+=line(x+w,y(o.e),x+band,y(o.e),'grid');
-    s+=text(x+w/2,y(hi)-14,say(k),on?(vc==='v'?'vv e':vc+' e'):vc,'middle')+lines(x+w/2,top+ph+sizeOf(c)+12,lab[k],tone(c,on||o.t),'middle')});
+    s+=markText(x+w/2,y(hi)-14,say(k),on?(vc==='v'?'vv e':vc+' e'):vc,'middle',on?'--fig-main':o.t?'--mid':'--pale')+lines(x+w/2,top+ph+sizeOf(c)+12,lab[k],tone(c,on||o.t),'middle')});
   return s+line(0,top+ph,W,top+ph,'axis');
 },
 line(d,W,H,o={}){
@@ -246,14 +264,14 @@ line(d,W,H,o={}){
     });
     if(path)s+=`<path class="ln ${q.focus?'on':''} ${q.dash?'dash':''} s${k}" d="${path}"/>`+points;
     const end=q.values.at(-1);
-    ends.push({q,x:X(n-1)+22,y:end==null?top+ph/2:Y(end),end});
+    ends.push({q,x:X(n-1)+22,y:end==null?top+ph/2:Y(end),end,mvar:hasSeriesCss()?`--fig-series-${k}`:(q.focus?'--fig-main':'--mid')});
   }
   if(o.ends===false)return s;
   ends.sort((a,b)=>a.y-b.y);
   for(let i=ends.length-1;i>=0;i--)ends[i].y=Math.min(ends[i].y,i===ends.length-1?top+ph-18:ends[i+1].y-72);
   ends.forEach((e,i)=>{
     e.y=Math.max(e.y,i?ends[i-1].y+72:28);
-    s+=text(e.x,e.y+8,e.end==null?missing:num(e.end,d.unit),e.q.focus?'vv e':'v')+text(e.x,e.y+34,e.q.name,e.q.focus?'l s':'l');
+    s+=markText(e.x,e.y+8,e.end==null?missing:num(e.end,d.unit),e.q.focus?'vv e':'v','start',e.mvar)+text(e.x,e.y+34,e.q.name,e.q.focus?'l s':'l');
   });
   return s;
 },
@@ -262,7 +280,7 @@ scatter(d,W,H,o={}){
   d.y.ticks.forEach(t=>s+=line(lw,Y(t),lw+pw,Y(t),t?'grid':'axis')+mid(lw-14,Y(t),num(t),'l','end'));d.x.ticks.forEach(t=>s+=text(X(t),top+ph+30,num(t),'l','middle'));
   s+=text(lw+pw,H-4,d.x.label,'l','end')+text(0,18,d.y.label,'l');
   d.points.filter(p=>!p[3]).forEach(p=>{s+=dot(X(p[0]),Y(p[1]),'mid',10)});
-  d.points.filter(p=>p[3]).forEach(p=>{const r=X(p[0])>lw+pw*.7;s+=dot(X(p[0]),Y(p[1]),'deep',16)+mid(X(p[0])+(r?-30:30),Y(p[1]),p[2],'v e halo',r?'end':'start')});
+  d.points.filter(p=>p[3]).forEach(p=>{const r=X(p[0])>lw+pw*.7;s+=dot(X(p[0]),Y(p[1]),'deep',16)+markMid(X(p[0])+(r?-30:30),Y(p[1]),p[2],'v e halo',r?'end':'start','--fig-main')});
   return s;
 },
 /* The shape is the subject: where names at the reading size would take its room, they take the label size. */
@@ -292,7 +310,7 @@ dots(d,W,H){
 },
 funnel(d,W,H){
   const n=d.items.length,lw=Math.max(...d.items.map(i=>width(i[0],'s')))+36,rw=Math.max(...d.items.map(i=>width(num(i[1],d.unit),'vv')))+24,band=H/n,h=Math.min(band*.64,80),max=d.items[0][1];
-  return d.items.map((i,k)=>{const y=band*(k+.5),w=(W-lw-rw)*i[1]/max,on=k===d.focus;return mid(0,y,i[0],on?'s':'q')+bar(lw,y-h/2,w,h,on?'deep':'mid')+mid(lw+w+16,y,num(i[1],d.unit),on?'vv e':'v')}).join('');
+  return d.items.map((i,k)=>{const y=band*(k+.5),w=(W-lw-rw)*i[1]/max,on=k===d.focus;return mid(0,y,i[0],on?'s':'q')+bar(lw,y-h/2,w,h,on?'deep':'mid')+markMid(lw+w+16,y,num(i[1],d.unit),on?'vv e':'v','start',on?'--fig-main':'--mid')}).join('');
 },
 gantt(d,W,H){
   const lw=Math.max(...d.rows.map(r=>width(r[0],'s')))+40,top=48,foot=d.gates?44:0,n=d.cols.length,cw=(W-lw)/n,ch=(H-top-foot)/d.rows.length,h=Math.min(ch*.62,56);
@@ -397,7 +415,8 @@ function rows(items,W,o){
     if(v==null)s+=mid(0,cy,o.none||missing,'q');
     else{
       s+=v===0?dot(origin+(signed?0:7),cy,fill):v<0?`<g transform="translate(${f(2*origin)} 0) scale(-1 1)">${bar(origin,y,w,BAR,fill)}</g>`:bar(origin,y,w,BAR,fill);
-      s+=signed?mid(W,cy,say[k],on?'vv e':'v','end'):mid((v?w:14)+12,cy,say[k],(on?'vv e':'v')+' halo');
+      const mv=o.mvar?o.mvar(on):'';
+      s+=signed?markMid(W,cy,say[k],on?'vv e':'v','end',mv):markMid((v?w:14)+12,cy,say[k],(on?'vv e':'v')+' halo','start',mv);
     }
     y+=BAR+22});
   return [(signed?line(origin,top,origin,y-22,'axis'):'')+s,y-12,track];
@@ -406,21 +425,22 @@ const SIDE={r:'b',l:'t',t:'l',b:'r'};
 const D={
 columns(d,W){
   if(d.items.some(i=>i[1]<0))throw Error('Use bars for signed values.');
-  const max=axisMax(d,[...d.items.map(i=>i[1]),d.target?.value]),[s,h,track]=rows(d.items,W,{max,unit:d.unit,none:d.none,top:d.target?40:0,s1:true});
+  const anyOn=d.items.some(i=>i[2]),mvar=on=>on?'--fig-mark':anyOn?'--fig-other':hasSeriesCss()?'--fig-series-1':'--mid';
+  const max=axisMax(d,[...d.items.map(i=>i[1]),d.target?.value]),[s,h,track]=rows(d.items,W,{max,unit:d.unit,none:d.none,top:d.target?40:0,s1:true,mvar});
   // A reference value is a dotted line down the page behind the bars, named above them.
   return [(d.target?line(track*d.target.value/max,34,track*d.target.value/max,h,'axis dash')+line(1,12,37,12,'axis dash')+text(48,19,d.target.label,'l'):'')+s,h];
 },
-bars(d,W){const items=[...d.items].sort((a,b)=>(b[1]??-Infinity)-(a[1]??-Infinity));return rows(items,W,{max:axisMax(d,items.map(i=>i[1])),unit:d.unit,none:d.none,s1:true})},
-funnel(d,W){return rows(d.items.map((i,k)=>[i[0],i[1],k===d.focus]),W,{max:d.items[0][1],unit:d.unit})},
+bars(d,W){const items=[...d.items].sort((a,b)=>(b[1]??-Infinity)-(a[1]??-Infinity)),anyOn=items.some(i=>i[2]),mvar=on=>on?'--fig-mark':anyOn?'--fig-other':hasSeriesCss()?'--fig-series-1':'--mid';return rows(items,W,{max:axisMax(d,items.map(i=>i[1])),unit:d.unit,none:d.none,s1:true,mvar})},
+funnel(d,W){return rows(d.items.map((i,k)=>[i[0],i[1],k===d.focus]),W,{max:d.items[0][1],unit:d.unit,mvar:on=>on?'--fig-main':'--mid'})},
 grouped(d,W){
-  const max=axisMax(d,d.items.flatMap(i=>i[1])),fill=k=>(k===d.focus?'deep':['mid','pale'][(k-(k>d.focus?1:0))%2])+' s'+(k+1),h=20;let s='',y=0;
+  const max=axisMax(d,d.items.flatMap(i=>i[1])),fill=k=>(k===d.focus?'deep':['mid','pale'][(k-(k>d.focus?1:0))%2])+' s'+(k+1),radarFig=HOST&&HOST.dataset&&HOST.dataset.fig==='radar',mvar=j=>radarFig?`--fig-series-${j+1}`:hasSeriesCss()?`--fig-series-${j+1}`:(j===d.focus?'--fig-main':(['mid','pale'][(j-(j>d.focus?1:0))%2]==='mid'?'--mid':'--pale')),h=20;let s='',y=0;
   const vw=Math.max(...d.items.flatMap(i=>i[1]).map(v=>width(v==null?missing:num(v,d.unit),'v')))+14,track=W-vw;
   (d.series||[]).forEach((q,k)=>{s+=dot(9,y+12,fill(k),9)+text(28,y+19,q,k===d.focus?'l s':'l');y+=30});if(y)y+=14;
   d.items.forEach(i=>{const ls=wrap(i[0],W,'s');s+=lines(0,y+sizeOf('s'),ls,'s');y+=ls.length*lead('s')+6;
     i[1].forEach((v,j)=>{const cy=y+h/2,w=v==null?0:track*v/max;if(v<0)throw Error('Use bars for signed values.');
-      s+=v==null?mid(0,cy,d.none||missing,'l'):(v===0?dot(7,cy,fill(j)):bar(0,y,w,h,fill(j)))+mid((v?w:14)+12,cy,num(v,d.unit),j===d.focus?'v e':'q');y+=h+8});
+      s+=v==null?mid(0,cy,d.none||missing,'l'):(v===0?dot(7,cy,fill(j)):bar(0,y,w,h,fill(j)))+markMid((v?w:14)+12,cy,num(v,d.unit),j===d.focus?'v e':'q','start',mvar(j));y+=h+8});
     y+=18});
-  return [s,y-26];
+  return [s,y-14];
 },
 /* Two profiles are read axis by axis: the marked one over the one it is compared with. */
 radar(d,W){return D.grouped({items:d.axes.map((a,i)=>[a,d.series.map(q=>q.values[i])]),focus:d.series.findIndex(q=>q.focus),max:d.max},W)},
@@ -439,14 +459,14 @@ waterfall(d,W){
   b.forEach((o,k)=>{const on=k===d.focus,c=tone('',on||o.t),ls=wrap(d.items[k][0],W,c),hi=Math.max(o.a,o.e),lo=Math.min(o.a,o.e),fill=on?'deep':o.t?'mid':'pale';
     s+=lines(0,y+sizeOf(c),ls,c);y+=ls.length*lead(c)+6;
     if(was)s+=line(was[0],was[1],was[0],y,'grid');
-    s+=(o.t?bar(0,y,X(hi),BAR,fill):rect(X(lo),y,Math.max(4,X(hi)-X(lo)),BAR,RB,fill))+mid(X(hi)+12,y+BAR/2,say(k),on?'vv e':'v');
+    s+=(o.t?bar(0,y,X(hi),BAR,fill):rect(X(lo),y,Math.max(4,X(hi)-X(lo)),BAR,RB,fill))+markMid(X(hi)+12,y+BAR/2,say(k),on?'vv e':'v','start',on?'--fig-main':o.t?'--mid':'--pale');
     was=[Math.max(1,X(o.e)),y+BAR];y+=BAR+22});
   return [s,y-12];
 },
 line(d,W,o){
   let s='',y=0;o.says=true;
-  [...d.series].sort((a,b)=>Number(!!b.focus)-Number(!!a.focus)).forEach((q,k)=>{const end=q.values.at(-1),c=q.focus?'s':'q';
-    const h=q.focus?48:36;s+=dot(8,y+h/2,(q.focus?'deep':'mid')+' s'+(d.series.indexOf(q)+1),q.focus?8:6)+mid(26,y+h/2,q.name,c)+mid(W,y+h/2,end==null?missing:num(end,d.unit),q.focus?'vv e':'v','end');y+=h});
+  [...d.series].sort((a,b)=>Number(!!b.focus)-Number(!!a.focus)).forEach((q,k)=>{const end=q.values.at(-1),c=q.focus?'s':'q',idx=d.series.indexOf(q)+1,mv=hasSeriesCss()?`--fig-series-${idx}`:(q.focus?'--fig-main':'--mid');
+    const h=q.focus?48:36;s+=dot(8,y+h/2,(q.focus?'deep':'mid')+' s'+idx,q.focus?8:6)+mid(26,y+h/2,q.name,c)+markMid(W,y+h/2,end==null?missing:num(end,d.unit),q.focus?'vv e':'v','end',mv);y+=h});
   const H=Math.round(W*.58);return [s+`<g transform="translate(0 ${y+6})">${T.line(d,W,H,{ends:false})}</g>`,y+6+H];
 },
 scatter(d,W,o){const H=Math.round(W*.84);return [T.scatter(d,W,H,o),H]},
@@ -528,6 +548,16 @@ function draw(host,opt={}){
   try{const d=JSON.parse(src.textContent),type=host.dataset.fig;
     if(opt.down)[body,H]=D[type](d,W,o);
     else{if(!W||!H)throw new Error('the figure has no size to draw in');body=T[type](d,W,H,o)}
+    // In a learned look each key line beside a radar takes the colour and stroke of the line it names, by order.
+    if(type==='radar'&&inTpl()&&Array.isArray(d.series)){
+      const scope=host.closest('.split')||host.closest('.slide')||host.closest('#doc')||host.parentElement;
+      const keys=scope?[...scope.querySelectorAll('.key')].filter(k=>!k.closest('.fig')||k.closest('.fig')===host):[];
+      keys.slice(0,d.series.length).forEach((k,i)=>{
+        const line=k.querySelector('i');if(!line)return;
+        line.style.borderTopColor=`var(--fig-series-${i+1})`;
+        if(d.series[i]&&d.series[i].focus)delete k.dataset.zzKeyDash;else k.dataset.zzKeyDash='1';
+      });
+    }
     H=Math.ceil(H);host._says=!!o.says;
     const pic=`<svg role="img" aria-labelledby="${k}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"${screen?' class="screen"':''}><title id="${k}">${esc(host.getAttribute('aria-label')||'')}</title>${body}</svg>`;
     if(old)old.outerHTML=pic;else host.insertAdjacentHTML('beforeend',pic)}

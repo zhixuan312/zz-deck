@@ -655,27 +655,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     const inkH = hex6(resolveColour(m, 'ink')), lightH = hex6(resolveColour(m, 'on-deep'));
     if (mainH && inkH && lightH) rules.push(`${P} .fig text.w{fill:var(--${contrastHex(inkH, mainH) >= contrastHex(lightH, mainH) ? 'ink' : 'on-deep'})}`);
   }
-  // The kit's colour and grounds pages: words take ink or the light colour on each fill; when neither holds they stand below it on the page.
-  const directOn = (fillName: string): string | null => {
-    const fill = hex6(resolveColour(m, fillName)), inkHex = hex6(resolveColour(m, INK_NAME)), lightHex = hex6(resolveColour(m, LIGHT_NAME));
-    if (!fill || !inkHex || !lightHex) return null;
-    const ci = contrastHex(inkHex, fill), cl = contrastHex(lightHex, fill);
-    return ci >= TEXT_MIN || cl >= TEXT_MIN ? (ci >= cl ? INK_NAME : LIGHT_NAME) : null;
-  };
-  const colourSlide = `${NR} .slide:has(>.stage>.swatches>div>h3+p)`;
-  ['ink', 'deep', 'mid', 'pale', 'mist'].forEach((name, i) => {
-    const pick = directOn(name), v = `var(--${cssCustomName(name)})`, tag = `${colourSlide} .swatches>div:nth-child(${i + 1})`;
-    if (i === 0) rules.push(`${tag}{background:${v}!important;color:var(--${cssCustomName(pick ?? LIGHT_NAME)})!important}`);
-    else if (pick) rules.push(`${tag}{color:var(--${cssCustomName(pick)})!important}`);
-    else rules.push(`${tag}{background:linear-gradient(${v},${v}) top/100% 58% no-repeat!important;background-color:transparent!important;color:var(--body)!important}`);
-  });
-  const groundsSlide = `${NR} .slide:has(>.stage>.shots>figure.shot>.panel>h2)`;
-  ['white', 'paper', 'mist', 'deep'].forEach((name, i) => {
-    if (i === 0) return;
-    const pick = directOn(name), v = `var(--${cssCustomName(name)})`, tag = `${groundsSlide} .shots>figure:nth-child(${i + 1}) .panel`;
-    if (pick) rules.push(`${tag}{color:var(--${cssCustomName(pick)})!important}`);
-    else rules.push(`${tag}{background:linear-gradient(${v},${v}) top/100% 52% no-repeat!important;background-color:transparent!important;color:var(--body)!important;align-content:end}`);
-  });
+  // The kit's colour and grounds pages are built by injectFrame in render.ts: they draw the look's own grounds and ink.
   // Our own spacing is comfortable first and becomes tight only when the look's body is short: spacing grows from the
   // tight floor to our own look's comfortable space as the content stage grows, and stops there (type sizes stay the look's steps).
   const kcStage = f.kinds.content, kcGroundHex = hex6(resolveColour(m, kcStage.ground.value)) ?? '#FFFFFF';
@@ -817,6 +797,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     if (t) {
       rules.push(`${S}{display:block;padding:0}`);
       rules.push(`${S} .stage{position:absolute;left:${cssPx(k.body.box[0])};top:${cssPx(k.body.box[1])};width:${cssPx(k.body.box[2])};height:${cssPx(Math.max(80, k.body.box[3] - SOURCE_H - SOURCE_GAP))}}`);
+      rules.push(`${S}:has(>.stage>.quad):not(:has(>.foot>.source:not([data-foot-chapter]):not(:empty))) .stage{bottom:${cssPx(810 - contentAvailBottom(m, k, hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF'))};height:auto}`);
       bleedRules(S, [k.body.box[0], k.body.box[1], k.body.box[2], Math.max(80, k.body.box[3] - SOURCE_H - SOURCE_GAP)]);
       const anchor = anchorOf(k);
       if (spec.kickerBody) {
@@ -940,6 +921,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     const t = spec.titleFit!;
     const sb = stageBox(m, k, hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF');
     rules.push(`${S} .stage{position:absolute;left:${cssPx(sb[0])};top:${cssPx(sb[1])};width:${cssPx(sb[2])};height:${cssPx(sb[3])}}`);
+    rules.push(`${S}:has(>.stage>.quad):not(:has(>.foot>.source:not([data-foot-chapter]):not(:empty))) .stage{bottom:${cssPx(810 - contentAvailBottom(m, k, hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF'))};height:auto}`);
     bleedRules(S, sb);
     const anchor = anchorOf(k);
     if (spec.kickerBody) {

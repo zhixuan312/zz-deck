@@ -84,6 +84,29 @@ function colourHexOf(m: MaterialJson, v: string): string | null {
   const c = m.colors[v];
   return c && typeof c.value === 'string' && isHexColour(c.value) ? c.value : null;
 }
+// A learned look's emphasis colour: their chart mark, or the first of accent, emphasis and their other roles
+// that holds 3:1 on the content ground (the chosen mark of every figure).
+function emphasisMarkHex(m: MaterialJson, groundHex: string): string | null {
+  const roles = new Map<string, string>();
+  for (const [name, v] of Object.entries(m.colors)) {
+    if (v && (v.from === 'read' || v.from === 'measured') && typeof v.value === 'string' && isHexColour(v.value)) roles.set(name, v.value);
+  }
+  const order = ['accent', 'emphasis', 'deep', 'ink', 'quiet', 'mid', 'pale', 'mist', 'white', 'on-deep', 'focus', 'press', 'whisper'];
+  const held = order.map((k) => roles.get(k)).find((h) => h && colourContrast(h, groundHex) + 1e-9 >= 3);
+  return held ?? colourHexOf(m, 'accent') ?? colourHexOf(m, 'emphasis') ?? colourHexOf(m, 'deep');
+}
+// The ink for a swatch's ground: the preferred pair first, then their ink, paper, white and light ground, when it holds 4.5:1.
+function kitInkHex(m: MaterialJson, bgHex: string, preferred: (string | undefined)[] = []): string | null {
+  const seen = new Set<string>();
+  for (const name of [...preferred, 'ink', 'paper', 'white', 'on-deep']) {
+    if (!name) continue;
+    const h = colourHexOf(m, name);
+    if (!h || seen.has(h.toLowerCase())) continue;
+    seen.add(h.toLowerCase());
+    if (colourContrast(h, bgHex) + 1e-9 >= 4.5) return h;
+  }
+  return null;
+}
 // The ground under the logo slot: the kind's ground, or a shape of theirs that covers the slot's centre.
 function logoGroundHex(m: MaterialJson, k: FrameKind): string {
   let ground = colourHexOf(m, k.ground.value) ?? '#FFFFFF';
@@ -400,24 +423,20 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
       const mainFromFile = figMainColor.from === 'read' || figMainColor.from === 'measured';
       // A chart their file draws with one mark in another colour keeps that mark and its other colour.
       const keepFromFile = !m.theme && mainFromFile && figMainHex !== null;
+      const firstSeriesHex = m.theme
+        ? colourHexOf(m, readParts ? 'part-1' : 'accent')
+        : (figMainHex ?? colourHexOf(m, 'part-1') ?? colourHexOf(m, 'accent'));
       let markHex = keepFromFile ? figMainHex : null;
       if (!markHex) {
-        const firstHex = m.theme
-          ? colourHexOf(m, readParts ? 'part-1' : 'accent')
-          : (figMainHex ?? colourHexOf(m, 'part-1') ?? colourHexOf(m, 'accent'));
         const groundInk = colourHexOf(m, m.textPairs.content?.body.color.value ?? m.textPairs.cover?.body.color.value ?? 'ink') ?? colourHexOf(m, 'ink');
-        const candidates = [firstHex, colourHexOf(m, 'accent'), groundInk, colourHexOf(m, 'ink')];
+        const candidates = [firstSeriesHex, colourHexOf(m, 'accent'), groundInk, colourHexOf(m, 'ink')];
         const held = candidates.find((h) => h && colourContrast(h, contentGround) + 1e-9 >= 3);
         markHex = held ?? candidates.find((h) => h !== null) ?? contentGround;
       }
-      const mark = markHex;
-      const maxContrast = colourContrast(mark, contentGround);
-      const other = keepFromFile
-        ? (colourHexOf(m, 'mid') ?? mark)
-        : mixToContrast(mark, contentGround, Math.min(2, Math.sqrt(1.5 * maxContrast / 1.6)));
-      // The chosen mark of figures is their chart mark when the file shows one; otherwise their emphasis colour
-      // when it holds 3:1 from the content ground (accent, emphasis, then their other colours), and the ink only when none does.
-      let figureMark = figMainHex ?? mark;
+      // The chosen mark of every figure is one colour: their chart mark when the file shows one; otherwise their
+      // emphasis colour when it holds 3:1 from the content ground (accent, emphasis, then their other colours),
+      // and the ink only when none does.
+      let figureMark = figMainHex ?? markHex;
       if (!mainFromFile) {
         const roles = new Map<string, string>();
         for (const [name, v] of Object.entries(m.colors)) {
@@ -427,8 +446,20 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
         const held = order.map((k) => roles.get(k)).find((h) => h && colourContrast(h, contentGround) + 1e-9 >= 3);
         if (held) figureMark = held;
       }
+      const mark = figureMark;
+      const maxContrast = colourContrast(mark, contentGround);
+      // The other bars take their first chart series when it holds 1.6:1 from the mark and 1.5:1 from the ground;
+      // otherwise they take the mark mixed only with the ground.
+      const other = keepFromFile
+        ? (colourHexOf(m, 'mid') ?? mark)
+        : (firstSeriesHex && colourContrast(firstSeriesHex, mark) + 1e-9 >= 1.6 && colourContrast(firstSeriesHex, contentGround) + 1e-9 >= 1.5
+          ? firstSeriesHex
+          : mixToContrast(mark, contentGround, Math.min(2, Math.sqrt(1.5 * maxContrast / 1.6))));
       rules.push(`:root{--fig-mark:${cssColor(mark)};--fig-other:${cssColor(other)};--fig-main:${cssColor(figureMark)}}`);
-      // Single-series columns and bars: the chosen bar keeps their first chart series, the others take it mixed with the ground.
+      // The look's series colours in order, for the radar's lines, its key and the bars it becomes on a phone.
+      const seriesVars = palette.map((name, i) => `--fig-series-${i + 1}:${name in m.colors ? color(name) : 'transparent'}`).join(';');
+      rules.push(`:root{${seriesVars}}`);
+      // Single-series columns and bars: the chosen bar takes the mark, the others their first series or its lighter mix.
       rules.push(`.fig[data-fig="columns"] .deep.s1,.fig[data-fig="bars"] .deep.s1{fill:var(--fig-mark)}`);
       rules.push(`.fig[data-fig="columns"]:has(.deep.s1) .mid.s1,.fig[data-fig="bars"]:has(.deep.s1) .mid.s1{fill:var(--fig-other)}`);
       // Heat grid: six steps from just above the ground to the chosen mark, evenly spaced in contrast.
@@ -469,12 +500,34 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
         return white >= black ? '#ffffff' : '#000000';
       };
       const figureWord = wordOn(figureMark);
+      // The ground a figure in the stage stands on: the content ground, or the card shape of theirs behind the stage.
+      const stageGroundHex = (() => {
+        const kc = f.kinds.content;
+        const body = kc?.body?.box;
+        if (!body || body.length !== 4) return contentGround;
+        let best: string | null = null, area = Infinity;
+        for (const sh of kc.shapes ?? []) {
+          if (sh.arc || sh.ellipse?.value) continue;
+          const b = sh.rect?.box;
+          if (!b || b.length !== 4) continue;
+          if (b[0] <= body[0] && b[1] <= body[1] && b[0] + b[2] >= body[0] + body[2] && b[1] + b[3] >= body[1] + body[3]) {
+            const h = colourHexOf(m, sh.fill.value);
+            if (!h) continue;
+            const a = b[2] * b[3];
+            if (a < area) { area = a; best = h; }
+          }
+        }
+        return best ?? contentGround;
+      })();
+      // The inner box of the rings takes that ground, its words the mark when it holds 4.5:1 there, otherwise the ink.
+      const coreWord = colourContrast(figureMark, stageGroundHex) + 1e-9 >= 4.5 ? cssColor(figureMark) : cssColor(inkHex);
+      rules.push(`:root{--fig-ground:${cssColor(stageGroundHex)}}`);
       // In a learned look a marked layer takes the chosen mark's colour with words that hold on it; the marked step's
       // line takes the mark too, while its words keep the look's emphasis; words on the chosen mark hold on its fill.
       rules.push(`html.tpl-frame .slide .stage .layer.on{background:var(--fig-main);color:${figureWord};--body:${figureWord};--sub:${figureWord};--em:${figureWord}}`);
-      rules.push(`html.tpl-frame:not(.reading) .slide .stage .quad>.cell.on{background:var(--fig-main);color:${figureWord};--body:${figureWord};--sub:${figureWord};--em:${figureWord}}`);
-      rules.push(`html.tpl-frame:not(.reading) .slide .stage .ring.ring.on{background:var(--fig-main);color:${figureWord};--body:${figureWord};--sub:${figureWord};--em:${figureWord};box-shadow:inset 0 0 0 3px ${figureWord}}`);
-      rules.push(`html.tpl-frame:not(.reading) .slide .stage .ring.on>.core{background:${figureWord};color:${cssColor(figureMark)}}`);
+      rules.push(`html.tpl-frame .slide .stage .quad>.cell.on{background:var(--fig-main);color:${figureWord};--body:${figureWord};--sub:${figureWord};--em:${figureWord}}`);
+      rules.push(`html.tpl-frame .slide .stage .ring.ring.ring.on{background:var(--fig-main);color:${figureWord};--body:${figureWord};--sub:${figureWord};--em:${figureWord};box-shadow:none}`);
+      rules.push(`html.tpl-frame .slide .stage .ring.on>.core{background:var(--fig-ground);color:${coreWord}}`);
       rules.push(`html.tpl-frame .slide .stage .step.on{border-color:var(--fig-main)}`);
       rules.push(`html.tpl-frame .slide .stage .fig text.w{fill:${figureWord}}`);
       rules.push(`html.tpl-frame .fig text.g-paper{fill:var(--paper)}`);
@@ -721,6 +774,73 @@ function frameElements(kind: KindName, k: FrameKind, rt: ResolvedTemplate, hasSi
   return out.join('');
 }
 
+// Appends a small line at the end of the first panel in a slide's body.
+function appendToPanel(inner: string, snippet: string): string {
+  const pm = /<div\b[^>]*\bclass="[^"]*\bpanel\b[^"]*"[^>]*>/.exec(inner);
+  if (!pm) return inner;
+  let depth = 0, end = -1;
+  const re = /<\/?div\b[^>]*>/g;
+  re.lastIndex = pm.index;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(inner))) {
+    if (m[0].startsWith('</')) { depth--; if (depth === 0) { end = m.index; break; } }
+    else depth++;
+  }
+  if (end < 0) return inner;
+  return inner.slice(0, end) + snippet + inner.slice(end);
+}
+
+// The two colour pages of the kit draw the look's own grounds, in their own ink; words that no ink holds on
+// stand under a whole swatch instead of inside it.
+function kitColourPage(body: string, rt: ResolvedTemplate, slideId: string): string {
+  const m = rt.material, f = rt.frame;
+  const contentGround = colourHexOf(m, f.kinds.content?.ground.value ?? 'white') ?? '#FFFFFF';
+  const inkHex = colourHexOf(m, 'ink') ?? '#000000';
+  const emphasisHex = emphasisMarkHex(m, contentGround) ?? colourHexOf(m, 'deep') ?? inkHex;
+  const lineStyle = ';box-shadow:inset 0 0 0 1.5px var(--hair)';
+  if (slideId === 'colour') {
+    const defs: Record<string, string> = {
+      ink: inkHex,
+      deep: emphasisHex,
+      mid: colourHexOf(m, 'mid') ?? emphasisHex,
+      pale: colourHexOf(m, 'pale') ?? colourHexOf(m, 'mid') ?? emphasisHex,
+      mist: colourHexOf(m, 'mist') ?? contentGround,
+    };
+    return body.replace(/<div\b[^>]*\bdata-swatch="([^"]+)"[^>]*>([\s\S]*?)<\/div>/g, (whole, role: string, innerHtml: string) => {
+      const bg = defs[role];
+      if (!bg) return whole;
+      const words = kitInkHex(m, bg);
+      const line = colourContrast(bg, contentGround) < 1.2 ? lineStyle : '';
+      if (words) {
+        return `<div class="swatch" data-swatch="${htmlAttr(role)}" style="background:${cssColor(bg)};color:${cssColor(words)}${line}">${innerHtml}</div>`;
+      }
+      return `<div class="swatch swatch--under" data-swatch="${htmlAttr(role)}"><span class="swatch-chip" style="background:${cssColor(bg)}${line}"></span><div class="swatch-words">${innerHtml}</div></div>`;
+    });
+  }
+  const contentPair = m.textPairs.content ?? m.textPairs.cover;
+  const darkPair = m.textPairs.dark ?? contentPair;
+  const darkGround = colourHexOf(m, f.kinds.dark?.ground.value ?? 'deep') ?? emphasisHex;
+  const defs: Record<string, string> = {
+    white: colourHexOf(m, 'white') ?? contentGround,
+    paper: colourHexOf(m, 'paper') ?? contentGround,
+    mist: colourHexOf(m, 'mist') ?? contentGround,
+    night: darkGround,
+  };
+  return body.replace(/<div\b[^>]*\bdata-ground-swatch="([^"]+)"[^>]*>([\s\S]*?)<\/div>/g, (whole, role: string, innerHtml: string) => {
+    const bg = defs[role];
+    if (!bg) return whole;
+    const pref = role === 'night'
+      ? [darkPair?.title.color.value, darkPair?.body.color.value]
+      : [contentPair?.body.color.value, contentPair?.title.color.value];
+    const words = kitInkHex(m, bg, pref);
+    const line = role === 'white' || colourContrast(bg, contentGround) < 1.2 ? lineStyle : '';
+    if (words) {
+      return `<div class="panel" data-ground-swatch="${htmlAttr(role)}" style="background:${cssColor(bg)};color:${cssColor(words)};padding:32px${line}">${innerHtml}</div>`;
+    }
+    return `<div class="panel panel--swatch" data-ground-swatch="${htmlAttr(role)}"><span class="swatch-chip" style="background:${cssColor(bg)}${line}"></span>${innerHtml}</div>`;
+  });
+}
+
 // A source line written on a picture-full slide stands inside the panel's clear part, under its words.
 function moveFullSource(pages: string): string {
   return pages.replace(/(<section\b[^>]*class="[^"]*\bfull\b[^"]*"[^>]*>)([\s\S]*?)(<\/section>)/g, (whole, open: string, inner: string, close: string) => {
@@ -768,8 +888,19 @@ export function injectFrame(pages: string, rt: ResolvedTemplate): string {
     const open = marker ? `<section${attrs} data-zz-kind="${marker}">` : rawOpen;
     const hasSign = /\bdata-sign\b/.test(inner);
     const k = rt.frame.kinds[kind] ?? (kind === 'closing' ? rt.frame.kinds.cover : undefined);
-    const extra = k ? frameElements(kind, k, rt, hasSign, open, inner, learned) : '';
+    const isFull = /\bfull\b/.test((/class="([^"]*)"/.exec(attrs)?.[1]) ?? '');
+    // On a full picture in a learned look no frame is drawn: the picture covers the slide and its note stands on it.
+    const extra = learned && isFull ? '' : (k ? frameElements(kind, k, rt, hasSign, open, inner, learned) : '');
     let body = inner;
+    if (learned && isFull) {
+      // Their footer words stand as the last small line inside the note's white panel, under the source when there is one.
+      const footWords = rt.frame.kinds.content?.label.text.value ?? '';
+      if (footWords) body = appendToPanel(body, `<p class="tpl-full-foot">${htmlText(footWords)}</p>`);
+    }
+    if (learned) {
+      const slideId = /data-slide-id="([^"]*)"/.exec(attrs)?.[1];
+      if (slideId === 'colour' || slideId === 'grounds') body = kitColourPage(body, rt, slideId);
+    }
     if (kind === 'cover' && learned) {
       const k = rt.frame.kinds.cover;
       const hasRule = (k.shapes ?? []).some((sh) => sh.rect.measure?.kind === 'word-rule');
@@ -790,7 +921,7 @@ export function injectFrame(pages: string, rt: ResolvedTemplate): string {
         body = body.replace(/(<div\b[^>]*class="[^"]*\bstage\b[^"]*"[^>]*>)/i, (tag) => title + tag);
       }
     }
-    if (extra || body !== inner) return `${open}${body}${extra}</section>`;
+    if (extra || body !== inner || open !== rawOpen) return `${open}${body}${extra}</section>`;
     return whole;
   });
 }

@@ -1,6 +1,7 @@
-// look-marks: every company's chosen mark stands out in every figure, in the company's own colours.
-// Measures points 1 to 6 on the sealed every-layout sample of the six companies in Chromium, fails for a
-// missing chosen mark, and writes two sheets per company: the chart slides and the marked layouts.
+// look-marks: every company's chosen mark stands out in every figure, in the company's own colours, and the
+// layouts, figures and kit pages keep their own rules in a learned look.
+// Measures the LOOK-MARKS and LOOK-PAGES points on the sealed every-layout sample of the six companies in Chromium,
+// fails for a missing chosen mark, and writes chart, marked-layout and page sheets and the phone pictures.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -14,6 +15,8 @@ const OUT = path.join(ROOT, 'out/look-marks');
 const COMPANIES = ['brimmel', 'eskerlune', 'hadrevin', 'lumaquill', 'tarvenby', 'wrenholt'];
 const CHART_SLIDES = ['columns', 'ranking', 'groups', 'shares', 'bridge', 'trend', 'scatter', 'heat', 'dots'];
 const MARK_SLIDES = ['timeline', 'process', 'gantt', 'coverage', 'layers', 'quadrant', 'rings'];
+const PAGE_SLIDES = ['picture-full', 'profiles', 'groups', 'trend', 'columns', 'timeline', 'rings', 'quadrant', 'colour', 'grounds'];
+const PHONE_SHOTS = ['brimmel', 'hadrevin'];
 const GENERAL = JSON.parse(fs.readFileSync(path.join(ROOT, 'packages/deck/assets/templates/general/look.json'), 'utf8'));
 // Our pale blues are the general look's chart slots; a share piece carrying one of them is a colour of ours.
 const OUR_PIECES = new Set(['part-1', 'part-2', 'part-3', 'part-4'].map((k) => String(GENERAL.material.colors[k]?.value ?? '').toLowerCase()));
@@ -107,6 +110,58 @@ function lookFacts(look) {
     return Boolean(c && (c.from === 'read' || c.from === 'measured') && h && contrast(h, ground) + 1e-9 >= 1.25);
   });
   const groundDark = lum(ground) < 0.3 || Boolean(look.frame.kinds.content?.dark?.value);
+  const body = cssHex(look, look.material.textPairs?.content?.body?.color?.value) ?? ink;
+  const darkGround = cssHex(look, look.frame.kinds.dark?.ground?.value) ?? ground;
+  // The ground a figure in the stage stands on: the content ground, or the card shape of theirs behind the stage.
+  let stageGround = ground;
+  const contentKind = look.frame.kinds.content;
+  const bodyBox = contentKind?.body?.box;
+  let stageAvailableBottom = null;
+  if (bodyBox && bodyBox.length === 4) {
+    let best = null, area = Infinity;
+    for (const sh of contentKind.shapes ?? []) {
+      if (sh.arc || sh.ellipse?.value) continue;
+      const b = sh.rect?.box;
+      if (!b || b.length !== 4) continue;
+      if (b[0] <= bodyBox[0] && b[1] <= bodyBox[1] && b[0] + b[2] >= bodyBox[0] + bodyBox[2] && b[1] + b[3] >= bodyBox[1] + bodyBox[3]) {
+        const h = cssHex(look, sh.fill.value);
+        if (!h) continue;
+        const a = b[2] * b[3];
+        if (a < area) { area = a; best = h; }
+      }
+    }
+    if (best) stageGround = best;
+    // The stage's available bottom, as geometry.ts gives it: their card's interior where a card covers the body box.
+    const card = (() => {
+      const cx = bodyBox[0] + bodyBox[2] / 2, cy = bodyBox[1] + bodyBox[3] / 2;
+      let found = null;
+      for (const sh of contentKind.shapes ?? []) {
+        if (sh.arc || sh.ellipse?.value) continue;
+        const b = sh.rect?.box;
+        if (!b || b.length !== 4) continue;
+        const h = cssHex(look, sh.fill.value);
+        if (!h || h === ground) continue;
+        if (cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3]) found = b;
+      }
+      return found;
+    })();
+    let left = bodyBox[0], top = bodyBox[1], right = bodyBox[0] + bodyBox[2], bottom = bodyBox[1] + bodyBox[3];
+    if (card) {
+      const ownLeft = bodyBox[0] - card[0], ownRight = (card[0] + card[2]) - (bodyBox[0] + bodyBox[2]);
+      const l = Math.max(0, card[0] + Math.max(40, ownLeft > 0 ? ownLeft : 0));
+      const t = Math.max(0, card[1] + 24);
+      const r = Math.min(1440, card[0] + card[2] - Math.max(40, ownRight > 0 ? ownRight : 0));
+      const btm = Math.min(810, card[1] + card[3] - 24);
+      if (r - l >= 240 && btm - t >= 160) { left = l; top = t; right = r; bottom = btm; }
+    }
+    let limit = bottom;
+    const page = contentKind.page?.box, sourceBox = contentKind.source?.box, labelBox = contentKind.label?.box;
+    if (page && page[1] > top) limit = Math.min(limit, page[1] - 8);
+    if (sourceBox && sourceBox[1] > top) limit = Math.min(limit, sourceBox[1] - 8);
+    if (contentKind.label?.text?.value?.trim() && labelBox && labelBox[1] > top) limit = Math.min(limit, labelBox[1] - 12);
+    stageAvailableBottom = Math.max(top + 80 + 24 + 25, limit);
+    void left; void right;
+  }
   // The chosen mark of figures: their chart mark when the file shows one, else their emphasis colour when it holds 3:1
   // from the content ground (accent, emphasis, then their other colours), with the ground's ink when none does.
   let figureMark = figMain;
@@ -117,7 +172,7 @@ function lookFacts(look) {
     const held = order.find((k) => roles[k] && contrast(roles[k], ground) + 1e-9 >= 3);
     figureMark = held ? roles[held] : figMain;
   }
-  return { ground, ink, light, readParts, paletteNames, palette, figMain, figureMark, mainFromFile, keepFromFile, partOurs, theirFour, groundDark, firstSeries: palette[0] ?? figMain }
+  return { ground, ink, light, body, darkGround, stageGround, stageAvailableBottom, readParts, paletteNames, palette, figMain, figureMark, mainFromFile, keepFromFile, partOurs, theirFour, groundDark, firstSeries: palette[0] ?? figMain }
 }
 
 async function prepare() {
@@ -151,7 +206,13 @@ async function prepare() {
 `);
     const nomarkDeck = path.join(OUT, id, 'nomark.html');
     must(['deck', 'build', nomarkSlides, '--lang', 'en-US', '--template', template, '--out', nomarkDeck]);
-    looks[id] = { dir, template, sample: path.join(template, 'sample.html'), look, nomarkDeck };
+    // The radar with the other series marked and the key lines written in the other order.
+    const altSlides = path.join(OUT, id, 'radar-alt.slides.html');
+    fs.writeFileSync(altSlides, `<section class="slide" data-slide-id="profiles-alt" data-chapter="Test" aria-label="Two profiles in the other order"><header class="head"><h2>Two profiles in the other order</h2></header><div class="stage"><div class="split"><div class="copy"><h3>Another order</h3><p>Two profiles.</p><p class="key key--dash"><i></i>First</p><p class="key"><i></i>Second</p></div><figure class="fig" data-fig="radar" aria-label="Scores from 1 to 5, first then second: A 5 and 2, B 4 and 4, C 5 and 1, D 2 and 5, E 2 and 4."><script type="application/json">${JSON.stringify({ max: 5, axes: ['A', 'B', 'C', 'D', 'E'], series: [{ values: [5, 4, 5, 2, 2] }, { values: [2, 4, 1, 5, 4], focus: 1 }] })}</script></figure></div></div><p class="source">Source: fictional test.</p></section>
+`);
+    const radarAlt = path.join(OUT, id, 'radar-alt.html');
+    must(['deck', 'build', altSlides, '--lang', 'en-US', '--template', template, '--out', radarAlt]);
+    looks[id] = { dir, template, sample: path.join(template, 'sample.html'), look, nomarkDeck, radarAlt };
   }
   return looks;
 }
@@ -226,6 +287,7 @@ async function measure(page, file) {
         });
       }
       if (svg) {
+        info.svgTexts = [...svg.querySelectorAll('text')].map((t) => ({ text: t.textContent, cls: t.getAttribute('class') || '', fill: getComputedStyle(t).fill }));
         if (type === 'waterfall') info.deep = [...svg.querySelectorAll('rect.deep')].map((e) => getComputedStyle(e).fill);
         if (type === 'scatter' || type === 'dots') info.deepCircles = [...svg.querySelectorAll('circle.deep')].map((e) => getComputedStyle(e).fill);
         if (type === 'gantt') info.deepRects = [...svg.querySelectorAll('rect.deep')].map((e) => getComputedStyle(e).fill);
@@ -291,17 +353,20 @@ async function measure(page, file) {
       return { process: one('process', '.step.on'), roadmap: one('roadmap', '.steps--stages .step.on') };
     })();
     const dotsNo = (() => { const s = find('dots'); if (!s) return null; const e = s.querySelector('.figure-no'); return e ? { color: getComputedStyle(e).color, ground: getComputedStyle(s).backgroundColor } : null; })();
+    const rectOf = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, r: b.right, b: b.bottom }; };
     const quad = (() => {
       const s = find('quadrant'); if (!s) return null;
       const on = s.querySelector('.quad>.cell.on');
       const others = [...s.querySelectorAll('.quad>.cell:not(.on)')];
+      const q = s.querySelector('.quad'), stage = s.querySelector('.stage');
       return {
         hasOn: Boolean(on),
         onBg: on ? getComputedStyle(on).backgroundColor : null,
         onTexts: on ? [...on.querySelectorAll('h3,p,.label')].map((e) => getComputedStyle(e).color) : [],
         otherBgs: others.map((e) => effBg(e)),
         ground: getComputedStyle(s).backgroundColor,
-        chips: on ? [...on.querySelectorAll('.chips span')].map((e) => ({ bg: getComputedStyle(e).backgroundColor, color: getComputedStyle(e).color })) : [],
+        chips: on ? [...on.querySelectorAll('.chips span')].map((e) => ({ bg: getComputedStyle(e).backgroundColor, color: getComputedStyle(e).color, box: rectOf(e) })) : [],
+        cellBox: rectOf(on), quadBox: rectOf(q), stageBox: rectOf(stage),
       };
     })();
     const rings = (() => {
@@ -317,12 +382,57 @@ async function measure(page, file) {
         outerBg: effBg(outer),
         coreBg: core ? getComputedStyle(core).backgroundColor : null,
         coreColor: core ? getComputedStyle(core).color : null,
+        ringShadow: getComputedStyle(on).boxShadow,
         ground: getComputedStyle(s).backgroundColor,
       };
     })();
+    const beforeAfter = (() => {
+      const s = find('before-after'); if (!s) return null;
+      return { panels: [...s.querySelectorAll('.shot .panel')].map((p) => ({ panel: rectOf(p), app: rectOf(p.querySelector('.app')) })) };
+    })();
+    const picFull = (() => {
+      const s = find('picture-full'); if (!s) return null;
+      const visual = s.querySelector(':scope>.visual'), panel = s.querySelector('.panel');
+      const foot = s.querySelector(':scope>.foot');
+      const frame = [...s.querySelectorAll(':scope>.tpl-label,:scope>.tpl-logo,:scope>.tpl-shape,:scope>.tpl-picture,:scope>.tpl-fixed,:scope>.tpl-title-mark,:scope>.tpl-label-above')].map((e) => ({ cls: e.className, shown: (() => { const cs = getComputedStyle(e), b = e.getBoundingClientRect(); return cs.display !== 'none' && b.width > 0 && b.height > 0; })() }));
+      const wordEl = panel ? panel.querySelector('.tpl-full-foot') : null, src = panel ? panel.querySelector('.source') : null;
+      const info = (e) => { if (!e) return null; const cs = getComputedStyle(e), b = e.getBoundingClientRect(); return { ...rectOf(e), color: cs.color, fontSize: cs.fontSize, visible: cs.display !== 'none' && b.width > 0 && b.height > 0 }; };
+      return { slide: rectOf(s), visual: rectOf(visual), panel: rectOf(panel), panelColor: panel ? getComputedStyle(panel).color : null, panelBg: panel ? getComputedStyle(panel).backgroundColor : null, word: info(wordEl), source: info(src), frame, footShown: foot ? getComputedStyle(foot).visibility !== 'hidden' && foot.getBoundingClientRect().width > 0 : false, panelText: panel ? panel.textContent : '', wordText: wordEl ? wordEl.textContent : '' };
+    })();
+    const profiles = (() => {
+      const s = find('profiles'); if (!s) return null;
+      const f = s.querySelector('.fig[data-fig="radar"]'), svg = f?.querySelector('svg');
+      if (!svg) return { hasSvg: false };
+      const lines = [...svg.querySelectorAll('polygon.area,polygon.ln')].map((p) => { const cs = getComputedStyle(p); return { cls: p.getAttribute('class') || '', fill: cs.fill, stroke: cs.stroke, fillOpacity: cs.fillOpacity, dash: cs.strokeDasharray }; });
+      const dots = [...svg.querySelectorAll('circle.deep')].map((c) => ({ cls: c.getAttribute('class') || '', fill: getComputedStyle(c).fill }));
+      const keys = [...s.querySelectorAll('.key')].map((k) => { const i = k.querySelector('i'), cs = getComputedStyle(i); return { cls: k.getAttribute('class') || '', text: k.textContent.trim(), color: cs.borderTopColor, style: cs.borderTopStyle }; });
+      return { hasSvg: true, lines, dots, keys, ground: getComputedStyle(s).backgroundColor, figGround: getComputedStyle(f).backgroundColor };
+    })();
+    const kit = (() => {
+      const read = (s) => {
+        if (!s) return null;
+        const box = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, r: b.right, b: b.bottom }; };
+        const words = (els) => els.map((e) => ({ text: e.textContent.trim(), color: getComputedStyle(e).color, box: box(e) }));
+        const sw = s.querySelectorAll('.swatches>div');
+        const swatches = sw.length ? [...sw].map((d) => {
+          const chip = d.querySelector('.swatch-chip');
+          const bgEl = chip || d;
+          const cs = getComputedStyle(bgEl);
+          return { kind: 'colour', role: d.dataset.swatch || '', under: d.classList.contains('swatch--under'), bg: cs.backgroundColor, shadow: cs.boxShadow, box: box(bgEl), words: words([...d.querySelectorAll('h3,p')]), slide: box(s) };
+        }) : [];
+        const gs = [...s.querySelectorAll('.panel[data-ground-swatch]')].map((d) => {
+          const chip = d.querySelector('.swatch-chip');
+          const bgEl = chip || d;
+          const cs = getComputedStyle(bgEl);
+          return { kind: 'ground', role: d.dataset.groundSwatch || '', under: d.classList.contains('panel--swatch'), bg: cs.backgroundColor, shadow: cs.boxShadow, box: box(bgEl), words: words([...d.querySelectorAll('h2')]), slide: box(s) };
+        });
+        return { slide: box(s), swatches, grounds: gs, stage: box(s.querySelector('.stage')) };
+      };
+      return { colour: read(find('colour')), grounds: read(find('grounds')) };
+    })();
     return {
-      figs, timeline, tags, slideGround, layers, stepLine, dotsNo, quad, rings,
-      css: { mark: cssVar('--fig-mark'), other: cssVar('--fig-other'), heat: [0, 1, 2, 3, 4, 5].map((i) => cssVar('--fig-heat-' + i)), share: [1, 2, 3, 4].map((i) => cssVar('--fig-share-' + i)) },
+      figs, timeline, tags, slideGround, layers, stepLine, dotsNo, quad, rings, beforeAfter, picFull, profiles, kit,
+      css: { mark: cssVar('--fig-mark'), other: cssVar('--fig-other'), ground: cssVar('--fig-ground'), series: [1, 2, 3, 4].map((i) => cssVar('--fig-series-' + i)), heat: [0, 1, 2, 3, 4, 5].map((i) => cssVar('--fig-heat-' + i)), share: [1, 2, 3, 4].map((i) => cssVar('--fig-share-' + i)) },
     };
   });
   return { ...data, errors };
@@ -348,11 +458,25 @@ async function measureNomark(page, file) {
   });
 }
 
+async function measureAlt(page, file) {
+  await page.goto('file://' + path.resolve(file) + '?shot=1');
+  await page.evaluate(() => window.deck?.ready);
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(80);
+  return page.evaluate(() => {
+    const s = document.querySelector('.slide'); const svg = s?.querySelector('.fig[data-fig="radar"] svg');
+    if (!svg) return { hasSvg: false };
+    const lines = [...svg.querySelectorAll('polygon.area,polygon.ln')].map((p) => { const cs = getComputedStyle(p); return { cls: p.getAttribute('class') || '', fill: cs.fill, stroke: cs.stroke, dash: cs.strokeDasharray }; });
+    const keys = [...s.querySelectorAll('.key')].map((k) => { const i = k.querySelector('i'), cs = getComputedStyle(i); return { cls: k.getAttribute('class') || '', text: k.textContent.trim(), color: cs.borderTopColor, style: cs.borderTopStyle }; });
+    return { hasSvg: true, lines, keys, ground: getComputedStyle(s).backgroundColor };
+  });
+}
+
 function evaluateLook(id, info, m, facts) {
   const ground = hexOf(m.slideGround) ?? facts.ground;
-  const markSource = facts.keepFromFile ? facts.figMain : facts.firstSeries;
+  const markSource = facts.figureMark;
   const markCss = markSource;
-  ok(hexOf(m.css.mark) === markSource, `${id}: the emitted chosen mark matches the sample's own chart mark or first series`, `${hexOf(m.css.mark)} vs ${markSource}`);
+  ok(hexOf(m.css.mark) === markSource, `${id}: the emitted chosen mark is the look's emphasis colour in every figure`, `${hexOf(m.css.mark)} vs ${markSource}`);
   const otherCss = hexOf(m.css.other);
   const errors = m.errors;
   ok(errors.length === 0, `${id}: the sample opens with no script error`, errors.slice(0, 2).join(' | '));
@@ -372,17 +496,15 @@ function evaluateLook(id, info, m, facts) {
     const otherSet = [...new Set(others)];
     ok(chosenSet.length === 1 && otherSet.length === 1, `${id} ${f.slide}: ${f.type} draws one chosen colour and one other colour`, `chosen ${chosenSet.join(',')} others ${otherSet.join(',')}`);
     const chosenHex = chosenSet[0], otherHex = otherSet[0];
-    let expectedChosen, expectedOther;
-    if (facts.keepFromFile) {
-      expectedChosen = facts.figMain;
-      expectedOther = cssHex(info.look, 'mid') ?? otherHex;
-    } else {
-      expectedChosen = markCss;
-      expectedOther = otherCss;
-    }
-    ok(chosenHex === expectedChosen, `${id} ${f.slide}: chosen ${f.type} keeps ${facts.keepFromFile ? 'the chart mark their file draws' : 'their first chart series'}`, `${chosenHex} vs ${expectedChosen}`);
+    const canFirst = !facts.keepFromFile && facts.firstSeries
+      && contrast(facts.firstSeries, facts.figureMark) + 1e-9 >= 1.6 && contrast(facts.firstSeries, ground) + 1e-9 >= 1.5;
+    const expectedChosen = facts.figureMark;
+    const expectedOther = facts.keepFromFile ? (cssHex(info.look, 'mid') ?? otherHex) : canFirst ? facts.firstSeries : otherCss;
+    ok(chosenHex === expectedChosen, `${id} ${f.slide}: chosen ${f.type} takes the look's emphasis colour`, `${chosenHex} vs ${expectedChosen}`);
     if (facts.keepFromFile) {
       ok(otherHex === expectedOther, `${id} ${f.slide}: their chart keeps its other colour`, `${otherHex} vs ${expectedOther}`);
+    } else if (canFirst) {
+      ok(otherHex === expectedOther, `${id} ${f.slide}: other ${f.type} bars take their first chart series`, `${otherHex} vs ${expectedOther}`);
     } else {
       const fit = mixFit(chosenHex, ground, otherHex);
       ok(Boolean(expectedOther && otherHex === expectedOther) && fit && fit.t > 0 && fit.t < 0.999 && fit.residual <= 2.5,
@@ -409,7 +531,7 @@ function evaluateLook(id, info, m, facts) {
       `${id}: two series keep their series colours (${grouped.slide})`, `s1 ${s1.join(',')} want ${exp1}; s2 ${s2.join(',')} want ${exp2}`);
   }
   const nomark = m.nomark;
-  const fullExpected = facts.keepFromFile ? (otherCss ?? cssHex(info.look, 'mid')) : markCss;
+  const fullExpected = facts.keepFromFile ? (otherCss ?? cssHex(info.look, 'mid')) : facts.firstSeries;
   for (const sid of ['nomark-columns', 'nomark-bars']) {
     const nm = nomark?.[sid];
     const fills = [...new Set((nm?.fills || []).map((s) => blend(s, ground)).filter(Boolean))];
@@ -598,6 +720,11 @@ function evaluateLook(id, info, m, facts) {
     const texts = quad.onTexts.map((s) => blend(s, quad.onBg)).filter(Boolean);
     ok(texts.length > 0 && texts.every((h) => contrast(h, onBg) + 1e-9 >= 4.5),
       `${id}: the marked quadrant's words hold 4.5:1 on it`, texts.map((h) => `${h} ${onBg ? contrast(h, onBg).toFixed(2) : '?'}:1`).join(', '));
+    const paperHex = cssHex(info.look, 'paper') ?? '#FFFFFF';
+    const wantQuadWord = [facts.ink, paperHex, '#000000', '#FFFFFF'].map((h) => h && h.toLowerCase()).find((h) => h && contrast(h, onBg) + 1e-9 >= 4.5);
+    ok(wantQuadWord && texts.length > 0 && texts.every((h) => h === wantQuadWord),
+      `${id}: the marked quadrant's words take their ink when it holds 4.5:1, otherwise the first neutral that does`,
+      `${texts.join(',')} vs ${wantQuadWord}`);
     const chipBad = [];
     for (const c of quad.chips) {
       const bg = blend(c.bg, quad.onBg), fg = blend(c.color, bg);
@@ -638,6 +765,10 @@ function evaluateLook(id, info, m, facts) {
     const cols = [...new Set((get(f) || []).map((s) => blend(s, ground)).filter(Boolean))];
     if (cols.length !== 1 || cols[0] !== facts.figureMark) markBad.push(`${sid}: ${cols.join(',') || 'missing'} want ${facts.figureMark}`);
   }
+  // The chosen column or bar, and the chosen timeline point, take that same figure mark too.
+  const barCols = new Set();
+  for (const f of cb) for (const s of (f.chosen || [])) { const h = blend(s, ground); if (h) barCols.add(h); }
+  if (barCols.size !== 1 || !barCols.has(facts.figureMark)) markBad.push(`columns and bars: ${[...barCols].join(',') || 'missing'} want ${facts.figureMark}`);
   ok(markBad.length === 0, `${id}: the chosen mark of every figure is one colour`, markBad.join(' | '));
   const stepBad = [];
   for (const key of ['process', 'roadmap']) {
@@ -653,6 +784,279 @@ function evaluateLook(id, info, m, facts) {
     const fg = blend(dotsNo.color, dotsNo.ground);
     const gr = hexOf(dotsNo.ground);
     ok(fg && gr && contrast(fg, gr) + 1e-9 >= 4.5, `${id}: the big number beside the filled dots stays a word at 4.5:1`, `${fg} on ${gr} ${fg && gr ? contrast(fg, gr).toFixed(2) : '?'}:1`);
+  }
+
+  // 7. A picture that fills the page: the picture is the slide, no frame is drawn, and their footer words stand in the note's panel.
+  const pf = m.picFull;
+  ok(Boolean(pf), `${id}: the sample has a picture-full slide`);
+  if (pf) {
+    const same = (a, b) => a && b && Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1 && Math.abs(a.w - b.w) <= 1 && Math.abs(a.h - b.h) <= 1;
+    const inside = (a, b) => a && b && a.x >= b.x - 1 && a.y >= b.y - 1 && a.r <= b.r + 1 && a.b <= b.b + 1;
+    ok(same(pf.visual, pf.slide), `${id}: on picture-full the picture takes the slide's own box`, JSON.stringify({ visual: pf.visual, slide: pf.slide }));
+    const shown = pf.frame.filter((x) => x.shown).map((x) => x.cls);
+    ok(shown.length === 0, `${id}: on picture-full nothing of the frame is drawn`, shown.join(', '));
+    const wantWords = String(info.look.frame.kinds.content.label.text.value ?? '').trim();
+    ok(pf.word && pf.word.visible && pf.wordText.trim() === wantWords, `${id}: their footer words stand in the note's panel on picture-full`, JSON.stringify({ word: pf.wordText, wantWords }));
+    ok(pf.word && pf.panel && inside(pf.word, pf.panel), `${id}: the footer words stand inside the note's panel`, JSON.stringify({ word: pf.word, panel: pf.panel }));
+    if (pf.source) ok(pf.word && pf.word.y >= pf.source.b - 1, `${id}: the footer words stand under the source line`, JSON.stringify({ wordTop: pf.word?.y, sourceBottom: pf.source.b }));
+    ok(pf.word && hexOf(pf.word.color) === hexOf(pf.panelColor), `${id}: the footer words wear the panel's ink`, `${hexOf(pf.word?.color)} vs ${hexOf(pf.panelColor)}`);
+    ok(!pf.footShown, `${id}: picture-full hides the foot and page number`);
+  }
+
+  // 8. The radar's lines and key: each key line takes the colour and stroke of the line it names, and the lines stand out.
+  const radarCheck = (pr, order, label, isAlt = false) => {
+    ok(Boolean(pr && pr.hasSvg), `${id}: ${label} draws its radar`);
+    if (!pr || !pr.hasSvg) return;
+    const g = hexOf(pr.ground) ?? ground;
+    const series = facts.palette;
+    // order: [key position, series number (1-based), marked?]
+    const badKey = [];
+    for (const [pos, idx, marked] of order) {
+      const line = pr.lines.find((l) => l.cls.split(/\s+/).includes('s' + idx) && (marked ? /\barea\b/.test(l.cls) : /\bln\b/.test(l.cls)));
+      const key = pr.keys[pos];
+      const want = series[idx - 1];
+      if (!line || !key) { badKey.push(`key ${pos + 1}: line ${idx} ${marked ? 'marked' : 'other'} missing`); continue; }
+      const lc = hexOf(marked ? line.stroke : line.stroke), kc = hexOf(key.color);
+      if (!want || lc !== want || kc !== want) badKey.push(`key ${pos + 1} (${key.text}): ${kc} line ${lc} want ${want}`);
+      if (marked ? key.style !== 'solid' : !/dot/.test(key.style)) badKey.push(`key ${pos + 1} (${key.text}): stroke ${key.style} for ${marked ? 'marked' : 'other'} line`);
+      if (marked) {
+        if (hexOf(line.fill) !== lc) badKey.push(`marked line fill ${hexOf(line.fill)} vs ${lc}`);
+        const dot = (pr.dots || []).find((d) => d.cls.split(/\s+/).includes('s' + idx));
+        if (dot && hexOf(dot.fill) !== lc) badKey.push(`marked point ${hexOf(dot.fill)} vs ${lc}`);
+      }
+    }
+    ok(badKey.length === 0, `${id}: ${label} key lines keep the colour and stroke of the lines they name`, badKey.slice(0, 4).join(' | '));
+    for (const [pos, idx, marked] of order) {
+      const want = series[idx - 1];
+      if (!want) continue;
+      const line = pr.lines.find((l) => l.cls.split(/\s+/).includes('s' + idx) && (marked ? /\barea\b/.test(l.cls) : /\bln\b/.test(l.cls)));
+      if (!line) continue;
+      const lc = hexOf(line.stroke);
+      const raw = contrast(want, g);
+      const need = marked ? (!isAlt || raw + 1e-9 >= 3) : raw + 1e-9 >= 3;
+      if (need) {
+        ok(lc && contrast(lc, g) + 1e-9 >= 3, `${id}: ${label} ${marked ? 'marked' : 'other'} radar line stands at least 3:1 from the ground`, `${lc} on ${g} ${lc ? contrast(lc, g).toFixed(2) : '?'}:1`);
+      }
+      if (marked && hexOf(line.fill) && need) {
+        ok(contrast(hexOf(line.fill), g) + 1e-9 >= 3, `${id}: ${label} marked radar line's colour stands at least 3:1 from the ground`, `${hexOf(line.fill)} on ${g} ${contrast(hexOf(line.fill), g).toFixed(2)}:1`);
+      }
+    }
+    void isAlt;
+  };
+  radarCheck(m.profiles, [[0, 1, true], [1, 2, false]], 'the radar');
+  radarCheck(m.alt, [[0, 1, false], [1, 2, true]], 'the radar with the other series marked', true);
+
+  // 9. A number beside a mark takes that mark's colour when it holds 4.5:1 on its ground, otherwise the ink.
+  {
+    const midCss = cssHex(info.look, 'mid'), paleCss = cssHex(info.look, 'pale');
+    const otherMarkCss = !facts.keepFromFile && facts.firstSeries && contrast(facts.firstSeries, facts.figureMark) + 1e-9 >= 1.6 && contrast(facts.firstSeries, ground) + 1e-9 >= 1.5 ? facts.firstSeries : otherCss;
+    const themed = Boolean(info.look.material.theme);
+    const figureGround = hexOf(m.css.ground) ?? facts.stageGround ?? ground;
+    const inkText = facts.body;
+    const fmtVal = (v, u = '') => v == null ? '—' : (u === '%' ? `${v}%` : String(v));
+    const fillExpected = (mark) => mark && contrast(mark, figureGround) + 1e-9 >= 4.5 ? mark : inkText;
+    const textFill = (f, str) => {
+      const hits = (f.svgTexts || []).filter((t) => t.text === str);
+      if (!hits.length) return null;
+      return hits.find((t) => /\b(v|vv|e)\b/.test(t.cls)) ?? hits[hits.length - 1];
+    };
+    const valueBad = [];
+    const addVal = (f, str, mark, label) => {
+      const t = textFill(f, str), got = hexOf(t?.fill), want = fillExpected(mark);
+      if (!t || got !== want) valueBad.push(`${f.slide} ${str}${label ? ` (${label})` : ''}: ${got ?? 'missing'} want ${want} (mark ${mark ?? '?'})`);
+    };
+    for (const f of m.figs) {
+      const type = f.type, d = f.json;
+      if (type === 'columns' || type === 'bars') {
+        const items = d?.items || []; if (!items.length) continue;
+        const anyOn = items.some((it) => it[2]);
+        items.forEach(([name, v, on]) => {
+          if (v == null) return;
+          const mark = on ? facts.figureMark : anyOn ? otherMarkCss : themed ? facts.palette[0] : midCss;
+          addVal(f, fmtVal(v, d.unit), mark, name);
+        });
+      } else if (type === 'grouped') {
+        const items = d?.items || [], foc = d?.focus;
+        const fillName = (j) => j === foc ? 'deep' : ['mid', 'pale'][(j - (j > foc ? 1 : 0)) % 2];
+        const mvar = (j) => themed ? facts.palette[j] : fillName(j) === 'deep' ? facts.figureMark : fillName(j) === 'mid' ? midCss : paleCss;
+        items.forEach((it) => it[1].forEach((v, j) => { if (v == null) return; addVal(f, fmtVal(v, d.unit), mvar(j), `${it[0]} series ${j + 1}`); }));
+      } else if (type === 'waterfall') {
+        const items = d?.items || [], foc = d?.focus;
+        items.forEach((it, k) => {
+          const total = it[2] === 'total', v = it[1];
+          const mark = k === foc ? facts.figureMark : total ? midCss : paleCss;
+          const str = total ? fmtVal(Math.abs(v), d.unit) : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)}`;
+          addVal(f, str, mark, it[0]);
+        });
+      } else if (type === 'line') {
+        (d?.series || []).forEach((q, k) => {
+          const end = q.values.at(-1); if (end == null) return;
+          const mark = themed ? facts.palette[k] : (q.focus ? facts.figureMark : midCss);
+          addVal(f, fmtVal(end, d.unit), mark, q.name || `series ${k + 1}`);
+        });
+      } else if (type === 'scatter') {
+        for (const p of d?.points || []) if (p[3]) addVal(f, String(p[2]), facts.figureMark, 'marked point');
+      } else if (type === 'funnel') {
+        const items = d?.items || [], foc = d?.focus;
+        items.forEach((it, k) => addVal(f, fmtVal(it[1], d.unit), k === foc ? facts.figureMark : midCss, it[0]));
+      }
+    }
+    ok(valueBad.length === 0, `${id}: every number beside a mark takes its mark's colour when it holds 4.5:1 on its ground, otherwise the ink`, valueBad.slice(0, 4).join(' | '));
+  }
+
+  // 10. Rings: the inner box takes the ground the figure stands on, its words the mark or the ink, with no line round the marked ring.
+  if (rings && rings.hasOn) {
+    const coreBg = hexOf(rings.coreBg), coreColor = hexOf(rings.coreColor);
+    const groundHex = facts.stageGround;
+    const wantCore = contrast(facts.figureMark, groundHex) + 1e-9 >= 4.5 ? facts.figureMark : facts.ink;
+    ok(coreBg === groundHex, `${id}: the marked ring's inner box takes the ground the figure stands on`, `${coreBg} vs ${groundHex}`);
+    ok(coreColor === wantCore, `${id}: the marked ring's inner box words take the mark when it holds 4.5:1, otherwise the ink`, `${coreColor} vs ${wantCore}`);
+    const shadow = String(rings.ringShadow || '').trim();
+    ok(!shadow || shadow === 'none', `${id}: no line stands round the marked ring`, shadow);
+  }
+  // 11. The marked quadrant: its tags stay 12 px inside every edge and the quadrant uses the height its box still has.
+  if (quad && quad.hasOn) {
+    const inBad = [];
+    for (const c of quad.chips || []) {
+      const b = c.box, cell = quad.cellBox;
+      if (!b || !cell) continue;
+      if (b.x < cell.x + 12 - 1 || b.y < cell.y + 12 - 1 || b.r > cell.r - 12 + 1 || b.b > cell.b - 12 + 1) inBad.push(`${c.text || 'tag'} at ${Math.round(b.x)},${Math.round(b.y)},${Math.round(b.r)},${Math.round(b.b)} in ${Math.round(cell.x)},${Math.round(cell.y)},${Math.round(cell.r)},${Math.round(cell.b)}`);
+    }
+    ok(quad.chips.length > 0 && inBad.length === 0, `${id}: the small tags stay at least 12 px inside every edge of their panel`, inBad.slice(0, 3).join(' | '));
+    const wantBottom = facts.stageAvailableBottom;
+    ok(quad.quadBox && quad.stageBox && Math.abs(quad.quadBox.h - quad.stageBox.h) <= 1.5 && (!wantBottom || Math.abs(quad.quadBox.b - wantBottom) <= 1.5),
+      `${id}: the quadrant uses the height its body box still has`, JSON.stringify({ quad: quad.quadBox, stage: quad.stageBox, wantBottom }));
+  }
+
+  // 11b. The white card inside before-after keeps 12 px or more from its frame.
+  if (m.beforeAfter) {
+    const bad = [];
+    for (const p of m.beforeAfter.panels) {
+      const c = p.panel, a = p.app;
+      if (!c || !a) continue;
+      if (a.x < c.x + 12 - 1 || a.y < c.y + 12 - 1 || a.r > c.r - 12 + 1 || a.b > c.b - 12 + 1) bad.push(`app ${Math.round(a.x)},${Math.round(a.y)},${Math.round(a.r)},${Math.round(a.b)} in frame ${JSON.stringify([Math.round(c.x), Math.round(c.y), Math.round(c.r), Math.round(c.b)])}`);
+    }
+    ok(m.beforeAfter.panels.length > 0 && bad.length === 0, `${id}: the white card inside before-after keeps 12 px from its frame`, bad.slice(0, 3).join(' | '));
+  }
+
+  // 12. The two colour pages of the kit draw the look's own grounds, in their own ink, with words under when no ink holds.
+  const look = info.look;
+  const roleHex = (name) => name ? cssHex(look, name) : null;
+  const firstInk = (bg, pref = []) => {
+    const seen = new Set();
+    for (const name of [...pref, 'ink', 'paper', 'white', 'on-deep']) {
+      const h = roleHex(name);
+      if (!h || seen.has(h)) continue;
+      seen.add(h);
+      if (contrast(h, bg) + 1e-9 >= 4.5) return h;
+    }
+    return null;
+  };
+  const contentPair = look.material.textPairs?.content ?? look.material.textPairs?.cover;
+  const darkPair = look.material.textPairs?.dark ?? contentPair;
+  const colourDefs = { ink: facts.ink, deep: facts.figureMark, mid: roleHex('mid'), pale: roleHex('pale'), mist: roleHex('mist') };
+  const groundDefs = { white: roleHex('white') ?? '#ffffff', paper: roleHex('paper'), mist: roleHex('mist'), night: facts.darkGround };
+  const kitBad = [], kitWordsBad = [], kitLineBad = [];
+  const checkKitPage = (page, defs, kind) => {
+    if (!page) return;
+    const slideGround = facts.ground;
+    const list = kind === 'colour' ? page.swatches : page.grounds;
+    for (const sw of list) {
+      const wantBg = defs[sw.role];
+      const gotBg = hexOf(sw.bg);
+      if (!wantBg || gotBg !== wantBg) kitBad.push(`${sw.role}: ${gotBg} vs ${wantBg}`);
+      const pref = kind === 'colour' ? [] : sw.role === 'night'
+        ? [darkPair?.title?.color?.value, darkPair?.body?.color?.value]
+        : [contentPair?.body?.color?.value, contentPair?.title?.color?.value];
+      const wantInk = firstInk(wantBg, pref);
+      if (Boolean(wantInk) === sw.under) kitWordsBad.push(`${sw.role}: under=${sw.under} but ink=${wantInk ?? 'none'}`);
+      if (sw.under) {
+        for (const w of sw.words) {
+          if (w.box.y < sw.box.b - 1) kitWordsBad.push(`${sw.role} word "${w.text}" not under its swatch`);
+          if (contrast(hexOf(w.color), slideGround) + 1e-9 < 4.5) kitWordsBad.push(`${sw.role} under word contrast ${contrast(hexOf(w.color), slideGround).toFixed(2)}`);
+        }
+      } else {
+        for (const w of sw.words) {
+          const inside = w.box.x >= sw.box.x - 1 && w.box.y >= sw.box.y - 1 && w.box.r <= sw.box.r + 1 && w.box.b <= sw.box.b + 1;
+          if (!inside) kitWordsBad.push(`${sw.role} word "${w.text}" leaves its swatch`);
+          const wc = hexOf(w.color);
+          if (wantInk && wc !== wantInk) kitWordsBad.push(`${sw.role} word colour ${wc} vs ${wantInk}`);
+          if (wc && contrast(wc, gotBg) + 1e-9 < 4.5) kitWordsBad.push(`${sw.role} word contrast ${contrast(wc, gotBg).toFixed(2)}`);
+        }
+      }
+      if (!sw.box || sw.box.w <= 0 || sw.box.h <= 0) kitBad.push(`${sw.role}: empty swatch`);
+      const stage = page.stage;
+      for (const w of sw.words) {
+        if (stage && (w.box.x < stage.x - 1 || w.box.y < stage.y - 1 || w.box.r > stage.r + 1 || w.box.b > stage.b + 1)) kitBad.push(`${sw.role}: word "${w.text}" leaves the page`);
+      }
+      if (wantBg && contrast(wantBg, slideGround) < 1.2 && !/inset/.test(String(sw.shadow || ''))) kitLineBad.push(`${sw.role}: no thin line`);
+    }
+  };
+  checkKitPage(m.kit?.colour, colourDefs, 'colour');
+  checkKitPage(m.kit?.grounds, groundDefs, 'grounds');
+  ok(kitBad.length === 0, `${id}: the colour pages draw the look's own grounds`, kitBad.slice(0, 4).join(' | '));
+  ok(kitWordsBad.length === 0, `${id}: swatch words stand inside in the ground's own ink, or under when no ink holds`, kitWordsBad.slice(0, 4).join(' | '));
+  ok(kitLineBad.length === 0, `${id}: a swatch that cannot be seen against the slide gets the look's thin line`, kitLineBad.slice(0, 4).join(' | '));
+}
+
+async function measurePhone(page) {
+  return page.evaluate(() => {
+    const slides = [...document.querySelectorAll('.slide')];
+    const find = (sid) => slides.find((s) => s.dataset.slideId === sid);
+    const box = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, r: b.right, b: b.bottom }; };
+    const fp = find('picture-full');
+    let picFull = null;
+    if (fp) {
+      const panel = fp.querySelector('.panel'), word = panel?.querySelector('.tpl-full-foot'), source = panel?.querySelector('.source'), visual = fp.querySelector(':scope>.visual');
+      const frame = [...fp.querySelectorAll(':scope>.tpl-label,:scope>.tpl-logo,:scope>.tpl-shape,:scope>.tpl-picture,:scope>.tpl-fixed,:scope>.tpl-title-mark,:scope>.tpl-label-above')].map((e) => ({ cls: e.className, shown: (() => { const cs = getComputedStyle(e), b = e.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility !== 'hidden' && b.width > 0 && b.height > 0; })() }));
+      const info = (e) => { if (!e) return null; const cs = getComputedStyle(e), b = e.getBoundingClientRect(); return { ...box(e), color: cs.color, visible: cs.display !== 'none' && cs.visibility !== 'hidden' && b.width > 0 && b.height > 0 }; };
+      const foot = fp.querySelector(':scope>.foot');
+      picFull = { slide: box(fp), visual: box(visual), panel: box(panel), panelColor: panel ? getComputedStyle(panel).color : null, word: info(word), source: info(source), frame, footShown: foot ? getComputedStyle(foot).visibility !== 'hidden' && foot.getBoundingClientRect().width > 0 : false, reading: document.documentElement.classList.contains('reading'), wordText: word ? word.textContent : '', slideBox: box(fp) };
+    }
+    const pr = find('profiles');
+    let profiles = null;
+    if (pr) {
+      const f = pr.querySelector('.fig[data-fig="radar"]'), svg = f?.querySelector('svg');
+      const bars = svg ? [...svg.querySelectorAll('path')].map((p) => ({ cls: p.getAttribute('class') || '', fill: getComputedStyle(p).fill })) : [];
+      const keys = [...pr.querySelectorAll('.key')].map((k) => { const i = k.querySelector('i'), cs = getComputedStyle(i); return { cls: k.getAttribute('class') || '', text: k.textContent.trim(), color: cs.borderTopColor, style: cs.borderTopStyle }; });
+      profiles = { hasSvg: Boolean(svg), bars, keys, ground: getComputedStyle(pr).backgroundColor };
+    }
+    return { picFull, profiles };
+  });
+}
+
+function evaluatePhone(id, info, facts, m) {
+  if (m.picFull) {
+    const pf = m.picFull;
+    ok(pf.reading, `${id}: the phone column is the view for picture-full`);
+    ok(pf.visual && pf.visual.w > 100 && pf.visual.visible !== false, `${id}: picture-full's picture stands in the phone column`, JSON.stringify(pf.visual));
+    const shown = pf.frame.filter((x) => x.shown).map((x) => x.cls);
+    ok(shown.length === 0, `${id}: on picture-full in the phone column nothing of the frame is drawn`, shown.join(', '));
+    const inside = (a, b) => a && b && a.x >= b.x - 1 && a.y >= b.y - 1 && a.r <= b.r + 1 && a.b <= b.b + 1;
+    ok(pf.word && pf.word.visible && pf.panel && inside(pf.word, pf.panel), `${id}: the footer words stand inside the note's panel in the phone column`, JSON.stringify({ word: pf.word, panel: pf.panel }));
+    ok(pf.word && hexOf(pf.word.color) === hexOf(pf.panelColor), `${id}: the footer words wear the panel's ink in the phone column`, `${hexOf(pf.word?.color)} vs ${hexOf(pf.panelColor)}`);
+    ok(!pf.footShown, `${id}: picture-full hides the foot in the phone column`);
+  }
+  if (m.profiles) {
+    const pr = m.profiles;
+    ok(pr.hasSvg, `${id}: the phone column draws the radar as grouped bars`);
+    if (pr.hasSvg) {
+      const series = facts.palette;
+      const bad = [];
+      for (const [pos, idx, marked] of [[0, 1, true], [1, 2, false]]) {
+        const bar = pr.bars.find((b) => b.cls.split(/\s+/).includes('s' + idx));
+        const key = pr.keys[pos];
+        const want = series[idx - 1];
+        if (!bar || !key) { bad.push(`series ${idx}: bar or key missing`); continue; }
+        if (hexOf(bar.fill) !== want || hexOf(key.color) !== want) bad.push(`series ${idx}: bar ${hexOf(bar.fill)} key ${hexOf(key.color)} want ${want}`);
+        if (key.style !== 'solid') bad.push(`series ${idx}: key stroke ${key.style}`);
+        if (marked) {
+          const g = hexOf(pr.ground) ?? facts.ground;
+          if (contrast(hexOf(bar.fill), g) + 1e-9 < 3) bad.push(`marked bar contrast ${contrast(hexOf(bar.fill), g).toFixed(2)}`);
+        }
+      }
+      ok(bad.length === 0, `${id}: in the phone column each radar key line matches the grouped bar it names`, bad.slice(0, 4).join(' | '));
+    }
   }
 }
 
@@ -760,17 +1164,37 @@ const browser = await pw.chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 810 } });
   const sheetPage = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
   for (const id of COMPANIES) {
     const info = looks[id];
     const facts = lookFacts(info.look);
     const measured = await measure(page, info.sample);
     const nomark = await measureNomark(page, info.nomarkDeck);
-    evaluateLook(id, info, { ...measured, nomark }, facts);
+    const alt = await measureAlt(page, info.radarAlt);
+    evaluateLook(id, info, { ...measured, nomark, alt }, facts);
     const chartShots = await captureSlides(page, info.sample, shotsDir, id, CHART_SLIDES, 'charts');
     await makeSheet(sheetPage, chartShots, path.join(shotsDir, `${id}-charts.png`), `${id} charts`);
     const markShots = await captureSlides(page, info.sample, shotsDir, id, MARK_SLIDES, 'marks');
     await makeSheet(sheetPage, markShots, path.join(shotsDir, `${id}-marks.png`), `${id} marked layouts`);
+    const pageShots = await captureSlides(page, info.sample, shotsDir, id, PAGE_SLIDES, 'pages');
+    await makeSheet(sheetPage, pageShots, path.join(shotsDir, `${id}-pages.png`), `${id} pages`);
+    // The phone's column: picture-full and the radar, with their checks.
+    const phone = await phoneCtx.newPage();
+    await phone.goto('file://' + path.resolve(info.sample) + '?shot=1');
+    await phone.evaluate(() => window.deck?.ready);
+    await phone.evaluate(() => document.fonts.ready);
+    await phone.evaluate(() => window.deck?.setMode('reading'));
+    await phone.waitForFunction(() => document.documentElement.classList.contains('reading')).catch(() => {});
+    await phone.waitForTimeout(500);
+    const pm = await measurePhone(phone);
+    evaluatePhone(id, info, facts, pm);
+    if (PHONE_SHOTS.includes(id)) {
+      await phone.locator('.slide[data-slide-id="picture-full"]').screenshot({ path: path.join(shotsDir, `${id}-phone-picture-full.png`) }).catch(() => {});
+      await phone.locator('.slide[data-slide-id="profiles"]').screenshot({ path: path.join(shotsDir, `${id}-phone-profiles.png`) }).catch(() => {});
+    }
+    await phone.close();
   }
+  await phoneCtx.close();
 } finally {
   await browser.close();
 }
