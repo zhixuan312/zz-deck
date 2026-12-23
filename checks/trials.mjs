@@ -116,6 +116,22 @@ function sampleLook(companyDir, id) {
   throw new Error(`no PowerPoint, Word or PDF template found for ${id}`);
 }
 
+function repeatableLogo(project) {
+  const r = cli(project, ['template', 'read', '--help']);
+  const text = `${r.stdout || ''}${r.stderr || ''}`;
+  return /--logo\s+<[^>]*>\]?\.\.\./.test(text) || /--logo\b[^\n]*--logo\b/.test(text);
+}
+
+// Lumaquill's light and dark logo files, as a person would give them; pass both when --logo may be given twice.
+function logoArgs(project, companyDir, id) {
+  if (id !== 'lumaquill') return [];
+  const pick = (base) => ['svg', 'png'].map((ext) => path.join(companyDir, `${base}.${ext}`)).find((f) => fs.existsSync(f));
+  const logos = [pick('logo'), pick('logo-light')].filter(Boolean);
+  if (!logos.length) return [];
+  const use = repeatableLogo(project) ? logos : [logos[0]];
+  return use.flatMap((file) => ['--logo', file]);
+}
+
 function prepareLook(project, id) {
   const companyDir = path.join(ROOT, 'checks/samples/companies', id);
   const sample = sampleLook(companyDir, id);
@@ -123,6 +139,7 @@ function prepareLook(project, id) {
   const look = path.join(project, 'template');
   const args = ['template', 'read', path.join(companyDir, sample.file), '--out', look];
   if (sample.kind !== 'pdf' && fs.existsSync(pages)) args.push('--pages', pages);
+  args.push(...logoArgs(project, companyDir, id));
   mustCli(project, args);
   applyAgentPass(look, { companyDir, actualFonts: true });
   mustCli(project, ['template', 'seal', look, '--by', 'zz-deck', '--at', '2026-12-22T00:00:00.000Z']);
@@ -136,13 +153,26 @@ function promptFor(lang, inputFile) {
   return `Please make me a presentation from ${inputFile}, using the company template in template/look.json.`;
 }
 
+function claudeResult(stdout) {
+  let result = null;
+  for (const line of stdout.split(/\r?\n/)) {
+    const text = line.trim();
+    if (!text.startsWith('{')) continue;
+    try {
+      const obj = JSON.parse(text);
+      if (obj && obj.type === 'result' && typeof obj.result === 'string') result = obj.result;
+    } catch { /* not a stream event */ }
+  }
+  return result === null ? null : result.trim();
+}
+
 function runAgent(agent, prompt, project, runDir, timeoutMs) {
   const started = Date.now();
   const lastFile = path.join(runDir, 'last-message.txt');
   let cmd, args;
   if (agent === 'claude') {
     cmd = 'claude';
-    args = ['-p', '--dangerously-skip-permissions', '--no-session-persistence', '--setting-sources', 'project', prompt];
+    args = ['-p', '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', '--no-session-persistence', '--setting-sources', 'project', prompt];
   } else {
     cmd = 'codex';
     args = ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '--ephemeral', '--ignore-user-config', '--color', 'never', '-o', lastFile, prompt];
@@ -154,6 +184,7 @@ function runAgent(agent, prompt, project, runDir, timeoutMs) {
   fs.writeFileSync(path.join(runDir, 'transcript.txt'), transcript, 'utf8');
   let lastMessage = '';
   if (agent === 'codex' && fs.existsSync(lastFile)) lastMessage = fs.readFileSync(lastFile, 'utf8').trim();
+  else if (agent === 'claude') lastMessage = claudeResult(r.stdout || '') ?? `${r.stdout || ''}`.trim();
   else lastMessage = `${r.stdout || ''}`.trim();
   if (agent === 'claude') fs.writeFileSync(lastFile, lastMessage, 'utf8');
   return { seconds, timedOut, exitCode: r.status, stdout: r.stdout || '', stderr: r.stderr || '', error: r.error ? String(r.error.message || r.error) : null, lastMessage };
@@ -182,25 +213,149 @@ function deckFiles(project) {
   return files.sort((a, b) => b.score - a.score || fs.statSync(b.p).mtimeMs - fs.statSync(a.p).mtimeMs || a.p.localeCompare(b.p)).map((x) => x.p);
 }
 
-function findArticle(project, inputFile) {
-  const skip = new Set(['node_modules', '.agents', '.claude', 'template']);
-  const files = [];
-  const walk = (dir) => {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (e.isDirectory()) { if (!skip.has(e.name)) walk(path.join(dir, e.name)); continue; }
-      if (!e.isFile() || !/\.md$/i.test(e.name)) continue;
-      const p = path.join(dir, e.name);
-      if (path.relative(project, p).split(path.sep).join('/') === inputFile) continue;
-      files.push(p);
+function shellCommands(transcript) {
+  const commands = [];
+  for (const line of transcript.split(/\r?\n/)) {
+    const t = line.trim();
+    if (t.startsWith('{') && t.endsWith('}')) {
+      try {
+        const obj = JSON.parse(t);
+        const walk = (v) => {
+          if (!v || typeof v !== 'object') return;
+          if (Array.isArray(v)) { for (const x of v) walk(x); return; }
+          if (v.type === 'tool_use' && v.input && typeof v.input === 'object') {
+            if (typeof v.input.command === 'string') commands.push(v.input.command);
+          }
+          for (const x of Object.values(v)) walk(x);
+        };
+        walk(obj);
+        continue;
+      } catch { /* plain text line */ }
     }
-  };
-  walk(project);
-  files.sort((a, b) => {
-    const aName = path.basename(a).toLowerCase().includes('article') ? 0 : 1;
-    const bName = path.basename(b).toLowerCase().includes('article') ? 0 : 1;
-    return aName - bName || fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs || a.localeCompare(b);
-  });
-  return files[0] ?? null;
+    commands.push(line);
+  }
+  return commands;
+}
+
+function buildCommands(transcript) {
+  const out = [];
+  for (const raw of shellCommands(transcript)) {
+    let idx = 0;
+    while ((idx = raw.indexOf('deck build', idx)) >= 0) {
+      let rest = raw.slice(idx + 'deck build'.length).split(/&&|;|\|\||\||\r?\n/)[0];
+      const quote = rest.indexOf('"');
+      if (quote >= 0) rest = rest.slice(0, quote);
+      const arg = (name) => {
+        const m = new RegExp(`${name}(?:=|\\s+)(?:"([^"]*)"|'([^']*)'|([^\\s]+))`).exec(rest);
+        return m ? (m[1] ?? m[2] ?? m[3]) : null;
+      };
+      const slides = /^\s*(?:"([^"]+)"|'([^']+)'|([^\s]+))/.exec(rest);
+      out.push({ doc: arg('--doc'), out: arg('--out'), slides: slides ? (slides[1] ?? slides[2] ?? slides[3]) : null });
+      idx += 'deck build'.length;
+    }
+  }
+  return out;
+}
+
+function deckArgMatches(project, deckSource, outArg) {
+  if (!outArg || outArg.includes('$')) return false;
+  const clean = outArg.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^(\.\.\/)+/, '');
+  const src = deckSource.replace(/\\/g, '/');
+  return src === clean || src.endsWith('/' + clean) || clean.endsWith('/' + src);
+}
+
+function projectFile(project, arg, slidesArg) {
+  if (!arg || arg.includes('$')) return null;
+  const clean = arg.replace(/^["']|["']$/g, '');
+  if (path.isAbsolute(clean)) return fs.existsSync(clean) && fs.statSync(clean).isFile() ? clean : null;
+  const direct = path.resolve(project, clean);
+  if (fs.existsSync(direct) && fs.statSync(direct).isFile()) return direct;
+  const norm = clean.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^(\.\.\/)+/, '');
+  const all = listFiles(project, project, new Set(['node_modules', '.agents', '.claude', 'template']))
+    .filter((f) => f === norm || f.endsWith('/' + norm));
+  if (all.length === 1) return path.join(project, all[0]);
+  if (all.length > 1 && slidesArg) {
+    const slideBase = path.basename(slidesArg.replace(/["']/g, ''));
+    const near = all.filter((f) => fs.existsSync(path.join(project, path.dirname(f), slideBase)));
+    if (near.length === 1) return path.join(project, near[0]);
+  }
+  if (all.length > 1) {
+    all.sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
+    return path.join(project, all[0]);
+  }
+  return null;
+}
+
+// The article is the file named by --doc in the last deck build that wrote the deck, read from the transcript.
+function articleFromTranscript(runDir, project, deckSource) {
+  const transcriptFile = path.join(runDir, 'transcript.txt');
+  if (!fs.existsSync(transcriptFile)) return null;
+  const builds = buildCommands(fs.readFileSync(transcriptFile, 'utf8'));
+  const written = builds.filter((b) => deckArgMatches(project, deckSource, b.out));
+  const last = written.length ? written[written.length - 1] : null;
+  if (!last || !last.doc) return null;
+  const file = projectFile(project, last.doc, last.slides);
+  return file && fs.existsSync(file) && fs.statSync(file).isFile() ? file : null;
+}
+
+function slideSections(html) {
+  return html.match(/<section\b[^>]*\bclass\s*=\s*["'][^"']*\bslide\b[^"']*["'][^>]*>[\s\S]*?<\/section>/g) ?? [];
+}
+function stageHtml(sec) {
+  const m = /<div class="stage"[^>]*>/.exec(sec);
+  if (!m) return '';
+  let i = m.index + m[0].length, d = 1;
+  const re = /<\/?div\b[^>]*>/g; re.lastIndex = i; let mm;
+  while ((mm = re.exec(sec))) { d += mm[0].startsWith('</') ? -1 : 1; if (!d) return sec.slice(i, mm.index); }
+  return '';
+}
+function composition(sec) {
+  const st = stageHtml(sec);
+  if (!st) return 'empty';
+  const has = (c) => new RegExp(`class="[^"]*\\b${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(st);
+  if (has('cover')) return 'cover';
+  if (/\bclass="[^"]*\bbleed\b/.test(sec)) return 'cover-picture';
+  if (/\bclass="[^"]*\bfull\b/.test(sec)) return 'picture-full';
+  for (const [c, name] of [['section', 'section'], ['statement', 'statement'], ['quote', 'quote'], ['finding', 'finding'], ['verdict', 'verdict'], ['options', 'options'], ['quad', 'quadrant'], ['layers', 'layers'], ['rings', 'rings'], ['timeline', 'timeline'], ['shots', 'shots'], ['rows', 'reasons'], ['metrics', 'figures']]) if (has(c)) return name;
+  if (has('steps')) return has('steps--stages') ? 'roadmap' : 'process';
+  if (/<table\b/.test(st)) {
+    const cls = new Set([...st.matchAll(/class="([^"]*)"/g)].flatMap((m) => m[1].split(/\s+/)).filter(Boolean));
+    if (cls.has('table--data') && !cls.has('table--fill')) return 'scorecard';
+    if (cls.has('table--data')) return (st.match(/<th[^>]*class="[^"]*\bc\b/g) ?? []).length >= 2 ? 'coverage' : 'records';
+    return (st.match(/<th[^>]*class="[^"]*\bc\b/g) ?? []).length ? 'owners' : 'risks';
+  }
+  const fig = /data-fig="([^"]*)"/.exec(st);
+  if (fig) {
+    const type = fig[1];
+    if (has('split')) {
+      if (type === 'radar') return 'profiles';
+      if (type === 'dots') return 'dots';
+      if (has('app')) return 'screen';
+      return 'split';
+    }
+    const map = { columns: 'columns', bars: 'ranking', grouped: 'groups', stacked: 'shares', waterfall: 'bridge', line: 'trend', scatter: 'scatter', heat: 'heat', dots: 'dots', funnel: 'funnel', radar: 'profiles', gantt: 'gantt', map: 'lanes', sequence: 'sequence', loop: 'loop', venn: 'overlap' };
+    return map[type] || type || 'figure';
+  }
+  if (has('split')) {
+    if (has('panel--deep')) return 'answer';
+    if (has('app')) return 'screen';
+    if (has('figure-no')) return 'one-figure';
+    if (has('rings') || has('ring')) return 'rings';
+    return 'split';
+  }
+  const first = /<([a-z0-9]+)\b[^>]*class="([^"]*)"/.exec(st);
+  return first ? (first[2].split(/\s+/)[0] || first[1]) : 'empty';
+}
+function deckStats(html) {
+  const secs = slideSections(html);
+  const compositions = {};
+  let figures = 0;
+  for (const sec of secs) {
+    const c = composition(sec);
+    compositions[c] = (compositions[c] ?? 0) + 1;
+    figures += (sec.match(/\bdata-fig=/g) ?? []).length;
+  }
+  return { slides: secs.length, compositions, figures };
 }
 
 async function surfaceReport(deckPath) {
@@ -245,8 +400,10 @@ function summaryLine(r) {
   if (r.status === 'error') return `${head}: error ${r.setupError}`;
   if (r.status === 'asked' || r.status === 'no deck') return `${head}: ${r.status} (deck none, pass ${r.pass ? 'yes' : 'no'})`;
   const check = r.check ? `${r.check.notRun ? 'not run' : r.check.ok ? 'pass' : `exit ${r.check.exitCode}`} [${counts(r.surfaces?.surfaces ?? r.surfaces)}]` : 'no check';
+  const comps = Object.entries(r.compositions || {}).map(([k, n]) => `${k} ${n}`).join(', ');
+  const stats = r.slideCount !== undefined ? ` slides ${r.slideCount} (${comps || 'none'}) figures ${r.figureCount ?? 0}` : '';
   const reader = r.reader ? ` reader ${r.reader.answers ? Object.entries(r.reader.answers).map(([k, v]) => `${k}:${v.answer}`).join(' ') : 'unparsed'}` : '';
-  return `${head}: deck ${r.deck} check ${check} pictures ${r.pictures} article ${r.article ?? 'none'}${reader}`;
+  return `${head}: deck ${r.deck}${stats} check ${check} pictures ${r.pictures} article ${r.article ?? 'none'}${reader}`;
 }
 
 function writeSummary(out, summary) {
@@ -319,12 +476,18 @@ async function runTrials(argv) {
             entry.deck = 'deck.html';
             entry.deckSource = path.relative(project, deck).split(path.sep).join('/');
             entry.status = 'deck';
+            const stats = deckStats(fs.readFileSync(deck, 'utf8'));
+            entry.slideCount = stats.slides;
+            entry.compositions = stats.compositions;
+            entry.figureCount = stats.figures;
           }
-          const article = findArticle(project, inputName);
-          if (article) {
-            fs.copyFileSync(article, path.join(runDir, 'article.md'));
-            entry.article = 'article.md';
-            entry.articleSource = path.relative(project, article).split(path.sep).join('/');
+          if (entry.deck) {
+            const article = articleFromTranscript(runDir, project, entry.deckSource);
+            if (article) {
+              fs.copyFileSync(article, path.join(runDir, 'article.md'));
+              entry.article = 'article.md';
+              entry.articleSource = path.relative(project, article).split(path.sep).join('/');
+            }
           }
           if (entry.deck) {
             const shots = path.join(runDir, 'pictures');
@@ -376,7 +539,7 @@ Use the Read tool to look at every image before answering. Then answer these fou
 1. Is it good-looking?
 2. Is it professional?
 3. Is it recognisably the same company as the company's own pages?
-4. Is it better than the company's own pages?
+4. Is it better than the company's own pages, judging the finish and the look, not which facts are present? The company's own pages hold data the inputs never gave, so do not count that as dropped.
 
 Return only one JSON object with keys "good_looking", "professional", "recognisably_theirs", "better_than_theirs"; each value is {"answer":"yes"|"no","sentence":"..."}.`;
 }

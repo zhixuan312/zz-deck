@@ -91,7 +91,7 @@ export default {
         ] },
         { heading: '2. The three new routes', paragraphs: [
           'The Hengill traverse in Iceland runs for six days over 74 km through moss, lava and warm rivers, from £1,840. The Arrochar horseshoe in Scotland runs for five days over 58 km along the ridges above the sea lochs, from £1,290. The Stubai high path in Austria runs for seven days over 81 km from hut to hut under the glaciers, from £2,060.',
-          'Each route runs three times in its first season. The nine departures are spaced through the summer, from 3 May in Scotland to 9 August in Iceland, so partners can offer a full season without overlapping groups.',
+          'Each route runs three times in its first season. The nine departures are spaced through the summer, from 3 May to 6 September in Scotland, with Iceland and Austria between them, so partners can offer a full season without overlapping groups.',
         ], table: {
           caption: 'First-season departures and prices, 2027',
           head: ['Route', 'Days', 'Departures', 'From'],
@@ -135,7 +135,7 @@ export default {
         ] },
         { heading: '2. 三条新路线', paragraphs: [
           '冰岛 Hengill traverse 为期六天，全程 74 公里，穿过苔原、熔岩和温水河，£1,840 起。苏格兰 Arrochar horseshoe 为期五天，全程 58 公里，沿海湾上方的山脊行走，£1,290 起。奥地利 Stubai high path 为期七天，全程 81 公里，在冰川下的木屋之间穿行，£2,060 起。',
-          '每条路线首季发三团。九团的出发日期分布在夏季，从苏格兰 5 月 3 日到冰岛 8 月 9 日，合作伙伴可以在不重叠的情况下安排整个季节的产品。',
+          '每条路线首季发三团。九团的出发日期分布在夏季，从苏格兰 5 月 3 日到 9 月 6 日，冰岛和奥地利排在中间，合作伙伴可以在不重叠的情况下安排整个季节的产品。',
         ], table: {
           caption: '2027 首季出发日期与价格',
           head: ['路线', '天数', '出发日期', '起价'],

@@ -99,7 +99,7 @@ function productRename(text) {
     .split('dockline').join('<PRODUCT-ID>').split('tessimer').join('<PRODUCT-ID>');
 }
 
-// Normalisation 17: the talk example's one-unit two-column table is a bars figure in the new draft; map its stage to one placeholder.
+// Normalisation 16: the talk example's one-unit two-column table is a bars figure in the new draft; map its stage to one placeholder.
 function varietyDraft(text) {
   return text.replace(/(<section class="slide" data-slide-id="(?:reserved-books-go-back-uncollected|\u9884\u7ea6\u7684\u4e66\u6ca1\u4eba\u53d6)"[^>]*>[\s\S]*?<div class="stage">)[\s\S]*?(<\/div>\s*<p class="source">)/g, '$1<VARIETY-TABLE>$2');
 }

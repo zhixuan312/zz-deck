@@ -266,6 +266,7 @@ try {
   const version = versionOut.split(/\s+/).pop();
   const readHelp = zz(['template', 'read', '--help']).out;
   const logoSupported = /--logo\b/.test(readHelp);
+  const logoRepeatable = /--logo\s+<[^>]*>\]?\.\.\./.test(readHelp) || /--logo\b[^\n]*--logo\b/.test(readHelp);
 
   fs.mkdirSync(OUT, { recursive: true });
   fs.rmSync(path.join(OUT, 'article'), { recursive: true, force: true });
@@ -359,8 +360,9 @@ try {
     const pages = path.join(dir, 'pages.pdf');
     if (sample.kind !== 'pdf' && fs.existsSync(pages)) readArgs.push('--pages', pages);
     if (id === 'lumaquill' && logoSupported) {
-      const logo = ['logo.svg', 'logo.png'].map((f) => path.join(dir, f)).find((f) => fs.existsSync(f));
-      if (logo) readArgs.push('--logo', logo);
+      const pick = (base) => ['svg', 'png'].map((ext) => path.join(dir, `${base}.${ext}`)).find((f) => fs.existsSync(f));
+      const logos = [pick('logo'), pick('logo-light')].filter(Boolean);
+      for (const logo of (logoRepeatable ? logos : logos.slice(0, 1))) readArgs.push('--logo', logo);
     }
     zzMust(readArgs);
     applyAgentPass(template, { companyDir: dir, actualFonts: true });
