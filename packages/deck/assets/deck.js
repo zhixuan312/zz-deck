@@ -54,7 +54,7 @@ slides.forEach((s,i)=>{
     if(sign){host.innerHTML=sign;host.classList.add('product-sign')}
   }
   const foot=document.createElement('div'),src=s.querySelector(':scope>.source');foot.className='foot';
-  if(src)foot.append(src);else{const c=document.createElement('p');c.className='source';c.textContent=closing&&i===last0?'':chapterOf(i);foot.append(c)}
+  if(src)foot.append(src);else{const c=document.createElement('p');c.className='source';c.setAttribute('data-foot-chapter','');c.textContent=closing&&i===last0?'':chapterOf(i);foot.append(c)}
   const n=document.createElement('p');n.className='no';n.textContent=String(i+1).padStart(2,'0');
   foot.append(n);s.append(foot);
   // The chapter stands over the title. A slide with no title of its own says it in the foot, where a source would stand.
@@ -301,6 +301,7 @@ function sourceFindings(root,prefix){
   const pre=prefix?prefix+', ':'',out=[];let note=null;
   const slide=root.matches?.('.slide')?root:root.closest?.('.slide');if(!slide)return out;
   for(const src of $$('.source',slide)){
+    if(src.hasAttribute('data-foot-chapter'))continue;
     if(!src.textContent.trim()||src.closest('script,style,.notes,details,summary,.sr'))continue;
     const cs=getComputedStyle(src);if(cs.display==='none'||cs.opacity==='0')continue;
     if(slide.classList.contains('active')&&cs.visibility==='hidden')continue;

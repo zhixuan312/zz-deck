@@ -245,13 +245,20 @@ cat > "$V/source-check/clear.html" <<'EOF'
 <p class="source">Source: Library desk rota · proposed hours</p>
 </section>
 EOF
-for name in words shape clear; do
+cat > "$V/source-check/nosource.html" <<'EOF'
+<section class="slide full" data-slide-id="open" data-chapter="Open" aria-label="One desk, one arch, two people">
+<div class="visual"><svg viewBox="0 0 1440 810" width="1440" height="810" role="img" aria-label="A desk under an arch"><rect width="1440" height="810" fill="#cccccc"/></svg></div>
+<div class="stage"><div class="panel"><h3>One desk, one arch, two people</h3><p>The rest of the building stays closed.</p></div></div>
+</section>
+EOF
+for name in words shape clear nosource; do
   out="$(zz-deck deck build "$V/source-check/$name.html" --lang en-US --out "$V/source-check/$name-deck.html" 2>&1)"; rc=$?; keep "$out"
   if [ "$rc" -eq 0 ]; then out="$(zz-deck deck check "$V/source-check/$name-deck.html" 2>&1)"; rc=$?; keep "$out"; fi
   case "$name" in
     words) if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF 'the source line overlaps text "Four people, three months to h"' && printf '%s' "$out" | grep -qF 'Source: Three ways to shorten'; then echo "ok    a source line over other words is flagged"; else echo "FAIL  source line over words: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi;;
     shape) if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF 'the source line is covered by a shape #000000' && printf '%s' "$out" | grep -qF 'Source: Library desk rota'; then echo "ok    a source line covered by a shape is flagged"; else echo "FAIL  source line behind a shape: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi;;
     clear) if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'All 1 pass' && ! printf '%s' "$out" | grep -q 'source line'; then echo "ok    a clear source line is not flagged"; else echo "FAIL  clear source line: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi;;
+    nosource) if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'All 1 pass' && ! printf '%s' "$out" | grep -q 'source line'; then echo "ok    a footer with only a chapter name under a full picture is not flagged"; else echo "FAIL  no-source footer under a picture: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi;;
   esac
 done
 # A document table wider than its box, with real scrolling, is a note; hidden overflow and a table cut in print stay flagged.
