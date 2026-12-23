@@ -232,7 +232,7 @@ function openingGround(m: MaterialJson, f: FrameJson, swatches: Swatch[]): { hex
     const others = swatches.filter((s) => s.hex !== g);
     const small = others.filter((s) => contrastOf(s.hex, g) + 1e-9 >= 4.5);
     const title = others.filter((s) => contrastOf(s.hex, g) + 1e-9 >= 3);
-    return small.length > 0 && title.some((t) => !small.some((s) => s.hex === t.hex));
+    return small.length > 0 && title.length > 0;
   };
   const picked = row.find((c) => holdsTwo(c.hex)) ?? row.find((c) => swatches.some((s) => s.hex !== c.hex && contrastOf(s.hex, c.hex) + 1e-9 >= 4.5)) ?? row[0];
   const hex = picked?.hex ?? '#FFFFFF';
@@ -323,17 +323,19 @@ function docPart(m: MaterialJson, f: FrameJson, swatches: Swatch[], opening: Ret
     groundHex = content.hex;
     groundRule = 'document ground: their content ground, which is light';
   } else {
-    // Their slides are dark. Use a light ground of theirs, the paper of their own pages when there is one.
-    const light = pickSurface(swatches, ['#000000'], ['paper', 'white', 'whisper', 'mist'], content?.hex);
-    if (light) {
-      groundHex = light.hex;
-      groundRule = 'document ground: their own light page ground, because their slides are dark';
-    } else {
-      groundHex = '#FFFFFF';
-      groundRule = 'document ground: white, because their slides are dark and their file has no light page ground';
-    }
+    // Their slides are dark and their file records no own document ground: use white, never another light colour of theirs.
+    groundHex = '#FFFFFF';
+    groundRule = 'document ground: white, because their slides are dark and their file has no own document ground';
   }
-  const inkHex = bestTextOn(swatches, groundHex, INK_ORDER);
+  const theirInkHex = isTheirs(m.colors.ink) ? resolveHex(m, 'ink') : null;
+  const holdingInk = swatches
+    .filter((s) => contrastOf(s.hex, groundHex) + 1e-9 >= 4.5)
+    .sort((a, b) => luminanceOf(a.hex) - luminanceOf(b.hex) || contrastOf(b.hex, groundHex) - contrastOf(a.hex, groundHex))[0];
+  const inkHex = theirInkHex && contrastOf(theirInkHex, groundHex) + 1e-9 >= 4.5
+    ? theirInkHex
+    : holdingInk
+      ? holdingInk.hex
+      : '#22242A';
   const quietHex = pickHex(swatches, groundHex, { min: 4.5, prefer: QUIET_ORDER, avoid: [inkHex] }, inkHex);
   const deepPrefer = ['deep', 'accent', 'emphasis', 'focus', 'quiet', 'mid', 'press', 'part-1', 'part-2', 'part-3', 'part-4', 'ink', 'pale', 'mist', 'whisper', 'paper', 'on-deep', 'white'];
   const deepHex = pickHex(swatches, groundHex, { min: 4.5, prefer: deepPrefer }, quietHex);
@@ -415,16 +417,39 @@ function barPart(m: MaterialJson, base: Record<string, Value<string>>, swatches:
   const out: Record<string, Value<string>> = {};
   for (const [key, value] of Object.entries(base)) out[key] = JSON.parse(JSON.stringify(value)) as Value<string>;
   const barGround = hex6(base.ground?.value ?? '#F1F2F4') ?? '#F1F2F4';
-  const inkHex = theirNamed(m, ['ink'])?.hex ?? bestTextOn(swatches, barGround, INK_ORDER);
+  const inkNamed = theirNamed(m, ['ink']);
   const emphasis = theirNamed(m, ['emphasis', 'accent']);
   const activeGround = hex6(base.activeGround?.value ?? '#FFFFFF') ?? '#FFFFFF';
   const primaryInk = hex6(base.primaryInk?.value ?? '#FFFFFF') ?? '#FFFFFF';
-  const holds = Boolean(emphasis && contrastOf(emphasis.hex, activeGround) + 1e-9 >= 4.5 && contrastOf(emphasis.hex, primaryInk) + 1e-9 >= 4.5);
-  const accentHex = holds && emphasis ? emphasis.hex : inkHex;
-  const accentRule = holds
-    ? `bar blue: their emphasis ${accentHex} holds 4.5:1 on the chosen button and the primary button`
-    : `bar blue: their emphasis does not hold 4.5:1, so their ink ${accentHex}`;
-  const value = (hex: string, rule: string): Value<string> => exactValue(hex, rule, swatches);
+  const holdsOnBar = (hex: string): boolean =>
+    contrastOf(hex, activeGround) + 1e-9 >= 4.5 && contrastOf(hex, primaryInk) + 1e-9 >= 4.5;
+  const barHolds = (hex: string): number => Math.min(contrastOf(hex, activeGround), contrastOf(hex, primaryInk));
+  const isGrey = (hex: string): boolean => {
+    const c = rgb(hex);
+    return !c || Math.max(c[0]!, c[1]!, c[2]!) - Math.min(c[0]!, c[1]!, c[2]!) <= 4;
+  };
+  // Their emphasis, their ink, then their other colours from strongest contrast down (a hue before a grey); else our ink.
+  let accentHex = '#22242A';
+  let accentRule = `bar blue: our ink ${accentHex}, because none of their colours holds 4.5:1 on the chosen button and the primary button`;
+  const tried = new Set<string>();
+  let chosenBlue = false;
+  const consider = (hex: string, label: string): boolean => {
+    if (tried.has(hex)) return false;
+    tried.add(hex);
+    if (!holdsOnBar(hex)) return false;
+    accentHex = hex;
+    accentRule = `bar blue: their ${label} ${hex} holds 4.5:1 on the chosen button and the primary button`;
+    return true;
+  };
+  if (emphasis) chosenBlue = consider(emphasis.hex, 'emphasis');
+  if (!chosenBlue && inkNamed) chosenBlue = consider(inkNamed.hex, 'ink');
+  if (!chosenBlue) {
+    const others = [...swatches]
+      .filter((s) => !tried.has(s.hex))
+      .sort((a, b) => (Number(isGrey(a.hex)) - Number(isGrey(b.hex))) || barHolds(b.hex) - barHolds(a.hex));
+    for (const s of others) if (consider(s.hex, `colour ${s.key}`)) { chosenBlue = true; break; }
+  }
+  const value = (hex: string, rule: string): Value<string> => (hex === '#22242A' && !chosenBlue) ? derivedValue(hex, rule) : exactValue(hex, rule, swatches);
 
   out.activeInk = value(accentHex, accentRule);
   out.primaryGround = value(accentHex, accentRule);

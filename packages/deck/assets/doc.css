@@ -18,7 +18,7 @@ html.door #bar{visibility:hidden}
 #door .product-sign>span{font-size:var(--s3);line-height:28px}
 /* A learned look's sign takes the variant for the opening ground; it stands on a plate only when neither variant holds. */
 html.tpl-frame #door .product-sign{padding:0;border-radius:var(--corner-tile);background:none}
-html.tpl-frame #door .product-sign.plate{padding:8px 0;background:var(--door-plate-ground)}
+html.tpl-frame #door .product-sign.plate{padding:calc(min(var(--logo-h,32px),72px) * .25);background:var(--door-plate-ground)}
 html.tpl-frame #door .product-sign>span{color:var(--door-ink);font-size:var(--s3);line-height:28px}
 html.tpl-frame #door .product-sign.plate>span{color:var(--door-plate-ink)}
 html.tpl-frame #door .product-sign>:is(svg,img),html.tpl-frame #door .product-sign>span>img{display:block;height:min(var(--logo-h,32px),72px);width:auto;max-width:min(100%,var(--logo-w,100%));object-fit:contain;object-position:left center}
