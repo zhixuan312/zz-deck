@@ -44,6 +44,7 @@ Colour map on the master: bg1 = lt1 (White), tx1 = dk1 (Spruce), bg2 = lt2 (Pape
 Moss is the only accent in ordinary slides, and only as the dash of a list. Bracken, Glacier and Lava exist for charts. There is no bright colour, no gradient but the one photograph scrim, and no shadow.
 
 ## Typefaces
+Read by `template read`: footer words align left; closing page from the Closing layout.
 Read by `template read`: cover footer words: none read, our footer takes the cover text colour #212F2A.
 
 

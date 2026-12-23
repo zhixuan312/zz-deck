@@ -27,6 +27,7 @@ Colours written directly, outside the theme: footer grey 898989; footer rule BFB
 status cells 00B050 (green), FFC000 (amber), FF0000 (red); note text 595959 and 7F7F7F; chart axes and gridlines 868686.
 
 ## Faces and sizes
+Read by `template read`: footer words align center; closing page from the Closing layout.
 Read by `template read`: cover footer words: none read, our footer takes the cover text colour #FFFFFF.
 
 

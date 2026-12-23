@@ -32,7 +32,7 @@ const words=zh?{
 const title=s=>s.getAttribute('aria-label')||'',NS='http://www.w3.org/2000/svg';
 const TPL=JSON.parse($('#zz-template-pairs')?.textContent||'{}');
 const TPLX=JSON.parse($('#zz-template-theirs')?.textContent||'{}');
-const slideKind=s=>s.getAttribute('data-zz-kind')==='closing'?'closing':s.querySelector('.cover')?'cover':s.querySelector('.section')?'section':s.getAttribute('data-ground')==='night'?'dark':'content';
+const slideKind=s=>{const m=s.getAttribute('data-zz-kind');return m==='closing'?'closing':m==='statement-section'?'section':s.querySelector('.cover')?'cover':s.querySelector('.section')?'section':s.getAttribute('data-ground')==='night'?'dark':'content'};
 const viewerIcons=/*ICONS*/{},TEMPLATE_LOGO=/*TEMPLATE_LOGO*/"",LIGHT=/*LIGHT*/"";
 // The light is drawn once in each place it stands, each drawing with its own names.
 const light=k=>LIGHT.replace(/(id="|url\(#)/g,'$1'+k);
@@ -72,7 +72,7 @@ slides.forEach((s,i)=>{
   const notes=$('.notes',s);if(notes){notes.hidden=true;const d=document.createElement('details');d.innerHTML=`<summary>${words.more}</summary>${notes.innerHTML}`;frame.append(d)}
 });
 /* Checks. Each returns [name, what is wrong]. */
-const textRects=el=>{const out=[],w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;while(n=w.nextNode()){if(!n.textContent.trim()||n.parentElement.closest('script,style,.notes,svg'))continue;const r=document.createRange();r.selectNodeContents(n);const b=r.getBoundingClientRect();if(b.width)out.push([n.parentElement,b])}return out};
+const textRects=el=>{const out=[],w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;while(n=w.nextNode()){const p=n.parentElement;if(!n.textContent.trim()||p.closest('script,style,.notes,svg'))continue;if(getComputedStyle(p).visibility!=='visible')continue;const r=document.createRange();r.selectNodeContents(n);const b=r.getBoundingClientRect();if(b.width)out.push([p,b])}return out};
 const rgb=c=>{const m=c.match(/[\d.]+/g);return m?[+m[0],+m[1],+m[2],m[3]===undefined?1:+m[3]]:[0,0,0,0]};
 const lum=c=>{const a=c.slice(0,3).map(v=>(v/=255)<=.03928?v/12.92:((v+.055)/1.055)**2.4);return .2126*a[0]+.7152*a[1]+.0722*a[2]};
 const picData=new WeakMap();
@@ -180,6 +180,8 @@ function frameOverlap(root,prefix){
   return out;
 }
 function check(s){
+  // A slide off screen inherits visibility:hidden from the stage; show it for measuring so only its own hidden parts stay hidden.
+  const sVis=s.style.visibility,sTrans=s.style.transition;if(getComputedStyle(s).visibility!=='visible'){s.style.transition='none';s.style.visibility='visible';}
   const bad=[],box=s.getBoundingClientRect(),k=box.width/1440,st=$('.stage',s),sb=st.getBoundingClientRect(),texts=textRects(s);
   if(!$('h1,h2,h3,blockquote',s))bad.push(['Title','The slide has no heading.']);
   for(const img of $$('img',s))if(img.complete&&!img.naturalWidth)bad.push(['Image','An embedded picture could not be displayed.']);
@@ -230,6 +232,8 @@ function check(s){
   // What the build found when it looked for this slide's numbers in the sections it cites.
   for(const f of man.numbers||[])if(f.id===s.dataset.slideId)bad.push(['Number',f.say]);
   for(const f of man.labels||[])if(f.id===s.dataset.slideId)bad.push(['Label',f.say]);
+  if(sVis)s.style.visibility=sVis;else s.style.removeProperty('visibility');
+  if(sTrans)s.style.transition=sTrans;else s.style.removeProperty('transition');
   return bad;
 }
 
@@ -366,10 +370,10 @@ function sourceFindings(root,prefix){
 // A mark or label laid over a title, or text painted over another run of text.
 function overMark(root,prefix=''){
   const pre=prefix?prefix+', ':'';
-  const titles=$$('.head h2,.cover h1,.statement h1,.section h1,.quote blockquote',root),lines=textLines(root);
+  const titles=$$('.head h2,.cover h1,.statement h1,.section h1,.quote blockquote',root),lines=textLines(root).filter(([p])=>getComputedStyle(p).visibility!=='hidden');
   for(const t of titles){const tr=textLines(t).map(x=>x[1]),tt=t.textContent.trim();if(!tr.length)continue;
     for(const [p,b,tx] of lines)if(!t.contains(p)&&!p.contains(t)&&tr.some(a=>collide(a,b)))return `${pre}A mark or label sits over the title "${tt.slice(0,40)}": "${tx.slice(0,30)}".`;
-    for(const el of $$('svg,img,.tag,.pin,.figure-no,.kicker,.chip,.chips span',root)){if(t.contains(el)||el.contains(t)||el.closest('.visual,.tpl-picture'))continue;const b=el.getBoundingClientRect();if(b.width&&b.height&&tr.some(a=>collide(a,b)))return `${pre}A mark or label sits over the title "${tt.slice(0,40)}"${el.textContent.trim()?': "'+el.textContent.trim().slice(0,30)+'"':''}.`}}
+    for(const el of $$('svg,img,.tag,.pin,.figure-no,.kicker,.chip,.chips span',root)){if(t.contains(el)||el.contains(t)||el.closest('.visual,.tpl-picture'))continue;const cs=getComputedStyle(el);if(cs.visibility==='hidden'||cs.display==='none')continue;const b=el.getBoundingClientRect();if(b.width&&b.height&&tr.some(a=>collide(a,b)))return `${pre}A mark or label sits over the title "${tt.slice(0,40)}"${el.textContent.trim()?': "'+el.textContent.trim().slice(0,30)+'"':''}.`}}
   return '';
 }
 // A printed rule or border that crosses a word: a line whose box runs through the middle of a text line.
@@ -1044,12 +1048,14 @@ function fitTpl(){
       let titleSize=null;
       if(t){for(const px of spec.titleFit.steps){t.style.fontSize=px+'px';const lh=parseFloat(getComputedStyle(t).lineHeight)||px*1.2;const h=t.offsetHeight;if(h<=spec.titleFit.maxH+1&&h<=lh*spec.titleFit.maxLines+1){titleSize=px;break}}if(titleSize===null){t.style.display='none';t.dataset.tplFit='smallest'}}
       const l=$('.statement .lede',s);
-      if(l&&spec.ledeFit){const maxH=spec.ledeFit.maxH;const base=titleSize??18;const cap=Math.min(28,Math.max(12,Math.floor(base*0.6)));const steps=spec.ledeFit.steps.filter(v=>v<=cap);const list=steps.length?steps:[Math.max(12,Math.floor(base*0.6))];pick(l,list,el=>el.offsetHeight<=maxH+1)}
+      if(l&&spec.ledeFit){const maxH=spec.ledeFit.maxH;const base=titleSize??18;const cap=Math.min(28,Math.max(18,Math.floor(base*0.6)));const steps=spec.ledeFit.steps.filter(v=>v>=18&&v<=cap);const list=steps.length?steps:[18];pick(l,list,el=>el.offsetHeight<=maxH+1)}
     }else if(kind==='cover'||kind==='dark'){
       const t=kind==='cover'?$('.cover>h1',s):$('.statement h1',s);
       if(t&&spec.titleFit){const {maxH,maxLines}=spec.titleFit;pick(t,spec.titleFit.steps,el=>{const lh=parseFloat(getComputedStyle(el).lineHeight)||parseFloat(el.style.fontSize)*1.2;const h=el.offsetHeight;return h<=maxH+1&&h<=lh*maxLines+1})}
       const l=kind==='cover'?$('.cover>.lede',s):$('.statement .lede',s);
       if(l&&spec.ledeFit){const maxH=spec.ledeFit.maxH;pick(l,spec.ledeFit.steps,el=>el.offsetHeight<=maxH+1)}
+      // A long cover title that leaves no room for the chapter row drops the row first; nothing else is squeezed.
+      if(kind==='cover'&&spec.panel){const talk=$(':scope>.talk',s),foot=$(':scope>.tpl-label',s);if(talk&&foot){const tb=talk.getBoundingClientRect(),fb=foot.getBoundingClientRect();if(fb.height>0&&tb.bottom>fb.top-24+0.5)talk.style.display='none'}}
     }else if(kind==='section'&&spec.section){
       const sec=$('.section',s);if(!sec)continue;
       const no=$('.no',sec),h1=$('h1',sec);
@@ -1062,6 +1068,8 @@ function fitTpl(){
   }
   if(wasReading)root.classList.add('reading');
 }
+// Printing a file that has been opened freshly (the handout PDF) lays it out with the fitted sizes before the print snapshot.
+addEventListener('beforeprint',()=>{if(!tplLayout)return;const st=$('#stage'),laid=st.offsetWidth>0;if(!laid){st.style.setProperty('display','block','important');st.style.visibility='hidden'}try{fitTpl()}finally{if(!laid){st.style.removeProperty('display');st.style.removeProperty('visibility')}}});
 // Every face the file declares is loaded before anything is measured, so no figure or line is laid out in a fallback face.
 // The same layout also settles synchronously at load, so a printed page waits for neither image decode nor a promise turn.
 let settling=null;

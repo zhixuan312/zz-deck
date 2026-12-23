@@ -197,18 +197,19 @@ export const MAX_SVG_DEPTH = 64;
 export const MAX_SVG_PATH_CHARS = 20000;
 export const MAX_SVG_USE_CHAIN = 8;
 export const MAX_SVG_SHAPES = 1000;
+interface SvgTag { name: string; id: string; href: string | null; children: SvgTag[] }
 export function svgLogoIssue(text: string): string | null {
   if (Buffer.byteLength(text, 'utf8') > MAX_SVG_BYTES) return `the logo SVG is larger than ${MAX_SVG_BYTES} bytes`;
   const re = /<(\/?)([A-Za-z][\w:-]*)([^>]*?)(\/?)>/g;
   let depth = 0, elements = 0, uses = 0;
-  const idStack: string[] = [];
-  const useInside = new Map<string, string>(); // an element id -> the href target of a use inside it
-  const useTargets: string[] = [];
+  const root: SvgTag = { name: '#root', id: '', href: null, children: [] };
+  const stack: SvgTag[] = [root];
+  const ids = new Map<string, SvgTag>();
+  const useNodes: SvgTag[] = [];
   let m: RegExpExecArray | null;
-  const nearestId = (): string => { for (let k = idStack.length - 1; k >= 0; k--) if (idStack[k]) return idStack[k]!; return ''; };
   while ((m = re.exec(text))) {
     const closing = m[1] === '/', name = m[2]!.toLowerCase(), attrs = m[3]!, self = m[4] === '/';
-    if (closing) { if (depth > 0) { depth--; idStack.pop(); } continue; }
+    if (closing) { if (stack.length > 1) stack.pop(); continue; }
     elements++;
     if (elements > MAX_SVG_ELEMENTS) return `the logo SVG has more than ${MAX_SVG_ELEMENTS} elements`;
     if (!self) { depth++; if (depth > MAX_SVG_DEPTH) return `the logo SVG nests deeper than ${MAX_SVG_DEPTH} levels`; }
@@ -217,30 +218,65 @@ export function svgLogoIssue(text: string): string | null {
       if (d.length > MAX_SVG_PATH_CHARS) return `the logo SVG has a path longer than ${MAX_SVG_PATH_CHARS} characters`;
     }
     const id = attrOf(attrs, 'id') ?? '';
+    const node: SvgTag = { name, id, href: null, children: [] };
     if (name === 'use') {
       uses++;
       if (uses > MAX_SVG_ELEMENTS) return `the logo SVG has too many use elements`;
       const href = attrOf(attrs, 'href') ?? attrOf(attrs, 'xlink:href') ?? '';
-      if (href.startsWith('#') && href.length > 1) {
-        const target = href.slice(1);
-        useTargets.push(target);
-        const owner = nearestId();
-        if (owner && !useInside.has(owner)) useInside.set(owner, target);
-      }
+      if (href.startsWith('#') && href.length > 1) node.href = href.slice(1);
+      useNodes.push(node);
     }
-    if (!self) idStack.push(id);
+    stack[stack.length - 1]!.children.push(node);
+    if (id && !ids.has(id)) ids.set(id, node);
+    if (!self) stack.push(node);
   }
-  for (const target of useTargets) {
-    let cur: string | undefined = target, steps = 1;
-    const seen = new Set<string>();
-    while (cur) {
-      if (steps > MAX_SVG_USE_CHAIN) return `the logo SVG has a use chain longer than ${MAX_SVG_USE_CHAIN}`;
-      if (seen.has(cur)) return 'the logo SVG has a use chain that refers to itself';
-      seen.add(cur);
-      cur = useInside.get(cur);
-      steps++;
+  // Every use chain is followed through its target's whole subtree, with a shared memo so repeated branches stay linear.
+  const chainMemo = new Map<SvgTag, number>();
+  const chainStack = new Set<SvgTag>();
+  let cycle = false;
+  const chainOf = (node: SvgTag): number => {
+    if (chainMemo.has(node)) return chainMemo.get(node)!;
+    if (chainStack.has(node)) { cycle = true; return MAX_SVG_USE_CHAIN + 1; }
+    chainStack.add(node);
+    let best = 0;
+    if (node.name === 'use' && node.href) {
+      const target = ids.get(node.href);
+      if (target) best = 1 + chainOf(target);
     }
+    for (const c of node.children) { const d = chainOf(c); if (d > best) best = d; }
+    chainStack.delete(node);
+    const capped = Math.min(best, MAX_SVG_USE_CHAIN + 1);
+    if (!cycle) chainMemo.set(node, capped);
+    return capped;
+  };
+  for (const u of useNodes) if (chainOf(u) > MAX_SVG_USE_CHAIN) {
+    if (cycle) return 'the logo SVG has a use chain that refers to itself';
   }
+  if (cycle) return 'the logo SVG has a use chain that refers to itself';
+  for (const u of useNodes) if (chainOf(u) > MAX_SVG_USE_CHAIN) return `the logo SVG has a use chain longer than ${MAX_SVG_USE_CHAIN}`;
+  // A use expands its target, whose own uses expand too: the element count is summed over the expanded tree, not the text.
+  const sizeMemo = new Map<SvgTag, number>();
+  const sizeStack = new Set<SvgTag>();
+  let sizeCycle = false;
+  const expanded = (node: SvgTag): number => {
+    if (sizeMemo.has(node)) return sizeMemo.get(node)!;
+    if (sizeStack.has(node)) { sizeCycle = true; return MAX_SVG_ELEMENTS + 1; }
+    sizeStack.add(node);
+    let n = 1;
+    for (const c of node.children) { n += expanded(c); if (n > MAX_SVG_ELEMENTS) break; }
+    if (n <= MAX_SVG_ELEMENTS && node.name === 'use' && node.href) {
+      const target = ids.get(node.href);
+      if (target) n += expanded(target);
+    }
+    sizeStack.delete(node);
+    const capped = Math.min(n, MAX_SVG_ELEMENTS + 1);
+    if (!sizeCycle) sizeMemo.set(node, capped);
+    return capped;
+  };
+  let total = 0;
+  for (const c of root.children) { total += expanded(c); if (total > MAX_SVG_ELEMENTS) break; }
+  if (sizeCycle) return 'the logo SVG has a use chain that refers to itself';
+  if (total > MAX_SVG_ELEMENTS) return `the logo SVG expands to more than ${MAX_SVG_ELEMENTS} elements`;
   return null;
 }
 type Mat6 = [number, number, number, number, number, number];

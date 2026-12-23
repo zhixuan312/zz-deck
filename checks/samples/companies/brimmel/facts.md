@@ -80,6 +80,7 @@ Ground: Oat Cream (FFF3E0). The master has no date placeholder.
 | Title smile | `Arc 4` | arc | 0.455 | 0.069 | 0.090 | 0.160 | 3 pt Marmalade line with round ends, the lower arc from 50 to 130 degrees of a 1.2 in circle; what shows is a smile about 0.77 in wide centred under the title, between y 0.211 and 0.229 |
 
 Read by `template read`: shape Arc 4 arc, colour #E95F1C, weight 4.5 px, angles 50 to 130, round ends.
+Read by `template read`: footer words align center; closing page from the Goodbye layout (the last slide's layout).
 Read by `template read`: cover footer words: their read colour #FFFFFF.
 
 | Brimmel logo | `Picture 5` | picture `logo.png` | 0.052 | 0.896 | 0.137 | 0.061 | 1.82 x 0.46 in |

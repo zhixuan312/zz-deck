@@ -332,7 +332,10 @@ function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withM
     const gapY = Math.max(0, Math.max(l[1], b[1]) - Math.min(l[1] + l[3], b[1] + b[3]));
     return gapX <= 48 && gapY <= 48;
   });
-  const fixedKept = fixed.filter((f) => !f.text.value.trim() || nearLogo(f.box.box));
+  // Footer words written as a plain text box stay in the footer band; body words away from logo and footer still go.
+  const footerBandTop = Math.min(labelBox[1], footerBox[1]) - 24;
+  const inFooterBand = (b: Box): boolean => b[1] + b[3] > footerBandTop && b[1] < CANVAS_H;
+  const fixedKept = fixed.filter((f) => !f.text.value.trim() || nearLogo(f.box.box) || inFooterBand(f.box.box));
   fixed.length = 0;
   fixed.push(...fixedKept);
   const labelText = footer?.text ?? '';
@@ -614,14 +617,42 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   if (!openerLayout && !cover.dark && !content.dark) darkBuild = cover;
   if (section.dark && openerLayout && !openerLayout.ground) { /* the photograph gives the ground; dk1 is the dark fallback */ }
 
+  // A closing layout is named by whole words only: a phrase anywhere, or one word alone as the whole name.
+  const closingTypeSays = (type: string): boolean => /\bclosing\b/i.test((type || '').replace(/[_-]+/g, ' '));
+  const closingNamed = (name: string): boolean => {
+    const raw = (name || '').trim();
+    if (!raw) return false;
+    if (/谢谢|感谢|致谢|封底|结束页|尾页/.test(raw)) return true;
+    const en = raw.toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (/(?:^|[^a-z])(?:thank you|thanks|closing slide|closing page|end slide|end page|back cover)(?:[^a-z]|$)/.test(en)) return true;
+    const stripped = en.replace(/[^a-z0-9]+/g, ' ').replace(/\d+/g, ' ').replace(/\b(?:slide|page|layout|title|dark|light)\b/g, ' ').replace(/\s+/g, ' ').trim();
+    if (/^(?:closing|close|end|questions|goodbye)$/.test(stripped)) return true;
+    const zh = raw.replace(/[\d\s]+/g, '').replace(/[、，。,.:：;；!！?？\-_/\\|·—–()（）\[\]【】{}<>《》“”"'‘’]/g, '').replace(/页$/, '');
+    if (/^(?:结束|问答|提问|谢谢|感谢|致谢|封底)$/.test(zh)) return true;
+    return false;
+  };
+  const layoutHasContentPlace = (part: string, sheet: PptxSheet | null): boolean => {
+    const holders = sheet?.holders ?? {};
+    for (const t of ['body', 'subTitle', 'tbl', 'chart', 'dgm', 'obj']) if ((holders[t]?.length ?? 0) > 0) return true;
+    try {
+      const root = deck.xml(part);
+      if (descendants(root, 'tbl').length || descendants(root, 'chart').length || descendants(root, 'dgm').length) return true;
+      if (descendants(root, 'buChar').length || descendants(root, 'buAutoNum').length) return true;
+    } catch { return true; }
+    return false;
+  };
+  const layoutOfSlide = (part: string): string | undefined => Object.values(deck.rels(part)).find((p) => /slideLayouts\/slideLayout\d+\.xml$/.test(p));
   // The closing page: a layout whose type or name says closing or end, or the layout of the last slide when it is not the content layout.
   const lastSlidePart = deck.slideParts[deck.slideParts.length - 1];
-  const lastLayoutPart = lastSlidePart ? Object.values(deck.rels(lastSlidePart)).find((p) => /slideLayouts\/slideLayout\d+\.xml$/.test(p)) : undefined;
+  const lastLayoutPart = lastSlidePart ? layoutOfSlide(lastSlidePart) : undefined;
   const lastLayout = lastLayoutPart ? deck.layouts[deck.layoutParts.indexOf(lastLayoutPart)] ?? null : null;
-  // A closing layout is named by whole words only (never "Agenda", "Appendix", "Legend", "Calendar" or "Vendor").
-  const closingName = /\b(?:closing|end|thank[\s-]*you|thanks|questions)\b|(?:结束|结尾|终页|谢幕|谢谢|致谢|感谢|问答|问题)/i;
-  let closingLayout = layouts.find((l) => closingName.test(l.type) || closingName.test(l.name)) ?? null;
-  if (!closingLayout && lastLayout && lastLayout !== plain) closingLayout = lastLayout;
+  // A layout's name says closing by whole words (English and Chinese); its type says closing whatever its name is.
+  let closingLayout = layouts.find((l) => closingTypeSays(l.type) || closingNamed(l.name)) ?? null;
+  // The last slide's layout is taken only when no other slide uses it and it has no place for body text, a table, a chart or a list.
+  if (!closingLayout && lastLayout && lastLayout !== plain && lastLayoutPart) {
+    const usedElsewhere = deck.slideParts.slice(0, -1).some((p) => layoutOfSlide(p) === lastLayoutPart);
+    if (!usedElsewhere && !layoutHasContentPlace(lastLayoutPart, lastLayout)) closingLayout = lastLayout;
+  }
   let closingDerived = false;
   let closing: KindBuild;
   if (closingLayout) closing = buildKind(ctx, 'closing', closingLayout, false, cover);

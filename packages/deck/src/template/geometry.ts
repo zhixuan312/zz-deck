@@ -14,6 +14,7 @@ export interface RuntimeKind {
   talk: SlotSpec | null;
   section: SectionFit | null;
   kickerBody: boolean;
+  panel: boolean;
 }
 export interface RuntimeLayout { boxed: boolean; kinds: Record<KindName, RuntimeKind> }
 
@@ -382,14 +383,17 @@ export function learnedLayout(rt: ResolvedTemplate): RuntimeLayout {
   const boxed = boxedFrame(f);
   const kinds = {} as Record<KindName, RuntimeKind>;
   for (const kind of ALL_KIND_NAMES) {
-    kinds[kind] = { titleFit: null, ledeFit: null, meta: null, talk: null, section: null, kickerBody: false };
+    kinds[kind] = { titleFit: null, ledeFit: null, meta: null, talk: null, section: null, kickerBody: false, panel: false };
   }
   if (!boxed) {
     // Stage-3 looks keep our flow for cover, section and dark; the content title keeps clear of their logo when it stands on it.
     for (const kind of ['cover', 'section'] as const) {
       const k = f.kinds[kind];
       const ground = hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF';
-      if (kind === 'cover') kinds[kind].titleFit = { left: k.title.box[0], top: k.title.box[1], width: k.title.box[2], maxH: k.title.box[3], maxLines: 3, steps: COVER_STEPS };
+      if (kind === 'cover') {
+        kinds[kind].titleFit = { left: k.title.box[0], top: k.title.box[1], width: k.title.box[2], maxH: k.title.box[3], maxLines: 3, steps: COVER_STEPS };
+        kinds[kind].panel = Boolean(k.panel);
+      }
       kinds[kind].talk = findTalk(m, k, kind, ground, []);
     }
     if (f.kinds.closing) {
@@ -437,6 +441,7 @@ export function learnedLayout(rt: ResolvedTemplate): RuntimeLayout {
       const meta = findMeta(m, k, ground, []);
       kinds[kind].meta = meta;
       kinds[kind].talk = findTalk(m, k, kind, ground, meta ? [[meta.left, meta.top, meta.width, meta.height]] : []);
+      kinds[kind].panel = Boolean(k.panel);
     } else if (kind === 'dark' || kind === 'closing') {
       const maxH = titleMaxH(m, k, ground, k.body.box[1] - 8, 8);
       kinds[kind].titleFit = { left: k.title.box[0], top: k.title.box[1], width: k.title.box[2], maxH, maxLines: 4, steps: STATEMENT_STEPS };
@@ -659,27 +664,50 @@ export function learnedCss(rt: ResolvedTemplate): string {
       bits.push(`border-top:${px}px solid ${ink(sh.fill.value)}`, 'padding-top:12px', 'margin-bottom:24px');
       rules.push(`${NR} .slide:has(.cover) .tpl-shape-cover-${coverRuleIdx}{display:none}`);
     }
+    // The rule under the logo stands at the same height in both languages: its row is fixed under the logo's box.
+    const coverLogoBox = f.kinds.cover.logos[0]?.box;
+    const coverTop = f.kinds.cover.body.box[1];
+    if (coverRuleIdx >= 0 && !layout.boxed && coverLogoBox) rules.push(`${NR} .slide:has(.cover) .cover{grid-template-rows:${cssPx(Math.max(0, coverLogoBox[1] + coverLogoBox[3] + 24 - coverTop))} auto auto auto minmax(0,1fr)}`);
     rules.push(`${P} .slide:has(.cover) .cover>:is(.eyebrow,[data-sign]){display:none}`);
     rules.push(`${P} .slide:has(.cover) .cover>.tpl-label-above{${bits.join(';')}}`);
     rules.push(`${P} .slide:has(.cover) .cover>.tpl-label-above>.tpl-fixed{position:static;display:inline;font:inherit;color:inherit;white-space:normal;overflow:visible;pointer-events:none}`);
   }
   const coverPanel = f.kinds.cover.panel;
   const coverPanelBox = coverPanel?.box.box;
-  // A cover with a panel and our chapter row gives the row the space between the line under the title and the panel:
-  // the row stands 12 px under the lede, the panel 12 px under the row, and the panel keeps clear of the footer words.
-  const coverTalkWithPanel = Boolean(coverPanelBox && layout.kinds.cover?.talk);
-  const coverAnchoredTop = (offset: number, fallback: number): string => `calc(anchor(--zz-cover-lede bottom, ${cssPx(fallback)}) + ${cssPx(offset)})`;
-  if (coverTalkWithPanel) rules.push(`${NR} .slide:has(.cover) .cover>.lede{anchor-name:--zz-cover-lede}`);
+  const coverPanelShapeIdx = coverPanelBox
+    ? f.kinds.cover.shapes.findIndex((sh) => !sh.arc && sh.rect.box.every((v, i) => v === coverPanelBox[i]))
+    : -1;
+  // A cover with a dark block keeps the order logo, rule, label, title, line below, block, chapter row, footer words.
+  // The block is its words plus 24 px above and below, 28 px under the line below; the chapter row stands 24 px under it.
+  const coverPanelFlow = Boolean(coverPanelBox);
+  const coverTalkSlot = layout.kinds.cover?.talk ?? null;
+  const coverNoFacts = `${NR} .slide:not(:has(.cover>.meta:not(:empty)))`;
+  const panelFallback = coverPanelBox
+    ? {
+        ledeBottom: coverPanelBox[1] - 48,
+        metaTop: coverPanelBox[1] - 48 + 52,
+        metaHeight: Math.max(0, coverPanelBox[3] - 48),
+        metaBottom: coverPanelBox[1] - 48 + 52 + Math.max(0, coverPanelBox[3] - 48),
+      }
+    : null;
+  if (coverPanelFlow && panelFallback) {
+    rules.push(`${NR} .slide:has(.cover) .cover>.lede{anchor-name:--zz-cover-lede}`);
+    rules.push(`${NR} .slide:has(.cover) .cover>.meta{anchor-name:--zz-cover-meta}`);
+  }
   if (coverPanel) {
     const b = coverPanel.box.box;
     const ca = alignOf('cover');
     const items = ca === 'center' ? 'center' : 'flex-start';
-    const metaTop = coverTalkWithPanel ? coverAnchoredTop(66, b[1] - 48) : cssPx(b[1] + 18);
-    rules.push(`${NR} .slide:has(.cover) .cover>.meta{grid-area:auto;position:absolute;left:${cssPx(b[0] + 24)};top:${metaTop};width:${cssPx(Math.max(0, b[2] - 48))};height:${cssPx(Math.max(0, b[3] - 36))};margin:0;display:flex;flex-direction:column;justify-content:center;align-items:${items};gap:6px;color:${ink(coverPanel.value.value)};font-size:var(--t1);line-height:1.3;text-align:${ca}}`);
+    const metaTop = coverPanelFlow && panelFallback
+      ? `calc(anchor(--zz-cover-lede bottom, ${cssPx(panelFallback.ledeBottom)}) + 52px)`
+      : cssPx(b[1] + 18);
+    rules.push(`${NR} .slide:has(.cover) .cover>.meta{grid-area:auto;position:absolute;left:${cssPx(b[0] + 24)};top:${metaTop};width:${cssPx(Math.max(0, b[2] - 48))};height:auto;margin:0;display:flex;flex-direction:column;justify-content:flex-start;align-items:${items};gap:6px;color:${ink(coverPanel.value.value)};font-size:var(--t1);line-height:1.3;text-align:${ca}}`);
     rules.push(`${NR} .slide:has(.cover) .cover>.meta>span:first-child{color:${ink(coverPanel.label.value)}}`);
-    if (coverTalkWithPanel) {
-      const pi = f.kinds.cover.shapes.findIndex((sh) => !sh.arc && sh.rect.box.every((v, i) => v === b[i]));
-      if (pi >= 0) rules.push(`${NR} .slide:has(.cover) .tpl-shape-cover-${pi}{top:${coverAnchoredTop(48, b[1] - 48)}}`);
+    if (coverPanelShapeIdx >= 0 && panelFallback) {
+      rules.push(`${NR} .slide:has(.cover) .tpl-shape-cover-${coverPanelShapeIdx}{top:calc(anchor(--zz-cover-lede bottom, ${cssPx(panelFallback.ledeBottom)}) + 28px);height:calc(anchor-size(--zz-cover-meta height, ${cssPx(panelFallback.metaHeight)}) + 48px)}`);
+      // No facts: the block is not drawn, and the chapter row moves up to its place.
+      rules.push(`${coverNoFacts} .tpl-shape-cover-${coverPanelShapeIdx}{display:none}`);
+      if (coverTalkSlot) rules.push(`${coverNoFacts}>.talk{top:calc(anchor(--zz-cover-lede bottom, ${cssPx(panelFallback.ledeBottom)}) + 28px)}`);
     }
   }
   // The cover's facts and supporting sentence share the title's alignment.
@@ -752,7 +780,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
       if (sp.talk) {
         const K = nsel[kind];
         const tk = sp.talk;
-        const talkTop = kind === 'cover' && coverTalkWithPanel ? coverAnchoredTop(12, tk.top - 12) : cssPx(tk.top);
+        const talkTop = kind === 'cover' && coverPanelFlow && panelFallback && coverTalkSlot ? `calc(anchor(--zz-cover-meta bottom, ${cssPx(panelFallback.metaBottom)}) + 48px)` : cssPx(tk.top);
         rules.push(`${K}>.talk{position:absolute;grid-row:auto;left:${cssPx(tk.left)};top:${talkTop};width:${cssPx(tk.width)};height:auto;z-index:1;color:${tk.color};font-size:var(--t1);line-height:${kind === 'cover' ? 1 : 1.2}}`);
         rules.push(`${K}>.talk>span{gap:${kind === 'cover' ? 2 : 6}px}`);
       } else {
@@ -829,7 +857,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     }
     if (spec.talk) {
       const ts = spec.talk;
-      const talkTop = coverTalkWithPanel ? coverAnchoredTop(12, ts.top - 12) : cssPx(ts.top);
+      const talkTop = coverPanelFlow && panelFallback && coverTalkSlot ? `calc(anchor(--zz-cover-meta bottom, ${cssPx(panelFallback.metaBottom)}) + 48px)` : cssPx(ts.top);
       rules.push(`${S}>.talk{position:absolute;grid-row:auto;left:${cssPx(ts.left)};top:${talkTop};width:${cssPx(ts.width)};height:auto;z-index:1;color:${ts.color};font-size:var(--t1);line-height:1}`);
       rules.push(`${S}>.talk>span{gap:2px}`);
     } else {

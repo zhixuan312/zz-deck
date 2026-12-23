@@ -77,6 +77,16 @@ function userTypeHtml() {
 </section>
 `;
 }
+// A cover with no facts and, for a look with a cover panel, a cover whose long title leaves no room for the chapter row.
+function coverStackSlides(kind) {
+  const cover = kind === 'long'
+    ? '<p class="tpl-label-above"><span class="tpl-fixed">Central Library</span></p><p class="eyebrow" data-sign>Central Library</p><h1>Reserve books every Thursday, keep desk open two hours</h1><p class="lede">Reserved books, handed over until 8 PM for four weeks.</p><p class="meta"><span>Reader Services</span><span>Proposal to the board · Fictional example</span></p>'
+    : '<p class="eyebrow" data-sign></p><h1>Pick up on Thursday, two hours later</h1><p class="lede">Reserved books, handed over until 8 PM for four weeks.</p>';
+  return `<section class="slide" data-slide-id="cover" data-chapter="The problem" data-ground="paper" aria-label="Reserve books every Thursday, keep desk open two hours"><div class="stage"><div class="cover">${cover}</div></div></section>
+<section class="slide" data-slide-id="s1" data-chapter="The trial" aria-label="Trial"><header class="head"><h2>A staffed desk answers our question first</h2></header><div class="stage"><div class="copy"><p>One.</p></div></div><p class="source">Source: test</p></section>
+<section class="slide" data-slide-id="s2" data-chapter="The decision" aria-label="Decision"><header class="head"><h2>Four evenings are enough to see it</h2></header><div class="stage"><div class="copy"><p>Two.</p></div></div><p class="source">Source: test</p></section>
+`;
+}
 function flagsOf(out) {
   const lines = out.split('\n');
   const flagLines = [];
@@ -478,18 +488,61 @@ async function drawnProof() {
       if (cover.panel) {
         const pn = cover.panel;
         const b = pn.box.box;
-        // The chapter row takes the space between the line under the title and the panel; the panel keeps clear of the footer words.
+        // The stack is logo, rule, label, title, line below, dark block, chapter row, footer words; the block is its facts plus 24 px above and below,
+        // 28 px under the line below, the row 24 px under the block and 24 px or more above the footer words.
         const panelIdx = cover.shapes.findIndex((sh) => !sh.arc && sh.rect.measure?.kind !== 'word-rule' && sh.rect.box.every((v, i) => v === b[i]));
         const drawnPanel = got.shapes.find((x) => x.cls && x.cls.split(/\s+/).includes(`tpl-shape-cover-${panelIdx}`));
         const pb = drawnPanel && drawnPanel.w > 0 && drawnPanel.h > 0 ? drawnPanel : { x: b[0], y: b[1], w: b[2], h: b[3] };
         ok(got.meta && got.meta.x >= pb.x - 2 && got.meta.y >= pb.y - 2 && got.meta.x + got.meta.w <= pb.x + pb.w + 2 && got.meta.y + got.meta.h <= pb.y + pb.h + 2, `${id} cover facts stand inside the panel`);
         ok(got.metaSpans.length >= 1 && got.metaSpans[0].color === rgbOf(hexOfLook(look, pn.label.value)), `${id} panel label words take the label colour`);
         if (got.metaSpans.length >= 2) ok(got.metaSpans[1].color === rgbOf(hexOfLook(look, pn.value.value)), `${id} panel value words take the value colour`);
-        if (got.coverTalk && got.lede && panelIdx >= 0) {
+        if (got.meta && got.lede && panelIdx >= 0) {
           ok(drawnPanel && drawnPanel.display !== 'none' && drawnPanel.w > 0 && drawnPanel.h > 0, `${id} cover panel is drawn`);
-          ok(got.coverTalk.y >= got.lede.y + got.lede.h + 11.5, `${id} cover chapter row stands 12 px under the line below the title`, `${(got.coverTalk.y - (got.lede.y + got.lede.h)).toFixed(1)} px`);
-          ok(drawnPanel && got.coverTalk.y + got.coverTalk.h + 11.5 <= drawnPanel.y, `${id} cover panel stands 12 px under the chapter row`, drawnPanel ? `${(drawnPanel.y - (got.coverTalk.y + got.coverTalk.h)).toFixed(1)} px` : 'no panel');
-          ok(drawnPanel && got.footLabel && drawnPanel.y + drawnPanel.h + 11.5 <= got.footLabel.y, `${id} cover panel keeps 12 px above the footer words`, drawnPanel && got.footLabel ? `${(got.footLabel.y - (drawnPanel.y + drawnPanel.h)).toFixed(1)} px` : 'no panel');
+          ok(Math.abs((got.meta.y - pb.y) - 24) <= 1.5, `${id} cover panel holds 24 px above its facts`, `${(got.meta.y - pb.y).toFixed(1)} px`);
+          ok(Math.abs((pb.y + pb.h) - (got.meta.y + got.meta.h) - 24) <= 1.5, `${id} cover panel holds 24 px below its facts`, `${(pb.y + pb.h - (got.meta.y + got.meta.h)).toFixed(1)} px`);
+          ok(Math.abs(pb.y - (got.lede.y + got.lede.h) - 28) <= 1.5, `${id} cover panel stands 28 px under the line below the title`, `${(pb.y - (got.lede.y + got.lede.h)).toFixed(1)} px`);
+          if (got.coverTalk && got.footLabel) {
+            ok(got.coverTalk.w > 0 && got.coverTalk.h > 0, `${id} cover chapter row is drawn`, JSON.stringify(got.coverTalk));
+            ok(Math.abs(got.coverTalk.y - (pb.y + pb.h) - 24) <= 1.5, `${id} cover chapter row stands 24 px under the panel`, `${(got.coverTalk.y - (pb.y + pb.h)).toFixed(1)} px`);
+            ok(got.footLabel.y - (got.coverTalk.y + got.coverTalk.h) >= 23.5, `${id} cover chapter row keeps 24 px above the footer words`, `${(got.footLabel.y - (got.coverTalk.y + got.coverTalk.h)).toFixed(1)} px`);
+          }
+        }
+      }
+      if (cover.labelAbove && cover.logos?.length && got.label && got.coverLogo) ok(got.label.y >= got.coverLogo.y + got.coverLogo.h, `${id} cover rule stands under the logo`, `${got.label.y} vs ${got.coverLogo.y + got.coverLogo.h}`);
+      if (cover.labelAbove && got.lede && got.h1) ok(got.lede.y >= got.h1.y + got.h1.h + 27.5, `${id} cover line below the title stands 28 px under it`, `${(got.lede.y - (got.h1.y + got.h1.h)).toFixed(1)} px`);
+      if (cover.labelAbove && cover.shapes.some((sh) => sh.rect.measure?.kind === 'word-rule')) {
+        const zhTalk = path.join(dest, 'decks', `${id}-zh-CN-talk.html`);
+        if (fs.existsSync(zhTalk)) {
+          await page.goto('file://' + path.resolve(zhTalk) + '?shot=1');
+          await page.evaluate(() => document.fonts.ready);
+          await page.waitForTimeout(200);
+          const zhRuleY = await page.evaluate(() => { const l = document.querySelector('.slide .tpl-label-above'); return l ? l.getBoundingClientRect().y : null; });
+          ok(zhRuleY !== null && Math.abs(zhRuleY - got.label.y) <= 1.5, `${id} cover rule under the logo stands at the same height in both languages`, `${zhRuleY} vs ${got.label.y}`);
+        }
+      }
+      if (cover.panel) {
+        for (const kind of ['empty', 'long']) {
+          const slides = path.join(dest, 'examples', 'en-US', `${id}-${kind}-stack.html`);
+          fs.mkdirSync(path.dirname(slides), { recursive: true });
+          fs.writeFileSync(slides, coverStackSlides(kind), 'utf8');
+          const deckFile = path.join(dest, 'decks', `${id}-en-US-${kind}-stack.html`);
+          must(['deck', 'build', slides, '--lang', 'en-US', '--template', template, '--out', deckFile]);
+          await page.goto('file://' + path.resolve(deckFile) + '?shot=1');
+          await page.evaluate(() => window.deck?.ready);
+          await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(220);
+          const st = await page.evaluate(() => {
+            const s = document.querySelector('.slide');
+            const r = (e) => { if (!e) return null; const b = e.getBoundingClientRect(), cs = getComputedStyle(e); return { y: b.y, h: b.height, w: b.width, display: cs.display }; };
+            return { panel: r(s.querySelector('.tpl-shape-cover-1')), lede: r(s.querySelector('.cover>.lede')), meta: r(s.querySelector('.cover>.meta')), h1: r(s.querySelector('.cover>h1')), talk: r(s.querySelector('.talk')), foot: r(s.querySelector('.tpl-label')) };
+          });
+          if (kind === 'empty') {
+            ok(st.panel && st.panel.display === 'none', `${id} cover with no facts draws no dark block`, JSON.stringify(st.panel));
+            ok(st.talk && st.lede && Math.abs(st.talk.y - (st.lede.y + st.lede.h) - 28) <= 1.5, `${id} cover with no facts moves the chapter row up to the block's place`, st.talk && st.lede ? `${(st.talk.y - (st.lede.y + st.lede.h)).toFixed(1)} px` : 'no talk');
+          } else {
+            ok(st.talk && st.talk.display === 'none', `${id} long cover title leaves out the chapter row first`, JSON.stringify(st.talk));
+            ok(st.panel && st.panel.display !== 'none' && st.meta && Math.abs(st.panel.h - (st.meta.h + 48)) <= 1.5, `${id} long cover title does not squeeze the dark block`, st.panel && st.meta ? `${st.panel.h.toFixed(1)} vs ${(st.meta.h + 48).toFixed(1)}` : 'no panel');
+            ok(st.panel && st.lede && Math.abs(st.panel.y - (st.lede.y + st.lede.h) - 28) <= 1.5, `${id} long cover title keeps the 28 px above the dark block`);
+          }
         }
       }
       // Given logos: choose by contrast on the cover ground, or plate in the content ground when none holds.
@@ -526,10 +579,9 @@ async function drawnProof() {
         ok(got.coverTalk && got.coverTalk.w > 0 && got.talkColor, `${id} cover chapter line is drawn`);
         let groundHex = hexOfLook(look, cover.ground.value);
         const cx = (got.coverTalk?.x ?? 0) + (got.coverTalk?.w ?? 0) / 2, cy = (got.coverTalk?.y ?? 0) + (got.coverTalk?.h ?? 0) / 2;
-        for (const sh of [...(cover.shapes ?? [])].reverse()) {
-          if (sh.arc) continue;
-          const b = sh.rect.box;
-          if (cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3]) { const fh = hexOfLook(look, sh.fill.value); if (fh) { groundHex = fh; break; } }
+        for (const sh of [...got.shapes].reverse()) {
+          if (sh.display === 'none' || !sh.w || !sh.h) continue;
+          if (cx >= sh.x && cx <= sh.x + sh.w && cy >= sh.y && cy <= sh.y + sh.h) { const fh = rgbCssToHex(sh.bg); if (fh) { groundHex = fh; break; } }
         }
         const talkHex = rgbCssToHex(got.talkColor);
         const ratio = contrastOf(talkHex, groundHex);
@@ -618,6 +670,17 @@ async function drawnProof() {
             ok(Boolean(edgeV) && Boolean(edgeC) && Math.abs(edgeC.x - edgeV.rect.box[0]) <= 1 && Math.abs(edgeC.y - edgeV.rect.box[1]) <= 1 && Math.abs(edgeC.w - edgeV.rect.box[2]) <= 1 && Math.abs(edgeC.h - edgeV.rect.box[3]) <= 1, `${id} closing page keeps the cover's edge bar unchanged`, JSON.stringify({ cover: edgeV?.rect.box, closing: edgeC ? [edgeC.x, edgeC.y, edgeC.w, edgeC.h] : null }));
           }
         }
+      }
+      {
+        const shortSlides = path.join(dest, 'examples', 'en-US', 'short-closing.html');
+        fs.writeFileSync(shortSlides, `<section class="slide" data-slide-id="close" data-chapter="Close" data-ground="paper" aria-label="We report to the trustees in October"><div class="stage"><div class="statement"><h1>We report to the trustees in October</h1><p class="lede">The draft goes to the board two weeks before.</p></div></div><p class="source">Source: fictional example.</p></section>\n`);
+        const shortDeck = path.join(dest, 'decks', `${id}-en-US-short-closing.html`);
+        must(['deck', 'build', shortSlides, '--lang', 'en-US', '--template', template, '--out', shortDeck]);
+        await page.goto('file://' + path.resolve(shortDeck) + '?shot=1');
+        await page.evaluate(() => window.deck?.ready); await page.waitForTimeout(150);
+        const sf = await page.evaluate(() => { const h = document.querySelector('.statement h1'), l = document.querySelector('.statement .lede'), fs = (e) => e ? parseFloat(getComputedStyle(e).fontSize) : null; return { h: fs(h), l: fs(l) }; });
+        ok(sf.l !== null && sf.l >= 18 - 0.01, `${id} closing lede is never under 18`, `${sf.l} px`);
+        if (sf.h && sf.l) ok(sf.h > sf.l + 0.1, `${id} closing title stays largest when the lede is 18 or more`, `${sf.h} vs ${sf.l}`);
       }
       // (f) A Chinese title twice as short keeps the same cover size when both fit (Hadrevin 69 px in en-US and zh-CN).
       if (id === 'hadrevin') {

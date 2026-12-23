@@ -3,7 +3,7 @@
 // rule's read box sits at the title's top, across the logo. Put the rule below the logo, clear of it, as on the cover.
 import type { FrameKind } from './types.ts';
 
-export const CLOSING_LOGO_RULE_GAP = 32;
+export const CLOSING_LOGO_RULE_GAP = 24;
 
 export function placeDerivedClosingRule(kind: FrameKind): void {
   const logo = kind.logos[0]?.box;

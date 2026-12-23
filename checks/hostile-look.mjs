@@ -17,6 +17,12 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-hostile-look-'));
 const dir = path.join(tmp, 'look');
 fs.cpSync(src, dir, { recursive: true });
 const lookPath = path.join(dir, 'look.json');
+const untouched = templateReport(dir);
+if (untouched.issues.length) {
+  console.error(`the untouched look fails template check: ${untouched.issues.length} issue(s), first ${untouched.issues[0].item}: ${untouched.issues[0].message}`);
+  fs.rmSync(tmp, { recursive: true, force: true });
+  process.exit(1);
+}
 const base = JSON.parse(fs.readFileSync(lookPath, 'utf8'));
 const leaves = [];
 function walk(v, p) {

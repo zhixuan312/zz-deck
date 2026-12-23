@@ -288,8 +288,8 @@ for (const dir of dirs) {
         applyAgentPass(wc, { companyDir: dir, actualFonts: true });
         const wl = JSON.parse(fs.readFileSync(path.join(wc, 'look.json'), 'utf8'));
         const wx = (forFace) => wl.material.faces.find((f) => f.standsFor?.value === forFace);
-        check(wx('Tiempos Headline')?.family.value === 'Bone Serif' && wx('Tiempos Headline')?.standIn.value === true && wx('Söhne')?.family.value === 'Sora' && wx('Söhne')?.standIn.value === true && wx('Söhne Mono')?.family.value === 'JetBrains Mono', 'Wrenholt serif title and sans body are named as stand-ins of their class', JSON.stringify(wl.material.faces.map((f) => [f.family.value, f.standsFor?.value, f.standIn.value])));
-        check(wl.material.stacks.display.value.startsWith('"Bone Serif"') && wl.material.stacks.sans.value.startsWith('Sora,') && wl.material.stacks.figure.value.startsWith('"Bone Serif"') && wl.material.stacks.doc.value.startsWith('Sora,'), 'Wrenholt stacks name the serif and sans stand-ins', JSON.stringify({ display: wl.material.stacks.display.value, sans: wl.material.stacks.sans.value }));
+        check(wx('Tiempos Headline')?.family.value === 'ZZ Deck Serif' && wx('Tiempos Headline')?.standIn.value === true && wx('Söhne')?.family.value === 'Sora' && wx('Söhne')?.standIn.value === true && wx('Söhne Mono')?.family.value === 'JetBrains Mono', 'Wrenholt serif title and sans body are named as stand-ins of their class', JSON.stringify(wl.material.faces.map((f) => [f.family.value, f.standsFor?.value, f.standIn.value])));
+        check(wl.material.stacks.display.value.startsWith('"ZZ Deck Serif"') && wl.material.stacks.sans.value.startsWith('Sora,') && wl.material.stacks.figure.value.startsWith('"ZZ Deck Serif"') && wl.material.stacks.doc.value.startsWith('Sora,'), 'Wrenholt stacks name the serif and sans stand-ins', JSON.stringify({ display: wl.material.stacks.display.value, sans: wl.material.stacks.sans.value }));
         const wcc = spawnSync(process.execPath, [CLI, 'template', 'check', wc], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
         check(wcc.status === 0 && /passes check/.test(wcc.stdout || ''), 'Wrenholt look with stand-ins passes template check', (wcc.stdout || wcc.stderr || '').trim().split('\n').slice(0, 2).join(' | '));
         const body = look.frame.kinds.content.body;
@@ -376,11 +376,11 @@ for (const dir of dirs) {
           check(new RegExp(`^Stand-in: ${their} -> ${drawn};.*--font "${their.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}=<file>@<weight>"`, 'm').test(out), `read prints the stand-in line and --font for ${their}`);
         };
         expectStand('Space Grotesk', 'Sora', 'sans', 'sora-variable.woff2');
-        expectStand('Source Serif 4', 'Bone Serif', 'serif', 'bone-serif-latin.woff2');
+        expectStand('Source Serif 4', 'ZZ Deck Serif', 'serif', 'zz-deck-serif-latin.woff2');
         expectStand('JetBrains Mono', 'JetBrains Mono', 'mono', 'jetbrains-mono-latin.woff2');
         const fontFiles = fs.existsSync(path.join(a, 'fonts')) ? fs.readdirSync(path.join(a, 'fonts')).filter((f) => /\.(woff2?|ttf|otf)$/i.test(f)).sort() : [];
-        check(fontFiles.join(',') === 'bone-serif-latin.woff2,jetbrains-mono-latin.woff2,sora-variable.woff2', 'a PDF look receives only the stand-in files its faces use', fontFiles.join(','));
-        check(look.material.stacks.display.value.includes('Sora') && look.material.stacks.sans.value.includes('Bone Serif') && look.material.stacks.figure.value.includes('JetBrains Mono') && look.material.parts.label.face.value === 'mono', 'PDF stacks and label face follow the measured faces', JSON.stringify({ display: look.material.stacks.display.value, sans: look.material.stacks.sans.value, figure: look.material.stacks.figure.value, label: look.material.parts.label.face.value }));
+        check(fontFiles.join(',') === 'jetbrains-mono-latin.woff2,sora-variable.woff2,zz-deck-serif-latin.woff2', 'a PDF look receives only the stand-in files its faces use', fontFiles.join(','));
+        check(look.material.stacks.display.value.includes('Sora') && look.material.stacks.sans.value.includes('ZZ Deck Serif') && look.material.stacks.figure.value.includes('JetBrains Mono') && look.material.parts.label.face.value === 'mono', 'PDF stacks and label face follow the measured faces', JSON.stringify({ display: look.material.stacks.display.value, sans: look.material.stacks.sans.value, figure: look.material.stacks.figure.value, label: look.material.parts.label.face.value }));
         // The company's own files replace the stand-ins: Space Grotesk titles, Source Serif 4 body, JetBrains Mono labels.
         const c = path.join(tmp, 'company');
         fs.cpSync(a, c, { recursive: true });
@@ -544,6 +544,90 @@ function writeZip(entries) {
       const ok = Boolean(look && cl && cl.ground?.value === 'accent' && (cl.shapes ?? []).length === 3 && !/Closing page from Agenda/i.test(r.stdout || ''));
       console.log(`${ok ? '  match' : '  MISMATCH'} an Agenda layout is not read as a closing page (whole words only; the closing page stays Goodbye)`);
       if (ok) totalMatch++; else totalMismatch++;
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  }
+}
+{
+  const brimmelPptx = path.join(SAMPLES, 'brimmel', 'brimmel-template.pptx');
+  if (fs.existsSync(brimmelPptx)) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-read-closing-names-'));
+    const check = (cond, label) => { console.log(`  ${cond ? 'match' : 'MISMATCH'} ${label}`); if (cond) totalMatch++; else totalMismatch++; };
+    try {
+      const { entries, names } = readZip(fs.readFileSync(brimmelPptx));
+      let readSeq = 0;
+      const readWith = (label, mutate) => {
+        const dir = path.join(tmp, `${++readSeq}-${label.replace(/[^A-Za-z0-9_-]/g, '_')}`);
+        fs.mkdirSync(dir, { recursive: true });
+        const pptx = path.join(dir, 't.pptx'), outDir = path.join(dir, 'look');
+        const list = names.map((n) => {
+          let data = entries.get(n);
+          if (/^ppt\/slideLayouts\/slideLayout8\.xml$/.test(n)) data = mutate(n, data);
+          return [n, data];
+        });
+        fs.writeFileSync(pptx, writeZip(list));
+        const r = spawnSync(process.execPath, [CLI, 'template', 'read', pptx, '--out', outDir], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+        const out = `${r.stdout || ''}${r.stderr || ''}`;
+        const look = r.status === 0 && fs.existsSync(path.join(outDir, 'look.json')) ? JSON.parse(fs.readFileSync(path.join(outDir, 'look.json'), 'utf8')) : null;
+        return { out, look, derived: /no closing layout/.test(out), closing: Boolean(look?.frame?.kinds?.closing) };
+      };
+      const rename = (name, type) => (n, data) => {
+        let text = data.toString('utf8').replace('<p:cSld name="Goodbye">', `<p:cSld name="${name}">`);
+        if (type !== undefined) text = text.replace(/<p:sldLayout\b[^>]*>/, (tag) => /type="[^"]*"/.test(tag) ? tag.replace(/type="[^"]*"/, `type="${type}"`) : tag.replace('<p:sldLayout', `<p:sldLayout type="${type}"`));
+        return Buffer.from(text, 'utf8');
+      };
+      for (const name of ['团队感谢名单', '结束', '问答', '提问', '1_结束', '结束页', '1_Closing', 'End_Slide', 'Closing slide', 'Thank you', 'Back cover', 'Goodbye']) {
+        const r = readWith('pos-' + name, rename(name));
+        check(r.closing && !r.derived, `closing name "${name}" means a closing layout`);
+      }
+      for (const name of ['问题分析', '项目结束时间', '问题', 'Year end results', 'Questions for the board', 'End users']) {
+        const r = readWith('neg-' + name, rename(name));
+        check(r.closing && r.derived, `closing name "${name}" is not a closing layout (closes on the cover's frame)`);
+      }
+      {
+        const r = readWith('type-closing', rename('Custom layout', 'closing'));
+        check(r.closing && !r.derived, 'a layout whose type says closing counts whatever its name is');
+      }
+      {
+        const noBody = (n, data) => {
+          const s = data.toString('utf8').replace('<p:cSld name="Goodbye">', '<p:cSld name="Plain end">').replace(/<p:sp>(?:(?!<\/p:sp>).)*?<p:ph type="body" idx="1"\/>[\s\S]*?<\/p:sp>/, '');
+          return Buffer.from(s, 'utf8');
+        };
+        const r = readWith('fallback-unique-empty', noBody);
+        check(r.closing && !r.derived, 'last layout with no other slide using it and no place for body text is the closing page');
+      }
+      {
+        const r = readWith('fallback-unique-body', rename('Plain end'));
+        check(r.closing && r.derived, 'last layout with a place for body text closes on the cover frame');
+      }
+      {
+        const shared = (n, data) => n === 'ppt/slides/_rels/slide6.xml.rels'
+          ? Buffer.from(data.toString('utf8').replace('slideLayout8.xml', 'slideLayout1.xml'), 'utf8')
+          : n === 'ppt/slideLayouts/slideLayout8.xml' ? rename('Plain end')(n, data) : data;
+        const r = readWith('fallback-shared', shared);
+        check(r.closing && r.derived, 'last layout used by another slide is not the closing page');
+      }
+      {
+        // A plain text box in the footer band stays as frame; body words away from the logo and footer go.
+        const sp = (id, name, y, text) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="3352830" y="${y}"/><a:ext cx="5486400" cy="310896"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-GB" sz="1200"/><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`;
+        const dir = path.join(tmp, 'footer-text'); fs.mkdirSync(dir, { recursive: true });
+        const pptx = path.join(dir, 't.pptx'), outDir = path.join(dir, 'look');
+        const list = names.map((n) => {
+          let data = entries.get(n);
+          if (n === 'ppt/slideMasters/slideMaster1.xml') {
+            const xml = data.toString('utf8').replace('</p:spTree>', sp(99, 'Footer text', 6150000, 'Brimmel Foods - Strictly confidential') + sp(100, 'Body words', 3000000, 'Body words that must go') + '</p:spTree>');
+            data = Buffer.from(xml, 'utf8');
+          }
+          return [n, data];
+        });
+        fs.writeFileSync(pptx, writeZip(list));
+        const r = spawnSync(process.execPath, [CLI, 'template', 'read', pptx, '--out', outDir], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+        const look = r.status === 0 ? JSON.parse(fs.readFileSync(path.join(outDir, 'look.json'), 'utf8')) : null;
+        const fixed = look?.frame?.kinds?.content?.fixed ?? [];
+        check(fixed.some((f) => /Brimmel Foods - Strictly confidential/.test(f.text.value)), 'a plain text box in the footer band stays as frame');
+        check(!fixed.some((f) => /Body words that must go/.test(f.text.value)), 'body words away from the logo and footer still go');
+      }
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }

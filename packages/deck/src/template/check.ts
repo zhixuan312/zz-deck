@@ -220,6 +220,7 @@ function checkSource(s: LookSource, raw: Raw, look: LookJson, issues: Issue[]): 
   for (const k of Object.keys(s as unknown as Record<string, unknown>)) if (!(SOURCE_KEYS as readonly string[]).includes(k)) issues.push({ file: LOOK_FILE, item: `source.${k}`, message: `the name "${k}" is not in the schema` });
   if (typeof s.id !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(s.id)) issues.push({ file: LOOK_FILE, item: 'source.id', message: 'id must be lower case letters, digits and hyphens' });
   if (typeof s.name !== 'string' || !s.name.trim()) issues.push({ file: LOOK_FILE, item: 'source.name', message: 'name must be nonempty' });
+  else if (s.name.length > 120 || !/^[\p{L}\p{N} .,:;'()&!?+\/-]*$/u.test(s.name)) issues.push({ file: LOOK_FILE, item: 'source.name', message: 'name is plain words, at most 120 characters' });
   if (s.learnedFrom !== null) {
     const lf = s.learnedFrom as unknown as Record<string, unknown>;
     if (!lf || typeof lf !== 'object' || typeof lf.name !== 'string' || !lf.name.trim() || typeof lf.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(lf.sha256)) {

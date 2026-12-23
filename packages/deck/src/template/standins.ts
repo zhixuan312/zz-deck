@@ -14,8 +14,8 @@ export const STAND_INS: Record<FaceClass, StandIn> = {
     sourceFile: 'templates/general/fonts/sora-variable.woff2', sourceLicence: 'templates/general/fonts/OFL.txt',
   },
   serif: {
-    family: 'Bone Serif', file: 'fonts/bone-serif-latin.woff2', licence: 'fonts/OFL-SourceSerif4.md',
-    sourceFile: 'standins/bone-serif-latin.woff2', sourceLicence: 'standins/OFL-SourceSerif4.md',
+    family: 'ZZ Deck Serif', file: 'fonts/zz-deck-serif-latin.woff2', licence: 'fonts/OFL-SourceSerif4.md',
+    sourceFile: 'standins/zz-deck-serif-latin.woff2', sourceLicence: 'standins/OFL-SourceSerif4.md',
   },
   mono: {
     family: 'JetBrains Mono', file: 'fonts/jetbrains-mono-latin.woff2', licence: 'fonts/OFL-JetBrainsMono.txt',

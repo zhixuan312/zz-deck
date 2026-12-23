@@ -492,7 +492,7 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
     }
   }
   // Stand-in faces: an embedded subset is not a usable font; the package carries one stand-in per class
-  // (sans Sora, serif Bone Serif, mono JetBrains Mono), chosen from the descriptor flags, and a look
+  // (sans Sora, serif ZZ Deck Serif, mono JetBrains Mono), chosen from the descriptor flags, and a look
   // receives only the stand-in files its faces use.
   const realFaces = [...faces.values()].filter((f) => isFamilyName(f.family)).sort((a, b) => a.family.localeCompare(b.family) || Number(a.weight) - Number(b.weight) || a.style.localeCompare(b.style));
   const byFamily = new Map<string, FaceInfo[]>();
