@@ -350,9 +350,9 @@ cat > "$V/draft-table/article.md" <<'EOF'
 
 | Week | Parcels returned |
 |---|---|
-| Week 1 | 212 parcels |
-| Week 2 | 198 parcels |
-| Week 3 | 224 parcels |
+| Week 1 | 1,212 parcels |
+| Week 2 | 1,198 parcels |
+| Week 3 | 1,224 parcels |
 
 ## Returns by depot
 
@@ -433,6 +433,33 @@ out="$(pair_build col-ok col bars '{"items":[["A",120],["B",95],["C",40]]}')"; r
 if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -q 'Labels:'; then echo "ok    figure values that stand in the table's columns pair with it"; else echo "FAIL  figure pairing by column: exit $rc, got: $(printf '%s' "$out" | grep -E 'Labels|figure\)' | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(pair_build two-series two grouped '{"series":["Q1","Q2"],"items":[["A",[10,20]],["B",[30,40]]]}')"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -q 'Labels:'; then echo "ok    a figure with two series pairs each value at its label's row and series' column"; else echo "FAIL  figure pairing two series: exit $rc, got: $(printf '%s' "$out" | grep -E 'Labels|figure\)' | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+# Words a cited table's heading holds (a count word in brackets) are known to the label check, and pairing still runs.
+cat > "$V/pairing/parcels.md" <<'EOF2'
+# Pairing
+
+## Table
+
+| Team | Volume (parcels) |
+|---|---:|
+| A | 120 |
+| B | 95 |
+| C | 40 |
+EOF2
+out="$(pair_build parcels-swapped parcels bars '{"unit":"parcels","items":[["A",95],["B",120],["C",40]]}')"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Labels:' && printf '%s' "$out" | grep -q '"A" (bars figure) has 95 on the slide, but the table gives 120' && ! printf '%s' "$out" | grep -q 'is not in'; then echo "ok    a heading's count word is known to the label check and swapped values still pair with the table"; else echo "FAIL  figure pairing parcels: exit $rc, got: $(printf '%s' "$out" | grep -E 'Labels|not in|figure\)' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+cat > "$V/pairing/people.md" <<'EOF2'
+# Pairing
+
+## Table
+
+| Team | People (people) |
+|---|---:|
+| A | 120 |
+| B | 95 |
+| C | 40 |
+EOF2
+out="$(pair_build people-ok people bars '{"unit":"people","items":[["A",120],["B",95],["C",40]]}')"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -q 'Labels:'; then echo "ok    an agreeing figure that names people as its unit gets no false label note"; else echo "FAIL  figure pairing people: exit $rc, got: $(printf '%s' "$out" | grep -E 'Labels|figure\)' | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 # Amounts only: identifiers and ranks stay tables; tickets, GBP and decimals become figures; a no-unit table says how to use bars.
 mkdir -p "$V/draft-amounts"
 cat > "$V/draft-amounts/article.md" <<'EOF'
@@ -513,6 +540,116 @@ Language: en-US
 EOF
 out="$(zz-deck deck draft "$V/draft-amounts/article.md" --brief "$V/draft-amounts/brief.md" --out "$V/draft-amounts/slides.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'its numbers have no unit; when they are amounts, draw them as bars (ranking)' && node -e 'const fs=require("fs"),s=fs.readFileSync(process.argv[1],"utf8"); const secs=s.split("<section").slice(1).map((x)=>"<section"+x.split("</section>")[0]+"</section>"); const sec=(id)=>secs.find((x)=>x.includes(`data-slide-id="${id}"`))||""; for(const id of ["extensions","years","ranks","internal-extensions"]){if(!/<table\b/.test(sec(id))||/<figure\b/.test(sec(id)))process.exit(1)} for(const id of ["tickets","gbp-amounts","decimals","revenue"]){if(!/<figure[^>]*data-fig="bars"/.test(sec(id)))process.exit(1)} const rj=JSON.parse(sec("revenue").match(/<script type="application\/json">([\s\S]*?)<\/script>/)[1]); if(rj.unit)process.exit(1); const gj=JSON.parse(sec("gbp-amounts").match(/<script type="application\/json">([\s\S]*?)<\/script>/)[1]); if(gj.unit!=="GBP")process.exit(1);' "$V/draft-amounts/slides.html"; then echo "ok    draft draws only amounts as figures and leaves identifiers and ranks as tables"; else echo "FAIL  draft amounts: exit $rc, got: $(printf '%s' "$out" | grep -E 'extensions|years|ranks|tickets|gbp|decimals|revenue|internal|no unit' | head -6 | cut -c1-300)"; bad=$((bad+1)); fi
+# Units: a count word or an ambiguous word is not a unit; a unit comes only from brackets or the cell.
+mkdir -p "$V/unit-choice"
+cat > "$V/unit-choice/article.md" <<'EOF2'
+# Units
+
+## Retries per try
+
+| Team | Retries per try |
+|---|---|
+| A | 4021 |
+| B | 4088 |
+| C | 4107 |
+
+## Things to try
+
+| Step | Things to try |
+|---|---|
+| A | 1 |
+| B | 2 |
+| C | 3 |
+
+## PHP modules
+
+| Team | PHP modules |
+|---|---|
+| A | 120 |
+| B | 95 |
+| C | 40 |
+
+## Nok nok
+
+| Team | Nok nok |
+|---|---|
+| A | 120 |
+| B | 95 |
+| C | 40 |
+
+## Ron's builds
+
+| Team | Ron's builds |
+|---|---|
+| A | 120 |
+| B | 95 |
+| C | 40 |
+
+## Price (£ excluding VAT)
+
+| Team | Price (£ excluding VAT) |
+|---|---|
+| A | 120 |
+| B | 95 |
+| C | 40 |
+
+## Counted parcels
+
+| Team | Counted parcels |
+|---|---|
+| A | 212 parcels |
+| B | 198 parcels |
+| C | 224 parcels |
+
+## Area (m2)
+
+| Team | Area (m2) |
+|---|---|
+| A | 120 |
+| B | 95 |
+| C | 40 |
+
+## Marks (A)
+
+| Team | Marks (A) |
+|---|---|
+| A | 120 |
+| B | 95 |
+| C | 40 |
+
+## Length (in)
+
+| Team | Length (in) |
+|---|---|
+| A | 120 |
+| B | 95 |
+| C | 40 |
+
+## Rooms (no)
+
+| Team | Rooms (no) |
+|---|---|
+| A | 120 |
+| B | 95 |
+| C | 40 |
+
+## Rates (per)
+
+| Team | Rates (per) |
+|---|---|
+| A | 120 |
+| B | 95 |
+| C | 40 |
+EOF2
+cat > "$V/unit-choice/brief.md" <<'EOF2'
+Audience: Managers
+Point: Units
+Ask: none
+Time: 8
+Language: en-US
+EOF2
+out="$(zz-deck deck draft "$V/unit-choice/article.md" --brief "$V/unit-choice/brief.md" --out "$V/unit-choice/slides.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'its numbers have no unit; when they are amounts, draw them as bars (ranking)' && node -e 'const fs=require("fs"),s=fs.readFileSync(process.argv[1],"utf8"); const secs=s.split("<section").slice(1).map((x)=>"<section"+x.split("</section>")[0]+"</section>"); const sec=(id)=>secs.find((x)=>x.includes(`data-slide-id="${id}"`))||""; for(const id of ["retries-per-try","things-to-try","counted-parcels"]){if(!/<table\b/.test(sec(id))||/<figure\b/.test(sec(id)))process.exit(1)} for(const id of ["php-modules","nok-nok","rons-builds","price--excluding-vat","marks-a","length-in","rooms-no","rates-per"]){const f=sec(id); if(!/<figure[^>]*data-fig="bars"/.test(f))process.exit(2); const j=JSON.parse(f.match(/<script type="application\/json">([\s\S]*?)<\/script>/)[1]); if(j.unit)process.exit(3);} const m=JSON.parse(sec("area-m2").match(/<script type="application\/json">([\s\S]*?)<\/script>/)[1]); if(m.unit!=="m2")process.exit(4);' "$V/unit-choice/slides.html"; then echo "ok    count words, ordinary heading words and ambiguous brackets are not units; a real bracketed unit is"; else echo "FAIL  unit choice: exit $rc, got: $(printf '%s' "$out" | grep -E 'retries|things|php|nok|ron|price|parcels|area|marks|length|rooms|rates|no unit' | head -8 | cut -c1-300)"; bad=$((bad+1)); fi
 # A document table wider than its box, with real scrolling, is a note; hidden overflow and a table cut in print stay flagged.
 mkdir -p "$V/doc-scroll"
 cat > "$V/doc-scroll/slides.html" <<'EOF'
@@ -638,6 +775,13 @@ if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'must be new or empty'; then 
 out="$(zz-deck template read "$T/read-sample.pptx" --pages "$T/read-one-page.pdf" --out "$V/r-look" 2>&1)"; rc=$?; keep "$out"
 want "template read writes a look from a PowerPoint file" "$out" "template read-sample read"
 if [ -f "$V/r-look/look.json" ] && [ -f "$V/r-look/theirs/page-1.png" ]; then echo "ok    read writes look.json and their page picture"; else echo "FAIL  read output files missing"; bad=$((bad+1)); fi
+# A Chinese theme face with no font file stays the system's: read names it in a note and leaves it out of material.faces.
+rm -rf "$V/r-cn"
+out="$(zz-deck template read "$S/checks/samples/companies/eskerlune/eskerlune-template.pptx" --pages "$S/checks/samples/companies/eskerlune/pages.pdf" --out "$V/r-cn" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'note Chinese face Noto Serif SC: no font file; the system' && node -e 'const l=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(l.material.faces.some(f=>f.family.value==="Noto Serif SC"))process.exit(1); if(!l.material.stacks.display.value.includes("Noto Serif SC"))process.exit(2);' "$V/r-cn/look.json"; then echo "ok    a Chinese theme face with no file is named in a note, kept in the stacks and left out of material.faces"; else echo "FAIL  read Chinese face: exit $rc, got: $(printf '%s' "$out" | grep -E 'Chinese|Faces|note' | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+(cd "$S" && node --input-type=module -e 'import { applyAgentPass } from "'"$S"'/checks/agent-pass.mjs"; applyAgentPass(process.argv[1], { companyDir: process.argv[2], actualFonts: false });' "$V/r-cn" "$S/checks/samples/companies/eskerlune")
+out="$(zz-deck template check "$V/r-cn" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check'; then echo "ok    the bare read passes template check after the Latin stand-in step, with Chinese on the system face"; else echo "FAIL  bare Chinese look check: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
 # Forced browser failures: check retries only on "No usable sandbox"; page draw never retries.
 cat > "$V/fake-sandbox-chrome" <<'EOF'
 #!/bin/sh
@@ -651,10 +795,10 @@ EOF
 chmod +x "$V/fake-sandbox-chrome"
 rm -f "$V/fake-sandbox-chrome.log"
 out="$(ZZ_TEST_REAL_BROWSER="$REAL_BROWSER" DECK_BROWSER="$V/fake-sandbox-chrome" zz-deck deck check "$V/talk.en-US/talk.html" 2>&1)"; rc=$?; keep "$out"
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'Chrome has no usable sandbox here, so this check ran without it.' && [ "$(grep -c . "$V/fake-sandbox-chrome.log")" -eq 2 ] && ! sed -n '1p' "$V/fake-sandbox-chrome.log" | grep -q -- '--no-sandbox' && sed -n '2p' "$V/fake-sandbox-chrome.log" | grep -q -- '--no-sandbox' && ! printf '%s' "$out" | grep -q 'gave no report the first time'; then echo "ok    deck check retries once without the sandbox on No usable sandbox and says so"; else echo "FAIL  deck check sandbox retry: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300), log: $(tr '\n' '|' < "$V/fake-sandbox-chrome.log" | cut -c1-300)"; bad=$((bad+1)); fi
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'Chrome has no usable sandbox here, so this check ran without it.' && [ "$(grep -c . "$V/fake-sandbox-chrome.log")" -eq 3 ] && ! sed -n '1p' "$V/fake-sandbox-chrome.log" | grep -q -- '--no-sandbox' && sed -n '2p' "$V/fake-sandbox-chrome.log" | grep -q -- '--no-sandbox' && sed -n '3p' "$V/fake-sandbox-chrome.log" | grep -q -- '--no-sandbox' && ! printf '%s' "$out" | grep -q 'gave no report the first time'; then echo "ok    deck check retries once without the sandbox on No usable sandbox and says so"; else echo "FAIL  deck check sandbox retry: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300), log: $(tr '\n' '|' < "$V/fake-sandbox-chrome.log" | cut -c1-300)"; bad=$((bad+1)); fi
 rm -f "$V/fake-sandbox-chrome.log"
 out="$(ZZ_TEST_REAL_BROWSER="$REAL_BROWSER" DECK_BROWSER="$V/fake-sandbox-chrome" zz-deck deck check "$V/talk.zh-CN/talk.html" 2>&1)"; rc=$?; keep "$out"
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF '这里的 Chrome 没有可用的沙箱，所以这次检查在没有沙箱的情况下运行。' && [ "$(grep -c . "$V/fake-sandbox-chrome.log")" -eq 2 ]; then echo "ok    deck check prints the zh-CN sandbox line for a zh-CN deck"; else echo "FAIL  deck check zh sandbox line: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF '这里的 Chrome 没有可用的沙箱，所以这次检查在没有沙箱的情况下运行。' && [ "$(grep -c . "$V/fake-sandbox-chrome.log")" -eq 3 ]; then echo "ok    deck check prints the zh-CN sandbox line for a zh-CN deck"; else echo "FAIL  deck check zh sandbox line: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 # A launch that gives no report (Chrome exited cleanly after a display warning) is retried once at once; the second launch gives the report.
 cat > "$V/fake-flaky-chrome" <<'EOF'
 #!/bin/sh
@@ -668,10 +812,10 @@ EOF
 chmod +x "$V/fake-flaky-chrome"
 rm -f "$V/fake-flaky-chrome.log"
 out="$(ZZ_TEST_REAL_BROWSER="$REAL_BROWSER" DECK_BROWSER="$V/fake-flaky-chrome" zz-deck deck check "$V/talk.en-US/talk.html" 2>&1)"; rc=$?; keep "$out"
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'Chrome gave no report the first time, so the check ran again.' && printf '%s' "$out" | grep -q 'All [0-9]* pass' && [ "$(grep -c . "$V/fake-flaky-chrome.log")" -eq 2 ]; then echo "ok    deck check retries once when Chrome gives no report and says so"; else echo "FAIL  deck check no-report retry: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300), log lines: $(grep -c . "$V/fake-flaky-chrome.log")"; bad=$((bad+1)); fi
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'Chrome gave no report the first time, so the check ran again.' && printf '%s' "$out" | grep -q 'All [0-9]* pass' && [ "$(grep -c . "$V/fake-flaky-chrome.log")" -eq 3 ]; then echo "ok    deck check retries once when Chrome gives no report and says so"; else echo "FAIL  deck check no-report retry: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300), log lines: $(grep -c . "$V/fake-flaky-chrome.log")"; bad=$((bad+1)); fi
 rm -f "$V/fake-flaky-chrome.log"
 out="$(ZZ_TEST_REAL_BROWSER="$REAL_BROWSER" DECK_BROWSER="$V/fake-flaky-chrome" zz-deck deck check "$V/talk.zh-CN/talk.html" 2>&1)"; rc=$?; keep "$out"
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'Chrome 第一次没有给出结果，所以检查又运行了一次。' && [ "$(grep -c . "$V/fake-flaky-chrome.log")" -eq 2 ]; then echo "ok    deck check prints the zh-CN no-report retry line for a zh-CN deck"; else echo "FAIL  deck check zh no-report retry: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'Chrome 第一次没有给出结果，所以检查又运行了一次。' && [ "$(grep -c . "$V/fake-flaky-chrome.log")" -eq 3 ]; then echo "ok    deck check prints the zh-CN no-report retry line for a zh-CN deck"; else echo "FAIL  deck check zh no-report retry: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
 # A page that never writes its report and a page whose script never yields each end at the launch limit as Not run, after one retry.
 cat > "$V/log-browser" <<'EOF'
 #!/bin/sh
@@ -816,6 +960,83 @@ const cutCopyright = cut.find((r) => r.id === 0);
 if (copyright && (!cutCopyright || !copyright.raw.equals(cutCopyright.raw) || /Deck/.test(cutCopyright.text))) process.exit(7);
 EOF
 if [ "$rc" -eq 0 ] && node "$V/check-name.mjs" "$S" "$V/learned-rename.html" "$V/look-learned-rename/fonts/Outfit-Bold.ttf"; then echo "ok    a cut font keeps copyright, vendor and licence records byte for byte and changes only naming records"; else echo "FAIL  cut font name table: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+# A reserved name stays out of a compound PostScript name (SourceSerif4Roman-Regular) in name IDs 3 and 6; copyright and licence records keep their bytes.
+cp -R "$V/look-learned-ttf" "$V/look-learned-roman"; rm -rf "$V/look-learned-roman/sample.html" "$V/look-learned-roman/fonts"; mkdir -p "$V/look-learned-roman/fonts"
+cat > "$V/patch-roman-font.mjs" <<'EOF2'
+import fs from 'node:fs';
+const [src, dst, find, repl] = process.argv.slice(2);
+const b = fs.readFileSync(src), num = b.readUInt16BE(4), tables = [];
+for (let i = 0; i < num; i++) {
+  const r = 12 + i * 16;
+  tables.push({ tag: b.toString('latin1', r, r + 4), off: b.readUInt32BE(r + 8), len: b.readUInt32BE(r + 12), data: Buffer.from(b.subarray(b.readUInt32BE(r + 8), b.readUInt32BE(r + 8) + b.readUInt32BE(r + 12))) });
+}
+const nt = tables.find((t) => t.tag === 'name'), name = nt.data;
+const count = name.readUInt16BE(2), strOff = name.readUInt16BE(4), entries = [];
+for (let i = 0; i < count; i++) {
+  const r = 6 + i * 12, platform = name.readUInt16BE(r), enc = name.readUInt16BE(r + 2), lang = name.readUInt16BE(r + 4), id = name.readUInt16BE(r + 6);
+  const len = name.readUInt16BE(r + 8), off = strOff + name.readUInt16BE(r + 10);
+  let raw = Buffer.from(name.subarray(off, off + len));
+  if ((id === 3 || id === 6) && (platform === 3 || platform === 0)) {
+    const rd = Buffer.from(raw); for (let j = 0; j + 1 < rd.length; j += 2) { const x = rd[j]; rd[j] = rd[j + 1]; rd[j + 1] = x; }
+    const s = rd.toString('utf16le').split(find).join(repl), out = Buffer.from(s, 'utf16le'), sw = Buffer.alloc(out.length);
+    for (let j = 0; j + 1 < out.length; j += 2) { sw[j] = out[j + 1]; sw[j + 1] = out[j]; }
+    raw = sw;
+  }
+  entries.push({ platform, enc, lang, id, raw });
+}
+let total = 6 + entries.length * 12; for (const e of entries) total += e.raw.length;
+const nm = Buffer.alloc(total); nm.writeUInt16BE(0, 0); nm.writeUInt16BE(entries.length, 2); nm.writeUInt16BE(6 + entries.length * 12, 4);
+let str = 6 + entries.length * 12;
+entries.forEach((e, i) => { const r = 6 + i * 12; nm.writeUInt16BE(e.platform, r); nm.writeUInt16BE(e.enc, r + 2); nm.writeUInt16BE(e.lang, r + 4); nm.writeUInt16BE(e.id, r + 6); nm.writeUInt16BE(e.raw.length, r + 8); nm.writeUInt16BE(str - (6 + entries.length * 12), r + 10); e.raw.copy(nm, str); str += e.raw.length; });
+nt.data = nm;
+let off = 12 + tables.length * 16;
+for (const t of tables) { off = (off + 3) & ~3; t.off = off; t.len = t.data.length; off += t.len; }
+const out = Buffer.alloc((off + 3) & ~3); out.writeUInt32BE(b.readUInt32BE(0), 0); out.writeUInt16BE(tables.length, 4);
+const sum = (buf) => { let v = 0; const pad = Buffer.alloc((buf.length + 3) & ~3); buf.copy(pad); for (let i = 0; i < pad.length; i += 4) v = (v + pad.readUInt32BE(i)) >>> 0; return v >>> 0; };
+tables.forEach((t, i) => { const r = 12 + i * 16; out.write(t.tag, r, 4, 'latin1'); out.writeUInt32BE(sum(t.data), r + 4); out.writeUInt32BE(t.off, r + 8); out.writeUInt32BE(t.len, r + 12); t.data.copy(out, t.off); });
+fs.writeFileSync(dst, out);
+EOF2
+node "$V/patch-roman-font.mjs" "$S/checks/samples/companies/eskerlune/fonts/SourceSerif4-Regular.ttf" "$V/look-learned-roman/fonts/SourceSerif4Roman-Regular.ttf" SourceSerif4-Regular SourceSerif4Roman-Regular
+cp "$S/checks/samples/companies/eskerlune/fonts/OFL-SourceSerif4.md" "$V/look-learned-roman/fonts/OFL-SourceSerif4.md"
+node -e 'const fs=require("fs"),f=process.argv[1]; const l=JSON.parse(fs.readFileSync(f,"utf8")); l.source.fingerprint={}; l.source.sealed={by:"",at:""}; l.material.faces=[{family:{value:"Source Serif 4",from:"read"},standIn:{value:false,from:"read"},weights:[{weight:{value:"400",from:"read"},style:{value:"normal",from:"read"},file:{value:"fonts/SourceSerif4Roman-Regular.ttf",from:"read"},licence:{value:"fonts/OFL-SourceSerif4.md",from:"read"}}]}]; for(const s of Object.values(l.material.stacks)) if(/Outfit|Sora/.test(s.value)) s.value="\"Source Serif 4\",sans-serif"; fs.writeFileSync(f,JSON.stringify(l,null,2)+"\n");' "$V/look-learned-roman/look.json"
+zz-deck template seal "$V/look-learned-roman" --by verify --at 2026-12-22T00:00:00.000Z > /dev/null 2>&1
+out="$(zz-deck deck build "$S/checks/samples/plain.html" --doc "$S/checks/samples/memo.md" --lang en-US --template "$V/look-learned-roman" --out "$V/learned-roman.html" 2>&1)"; rc=$?; keep "$out"
+cat > "$V/check-roman.mjs" <<'EOF2'
+import fs from 'node:fs';
+const { readFontTables } = await import(process.argv[2] + '/packages/deck/dist/subset.js');
+const deck = fs.readFileSync(process.argv[3], 'utf8');
+const b64 = /data:font\/woff;base64,([^)]*)/.exec(deck)?.[1];
+if (!b64) process.exit(2);
+const cutName = readFontTables(Buffer.from(b64, 'base64')).get('name');
+const srcName = readFontTables(fs.readFileSync(process.argv[4])).get('name');
+if (!cutName || !srcName) process.exit(3);
+const records = (t) => {
+  const count = t.readUInt16BE(2), strOff = t.readUInt16BE(4), out = [];
+  for (let i = 0; i < count; i++) {
+    const r = 6 + i * 12;
+    const platform = t.readUInt16BE(r), enc = t.readUInt16BE(r + 2), lang = t.readUInt16BE(r + 4), id = t.readUInt16BE(r + 6);
+    const len = t.readUInt16BE(r + 8), off = strOff + t.readUInt16BE(r + 10);
+    const raw = t.subarray(off, off + len);
+    let text = '';
+    if (platform === 3 || platform === 0) { const b = Buffer.from(raw); for (let j = 0; j + 1 < b.length; j += 2) { const x = b[j]; b[j] = b[j + 1]; b[j + 1] = x; } text = b.toString('utf16le'); }
+    else text = raw.toString('latin1');
+    out.push({ key: `${platform}:${enc}:${lang}:${id}`, id, raw: Buffer.from(raw), text });
+  }
+  return out;
+};
+const src = records(srcName), cut = records(cutName);
+const rename = new Set([1, 2, 3, 4, 6, 16, 17, 21, 22]);
+for (const r of src) {
+  const c = cut.find((x) => x.key === r.key);
+  if (!c) process.exit(4);
+  if (!rename.has(r.id) && !r.raw.equals(c.raw)) process.exit(5);
+}
+for (const id of [3, 6]) {
+  const c = cut.find((x) => x.id === id && x.key.startsWith('3:1:'));
+  if (!c || /Source/i.test(c.text)) process.exit(6);
+}
+EOF2
+if [ "$rc" -eq 0 ] && node "$V/check-roman.mjs" "$S" "$V/learned-roman.html" "$V/look-learned-roman/fonts/SourceSerif4Roman-Regular.ttf"; then echo "ok    a reserved name is renamed inside a compound PostScript name in IDs 3 and 6; copyright and licence stay byte for byte"; else echo "FAIL  cut font compound PostScript name: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
 # The viewer's own callout labels live in CSS content; a zh-CN deck needs their characters and an en-US deck does not.
 if node --input-type=module -e "import { viewerCharacters } from 'file://$S/packages/deck/dist/subset.js'; const zh = viewerCharacters('zh-CN'), en = viewerCharacters('en-US'); const chars = [...'说明提示重要警告注意']; if (!chars.every((c) => zh.has(c.codePointAt(0)))) process.exit(1); if (chars.some((c) => en.has(c.codePointAt(0)))) process.exit(2);"; then echo "ok    the viewer's zh-CN callout labels are included and kept out of en-US"; else echo "FAIL  viewer callout labels: viewerCharacters missed a label"; bad=$((bad+1)); fi
 # Our own stand-in font is embedded whole without a line a person cannot act on.

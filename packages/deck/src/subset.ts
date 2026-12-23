@@ -379,11 +379,16 @@ function replaceName(s: string, from: string, to: string): string {
   if (!from) return s;
   return s.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRe(from)}(?![\\p{L}\\p{N}_])`, 'giu'), to);
 }
+function replaceAnywhere(s: string, from: string, to: string): string {
+  return from ? s.replace(new RegExp(escapeRe(from), 'giu'), to) : s;
+}
 // Name IDs a viewer shows or that name the family and instance: only these change. Copyright, trademark, vendor,
 // licence and all other records keep their exact bytes.
 const RENAME_IDS = new Set([1, 2, 3, 4, 6, 16, 17, 21, 22]);
 function renamedNameTable(table: Buffer, reserved: string[]): Buffer {
   const oldFamily = nameFamily(table);
+  // A reserved name that names the family itself must leave no compound form (SourceSerif4Roman) in a PostScript name.
+  const familyRenamed = reserved.some((r) => replaceName(oldFamily, r, 'Deck') !== oldFamily);
   let newFamily = oldFamily;
   for (const r of reserved) newFamily = replaceName(newFamily, r, 'Deck');
   newFamily = newFamily.replace(/\s+/g, ' ').trim();
@@ -403,10 +408,11 @@ function renamedNameTable(table: Buffer, reserved: string[]): Buffer {
       for (let j = 0; j + 1 < b.length; j += 2) { const x = b[j]!; b[j] = b[j + 1]!; b[j + 1] = x; }
       s = b.toString('utf16le');
     } else s = original.toString('latin1');
-    for (const rn of reserved) s = replaceName(s, rn, 'Deck');
-    s = replaceName(s, oldFamily, newFamily);
+    const postscript = id === 3 || id === 6;
+    for (const rn of reserved) s = postscript && familyRenamed ? replaceAnywhere(s, rn, 'Deck') : replaceName(s, rn, 'Deck');
+    s = postscript ? replaceAnywhere(s, oldFamily, newFamily) : replaceName(s, oldFamily, newFamily);
     const compactOld = oldFamily.replace(/\s+/g, ''), compactNew = newFamily.replace(/\s+/g, '');
-    if (compactOld && compactOld !== oldFamily) s = replaceName(s, compactOld, compactNew);
+    if (compactOld && compactOld !== oldFamily) s = postscript ? replaceAnywhere(s, compactOld, compactNew) : replaceName(s, compactOld, compactNew);
     if (id === 1 || id === 16 || id === 21) s = newFamily;
     if (id === 6) s = s.replace(/[^A-Za-z0-9-]/g, '');
     const raw = platform === 3 || platform === 0

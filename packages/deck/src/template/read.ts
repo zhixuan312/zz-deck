@@ -498,14 +498,14 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   const minorName = isFamilyName(deck.theme.minor) ? deck.theme.minor : '';
   const eaMajor = isFamilyName(deck.theme.eaMajor) ? deck.theme.eaMajor : '';
   const eaMinor = isFamilyName(deck.theme.eaMinor) ? deck.theme.eaMinor : '';
-  const families: { family: string; role: 'major' | 'minor' | 'ea' }[] = [];
+  const families: { family: string; role: 'major' | 'minor' }[] = [];
   if (majorName) families.push({ family: majorName, role: 'major' });
   if (minorName && minorName !== majorName) families.push({ family: minorName, role: 'minor' });
-  if (eaMajor && !families.some((f) => f.family === eaMajor)) families.push({ family: eaMajor, role: 'ea' });
-  if (eaMinor && !families.some((f) => f.family === eaMinor)) families.push({ family: eaMinor, role: 'ea' });
+  // East Asian theme faces without a font file stay in the stacks as the system's Chinese face, named in a note; they are not material faces.
+  const systemFaces = [...new Set([eaMajor, eaMinor].filter((f) => f && !families.some((x) => x.family === f)))];
   const weights = collectWeights(deck);
   material.faces = families.map(({ family, role }) => {
-    const ws = role === 'major' ? [...weights.major] : role === 'minor' ? [...weights.minor] : ['400'];
+    const ws = role === 'major' ? [...weights.major] : [...weights.minor];
     if (role === 'major' && deck.theme.major === deck.theme.minor) for (const w of weights.minor) if (!ws.includes(w)) ws.push(w);
     const ordered = ws.map((w) => ({ weight: w, style: 'normal', slug: family.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'face' }))
       .filter((w, i, a) => a.findIndex((x) => x.weight === w.weight) === i);
@@ -657,7 +657,8 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   const summary = summaryLines(deck, frame, material, ctx, not_drawn);
   if (left.length) for (const x of left) summary.push(`Left out for this look: ${x.id} — it needs a body box of at least ${x.need.w} x ${x.need.h}, and this look's body box is ${x.body[2]} x ${x.body[3]}.`);
   else summary.push('Left out for this look: no layout.');
-  const notes = [...contrastNotes(material), ...softNotes];
+  const notes = [...contrastNotes(material), ...softNotes,
+    ...systemFaces.map((face) => `Chinese face ${face}: no font file; the system's Chinese face draws it. Keep it in the stacks and out of material.faces; to embed their file: --font "${face}=<file>@400"`)];
   return { look, pictures: ctx.pictures, summary: summary.map(terminalText), notes: notes.map(terminalText), slideCount: deck.slideParts.length };
 }
 

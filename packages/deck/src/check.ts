@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { CliExit, fail } from './fail.ts';
 import { htmlUnescape, isFile, pyResolve } from './py.ts';
 import { killGroup, killTrackedGroups, removeDir, trackDir, trackGroup, untrackDir, untrackGroup } from './cleanup.ts';
+import { printedOverlaps } from './printcheck.ts';
 
 const BROWSERS = ['Google Chrome', 'Chromium', 'Microsoft Edge', 'Brave Browser'];
 
@@ -349,7 +350,7 @@ function articleNotes(file: string): string[] {
 }
 
 interface BadItem extends Array<string> { 0: string; 1: string }
-interface SlideReport { n: number; id: string; bad: BadItem[] }
+interface SlideReport { n: number; id: string; title: string; bad: BadItem[] }
 interface SectionReport { name: string; anchor: string | null; bad: BadItem[] }
 interface Report { slides: SlideReport[]; sections?: SectionReport[]; errors?: string[]; figures?: { say: string; bad: string }[]; document?: boolean }
 
@@ -394,6 +395,24 @@ export async function check(args: { file: string; shots?: string }): Promise<voi
     }
     if (state.retried) console.log(sandboxLine(file));
     const report = JSON.parse(htmlUnescape(run.report)) as Report;
+    if (args.shots) fs.mkdirSync(args.shots, { recursive: true });
+    // The printed handout is its own page: put it through the check on its words, not only on the layout measured here.
+    let handoutAt = '';
+    if (report.document) {
+      const target = args.shots ? path.join(args.shots, 'handout.pdf') : path.join(tmp, 'handout.pdf');
+      fs.rmSync(target, { force: true });
+      await picture(exe, profile, base + '#/doc', [1440, 810], state, '--no-pdf-header-footer', `--print-to-pdf=${target}`);
+      if (isFile(target)) {
+        handoutAt = target;
+        try {
+          const found = await printedOverlaps(target, file, report.slides.map((s) => ({ id: s.id, title: s.title ?? '' })));
+          for (const f of found) {
+            const slide = report.slides[f.n - 1];
+            if (slide && !slide.bad.some(([name, what]) => name === f.name && what === f.message)) slide.bad.push([f.name, f.message]);
+          }
+        } catch { /* a PDF that cannot be read adds no printed finding */ }
+      }
+    }
     const notes = ['Fill', 'Mark', 'Number', 'Label', 'Contrast note', 'Fit note'];
     const slides = report.slides;
     const flagged = slides.filter((s) => s.bad.some(([name]) => !notes.includes(name)));
@@ -430,7 +449,6 @@ export async function check(args: { file: string; shots?: string }): Promise<voi
     }
     if (args.shots) {
       const out = args.shots;
-      fs.mkdirSync(out, { recursive: true });
       const shots: string[] = [];
       for (const s of slides) {
         const safe = s.id.replace(/[^A-Za-z0-9_-]/g, '') || 'slide';
@@ -458,10 +476,8 @@ export async function check(args: { file: string; shots?: string }): Promise<voi
           await picture(exe, profile, base + `?shot=${what}`, size, state, `--screenshot=${path.join(out, name)}`);
           if (isFile(path.join(out, name))) extra.push(name);
         }
-        fs.rmSync(path.join(out, 'handout.pdf'), { force: true });
-        await picture(exe, profile, base + '#/doc', [1440, 810], state, '--no-pdf-header-footer', `--print-to-pdf=${path.join(out, 'handout.pdf')}`);
-        if (isFile(path.join(out, 'handout.pdf'))) extra.push('handout.pdf');
       }
+      if (handoutAt && path.resolve(handoutAt) === path.resolve(path.join(out, 'handout.pdf'))) extra.push('handout.pdf');
       if (shots.length < slides.length) {
         console.log(`Pictures: only ${shots.length} of ${slides.length} could be taken. Open the file and look at the others yourself.`);
       } else {

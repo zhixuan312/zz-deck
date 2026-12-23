@@ -2,7 +2,7 @@
 // It reads digits only, and it is a note, not a failure.
 import { HTMLParser, type Attr } from './htmlparser.ts';
 import { Document } from './markdown.ts';
-import { cellUnit, headingUnit } from './units.ts';
+import { cellUnit, headingLabels } from './units.ts';
 import { isPyFloat, isPyNumber, pyFormatFixed, pyJsonLoads, splitWhitespace } from './py.ts';
 
 const FULL_WIDTH = new Map([...'０１２３４５６７８９．，：％'].map((ch, i) => [ch, '0123456789.,:%'[i]!] as [string, string]));
@@ -309,8 +309,7 @@ function tableLabels(head: string[], rows: string[][]): string[] {
   const out = new Set<string>();
   for (const h of head) {
     out.add(h);
-    const unit = headingUnit(h);
-    if (unit) out.add(unit);
+    for (const unit of headingLabels(h)) out.add(unit);
   }
   for (const row of rows) for (const cell of row) {
     out.add(cell);

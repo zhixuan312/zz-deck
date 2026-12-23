@@ -164,8 +164,9 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   const eaMinor = isFamilyName(doc.theme.eaMinor) ? doc.theme.eaMinor : '';
   if (isFamilyName(doc.theme.major)) addFace(doc.theme.major, 400, false);
   if (isFamilyName(doc.theme.minor)) addFace(doc.theme.minor, 400, false);
-  if (eaMajor) addFace(eaMajor, 400, false);
-  if (eaMinor) addFace(eaMinor, 400, false);
+  // East Asian theme faces without a font file stay in the stacks as the system's Chinese face, named in a note.
+  const latinTheme = new Set([doc.theme.major, doc.theme.minor].filter((f) => isFamilyName(f)));
+  const systemFaces = [...new Set([eaMajor, eaMinor].filter((f) => f && !latinTheme.has(f) && !faceWeights.has(f)))];
   const families = [...faceWeights.keys()];
   material.faces = families.map((family) => {
     const ws = [...faceWeights.get(family)!].sort((a, b) => Number(a.weight) - Number(b.weight) || a.style.localeCompare(b.style));
@@ -496,7 +497,8 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   summary.push(`Page number side: ${pageSide}`);
   summary.push(`Faces: ${families.map((f) => `${f} (${faceWeights.get(f)!.map((w) => w.weight + (w.style === 'italic' ? ' italic' : '')).join(', ')})`).join('; ') || '(none)'}`);
   summary.push(`Not drawn: ${not_drawn.length ? not_drawn.join('; ') : 'none'}`);
-  const notes = [...notesFor(material), ...softNotes];
+  const notes = [...notesFor(material), ...softNotes,
+    ...systemFaces.map((face) => `Chinese face ${face}: no font file; the system's Chinese face draws it. Keep it in the stacks and out of material.faces; to embed their file: --font "${face}=<file>@400"`)];
   return { look, pictures, summary, notes, slideCount: 0 };
 }
 

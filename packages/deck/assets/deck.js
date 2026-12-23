@@ -1042,8 +1042,10 @@ function fitTpl(){
   if(wasReading)root.classList.add('reading');
 }
 // Every face the file declares is loaded before anything is measured, so no figure or line is laid out in a fallback face.
-const ready=Promise.all([...[...document.fonts].map(f=>f.load().catch(()=>{})),
-  ...$$('img',stage).map(i=>i.decode().catch(()=>{}))]).then(()=>{
+// The same layout also settles synchronously at load, so a printed page waits for neither image decode nor a promise turn.
+let settling=null;
+function settle(){
+  if(measured)return settling;
   measured=true;
   if(doc&&!qa&&!probe){route();entered=view==='deck';}
   if(view==='doc')D.figures();
@@ -1068,7 +1070,7 @@ const ready=Promise.all([...[...document.fonts].map(f=>f.load().catch(()=>{})),
     else if(asked.has('shot')){root.requestFullscreen=null;present(true);show(Math.max(0,Math.min(last,(+what||1)-1)),false)}
     else{
       if(doc)open('#/doc');
-      return surfaceResults().then(surfs=>{
+      return settling=surfaceResults().then(surfs=>{
         const found=surfs.canvas.slides.map(s=>({n:s.n,id:s.id,title:s.title,bad:[...s.bad]}));
         for(const id of ['phone','printHandout','printSlides'])for(const sl of surfs[id]?.slides||[])for(const x of sl.bad||[]){const t=found[sl.n-1];if(t&&!t.bad.some(y=>y[0]===x[0]&&y[1]===x[1]))t.bad.push(x)}
         const sections=[],map=new Map();
@@ -1079,6 +1081,10 @@ const ready=Promise.all([...[...document.fonts].map(f=>f.load().catch(()=>{})),
     }
   }else if(qa)toggle('check');else if(view==='deck'&&upright()&&mode==='slide'&&!presenting()&&side.hidden)setMode('reading',at);
   root.dataset.deckReady='1';
-});
+  return settling;
+}
+const ready=Promise.all([...[...document.fonts].map(f=>f.load().catch(()=>{})),
+  ...$$('img',stage).map(i=>i.complete?Promise.resolve():new Promise(r=>{i.addEventListener('load',r,{once:true});i.addEventListener('error',r,{once:true})}))]).then(settle);
+addEventListener('load',settle,{once:true});
 window.deck={slides,show,present,setMode,check,ready,open,view:()=>view};
 })();

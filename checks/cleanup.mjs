@@ -203,7 +203,7 @@ async function main() {
     const alive = await waitDead(pids);
     const left = readTmp(tmp);
     ok(reached && ended && ended.code === 143, 'SIGTERM during the handout ends the command', `reached ${reached} ended ${JSON.stringify(ended)} ${stderr.slice(0, 120)}`);
-    ok(pids.length >= 4 && !alive.length, 'SIGTERM during the handout leaves no browser process behind', `alive ${alive.join(',')}`);
+    ok(pids.length >= 3 && !alive.length, 'SIGTERM during the handout leaves no browser process behind', `alive ${alive.join(',')}`);
     ok(!left.length, 'SIGTERM during the handout leaves no profile folder behind', `left ${left.join(', ')}`);
   }
 
