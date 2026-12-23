@@ -1267,4 +1267,77 @@ pkgver="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1],"u
 deckver="$(sed -n 's/.*<!-- Offline presentation \([^ ]*\) .*/\1/p' "$V/talk.en-US/talk.html" | head -1)"
 manver="$(grep -o '"version": "[^"]*"' "$V/talk.en-US/talk.html" | head -1 | sed 's/.*"version": "//; s/"$//')"
 if [ -n "$pkgver" ] && [ "$deckver" = "$pkgver" ] && [ "$manver" = "$pkgver" ]; then echo "ok    built deck is stamped with the package.json version ($pkgver)"; else echo "FAIL  built deck version: chassis \"$deckver\", manifest \"$manver\", package.json \"$pkgver\""; bad=$((bad+1)); fi
+# Every frame field template check must refuse by file and item: build a rich look, then mutate one field per sample.
+cat > "$V/mkref.mjs" <<'MKEOF'
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+const [S, T, V] = process.argv.slice(2);
+const { frameHash } = await import(pathToFileURL(path.join(S, 'packages/deck/dist/template/load.js')).href);
+const base = JSON.parse(fs.readFileSync(path.join(T, 'dark', 'look.json'), 'utf8'));
+const arc = { rect: { box: [100, 100, 200, 100], from: 'ours' }, fill: { value: 'accent', from: 'read' }, arc: { from: { value: 50, from: 'read' }, to: { value: 130, from: 'read' }, weight: { value: 4.5, from: 'read' }, round: { value: true, from: 'read' } } };
+function prep(l) { l.source = { ...l.source, frameHash: frameHash(l.frame), fingerprint: {}, sealed: { by: '', at: '' } }; return l; }
+const rich = JSON.parse(JSON.stringify(base));
+const c = rich.frame.kinds.cover;
+c.label.text = { value: 'Cover label', from: 'read' };
+c.label.align = { value: 'center', from: 'read' };
+c.labelAbove = { color: { value: 'accent', from: 'read' }, caps: { value: true, from: 'read' }, tracking: { value: '0.1em', from: 'read' } };
+c.panel = { box: { box: [144, 556, 1152, 148], from: 'ours' }, fill: { value: 'accent', from: 'read' }, label: { value: 'paper', from: 'read' }, value: { value: 'paper', from: 'read' } };
+c.shapes = [arc, ...(c.shapes || [])];
+fs.cpSync(path.join(T, 'dark'), path.join(V, 'rich'), { recursive: true });
+fs.writeFileSync(path.join(V, 'rich', 'look.json'), JSON.stringify(prep(rich), null, 2) + '\n');
+function mutate(name, fn) {
+  const l = JSON.parse(JSON.stringify(rich));
+  fn(l);
+  const dir = path.join(V, name);
+  fs.cpSync(path.join(T, 'dark'), dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'look.json'), JSON.stringify(prep(l), null, 2) + '\n');
+}
+mutate('h-arc-weight', (l) => { l.frame.kinds.cover.shapes[0].arc.weight.value = '1px'; });
+mutate('h-arc-round', (l) => { l.frame.kinds.cover.shapes[0].arc.round.value = 'yes'; });
+mutate('h-arc-angle', (l) => { l.frame.kinds.cover.shapes[0].arc.from.value = 999999; });
+mutate('h-labelabove-color', (l) => { l.frame.kinds.cover.labelAbove.color.value = 'notacolour'; });
+mutate('h-labelabove-caps', (l) => { l.frame.kinds.cover.labelAbove.caps.value = 'yes'; });
+mutate('h-labelabove-track', (l) => { l.frame.kinds.cover.labelAbove.tracking.value = '0.1em;}'; });
+mutate('h-panel-box', (l) => { l.frame.kinds.cover.panel.box.box = [0, 0, 99999, 10]; });
+mutate('h-panel-fill', (l) => { l.frame.kinds.cover.panel.fill.value = 'notacolour'; });
+mutate('h-label-align', (l) => { l.frame.kinds.cover.label.align.value = 'justify'; });
+mutate('h-unknown-key', (l) => { l.frame.kinds.cover.labelAbove.foo = true; });
+MKEOF
+node "$V/mkref.mjs" "$S" "$T" "$V" || { echo "FAIL  could not build hostile look samples"; bad=$((bad+1)); }
+refused "refuses an arc weight that is not a finite number" "$V/h-arc-weight" 'look.json: frame.cover.shapes.0.arc.weight: the arc weight must be a finite number from 0 to 200'
+refused "refuses an arc round flag that is not a boolean" "$V/h-arc-round" 'look.json: frame.cover.shapes.0.arc.round: the arc round flag must be true or false'
+refused "refuses an arc angle outside its bounds" "$V/h-arc-angle" 'look.json: frame.cover.shapes.0.arc.from: the arc from must be a finite number from -36000 to 36000'
+refused "refuses a label-above colour not a colour name or hex" "$V/h-labelabove-color" 'look.json: frame.cover.labelAbove.color: the colour is not a hex colour or a name in material'
+refused "refuses a label-above capitals flag that is not a boolean" "$V/h-labelabove-caps" 'look.json: frame.cover.labelAbove.caps: the capitals must be true or false'
+refused "refuses a label-above tracking that is not a CSS length" "$V/h-labelabove-track" 'look.json: frame.cover.labelAbove.tracking: the tracking must be a CSS length'
+refused "refuses a panel box outside the canvas" "$V/h-panel-box" 'look.json: frame.cover.panel.box: the box .*outside the 1440 x 810 canvas'
+refused "refuses a panel colour not a colour name or hex" "$V/h-panel-fill" 'look.json: frame.cover.panel.fill: the colour is not a hex colour or a name in material'
+refused "refuses a footer alignment not a listed name" "$V/h-label-align" 'look.json: frame.cover.label.align: the label alignment must be left, center or right'
+refused "refuses an unknown key under labelAbove" "$V/h-unknown-key" 'look.json: frame.cover.labelAbove.foo: the name "foo" is not in the schema'
+# Every leaf of a look in turn takes a hostile string: refused, or the built file holds no part outside a text node.
+out="$(node "$S/checks/hostile-look.mjs" "$V/rich" "$S/checks/samples/plain.html" "$S/checks/samples/memo.md" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q '0 leaked'; then echo "ok    every leaf of a look refuses a hostile value or keeps it inside a text node"; else echo "FAIL  hostile look leaves: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+# Logo bounds hold over the whole reading: size, elements, nesting, path length and use chains; a 150 KB transform finishes quickly.
+printf '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40"><text x="4" y="28">Logo</text></svg>' > "$V/text-logo.svg"
+out="$(zz-deck template read "$T/read-one-page.pdf" --logo "$V/text-logo.svg" --out "$V/r-textlogo" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'the logo SVG contains text' && [ ! -e "$V/r-textlogo/look.json" ]; then echo "ok    the third --logo refusal: an SVG with live text is refused, naming the face and the way out"; else echo "FAIL  --logo text SVG: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(zz-deck template read "$T/read-one-page.pdf" --logo "$V/no-such-logo.svg" --out "$V/r-nologo" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'the file does not exist'; then echo "ok    --logo refuses a file that does not exist"; else echo "FAIL  --logo missing: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(zz-deck template read "$T/read-one-page.pdf" --logo "$V/good-logo.svg" --logo "$V/good-logo.svg" --logo "$V/good-logo.svg" --out "$V/r-3logo" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'at most twice'; then echo "ok    --logo refuses more than two variants"; else echo "FAIL  --logo too many: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+node -e 'const fs=require("fs"); const p=process.argv[1]; fs.writeFileSync(p+"/huge-transform.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"40\"><g transform=\"" + "a".repeat(150000) + "\"><rect width=\"10\" height=\"10\" fill=\"#000\"/></g></svg>");' "$V"
+t0=$(date +%s)
+rm -rf "$V/r-huge"; out="$(zz-deck template read "$T/read-one-page.pdf" --logo "$V/huge-transform.svg" --out "$V/r-huge" 2>&1)"; rc=$?; keep "$out"
+standin "$V/r-huge"
+out2="$(zz-deck template seal "$V/r-huge" 2>&1)"; rc2=$?; keep "$out2"; t1=$(date +%s)
+if [ "$rc" -eq 0 ] && [ "$rc2" -eq 0 ] && [ $((t1 - t0)) -le 20 ]; then echo "ok    a 150 KB transform logo is read and sealed in $((t1 - t0)) s"; else echo "FAIL  huge transform logo: read $rc, seal $rc2, $((t1 - t0)) s, $(printf '%s' "$out2" | head -1 | cut -c1-200)"; bad=$((bad+1)); fi
+node -e 'const fs=require("fs"); const p=process.argv[1]; fs.writeFileSync(p+"/huge-size.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><!--" + "a".repeat(600000) + "--><rect width=\"10\" height=\"10\"/></svg>"); fs.writeFileSync(p+"/deep-logo.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\">" + "<g>".repeat(70) + "<rect width=\"1\" height=\"1\"/>" + "</g>".repeat(70) + "</svg>"); fs.writeFileSync(p+"/long-path.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0 " + "L1 1 ".repeat(6000) + "\"/></svg>"); fs.writeFileSync(p+"/use-chain.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\">" + Array.from({length:12},(_,i)=>`<g id="g${i}"><use href="#g${i+1}"/></g>`).join("") + "<g id=\"g12\"/></svg>"); fs.writeFileSync(p+"/many-logo.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\">" + "<rect width=\"1\" height=\"1\"/>".repeat(2100) + "</svg>");' "$V"
+rm -rf "$V/r-huge-size"; out="$(zz-deck template read "$T/read-one-page.pdf" --logo "$V/huge-size.svg" --out "$V/r-huge-size" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'larger than 524288 bytes'; then echo "ok    --logo refuses an SVG over the size bound"; else echo "FAIL  --logo size bound: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+for s in deep-logo long-path use-chain many-logo; do
+  out="$(zz-deck template read "$T/read-one-page.pdf" --logo "$V/$s.svg" --out "$V/r-$s" 2>&1)"; rc=$?; keep "$out"
+  if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'logo SVG'; then echo "ok    --logo refuses $s.svg by its bound"; else echo "FAIL  --logo $s.svg: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+done
+
 if [ "$bad" -eq 0 ]; then echo 'commands: all pass'; else echo "commands: $bad FAILED"; exit 1; fi

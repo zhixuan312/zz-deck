@@ -32,7 +32,7 @@ const words=zh?{
 const title=s=>s.getAttribute('aria-label')||'',NS='http://www.w3.org/2000/svg';
 const TPL=JSON.parse($('#zz-template-pairs')?.textContent||'{}');
 const TPLX=JSON.parse($('#zz-template-theirs')?.textContent||'{}');
-const slideKind=s=>s.querySelector('.cover')?'cover':s.querySelector('.section')?'section':s.getAttribute('data-ground')==='night'?'dark':'content';
+const slideKind=s=>s.getAttribute('data-zz-kind')==='closing'?'closing':s.querySelector('.cover')?'cover':s.querySelector('.section')?'section':s.getAttribute('data-ground')==='night'?'dark':'content';
 const viewerIcons=/*ICONS*/{},TEMPLATE_LOGO=/*TEMPLATE_LOGO*/"",LIGHT=/*LIGHT*/"";
 // The light is drawn once in each place it stands, each drawing with its own names.
 const light=k=>LIGHT.replace(/(id="|url\(#)/g,'$1'+k);
@@ -1015,15 +1015,36 @@ function fitTpl(){
   const wasReading=root.classList.contains('reading');if(wasReading)root.classList.remove('reading');
   const pick=(el,steps,ok)=>{if(!el)return;for(const px of steps){el.style.fontSize=px+'px';if(ok(el,px))return;}el.style.display='none';el.dataset.tplFit='smallest'};
   for(const s of slides){
-    const kind=$('.cover',s)?'cover':$('.section',s)?'section':s.getAttribute('data-ground')==='night'?'dark':'content';
+    const mark=s.getAttribute('data-zz-kind'),kind=mark==='closing'?'closing':mark==='statement-section'?'section':$('.cover',s)?'cover':$('.section',s)?'section':s.getAttribute('data-ground')==='night'?'dark':'content';
     const spec=tplLayout.kinds[kind];if(!spec)continue;
-    if(kind==='content'&&spec.titleFit){
+    if(mark==='statement-section'){
+      const st=$('.statement',s),t=$('.statement h1',s),l=$('.statement .lede',s);
+      if(st&&t){
+        const H=st.clientHeight,gap=parseFloat(getComputedStyle(st).rowGap)||16,t0=parseFloat(getComputedStyle(t).fontSize)||18;
+        const tSteps=[108,86,69,44,34,28,24,18].filter(v=>v<=t0+0.5);let done=false;
+        outer:for(const ts of tSteps){
+          t.style.fontSize=ts+'px';
+          if(l){
+            const cap=Math.max(12,Math.floor(ts*0.6));
+            const lSteps=[28,24,18,16,14,12].filter(v=>v<=cap);
+            for(const ls of lSteps){l.style.fontSize=ls+'px';if(t.offsetHeight+gap+l.offsetHeight<=H+1){done=true;break outer}}
+          }else if(t.offsetHeight<=H+1){done=true;break}
+        }
+        if(!done&&tSteps.length){t.style.fontSize=tSteps[tSteps.length-1]+'px';if(l)l.style.fontSize='12px'}
+      }
+    }else if(kind==='content'&&spec.titleFit){
       const head=$('.head',s),t=$('.head h2',s);
       if(t){
         let rest=0;if(!spec.kickerBody){const kk=$('.kicker',head);if(kk)rest=kk.offsetHeight+(parseFloat(getComputedStyle(head).rowGap)||10);}
         const maxH=Math.max(18,spec.titleFit.maxH-rest);
         pick(t,spec.titleFit.steps,el=>{const lh=parseFloat(getComputedStyle(el).lineHeight)||parseFloat(el.style.fontSize)*1.2;const h=el.offsetHeight;return h<=maxH+1&&h<=lh*spec.titleFit.maxLines+1});
       }
+    }else if(kind==='closing'&&spec.titleFit){
+      const t=$('.statement h1',s);
+      let titleSize=null;
+      if(t){for(const px of spec.titleFit.steps){t.style.fontSize=px+'px';const lh=parseFloat(getComputedStyle(t).lineHeight)||px*1.2;const h=t.offsetHeight;if(h<=spec.titleFit.maxH+1&&h<=lh*spec.titleFit.maxLines+1){titleSize=px;break}}if(titleSize===null){t.style.display='none';t.dataset.tplFit='smallest'}}
+      const l=$('.statement .lede',s);
+      if(l&&spec.ledeFit){const maxH=spec.ledeFit.maxH;const base=titleSize??18;const cap=Math.min(28,Math.max(12,Math.floor(base*0.6)));const steps=spec.ledeFit.steps.filter(v=>v<=cap);const list=steps.length?steps:[Math.max(12,Math.floor(base*0.6))];pick(l,list,el=>el.offsetHeight<=maxH+1)}
     }else if(kind==='cover'||kind==='dark'){
       const t=kind==='cover'?$('.cover>h1',s):$('.statement h1',s);
       if(t&&spec.titleFit){const {maxH,maxLines}=spec.titleFit;pick(t,spec.titleFit.steps,el=>{const lh=parseFloat(getComputedStyle(el).lineHeight)||parseFloat(el.style.fontSize)*1.2;const h=el.offsetHeight;return h<=maxH+1&&h<=lh*maxLines+1})}

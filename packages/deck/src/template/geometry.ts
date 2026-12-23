@@ -124,17 +124,31 @@ function clearOfShapes(m: MaterialJson, k: FrameKind, ground: string, r: Box, in
   }
   return true;
 }
-// A cover's chapter line is a tint of the cover's words into its ground at 40%, never a loud colour; the share rises only until it holds 1.5:1 on that ground.
+// Chapter names on a cover are our words: they take the cover's own text colour when it holds 4.5:1 on the ground,
+// or its soft form mixed towards the look's ink (then black) until it holds.
 function coverTalkColour(m: MaterialJson, ground: string): string {
-  const words = hex6(resolveColour(m, m.textPairs.cover.title.color.value)) ?? hex6(resolveColour(m, m.textPairs.cover.body.color.value)) ?? '#000000';
   const g = hex6(ground) ?? '#FFFFFF';
-  let share = 0.4;
-  let tint = mixHex(words, g, share);
-  while (contrastHex(tint, g) < 1.5 - 1e-9 && share < 0.95) {
-    share = Math.min(0.95, share + 0.05);
-    tint = mixHex(words, g, share);
+  const title = hex6(resolveColour(m, m.textPairs.cover.title.color.value));
+  const body = hex6(resolveColour(m, m.textPairs.cover.body.color.value));
+  const footer = hex6(resolveColour(m, m.textPairs.cover.footer.color.value));
+  const inkHex = hex6(resolveColour(m, 'ink')) ?? '#000000';
+  for (const c of [title, body, footer]) {
+    if (c && contrastHex(c, g) >= TEXT_MIN - 1e-9) return colourCss(c);
   }
-  return colourCss(tint);
+  const base = title ?? body ?? inkHex;
+  for (let i = 19; i >= 0; i--) {
+    const c = mixHex(inkHex, base, i / 20);
+    if (contrastHex(c, g) >= TEXT_MIN - 1e-9) return colourCss(c);
+  }
+  for (let i = 1; i <= 20; i++) {
+    const c = mixHex('#000000', inkHex, i / 20);
+    if (contrastHex(c, g) >= TEXT_MIN - 1e-9) return colourCss(c);
+  }
+  for (let i = 1; i <= 20; i++) {
+    const c = mixHex('#FFFFFF', inkHex, i / 20);
+    if (contrastHex(c, g) >= TEXT_MIN - 1e-9) return colourCss(c);
+  }
+  return colourCss(base);
 }
 function fillHex(m: MaterialJson, fill: string): string | null {
   return hex6(resolveColour(m, fill));
@@ -207,7 +221,9 @@ function shapeCoversPoint(m: MaterialJson, k: FrameKind, x: number, y: number): 
 }
 function findTalk(m: MaterialJson, k: FrameKind, kind: KindName, ground: string, own: Box[]): SlotSpec | null {
   const label = k.label;
-  if (!label.text.value.trim() && label.box[3] >= TALK_H && label.box[2] >= 120) {
+  // A cover chapter line is compact (a 4 px bar, 2 px, the names) so it can keep 12 px from their shapes and footer words under it.
+  const h = kind === 'cover' ? 24 : TALK_H;
+  if (!label.text.value.trim() && label.box[3] >= h && label.box[2] >= 120) {
     // The chapter line starts at the title's left edge, never at the footer box's edge.
     const x = k.title.box[0];
     const width = Math.max(label.box[2], Math.min(1440 - 24 - x, k.title.box[2]));
@@ -229,18 +245,18 @@ function findTalk(m: MaterialJson, k: FrameKind, kind: KindName, ground: string,
   const maxRight = Math.min(1440 - 24, Math.max(k.title.box[0] + k.title.box[2], k.body.box[0] + k.body.box[2]));
   const w = Math.max(160, maxRight - x);
   const anchors = new Set<number>();
-  if (label.text.value.trim()) anchors.add(label.box[1] - 14);
+  if (label.text.value.trim()) anchors.add(label.box[1] - (kind === 'cover' ? 12 : 14));
   else anchors.add(810 - 24);
   anchors.add((sourceFitsInBody(k) ? sourceSlotBox(k)[1] : k.source.box[1]) - 14);
   anchors.add(k.page.box[1] - 14);
   anchors.add(k.body.box[1] + k.body.box[3] + 52);
-  const starts = [...anchors].map((a) => Math.round(a - TALK_H)).filter((y) => y >= k.title.box[1] && y + TALK_H <= 810);
+  const starts = [...anchors].map((a) => Math.round(a - h)).filter((y) => y >= k.title.box[1] && y + h <= 810);
   starts.sort((a, b) => b - a);
   for (const y of starts) {
-    const r: Box = [x, y, w, TALK_H];
+    const r: Box = [x, y, w, h];
     if (!anyOverlap(r, obs) && clearOfShapes(m, k, ground, r, 12)) {
       const g = slotGround(m, k, r);
-      return { left: x, top: y, width: w, height: TALK_H, color: kind === 'cover' ? coverTalkColour(m, g) : pairColour(m, kind, g).css, ground: g };
+      return { left: x, top: y, width: w, height: h, color: kind === 'cover' ? coverTalkColour(m, g) : pairColour(m, kind, g).css, ground: g };
     }
   }
   return null;
@@ -492,8 +508,6 @@ export function learnedCss(rt: ResolvedTemplate): string {
   // The cover's chapter line (and the cover's footer-role words) take the cover words tint; deck check notes it as their pair.
   // A closing page keeps its source line visible even when it borrows the cover's frame; its page number is not drawn.
   rules.push(`${NR} .slide[data-zz-kind="closing"]>.foot{visibility:visible!important;display:flex}`);
-  // In the phone column the closing page still shows its source line, though it borrows the cover's hidden marker.
-  rules.push(`${P}.reading .slide[data-zz-kind="closing"]>.foot{visibility:visible!important;display:block}`);
   rules.push(`${NR} .slide[data-zz-kind="closing"]>.foot .no{display:none!important}`);
   const coverTalkSpec = layout.kinds.cover?.talk;
   if (coverTalkSpec && coverTalkSpec.color.startsWith('#')) {
@@ -667,8 +681,9 @@ export function learnedCss(rt: ResolvedTemplate): string {
     const k = frameOf(kind);
     const S = nsel[kind];
     const pair = pairOfKind(kind);
-    // Logo boxes and labels stay where the frame puts them; the label takes the footer pair's colour.
-    const labelInk = kind === 'cover' && layout.kinds.cover?.talk?.color?.startsWith('#') ? layout.kinds.cover.talk.color : ink(pair.footer.color.value);
+    // Logo boxes and labels stay where the frame puts them; on a cover the footer words keep the colour read from their cover,
+    // and where the cover gives none they take the cover's text colour, not the content page's grey.
+    const labelInk = kind === 'cover' && pair.footer.color.from === 'ours' ? ink(pair.title.color.value) : ink(pair.footer.color.value);
     if (k.label.text.value) rules.push(`${S} .tpl-label{color:${labelInk}}`);
     // Our source line stands inside the body box, above their footer (or just below a body box too small for both).
     const ss = sourceSlot(m, k, kind, hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF');
@@ -726,8 +741,8 @@ export function learnedCss(rt: ResolvedTemplate): string {
       if (sp.talk) {
         const K = nsel[kind];
         const tk = sp.talk;
-        rules.push(`${K}>.talk{position:absolute;grid-row:auto;left:${cssPx(tk.left)};top:${cssPx(tk.top)};width:${cssPx(tk.width)};height:auto;z-index:1;color:${tk.color};font-size:var(--t1);line-height:1.2}`);
-        rules.push(`${K}>.talk>span{gap:6px}`);
+        rules.push(`${K}>.talk{position:absolute;grid-row:auto;left:${cssPx(tk.left)};top:${cssPx(tk.top)};width:${cssPx(tk.width)};height:auto;z-index:1;color:${tk.color};font-size:var(--t1);line-height:${kind === 'cover' ? 1 : 1.2}}`);
+        rules.push(`${K}>.talk>span{gap:${kind === 'cover' ? 2 : 6}px}`);
       } else {
         rules.push(`${nsel[kind]}>.talk{display:none}`);
         if (kind === 'section') {
@@ -743,8 +758,9 @@ export function learnedCss(rt: ResolvedTemplate): string {
       const S = `${NR} .slide[data-zz-kind="${marker}"]`;
       const al = alignOf(kind);
       rules.push(`${S} .statement{display:grid;align-content:center;justify-items:${al === 'center' ? 'center' : 'start'};gap:24px;max-width:${cssPx(k.title.box[2])};height:100%;text-align:${al}}`);
-      rules.push(`${S} .statement h1{font-size:var(--t7)!important;color:var(--fg);text-align:${al}}`);
+      rules.push(`${S} .statement h1{font-size:var(--t7);color:var(--fg);text-align:${al}}`);
       rules.push(`${S} .statement .lede{color:var(--body);text-align:${al}}`);
+      if (marker === 'closing') rules.push(`${S} .foot .source{text-align:${al}}`);
     }
     // A verdict stays on the content page: its sentence is the page title (moved into the head by the renderer), and its cards take the room it frees.
     if (f.kinds.content) {
@@ -791,7 +807,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     const titleShift = anchor === 'bottom' ? ';transform:translateY(-100%)' : anchor === 'middle' ? ';transform:translateY(-50%)' : '';
     rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
     rules.push(`${S} .cover{display:block;height:auto}`);
-    rules.push(`${S} .cover>h1{position:absolute;left:${cssPx(t.left)};top:${cssPx(titleTop)};width:${cssPx(t.width)};max-width:none${titleShift}}`);
+    rules.push(`${S} .cover>h1{position:absolute;left:${cssPx(t.left)};top:${cssPx(titleTop)};width:${cssPx(t.width)};max-width:none;line-height:1.06${titleShift}}`);
     rules.push(`${S} .cover>.lede{position:absolute;left:${cssPx(l.left)};top:${cssPx(l.top)};width:${cssPx(l.width)};max-width:none;margin:0;text-align:${alignOf('cover')}}`);
     if (spec.meta) {
       const ms = spec.meta;
@@ -801,8 +817,8 @@ export function learnedCss(rt: ResolvedTemplate): string {
     }
     if (spec.talk) {
       const ts = spec.talk;
-      rules.push(`${S}>.talk{position:absolute;grid-row:auto;left:${cssPx(ts.left)};top:${cssPx(ts.top)};width:${cssPx(ts.width)};height:auto;z-index:1;color:${ts.color};font-size:var(--t1);line-height:1.2}`);
-      rules.push(`${S}>.talk>span{gap:6px}`);
+      rules.push(`${S}>.talk{position:absolute;grid-row:auto;left:${cssPx(ts.left)};top:${cssPx(ts.top)};width:${cssPx(ts.width)};height:auto;z-index:1;color:${ts.color};font-size:var(--t1);line-height:1}`);
+      rules.push(`${S}>.talk>span{gap:2px}`);
     } else {
       rules.push(`${S}>.talk{display:none}`);
     }
@@ -870,21 +886,31 @@ export function learnedCss(rt: ResolvedTemplate): string {
       const ground = hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF';
       const ss = sourceSlot(m, k, 'section', ground);
       const top = kb[1];
-      const bottom = ss.top > top ? Math.max(top + 80, ss.top - 16) : Math.min(810 - 16, top + kb[3]);
+      let bottom = ss.top > top ? Math.max(top + 80, ss.top - 16) : Math.min(810 - 16, top + kb[3]);
+      // The statement keeps 12 px from any frame shape below it (Eskerlune's short rule under the lede).
+      for (const sh of k.shapes) {
+        if (sh.arc || !shapeVisible(m, sh, ground)) continue;
+        const b = sh.rect.box;
+        if (b[0] < kb[0] + kb[2] && b[0] + b[2] > kb[0] && b[1] > top) bottom = Math.min(bottom, b[1] - 12);
+      }
+      bottom = Math.max(top + 80, bottom);
       rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
       rules.push(`${S} .statement{position:absolute;left:${cssPx(kb[0])};top:${cssPx(top)};width:${cssPx(kb[2])};height:${cssPx(Math.max(80, bottom - top))};max-width:none;margin:0;display:grid;align-content:start;justify-items:${al === 'center' ? 'center' : 'start'};gap:16px;text-align:${al}}`);
-      rules.push(`${S} .statement h1{position:static;margin:0;font-family:var(--title-face);font-size:${px}px!important;display:block!important;line-height:1.12;font-weight:var(--title-weight);color:var(--fg);text-align:${al};letter-spacing:0}`);
+      rules.push(`${S} .statement h1{position:static;margin:0;font-family:var(--title-face);font-size:${px}px;display:block;line-height:1.12;font-weight:var(--title-weight);color:var(--fg);text-align:${al};letter-spacing:0}`);
       rules.push(`${S} .statement .lede{position:static;margin:0;color:var(--body);text-align:${al}}`);
       continue;
     }
     rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
     rules.push(`${S} .statement{display:block;max-width:none}`);
-    rules.push(`${S} .statement h1{position:absolute;left:${cssPx(kb[0])};top:${cssPx(titleTop)};width:${cssPx(kb[2])};max-width:none;margin:0;font-family:var(--title-face);font-size:${px}px!important;display:block!important;line-height:1.12;font-weight:var(--title-weight);color:var(--fg);text-align:${al};letter-spacing:0${titleShift}}`);
+    rules.push(`${S} .statement h1{position:absolute;left:${cssPx(kb[0])};top:${cssPx(titleTop)};width:${cssPx(kb[2])};max-width:none;margin:0;font-family:var(--title-face);font-size:${px}px;display:block;line-height:1.12;font-weight:var(--title-weight);color:var(--fg);text-align:${al};letter-spacing:0${titleShift}}`);
     const body = k.body.box;
     const ledeBox: Box = body[3] >= 40 && body[1] >= kb[1] + Math.min(kb[3], 40)
       ? body
       : [kb[0], Math.min(810 - 48, Math.max(kb[1] + 20, kb[1] + kb[3] + 16)), kb[2], 80];
-    rules.push(`${S} .statement .lede{position:absolute;left:${cssPx(ledeBox[0])};top:${cssPx(ledeBox[1])};width:${cssPx(ledeBox[2])};max-width:none;margin:0;color:var(--body);text-align:${al}}`);
+    // The line under the title steps down with it, so the title is always the largest words on the page.
+    const ledePx = LEDE_STEPS.find((v) => v <= px * 0.6 - 1e-9) ?? Math.max(12, Math.round(px * 0.6));
+    rules.push(`${S} .statement .lede{position:absolute;left:${cssPx(ledeBox[0])};top:${cssPx(ledeBox[1])};width:${cssPx(ledeBox[2])};max-width:none;margin:0;color:var(--body);text-align:${al};font-size:${ledePx}px}`);
+    rules.push(`${S} .foot .source{text-align:${al}}`);
   }
   // A verdict on a boxed content page: sentence in the title box, cards share the room it frees.
   if (f.kinds.content) {

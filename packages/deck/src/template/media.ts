@@ -190,6 +190,59 @@ function normColour(v: string | undefined | null, inherited: string): string | n
   }
   return null;
 }
+// Bounds on a logo SVG's whole reading: size, elements, nesting, path length and use chains.
+export const MAX_SVG_BYTES = 512 * 1024;
+export const MAX_SVG_ELEMENTS = 2000;
+export const MAX_SVG_DEPTH = 64;
+export const MAX_SVG_PATH_CHARS = 20000;
+export const MAX_SVG_USE_CHAIN = 8;
+export const MAX_SVG_SHAPES = 1000;
+export function svgLogoIssue(text: string): string | null {
+  if (Buffer.byteLength(text, 'utf8') > MAX_SVG_BYTES) return `the logo SVG is larger than ${MAX_SVG_BYTES} bytes`;
+  const re = /<(\/?)([A-Za-z][\w:-]*)([^>]*?)(\/?)>/g;
+  let depth = 0, elements = 0, uses = 0;
+  const idStack: string[] = [];
+  const useInside = new Map<string, string>(); // an element id -> the href target of a use inside it
+  const useTargets: string[] = [];
+  let m: RegExpExecArray | null;
+  const nearestId = (): string => { for (let k = idStack.length - 1; k >= 0; k--) if (idStack[k]) return idStack[k]!; return ''; };
+  while ((m = re.exec(text))) {
+    const closing = m[1] === '/', name = m[2]!.toLowerCase(), attrs = m[3]!, self = m[4] === '/';
+    if (closing) { if (depth > 0) { depth--; idStack.pop(); } continue; }
+    elements++;
+    if (elements > MAX_SVG_ELEMENTS) return `the logo SVG has more than ${MAX_SVG_ELEMENTS} elements`;
+    if (!self) { depth++; if (depth > MAX_SVG_DEPTH) return `the logo SVG nests deeper than ${MAX_SVG_DEPTH} levels`; }
+    if (name === 'path') {
+      const d = attrOf(attrs, 'd') ?? '';
+      if (d.length > MAX_SVG_PATH_CHARS) return `the logo SVG has a path longer than ${MAX_SVG_PATH_CHARS} characters`;
+    }
+    const id = attrOf(attrs, 'id') ?? '';
+    if (name === 'use') {
+      uses++;
+      if (uses > MAX_SVG_ELEMENTS) return `the logo SVG has too many use elements`;
+      const href = attrOf(attrs, 'href') ?? attrOf(attrs, 'xlink:href') ?? '';
+      if (href.startsWith('#') && href.length > 1) {
+        const target = href.slice(1);
+        useTargets.push(target);
+        const owner = nearestId();
+        if (owner && !useInside.has(owner)) useInside.set(owner, target);
+      }
+    }
+    if (!self) idStack.push(id);
+  }
+  for (const target of useTargets) {
+    let cur: string | undefined = target, steps = 1;
+    const seen = new Set<string>();
+    while (cur) {
+      if (steps > MAX_SVG_USE_CHAIN) return `the logo SVG has a use chain longer than ${MAX_SVG_USE_CHAIN}`;
+      if (seen.has(cur)) return 'the logo SVG has a use chain that refers to itself';
+      seen.add(cur);
+      cur = useInside.get(cur);
+      steps++;
+    }
+  }
+  return null;
+}
 type Mat6 = [number, number, number, number, number, number];
 const ID: Mat6 = [1, 0, 0, 1, 0, 0];
 function matMul(m: Mat6, n: Mat6): Mat6 {
@@ -197,10 +250,26 @@ function matMul(m: Mat6, n: Mat6): Mat6 {
 }
 function parseTransform(text: string | undefined): Mat6 {
   let m: Mat6 = [...ID] as Mat6;
-  if (!text) return m;
-  for (const hit of text.matchAll(/([a-zA-Z]+)\s*\(([^)]*)\)/g)) {
-    const fn = hit[1]!.toLowerCase();
-    const a = hit[2]!.split(/[\s,]+/).filter(Boolean).map(Number);
+  if (!text || text.length > 65536) return m;
+  let i = 0, count = 0;
+  const L = text.length;
+  const isAlpha = (ch: string): boolean => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+  while (i < L && count < 256) {
+    while (i < L && !isAlpha(text[i]!)) i++;
+    if (i >= L) break;
+    const start = i;
+    while (i < L && isAlpha(text[i]!)) i++;
+    const fn = text.slice(start, i).toLowerCase();
+    while (i < L && /\s/.test(text[i]!)) i++;
+    if (text[i] !== '(') continue;
+    i++;
+    const end = text.indexOf(')', i);
+    if (end < 0) break;
+    const args = text.slice(i, end).trim();
+    i = end + 1;
+    if (args.length > 512) continue;
+    count++;
+    const a = args.split(/[\s,]+/).filter(Boolean).slice(0, 8).map(Number);
     if (a.some((v) => !Number.isFinite(v))) continue;
     let t: Mat6 = [...ID] as Mat6;
     if (fn === 'translate') t = [1, 0, 0, 1, a[0] ?? 0, a[1] ?? 0];
@@ -270,7 +339,9 @@ function pathBBox(d: string): [number, number, number, number] | null {
       }
     } else if (up === 'A') {
       for (;;) {
-        for (let k = 0; k < 5; k++) if (num() === null) return minx < Infinity ? [minx, miny, maxx, maxy] : null;
+        let ok = true;
+        for (let k = 0; k < 5; k++) if (num() === null) { ok = false; break; }
+        if (!ok) break;
         const x = num(); if (x === null) break; const y = num(); if (y === null) break;
         cx = rel ? cx + x : x; cy = rel ? cy + y : y; add(cx, cy);
       }
@@ -279,6 +350,7 @@ function pathBBox(d: string): [number, number, number, number] | null {
   return minx < Infinity ? [minx, miny, maxx, maxy] : null;
 }
 function svgExposedColours(text: string): string[] | null {
+  if (svgLogoIssue(text)) return null;
   const clean = text.replace(/<!--[\s\S]*?-->/g, '');
   const shapes: { colour: string; bbox: [number, number, number, number] }[] = [];
   type State = { name: string; matrix: Mat6; fill: string; stroke: string; skip: boolean };
@@ -316,6 +388,7 @@ function svgExposedColours(text: string): string[] | null {
         const fillC = normColour(fill, '#000000'), strokeC = normColour(stroke, 'none');
         if (fillC) shapes.push({ colour: fillC, bbox });
         if (strokeC) shapes.push({ colour: strokeC, bbox });
+        if (shapes.length > MAX_SVG_SHAPES) return null;
       }
     }
     if (!self) stack.push(state);

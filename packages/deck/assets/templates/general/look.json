@@ -1212,12 +1212,13 @@
   },
   "source": {
     "fingerprint": {
-      "fonts/OFL.txt": "58c4a22b9b1894af150667262392d7b4f84755d3caf405c632f451cf7ef52124",
-      "fonts/SOURCES.md": "2568eb6bc1ef336e16fdc870bcda3c446fc5b1be14180fd4e1c1ec52cbd14393",
       "fonts/han-400.woff2": "95e3633b6a98f764ba3adfb54504a0cd4799328c009adf9081d6c1850f9c4c78",
       "fonts/han-500.woff2": "885f52ca6a25fddde7641eaf9cf6d6fd9e8f1a454f99f77f0f1be1be0c6470a5",
       "fonts/han-600.woff2": "578fb41a3dc2817b703611ad94b5c27dac96a3907c9d6b843c513217b562e1a2",
+      "fonts/OFL-NotoSansSC.txt": "1c05c68c34f9708415aada51f17e1b0092d2cea709bf4a94cd38114f9e73d7d9",
+      "fonts/OFL.txt": "58c4a22b9b1894af150667262392d7b4f84755d3caf405c632f451cf7ef52124",
       "fonts/sora-variable.woff2": "fa26406eeda9a3c6ec3d9ea8813c3045d6dc755e30c716d5c094e8ef43be5a7f",
+      "fonts/SOURCES.md": "e53a504c4081bfdd348737df498432cadfc2298a09acc87eefac2d64d1fa7cdb",
       "look.json": "fdbde04dfdb66058dd8e0ab56b072db1b28703dcf8743ad823cb6f1de8f452c4"
     },
     "frameHash": "795d1d25030de2ff50d7216136328d290569c49e384e60ae24246eb57c3a88dd",

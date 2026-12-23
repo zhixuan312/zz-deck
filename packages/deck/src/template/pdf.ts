@@ -491,7 +491,7 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
     }
   }
   // Stand-in faces: an embedded subset is not a usable font; the package carries one stand-in per class
-  // (sans Sora, serif Source Serif 4, mono JetBrains Mono), chosen from the descriptor flags, and a look
+  // (sans Sora, serif Bone Serif, mono JetBrains Mono), chosen from the descriptor flags, and a look
   // receives only the stand-in files its faces use.
   const realFaces = [...faces.values()].filter((f) => isFamilyName(f.family)).sort((a, b) => a.family.localeCompare(b.family) || Number(a.weight) - Number(b.weight) || a.style.localeCompare(b.style));
   const byFamily = new Map<string, FaceInfo[]>();
@@ -730,12 +730,12 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
     return k;
   };
   const kinds = Object.fromEntries(KIND_NAMES.map((k) => [k, buildKind(k)])) as FrameJson['kinds'];
-  // No closing page in a PDF: the closing is the cover's frame without its facts, label and chapter line.
+  // No closing page in a PDF: the closing is the cover's frame (logo, bar and footer words) without its facts and chapter line.
   const closingPdf = JSON.parse(JSON.stringify(kinds.cover)) as FrameKind;
+  const pdfPanelBox = kinds.cover.panel?.box.box;
   delete closingPdf.panel;
   delete closingPdf.labelAbove;
-  closingPdf.label = { ...closingPdf.label, text: { value: '', from: 'ours' } };
-  closingPdf.shapes = closingPdf.shapes.filter((sh) => sh.rect.measure?.kind !== 'word-rule');
+  closingPdf.shapes = closingPdf.shapes.filter((sh) => !(sh.rect.measure?.place === 'bottom of cover above footer' || (pdfPanelBox && sh.rect.box.every((v, i) => v === pdfPanelBox[i]))));
   kinds.closing = closingPdf;
   const not_drawn = [...new Set(notDrawn)].sort();
   const frame: FrameJson = { canvas: [CANVAS_W, CANVAS_H], kinds, not_drawn };
@@ -783,7 +783,7 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
   summary.push(`Grounds: cover ${coverGroundValue}${coverGround ? ` (measured, ${Math.round(coverShare * 100)}% of page 1)` : ' (ours)'}, content ${contentGroundValue}${contentGround ? ' (measured)' : ' (ours)'}`);
   summary.push(`Logos: none (a PDF logo picture is not extracted in this version)`);
   summary.push(`Not drawn: ${not_drawn.length ? not_drawn.join('; ') : 'none'}`);
-  const notes = [...contrastNotesPdf(material), ...softNotes, 'closing: no closing page in the file, so the closing page is the cover\'s frame without its facts, label and chapter line.'];
+  const notes = [...contrastNotesPdf(material), ...softNotes, 'closing: no closing page in the file, so the closing page is the cover\'s frame without its facts and chapter line.'];
   for (const [hex, share] of leftOut) {
     const f = agg.get(hex)!;
     notes.push(`fill ${hex}: seen once, on page ${f.pages[0]}, ${shareText(share)} of the coloured area (area ${Math.round(f.area * 100) / 100} pt2); left out of the named colours`);

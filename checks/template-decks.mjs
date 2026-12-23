@@ -373,6 +373,20 @@ function hexOfLook(look, name) {
   const v = typeof name === 'string' && name.startsWith('#') ? name : look.material?.colors?.[name]?.value;
   return typeof v === 'string' ? v.slice(0, 7) : '';
 }
+function lumOfHex(hex) {
+  const h = String(hex || '').replace('#', '').slice(0, 6);
+  if (h.length !== 6) return NaN;
+  const a = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2];
+}
+function contrastOf(fgHex, bgHex) {
+  const a = lumOfHex(fgHex), b = lumOfHex(bgHex);
+  return Number.isFinite(a) && Number.isFinite(b) ? (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) : 0;
+}
+function rgbCssToHex(rgb) {
+  const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(String(rgb || ''));
+  return m ? '#' + [m[1], m[2], m[3]].map((v) => Number(v).toString(16).padStart(2, '0')).join('') : '';
+}
 // On the drawn page: the cover label, rule, shapes and panel; the chosen or plated logo; the PowerPoint arc.
 async function drawnProof() {
   if (!lookInfos.length) return;
@@ -421,6 +435,11 @@ async function drawnProof() {
           coverLogoImg: s.querySelector('.tpl-logo-cover-0 img') ? s.querySelector('.tpl-logo-cover-0 img').getAttribute('src') : null,
           coverPlate: Boolean(s.querySelector('.tpl-logo-cover-0.tpl-logo-plate')),
           coverTalk: rect(s.querySelector('.talk')),
+          talkColor: s.querySelector('.talk') ? getComputedStyle(s.querySelector('.talk')).color : null,
+          talkSlot: (() => { try { const tl = JSON.parse(document.getElementById('zz-template-layout')?.textContent || 'null'); return Boolean(tl?.kinds?.cover?.talk); } catch { return false; } })(),
+          labelColor: s.querySelector('.tpl-label') ? getComputedStyle(s.querySelector('.tpl-label')).color : null,
+          labelText: s.querySelector('.tpl-label')?.textContent ?? null,
+          contentRules: Object.fromEntries([...document.querySelectorAll('.slide[data-zz-kind="content"] [class*=tpl-shape-content-],.slide[data-zz-kind="verdict"] [class*=tpl-shape-content-]')].map((e) => [e.getAttribute('class').match(/tpl-shape-content-(\d+)/)?.[1], getComputedStyle(e).backgroundColor])),
           talkGap,
           footerAlign: (() => { const l = [...document.querySelectorAll('.slide[data-zz-kind="content"] .tpl-label,.slide[data-zz-kind="verdict"] .tpl-label')].find((e) => e.textContent.trim() && !e.classList.contains('tpl-label-above')) || [...document.querySelectorAll('.slide .tpl-label')].find((e) => e.textContent.trim() && !e.classList.contains('tpl-label-above')); return l ? getComputedStyle(l).justifyContent : null; })(),
           verdictTitle: verdictSlide ? Boolean(verdictSlide.querySelector('.head h2.verdict-title')) && !verdictSlide.querySelector('.verdict h1') : null,
@@ -490,6 +509,39 @@ async function drawnProof() {
       }
       if (got.talkGap !== null) ok(got.talkGap >= 11.5, `${id} chapter names and footer words keep 12 px apart`, got.talkGap);
       if (got.coverTalk && got.h1 && got.coverTalk.w > 0) ok(Math.abs(got.coverTalk.x - got.h1.x) <= 1.5, `${id} cover chapter line starts at the title's left edge`, `${got.coverTalk.x} vs ${got.h1.x}`);
+      // (a) Our cover chapter names hold 4.5:1 or more on the cover ground; footer words keep their read cover colour or the cover text colour.
+      if (got.talkSlot) {
+        ok(got.coverTalk && got.coverTalk.w > 0 && got.talkColor, `${id} cover chapter line is drawn`);
+        let groundHex = hexOfLook(look, cover.ground.value);
+        const cx = (got.coverTalk?.x ?? 0) + (got.coverTalk?.w ?? 0) / 2, cy = (got.coverTalk?.y ?? 0) + (got.coverTalk?.h ?? 0) / 2;
+        for (const sh of [...(cover.shapes ?? [])].reverse()) {
+          if (sh.arc) continue;
+          const b = sh.rect.box;
+          if (cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3]) { const fh = hexOfLook(look, sh.fill.value); if (fh) { groundHex = fh; break; } }
+        }
+        const talkHex = rgbCssToHex(got.talkColor);
+        const ratio = contrastOf(talkHex, groundHex);
+        ok(ratio >= 4.5 - 0.01, `${id} cover chapter names hold 4.5:1 on the cover ground`, `${ratio.toFixed(2)}:1 (${talkHex} on ${groundHex})`);
+      }
+      if (String(cover.label?.text?.value ?? '').trim()) {
+        const pair = look.material.textPairs.cover;
+        const wantLabel = pair.footer.color.from === 'ours' ? pair.title.color.value : pair.footer.color.value;
+        ok(got.labelColor === rgbOf(hexOfLook(look, wantLabel)), `${id} cover footer words take ${pair.footer.color.from === 'ours' ? "the cover's text colour" : 'their read cover colour'}`, `${got.labelColor} vs ${rgbOf(hexOfLook(look, wantLabel))}`);
+      }
+      // (g) The rule under slide titles is drawn in the colour read from their file.
+      const contentShapes = look.frame.kinds.content.shapes ?? [];
+      const ruleIdx = contentShapes.findIndex((sh) => sh.rect?.measure?.kind === 'word-rule');
+      if (ruleIdx >= 0) {
+        const wantRule = rgbOf(hexOfLook(look, contentShapes[ruleIdx].fill.value));
+        const gotRule = got.contentRules[String(ruleIdx)] ?? null;
+        ok(gotRule === wantRule, `${id} slide title rule is drawn in the colour read from their file`, `${gotRule} vs ${wantRule}`);
+        if (id === 'wrenholt') ok(gotRule === rgbOf('#A67C3D'), `${id} slide title rule is Moor Bronze #A67C3D from Heading 1`, gotRule);
+      }
+      // (b) No words of their pages' body are carried into a deck; only footer words and a tagline beside the logo stay.
+      if (id === 'hadrevin') {
+        const built = fs.readFileSync(path.join(dest, 'decks', `${id}-en-US-talk.html`), 'utf8');
+        ok(!/Questions\?/.test(built) && !(look.frame.kinds.closing.fixed ?? []).some((f) => /Questions/i.test(f.text.value)), `${id} closing body words are not carried into a deck`);
+      }
       const alignWanted = look.frame.kinds.content.label?.align?.value;
       if (alignWanted && got.footerAlign) ok(got.footerAlign === (alignWanted === 'center' ? 'center' : alignWanted === 'right' ? 'flex-end' : 'flex-start') || (alignWanted === 'left' && got.footerAlign === 'normal'), `${id} footer words take their read alignment`);
       if (got.verdictTitle !== null) ok(got.verdictTitle, `${id} verdict sentence is the content page title`);
@@ -506,12 +558,48 @@ async function drawnProof() {
         const cg = await page.evaluate(() => {
           const sl = document.querySelector('.slide');
           const st = sl.querySelector('.statement'), h = st?.querySelector('h1'), lede = st?.querySelector('.lede'), src = sl.querySelector('.foot .source');
-          const r = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
-          return { marker: sl.getAttribute('data-zz-kind'), head: Boolean(sl.querySelector('.head h2')), h: r(h), lede: r(lede), src: r(src), footNo: r(sl.querySelector('.foot .no')) };
+          const r = (e) => { if (!e) return null; const b = e.getBoundingClientRect(), cs = getComputedStyle(e); return { x: b.x, y: b.y, w: b.width, h: b.height, fs: parseFloat(cs.fontSize), ta: cs.textAlign, visible: b.width > 0 && b.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden', txt: (e.textContent || '').trim() }; };
+          const fixed = [...sl.querySelectorAll('.tpl-fixed')].filter((e) => (e.textContent || '').trim()).map(r);
+          return {
+            marker: sl.getAttribute('data-zz-kind'), head: Boolean(sl.querySelector('.head h2')), h: r(h), lede: r(lede), src: r(src), footNo: r(sl.querySelector('.foot .no')),
+            label: r(sl.querySelector('.tpl-label')), fixed,
+            logo: r(sl.querySelector('[class*=tpl-logo-closing]')), logoImg: sl.querySelector('[class*=tpl-logo-closing] img')?.getAttribute('src') ?? null,
+            shapes: [...sl.querySelectorAll('[class*=tpl-shape-closing]')].map((e) => ({ ...r(e), bg: getComputedStyle(e).backgroundColor })),
+            maxOther: Math.max(0, ...[r(lede)?.fs ?? 0, r(src)?.fs ?? 0, r(sl.querySelector('.tpl-label'))?.fs ?? 0, ...fixed.map((f) => f.fs)]),
+          };
         });
         ok(cg.marker === 'closing' && !cg.head && cg.h && cg.h.w > 0, `${id} closing page kind draws the closing statement with no title band`);
         if (cg.lede && cg.h) ok(cg.lede.y >= cg.h.y + cg.h.h - 2, `${id} closing supporting sentence stands under the statement`);
         if (cg.src && cg.lede) ok(cg.src.y >= cg.lede.y + cg.lede.h - 2, `${id} closing source line stands under the supporting sentence`);
+        // (c) On a closing page the title is the largest words; the line under it goes down with the title, and the source keeps the space of other lines.
+        if (cg.h && cg.maxOther) ok(cg.h.fs > cg.maxOther + 0.1, `${id} closing title is the largest words on the page`, `${cg.h.fs} vs ${cg.maxOther}`);
+        if (cg.src && cg.lede) ok(cg.src.y - (cg.lede.y + cg.lede.h) >= 24 - 1e-6, `${id} closing source line keeps the space of the other lines`, (cg.src.y - (cg.lede.y + cg.lede.h)).toFixed(1));
+        // (d) The closing source line shares the title's alignment and its centre axis when centred.
+        if (cg.h && cg.src) {
+          ok(cg.src.ta === cg.h.ta, `${id} closing source line shares the title's alignment`, `${cg.src.ta} vs ${cg.h.ta}`);
+          if (cg.h.ta === 'center') ok(Math.abs((cg.src.x + cg.src.w / 2) - (cg.h.x + cg.h.w / 2)) <= 2, `${id} centred closing source line stands on the title's axis`, `${cg.src.x + cg.src.w / 2} vs ${cg.h.x + cg.h.w / 2}`);
+        }
+        // (e) A look with no closing page of its own closes on the cover's frame: logo, rule or bar and footer words, no panel.
+        if (id === 'wrenholt' || id === 'lumaquill') {
+          ok(cg.label && cg.label.visible && cg.label.txt === cover.label.text.value, `${id} closing page keeps the cover's footer words`, cg.label?.txt);
+          ok(cg.logo && cg.logo.visible && Boolean(cg.logoImg), `${id} closing page draws the cover's logo`);
+          ok(cg.shapes.length >= 1 && cg.shapes.every((sh) => sh.visible && sh.w > 0 && sh.h > 0), `${id} closing page draws the cover's rule or bar`);
+          const panelBox = cover.panel?.box?.box;
+          ok(!cg.shapes.some((sh) => panelBox && Math.abs(sh.x - panelBox[0]) < 2 && Math.abs(sh.y - panelBox[1]) < 2 && Math.abs(sh.w - panelBox[2]) < 2 && Math.abs(sh.h - panelBox[3]) < 2), `${id} closing page leaves out the cover's panel`);
+          if (id === 'wrenholt') ok(cg.shapes.some((sh) => sh.bg === rgbOf('#A67C3D')), `${id} closing page draws the bronze cover rule`, JSON.stringify(cg.shapes.map((x) => x.bg)));
+        }
+      }
+      // (f) A Chinese title twice as short keeps the same cover size when both fit (Hadrevin 69 px in en-US and zh-CN).
+      if (id === 'hadrevin') {
+        const zhTalk = path.join(dest, 'decks', `${id}-zh-CN-talk.html`);
+        if (fs.existsSync(zhTalk)) {
+          await page.goto('file://' + path.resolve(zhTalk) + '?shot=1');
+          await page.evaluate(() => document.fonts.ready);
+          await page.waitForTimeout(200);
+          const zhFs = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.cover>h1')).fontSize));
+          const enFs = parseFloat(got.h1?.fontSize || '0');
+          ok(enFs > 0 && Math.abs(zhFs - enFs) <= 0.5, `${id} cover title keeps the same size in zh-CN and en-US when both fit`, `${zhFs} vs ${enFs}`);
+        }
       }
       // A source line on a picture-full slide stands inside the panel's clear part, in its words' colour and the footer's size, on the slide, in print and on a phone.
       const fullDeck = path.join(dest, 'decks', `${id}-en-US-full.html`);
@@ -522,6 +610,7 @@ async function drawnProof() {
           return { panel: r(panel), src: r(src), p: r(p), no: r(no), footSrc: r(footSrc), href: link ? link.getAttribute('href') : null, hasDoc: Boolean(document.querySelector('#doc')), reading: document.documentElement.classList.contains('reading') };
         });
         await page.goto('file://' + path.resolve(fullDeck) + '?shot=1');
+        await page.evaluate(() => window.deck?.ready);
         await page.evaluate(() => document.fonts.ready);
         await page.waitForTimeout(150);
         const fu = await readFull();
@@ -537,9 +626,11 @@ async function drawnProof() {
         await page.emulateMedia({ media: null });
         await page.setViewportSize({ width: 390, height: 844 });
         await page.goto('file://' + path.resolve(fullDeck) + '?shot=1');
+        await page.evaluate(() => window.deck?.ready);
         await page.evaluate(() => document.fonts.ready);
         await page.evaluate(() => window.deck?.setMode('reading'));
-        await page.waitForTimeout(300);
+        await page.waitForFunction(() => document.documentElement.classList.contains('reading')).catch(() => {});
+        await page.waitForTimeout(500);
         const fph = await readFull();
         ok(fph.src && fph.src.visible && Math.abs(parseFloat(fph.src.fontSize) - 12) <= 0.5, `${id} picture-full source line is shown in the phone column`, JSON.stringify({ src: fph.src, reading: fph.reading }));
         await page.setViewportSize({ width: 1440, height: 810 });

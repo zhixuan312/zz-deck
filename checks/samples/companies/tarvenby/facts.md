@@ -23,6 +23,7 @@ Additional literal colour (logo files only, not in the theme): 24476B, the logo 
 
 ## Typefaces (theme font scheme "Tarvenby Type")
 Read by `template read`: footer words align left; closing page from the Closing layout.
+Read by `template read`: cover footer words: their read colour #F3EEE4.
 
 
 - Headings (major font): **Barlow Condensed**, bold. Slide titles, section number, big cover and closing titles.

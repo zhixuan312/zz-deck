@@ -48,7 +48,7 @@ export function applyAgentPass(dir, options = {}) {
 
   // Fonts: a face the reader made a stand-in takes the company's own file when the folder holds that face, and
   // is then no stand-in. A face with no company file takes the package stand-in of its own class (sans Sora,
-  // serif Source Serif 4, mono JetBrains Mono), and the stacks name that stand-in; a look gets only the ones it uses.
+  // serif Bone Serif, mono JetBrains Mono), and the stacks name that stand-in; a look gets only the ones it uses.
   const fontsDir = path.join(dir, 'fonts');
   fs.mkdirSync(fontsDir, { recursive: true });
   const companyDir = options.companyDir;
@@ -60,7 +60,7 @@ export function applyAgentPass(dir, options = {}) {
   const ASSET_DIR = path.join(ROOT, 'packages/deck/assets');
   const STAND_INS = {
     sans: { family: 'Sora', file: 'fonts/sora-variable.woff2', licence: 'fonts/OFL.txt', srcFile: 'templates/general/fonts/sora-variable.woff2', srcLicence: 'templates/general/fonts/OFL.txt' },
-    serif: { family: 'Source Serif 4', file: 'fonts/source-serif-4-latin.woff2', licence: 'fonts/OFL-SourceSerif4.md', srcFile: 'standins/source-serif-4-latin.woff2', srcLicence: 'standins/OFL-SourceSerif4.md' },
+    serif: { family: 'Bone Serif', file: 'fonts/bone-serif-latin.woff2', licence: 'fonts/OFL-SourceSerif4.md', srcFile: 'standins/bone-serif-latin.woff2', srcLicence: 'standins/OFL-SourceSerif4.md' },
     mono: { family: 'JetBrains Mono', file: 'fonts/jetbrains-mono-latin.woff2', licence: 'fonts/OFL-JetBrainsMono.txt', srcFile: 'standins/jetbrains-mono-latin.woff2', srcLicence: 'standins/OFL-JetBrainsMono.txt' },
   };
   const standInClass = (family) => Object.keys(STAND_INS).find((k) => STAND_INS[k].family === family) ?? null;

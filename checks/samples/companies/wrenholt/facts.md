@@ -59,6 +59,7 @@ Placement: on pages 2+ it is a picture (logo.png, 4.2 cm wide) at the left of th
 
 Read by `template read`: cover label above title colour #A67C3D, caps yes, tracking 0.316 em; cover rule top border 1.5 pt #A67C3D under style Eyebrow; cover panel fill #17382F, label #D9C7A0, value #F5F0E6, 5 rows.
 Read by `template read`: footer words align left; closing page derived from the cover.
+Read by `template read`: cover footer words: their read colour #A67C3D; slide title rule 0.75 pt #A67C3D (Moor Bronze, accent2, Heading 1 bottom border).
 
 Logo; rule and eyebrow `INVESTMENT MEMORANDUM`; title `Strategic Allocation Review 2027` (Tiempos Headline, Wren Green); subtitle `Investment memorandum for the Harrowgate Family Foundation` (Slate); then a full-width Wren Green block (a shaded table, not a picture) with five label/value rows:
 Prepared for: Investment Committee, Harrowgate Family Foundation (fictional) · Prepared by: Investment Office, Wrenholt Private Bank · Reference: WRN-IM-2027-014 · Date: 21 December 2026 · Classification: Strictly private & confidential.

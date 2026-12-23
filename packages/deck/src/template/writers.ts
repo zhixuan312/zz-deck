@@ -24,7 +24,7 @@ export function isStackValue(v: unknown): v is string {
   return quote === '';
 }
 export function isLengthValue(v: unknown): v is string {
-  return typeof v === 'string' && v.length <= 120 && /^[0-9a-zA-Z.%()/\s,+-]+$/.test(v);
+  return typeof v === 'string' && v.length <= 120 && /^[0-9a-zA-Z.%()/\s,+-]+$/.test(v) && (v.match(/\(/g)?.length ?? 0) === (v.match(/\)/g)?.length ?? 0);
 }
 export function isCustomName(v: unknown): v is string {
   return typeof v === 'string' && /^[a-z][a-z0-9-]*$/.test(v);
@@ -73,6 +73,19 @@ export function cssLength(v: unknown): string {
 }
 export function cssNumber(v: unknown): string {
   if (typeof v !== 'number' || !Number.isFinite(v)) fail('number', v);
+  return String(v);
+}
+
+export function cssKeyword(v: unknown, allowed: readonly string[]): string {
+  if (typeof v !== 'string' || !allowed.includes(v)) fail('keyword', v);
+  return v;
+}
+export function cssBoolean(v: unknown): string {
+  if (typeof v !== 'boolean') fail('boolean', v);
+  return v ? 'true' : 'false';
+}
+export function cssPositiveNumber(v: unknown): string {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) fail('positive number', v);
   return String(v);
 }
 export function cssPx(v: unknown): string {

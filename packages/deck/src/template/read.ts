@@ -16,7 +16,7 @@ import { learnDocx } from './docx.ts';
 import { learnPdf } from './pdf.ts';
 import { logoFileIssue } from './check.ts';
 import type { Box, BoxValue, FrameJson, FrameKind, FrameShape, KindName, LookJson, MaterialJson, Value } from './types.ts';
-import { KIND_NAMES, TITLE_PX } from './types.ts';
+import { ALL_KIND_NAMES, KIND_NAMES, TITLE_PX } from './types.ts';
 
 const SLOT_ROLE: Record<string, string> = {
   dk1: 'ink', lt1: 'white', dk2: 'quiet', lt2: 'paper', accent1: 'accent', accent2: 'deep',
@@ -325,6 +325,15 @@ function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withM
       shapes.push({ rect: { box: b, from: 'read' }, fill: { value: ctx.refOf(number.fill), from: 'read' }, ...(number.geom === 'ellipse' ? { ellipse: { value: true, from: 'read' } } : {}) });
     }
   }
+  // Words of a page's body are never carried into a deck: a text shape stays frame only as a tagline beside their logo.
+  const nearLogo = (b: Box): boolean => boxes.some((l) => {
+    const gapX = Math.max(0, Math.max(l[0], b[0]) - Math.min(l[0] + l[2], b[0] + b[2]));
+    const gapY = Math.max(0, Math.max(l[1], b[1]) - Math.min(l[1] + l[3], b[1] + b[3]));
+    return gapX <= 48 && gapY <= 48;
+  });
+  const fixedKept = fixed.filter((f) => !f.text.value.trim() || nearLogo(f.box.box));
+  fixed.length = 0;
+  fixed.push(...fixedKept);
   const labelText = footer?.text ?? '';
   const footerAlignRaw = (footer?.align ?? '').toLowerCase();
   const labelAlign: 'left' | 'center' | 'right' = /^(ctr|center)$/.test(footerAlignRaw) ? 'center' : /^(r|right)$/.test(footerAlignRaw) ? 'right' : 'left';
@@ -608,7 +617,9 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   const lastSlidePart = deck.slideParts[deck.slideParts.length - 1];
   const lastLayoutPart = lastSlidePart ? Object.values(deck.rels(lastSlidePart)).find((p) => /slideLayouts\/slideLayout\d+\.xml$/.test(p)) : undefined;
   const lastLayout = lastLayoutPart ? deck.layouts[deck.layoutParts.indexOf(lastLayoutPart)] ?? null : null;
-  let closingLayout = layouts.find((l) => /closing|end/i.test(`${l.type} ${l.name}`)) ?? null;
+  // A closing layout is named by whole words only (never "Agenda", "Appendix", "Legend", "Calendar" or "Vendor").
+  const closingName = /\b(?:closing|end|thank[\s-]*you|thanks|questions)\b|(?:结束|结尾|终页|谢幕|谢谢|致谢|感谢|问答|问题)/i;
+  let closingLayout = layouts.find((l) => closingName.test(l.type) || closingName.test(l.name)) ?? null;
   if (!closingLayout && lastLayout && lastLayout !== plain) closingLayout = lastLayout;
   let closingDerived = false;
   let closing: KindBuild;
@@ -616,10 +627,11 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   else {
     closingDerived = true;
     closing = { ...cover, kind: JSON.parse(JSON.stringify(cover.kind)) as FrameKind };
+    const coverPanelBox = cover.kind.panel?.box.box;
     delete closing.kind.panel;
     delete closing.kind.labelAbove;
-    closing.kind.label = { ...closing.kind.label, text: { value: '', from: 'ours' } };
-    closing.kind.shapes = closing.kind.shapes.filter((sh) => sh.rect.measure?.kind !== 'word-rule' && sh.rect.measure?.place !== 'bottom of cover above footer');
+    // The closing keeps the cover's rule or bar, logo and footer words; its panel and label above the title are left out.
+    closing.kind.shapes = closing.kind.shapes.filter((sh) => !(sh.rect.measure?.place === 'bottom of cover above footer' || (coverPanelBox && sh.rect.box.every((v, i) => v === coverPanelBox[i]))));
   }
 
   // Text pairs per kind: a pair is read only when the words' colour and the ground both came from their file.
@@ -732,8 +744,8 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   const summary = summaryLines(deck, frame, material, ctx, not_drawn);
   if (left.length) for (const x of left) summary.push(`Left out for this look: ${x.id} — it needs a body box of at least ${x.need.w} x ${x.need.h}, and this look's body box is ${x.body[2]} x ${x.body[3]}.`);
   else summary.push('Left out for this look: no layout.');
-  const notes = [...contrastNotes(material), ...softNotes, ...(closingDerived ? ['closing: no closing layout in the file, so the closing page is the cover\'s frame without its facts, label and chapter line.'] : []),
-    ...systemFaces.map((face) => `Chinese face ${face}: no font file; the system's Chinese face draws it. Keep it in the stacks and out of material.faces; to embed their file: --font "${face}=<file>@400"`)];
+  const notes = [...contrastNotes(material), ...softNotes, ...(closingDerived ? ['closing: no closing layout in the file, so the closing page is the cover\'s frame without its facts and chapter line.'] : []),
+    ...systemFaces.map((face) => `Chinese face ${face}: no font file; the system's Chinese face draws it. Keep it in the stacks and out of material.faces; to embed their file: --font "${face}=<file>@400"`) ];
   return { look, pictures: ctx.pictures, summary: summary.map(terminalText), notes: notes.map(terminalText), slideCount: deck.slideParts.length };
 }
 
@@ -831,7 +843,7 @@ function applyGivenLogo(result: ReadResult, files: { ext: string; bytes: Buffer 
     if (v?.kind === 'img' && v.file) oldFiles.add(v.file);
   }
   const usedByPicture = new Set<string>();
-  for (const kind of KIND_NAMES) for (const pic of frame.kinds[kind].pictures ?? []) usedByPicture.add(pic.file.value);
+  for (const kind of ALL_KIND_NAMES) if (frame.kinds[kind]) for (const pic of frame.kinds[kind].pictures ?? []) usedByPicture.add(pic.file.value);
   for (const f of oldFiles) if (!usedByPicture.has(f) && result.pictures.has(f)) result.pictures.delete(f);
   const targets: string[] = [];
   for (let i = 0; i < files.length; i++) {
@@ -852,7 +864,8 @@ function applyGivenLogo(result: ReadResult, files: { ext: string; bytes: Buffer 
   // in a Word or PDF look the content page keeps the logo at the right end of the title line.
   if (!KIND_NAMES.some((k) => frame.kinds[k].logos.length > 0)) {
     const first = files[0]!;
-    for (const kind of KIND_NAMES) {
+    const kinds: KindName[] = frame.kinds.closing ? [...KIND_NAMES, 'closing'] : [...KIND_NAMES];
+    for (const kind of kinds) {
       const k = frame.kinds[kind];
       const b = k.body.box;
       if (sourceKind !== 'pptx' && kind === 'content') {

@@ -463,8 +463,8 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   material.corners = JSON.parse(JSON.stringify(general.material.corners)) as MaterialJson['corners'];
   material.shell = JSON.parse(JSON.stringify(general.material.shell)) as MaterialJson['shell'];
 
-  // Grounds and text pairs. A pair is theirs only when words and ground both come from their file.
-  const whiteGround: Value<string> = { value: 'white', from: 'read' };
+  // Grounds and text pairs. A Word page has no slide background; its ground is the theme's Paper (lt1) colour, read from theme1.xml.
+  const whiteGround: Value<string> = { value: 'white', from: 'read', measure: { slot: 'lt1', hex: doc.theme.slots['lt1'] ?? '#FFFFFF' } };
   const groundOfKind = (): Value<string> => ({ ...whiteGround });
   const pairOf = (colour: string | null): { color: Value<string>; ground: Value<string>; from: 'read' | 'ours' } => {
     if (colour) return { color: { value: refOf(colour), from: 'read' }, ground: groundOfKind(), from: 'read' };
@@ -501,7 +501,7 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   const buildKind = (kindName: KindName): FrameKind => {
     const base = frameBase.kinds[kindName];
     const k: FrameKind = JSON.parse(JSON.stringify(base)) as FrameKind;
-    k.ground = { value: 'white', from: 'read' };
+    k.ground = { value: 'white', from: 'read', measure: { slot: 'lt1', hex: doc.theme.slots['lt1'] ?? '#FFFFFF' } };
     k.dark = { value: false, from: 'ours' };
     const bodyBox: Box = [insetL, base.body.box[1], CANVAS_W - insetL - insetR, base.body.box[3]];
     const frameLeft = bodyBox[0], frameRight = frameLeft + bodyBox[2];
@@ -579,12 +579,13 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
     return k;
   };
   const kinds = Object.fromEntries(KIND_NAMES.map((k) => [k, buildKind(k)])) as FrameJson['kinds'];
-  // No closing page in a Word file: the closing is the cover's frame without its facts, label and chapter line.
+  // No closing page in a Word file: the closing is the cover's frame (logo, rule and footer words) without its facts and chapter line.
   const closingDoc = JSON.parse(JSON.stringify(kinds.cover)) as FrameKind;
+  const docPanelBox = kinds.cover.panel?.box.box;
   delete closingDoc.panel;
   delete closingDoc.labelAbove;
-  closingDoc.label = { ...closingDoc.label, text: { value: '', from: 'ours' } };
-  closingDoc.shapes = closingDoc.shapes.filter((sh) => sh.rect.measure?.kind !== 'word-rule' && sh.rect.measure?.place !== 'bottom of cover above footer');
+  // The closing keeps the cover's rule, logo and footer words; its panel and label above the title are left out.
+  closingDoc.shapes = closingDoc.shapes.filter((sh) => !(sh.rect.measure?.place === 'bottom of cover above footer' || (docPanelBox && sh.rect.box.every((v, i) => v === docPanelBox[i]))));
   kinds.closing = closingDoc;
 
   // Styles and header/footer lines, for the summary.
@@ -622,8 +623,8 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   summary.push(`Page number side: ${pageSide}`);
   summary.push(`Faces: ${families.map((f) => `${f} (${faceWeights.get(f)!.map((w) => w.weight + (w.style === 'italic' ? ' italic' : '')).join(', ')})`).join('; ') || '(none)'}`);
   summary.push(`Not drawn: ${not_drawn.length ? not_drawn.join('; ') : 'none'}`);
-  const notes = [...notesFor(material), ...softNotes, 'closing: no closing page in the file, so the closing page is the cover\'s frame without its facts, label and chapter line.',
-    ...systemFaces.map((face) => `Chinese face ${face}: no font file; the system's Chinese face draws it. Keep it in the stacks and out of material.faces; to embed their file: --font "${face}=<file>@400"`)];
+  const notes = [...notesFor(material), ...softNotes, 'closing: no closing page in the file, so the closing page is the cover\'s frame without its facts and chapter line.',
+    ...systemFaces.map((face) => `Chinese face ${face}: no font file; the system's Chinese face draws it. Keep it in the stacks and out of material.faces; to embed their file: --font "${face}=<file>@400"`) ];
   return { look, pictures, summary, notes, slideCount: 0 };
 }
 

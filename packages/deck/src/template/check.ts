@@ -14,7 +14,7 @@ import { excludedLayouts, layoutOfSection } from './fit.ts';
 import { learnedFitNotes } from './geometry.ts';
 import { build, guide } from '../assemble.ts';
 import { isColourValue, isFamilyName, isHexColour, isLengthValue, isStackValue, isStyleValue, isWeightValue, terminalText } from './writers.ts';
-import { pngIssue } from './media.ts';
+import { pngIssue, svgLogoIssue } from './media.ts';
 import type { FrameJson, LookJson, LookSource, MaterialJson } from './types.ts';
 
 interface Issue { file: string; item: string; message: string }
@@ -94,6 +94,8 @@ export function logoFileIssue(file: string, bytes: Buffer, options: { given?: bo
     if (!wellFormedSvg(text)) return 'the logo is not a well-formed SVG';
     if (options.given && /<\s*(?:text|tspan)\b/i.test(text)) return "the logo SVG contains text, and a reader's machine does not have the face to draw it; outline the words as paths, or give a PNG";
     if (options.given && svgHasScript(text)) return 'the given logo SVG contains a script';
+    const bounds = svgLogoIssue(text);
+    if (bounds) return bounds;
   }
   return null;
 }
@@ -137,14 +139,18 @@ function walk(value: unknown, where: string[], on: (obj: Record<string, unknown>
   for (const [k, v] of Object.entries(obj)) walk(v, [...where, k], on);
 }
 
+const VALUE_KEYS = ['value', 'from', 'page', 'measure'];
+const BOX_VALUE_KEYS = ['box', 'from', 'page', 'measure'];
 function walkValues(value: unknown, prefix: string, dir: string, issues: Issue[]): void {
   walk(value, [], (obj, at) => {
     const keys = Object.keys(obj);
-    const isValue = 'value' in obj && keys.every((k) => ['value', 'from', 'page', 'measure'].includes(k));
-    const isBox = Array.isArray(obj.box) && keys.every((k) => ['box', 'from', 'page', 'measure'].includes(k));
+    const isValue = 'value' in obj && (('from' in obj) || keys.every((k) => VALUE_KEYS.includes(k)));
+    const isBox = keys.includes('box') && keys.every((k) => BOX_VALUE_KEYS.includes(k));
     if (isValue || isBox) {
       const from = obj.from;
       const item = at ? `${prefix}.${at}` : prefix;
+      const allowed = isValue ? VALUE_KEYS : BOX_VALUE_KEYS;
+      for (const k of keys) if (!allowed.includes(k)) issues.push({ file: LOOK_FILE, item: `${item}.${k}`, message: `the name "${k}" is not in the schema` });
       if (typeof from !== 'string') { issues.push({ file: LOOK_FILE, item, message: 'the value has no from (read, measured, chosen, ours or given)' }); return; }
       if (!['read', 'measured', 'chosen', 'ours', 'given'].includes(from)) issues.push({ file: LOOK_FILE, item, message: `from "${from}" is not read, measured, chosen, ours or given` });
       if (from === 'chosen') {
@@ -230,6 +236,10 @@ function checkSource(s: LookSource, raw: Raw, look: LookJson, issues: Issue[]): 
   }
   if (!s.fingerprint || typeof s.fingerprint !== 'object' || Array.isArray(s.fingerprint)) issues.push({ file: LOOK_FILE, item: 'source.fingerprint', message: 'fingerprint must be an object of file names and hashes' });
   if (!s.sealed || typeof s.sealed !== 'object' || typeof s.sealed.by !== 'string' || typeof s.sealed.at !== 'string') issues.push({ file: LOOK_FILE, item: 'source.sealed', message: 'sealed is { by, at }' });
+  else for (const key of ['by', 'at'] as const) {
+    const v = s.sealed[key];
+    if (v.length > 120 || /[^A-Za-z0-9 .,:@_+\/-]/.test(v)) issues.push({ file: LOOK_FILE, item: `source.sealed.${key}`, message: 'the sealing line is plain letters, digits, spaces and . , : @ _ + / -' });
+  }
   const fp = s.fingerprint ?? {};
   for (const rel of templateFiles(raw.dir)) {
     try { if (fs.lstatSync(path.join(raw.dir, rel)).isSymbolicLink()) issues.push({ file: LOOK_FILE, item: 'source.files', message: `the symbolic link ${rel} is not allowed in a look folder` }); }
@@ -390,6 +400,10 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
     if (!['light', 'dark'].includes(side)) { issues.push({ file: F, item: `${P}.logos.${side}`, message: `the name "${side}" is not in the schema` }); continue; }
     const val = logo?.value as unknown as Record<string, unknown> | undefined;
     if (!val || !['none', 'img', 'text'].includes(String(val.kind))) { issues.push({ file: F, item: `${P}.logos.${side}`, message: 'a logo is none, img or text' }); continue; }
+    for (const key of Object.keys(val)) if (!['kind', 'file', 'text', 'alt'].includes(key)) issues.push({ file: F, item: `${P}.logos.${side}.${key}`, message: `the name "${key}" is not in the schema` });
+    const logoTextOk = (v: unknown): boolean => typeof v === 'string' && v.length <= 120 && /^[\p{L}\p{N} .,:;'()&!?+\/-]*$/u.test(v);
+    if (val.alt !== undefined && !logoTextOk(val.alt)) issues.push({ file: F, item: `${P}.logos.${side}.alt`, message: 'the logo alt is plain words, at most 120 characters' });
+    if (val.kind === 'text' && !logoTextOk(val.text)) issues.push({ file: F, item: `${P}.logos.${side}.text`, message: 'a text logo is plain words, at most 120 characters' });
     if (val.kind === 'img') {
       const rel = String(val.file ?? '');
       const f = inside(raw.dir, rel);
@@ -555,6 +569,15 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
   }
 }
 
+const FROM_VALUES = ['read', 'measured', 'chosen', 'ours', 'given'];
+function checkValueFrom(item: string, obj: unknown, issues: Issue[], keys: string[]): obj is { value?: unknown; from?: unknown } {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) { issues.push({ file: LOOK_FILE, item, message: 'the value must be an object with a value and from' }); return false; }
+  for (const k of Object.keys(obj as Record<string, unknown>)) if (!keys.includes(k)) issues.push({ file: LOOK_FILE, item: `${item}.${k}`, message: `the name "${k}" is not in the schema` });
+  const from = (obj as { from?: unknown }).from;
+  if (!FRAME_FROM.includes(String(from))) issues.push({ file: LOOK_FILE, item, message: 'the value must say where it came from' });
+  return true;
+}
+const FRAME_FROM = FROM_VALUES;
 function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
   const F = LOOK_FILE, P = 'frame';
   for (const k of Object.keys(fileFrame as unknown as Record<string, unknown>)) if (!(FRAME_KEYS as readonly string[]).includes(k)) issues.push({ file: F, item: `${P}.${k}`, message: `the name "${k}" is not in the schema` });
@@ -616,6 +639,64 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
     }
     if (k.label && !k.label.text) issues.push({ file: F, item: `${P}.${kindName}.label.text`, message: 'the label text is missing' });
     else if (k.label && (typeof k.label.text !== 'object' || typeof (k.label.text as { value?: unknown }).value !== 'string')) issues.push({ file: F, item: `${P}.${kindName}.label.text`, message: 'the label text must be a value with a string' });
+    if (k.label) {
+      const lb = k.label as unknown as Record<string, unknown>;
+      for (const key of Object.keys(lb)) if (!['box', 'text', 'from', 'page', 'align'].includes(key)) issues.push({ file: F, item: `${P}.${kindName}.label.${key}`, message: `the name "${key}" is not in the schema` });
+      if (lb.from !== undefined && !FRAME_FROM.includes(String(lb.from))) issues.push({ file: F, item: `${P}.${kindName}.label.from`, message: 'the label must say where it came from' });
+      const la = lb.align as { value?: unknown; from?: unknown } | undefined;
+      if (la !== undefined) {
+        if (!la || typeof la !== 'object') issues.push({ file: F, item: `${P}.${kindName}.label.align`, message: 'the label alignment must be an object with a value and from' });
+        else {
+          for (const key of Object.keys(la)) if (!['value', 'from', 'measure'].includes(key)) issues.push({ file: F, item: `${P}.${kindName}.label.align.${key}`, message: `the name "${key}" is not in the schema` });
+          if (!['left', 'center', 'right'].includes(String(la.value))) issues.push({ file: F, item: `${P}.${kindName}.label.align`, message: 'the label alignment must be left, center or right' });
+          if (!FRAME_FROM.includes(String(la.from))) issues.push({ file: F, item: `${P}.${kindName}.label.align`, message: 'the label alignment must say where it came from' });
+        }
+      }
+    }
+    // The label above the cover title: colour, capitals and tracking; and the shaded cover panel.
+    const lab = (k as unknown as { labelAbove?: Record<string, unknown> }).labelAbove;
+    if (lab !== undefined) {
+      const item = `${P}.${kindName}.labelAbove`;
+      if (!lab || typeof lab !== 'object' || Array.isArray(lab)) issues.push({ file: F, item, message: 'the label above title must be an object' });
+      else {
+        for (const key of Object.keys(lab)) if (!['color', 'caps', 'tracking'].includes(key)) issues.push({ file: F, item: `${item}.${key}`, message: `the name "${key}" is not in the schema` });
+        const col = lab.color as { value?: unknown; from?: unknown } | undefined;
+        if (!checkValueFrom(`${item}.color`, col, issues, VALUE_KEYS)) { /* reported */ }
+        else {
+          if (typeof col.value !== 'string' || (!(col.value in colors) && !isHexColour(col.value))) issues.push({ file: F, item: `${item}.color`, message: 'the colour is not a hex colour or a name in material' });
+          if (!FRAME_FROM.includes(String(col.from))) issues.push({ file: F, item: `${item}.color`, message: 'the colour must say where it came from' });
+        }
+        const caps = lab.caps as { value?: unknown; from?: unknown } | undefined;
+        if (!checkValueFrom(`${item}.caps`, caps, issues, VALUE_KEYS)) { /* reported */ }
+        else {
+          if (typeof caps.value !== 'boolean') issues.push({ file: F, item: `${item}.caps`, message: 'the capitals must be true or false' });
+          if (!FRAME_FROM.includes(String(caps.from))) issues.push({ file: F, item: `${item}.caps`, message: 'the capitals must say where they came from' });
+        }
+        const trk = lab.tracking as { value?: unknown; from?: unknown } | undefined;
+        if (!checkValueFrom(`${item}.tracking`, trk, issues, VALUE_KEYS)) { /* reported */ }
+        else {
+          if (!isLengthValue(trk.value)) issues.push({ file: F, item: `${item}.tracking`, message: 'the tracking must be a CSS length' });
+          if (!FRAME_FROM.includes(String(trk.from))) issues.push({ file: F, item: `${item}.tracking`, message: 'the tracking must say where it came from' });
+        }
+      }
+    }
+    const pan = (k as unknown as { panel?: Record<string, unknown> }).panel;
+    if (pan !== undefined) {
+      const item = `${P}.${kindName}.panel`;
+      if (!pan || typeof pan !== 'object' || Array.isArray(pan)) issues.push({ file: F, item, message: 'the panel must be an object' });
+      else {
+        for (const key of Object.keys(pan)) if (!['box', 'fill', 'label', 'value'].includes(key)) issues.push({ file: F, item: `${item}.${key}`, message: `the name "${key}" is not in the schema` });
+        const bx = pan.box as { box?: unknown; from?: unknown } | undefined;
+        if (!bx || typeof bx !== 'object' || !checkBox(`${item}.box`, bx.box, issues)) issues.push({ file: F, item: `${item}.box`, message: 'the panel box is missing' });
+        else if (!FRAME_FROM.includes(String(bx.from))) issues.push({ file: F, item: `${item}.box`, message: 'the panel box must say where it came from' });
+        for (const key of ['fill', 'label', 'value'] as const) {
+          const v = pan[key] as { value?: unknown; from?: unknown } | undefined;
+          if (!checkValueFrom(`${item}.${key}`, v, issues, VALUE_KEYS)) continue;
+          if (typeof v.value !== 'string' || (!(v.value in colors) && !isHexColour(v.value))) issues.push({ file: F, item: `${item}.${key}`, message: 'the colour is not a hex colour or a name in material' });
+          if (!FRAME_FROM.includes(String(v.from))) issues.push({ file: F, item: `${item}.${key}`, message: 'the colour must say where it came from' });
+        }
+      }
+    }
     if (k.pageStyle !== undefined) {
       const ps = k.pageStyle as unknown as Record<string, { value?: unknown } | undefined>;
       if (!ps || typeof ps !== 'object') issues.push({ file: F, item: `${P}.${kindName}.pageStyle`, message: 'pageStyle must be an object' });
@@ -630,19 +711,81 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
     }
     (k.logos ?? []).forEach((b, i) => checkBox(`${P}.${kindName}.logos.${i}`, b.box, issues));
     (k.shapes ?? []).forEach((s, i) => {
-      checkShapeBox(`${P}.${kindName}.shapes.${i}`, s.rect?.box, issues);
+      const item = `${P}.${kindName}.shapes.${i}`;
+      if (!s || typeof s !== 'object' || Array.isArray(s)) { issues.push({ file: F, item, message: 'a shape must be an object with a rect and a fill' }); return; }
+      for (const key of Object.keys(s)) if (!['rect', 'fill', 'radius', 'ellipse', 'arc'].includes(key)) issues.push({ file: F, item: `${item}.${key}`, message: `the name "${key}" is not in the schema` });
+      const rect = s.rect as { box?: unknown; from?: unknown } | undefined;
+      if (!rect || typeof rect !== 'object' || !checkShapeBox(`${item}.rect`, rect.box, issues)) { /* reported */ }
+      else if (!FRAME_FROM.includes(String(rect.from))) issues.push({ file: F, item: `${item}.rect`, message: 'the shape rect must say where it came from' });
       const fill = s.fill?.value;
-      if (!fill || (!(fill in colors) && !isHexColour(String(fill)))) issues.push({ file: F, item: `${P}.${kindName}.shapes.${i}.fill`, message: 'the colour is not a hex colour or a name in material' });
-      if (s.radius && !isLengthValue(s.radius.value) && !(CORNER_NAMES as readonly string[]).includes(s.radius.value)) issues.push({ file: F, item: `${P}.${kindName}.shapes.${i}.radius`, message: 'the radius is not a corner name or a CSS length' });
+      if (!s.fill || typeof s.fill !== 'object' || typeof fill !== 'string' || (!(fill in colors) && !isHexColour(fill))) issues.push({ file: F, item: `${item}.fill`, message: 'the colour is not a hex colour or a name in material' });
+      else if (!FRAME_FROM.includes(String((s.fill as { from?: unknown }).from))) issues.push({ file: F, item: `${item}.fill`, message: 'the fill must say where it came from' });
+      const rad = s.radius as { value?: unknown; from?: unknown } | undefined;
+      if (rad !== undefined) {
+        if (!checkValueFrom(`${item}.radius`, rad, issues, VALUE_KEYS)) { /* reported */ }
+        else {
+          if (!isLengthValue(rad.value) && !(CORNER_NAMES as readonly string[]).includes(String(rad.value))) issues.push({ file: F, item: `${item}.radius`, message: 'the radius is not a corner name or a CSS length' });
+          if (!FRAME_FROM.includes(String(rad.from))) issues.push({ file: F, item: `${item}.radius`, message: 'the radius must say where it came from' });
+        }
+      }
+      const ell = s.ellipse as { value?: unknown; from?: unknown } | undefined;
+      if (ell !== undefined) {
+        if (!checkValueFrom(`${item}.ellipse`, ell, issues, VALUE_KEYS)) { /* reported */ }
+        else {
+          if (typeof ell.value !== 'boolean') issues.push({ file: F, item: `${item}.ellipse`, message: 'the ellipse flag must be true or false' });
+          if (!FRAME_FROM.includes(String(ell.from))) issues.push({ file: F, item: `${item}.ellipse`, message: 'the ellipse must say where it came from' });
+        }
+      }
+      const arc = s.arc as Record<string, unknown> | undefined;
+      if (arc !== undefined) {
+        const ai = `${item}.arc`;
+        if (!arc || typeof arc !== 'object' || Array.isArray(arc)) issues.push({ file: F, item: ai, message: 'the arc must be an object with from, to and weight' });
+        else {
+          for (const key of Object.keys(arc)) if (!['from', 'to', 'weight', 'round'].includes(key)) issues.push({ file: F, item: `${ai}.${key}`, message: `the name "${key}" is not in the schema` });
+          for (const [key, min, max] of [['from', -36000, 36000], ['to', -36000, 36000], ['weight', 0, 200]] as const) {
+            const v = arc[key] as { value?: unknown; from?: unknown } | undefined;
+            if (!checkValueFrom(`${ai}.${key}`, v, issues, VALUE_KEYS)) continue;
+            if (typeof v.value !== 'number' || !Number.isFinite(v.value) || v.value < min || v.value > max) issues.push({ file: F, item: `${ai}.${key}`, message: `the arc ${key} must be a finite number from ${min} to ${max}` });
+            if (!FRAME_FROM.includes(String(v.from))) issues.push({ file: F, item: `${ai}.${key}`, message: `the arc ${key} must say where it came from` });
+          }
+          const rnd = arc.round as { value?: unknown; from?: unknown } | undefined;
+          if (rnd !== undefined) {
+            if (!checkValueFrom(`${ai}.round`, rnd, issues, VALUE_KEYS)) { /* reported */ }
+            else {
+              if (typeof rnd.value !== 'boolean') issues.push({ file: F, item: `${ai}.round`, message: 'the arc round flag must be true or false' });
+              if (!FRAME_FROM.includes(String(rnd.from))) issues.push({ file: F, item: `${ai}.round`, message: 'the arc round flag must say where it came from' });
+            }
+          }
+        }
+      }
     });
     (k.fixed ?? []).forEach((item, i) => {
-      checkBox(`${P}.${kindName}.fixed.${i}`, item.box?.box, issues);
-      if (!item.text || typeof item.text !== 'object' || typeof (item.text as { value?: unknown }).value !== 'string') issues.push({ file: F, item: `${P}.${kindName}.fixed.${i}.text`, message: 'the fixed text must be a value with a string' });
+      const fi = `${P}.${kindName}.fixed.${i}`;
+      if (!item || typeof item !== 'object') { issues.push({ file: F, item: fi, message: 'a fixed item must be an object' }); return; }
+      for (const key of Object.keys(item)) if (!['box', 'text', 'color'].includes(key)) issues.push({ file: F, item: `${fi}.${key}`, message: `the name "${key}" is not in the schema` });
+      checkBox(fi, item.box?.box, issues);
+      if (!(item.box as { from?: unknown } | undefined) || !FRAME_FROM.includes(String((item.box as { from?: unknown }).from))) issues.push({ file: F, item: `${fi}.box`, message: 'the fixed box must say where it came from' });
+      if (!item.text || typeof item.text !== 'object' || typeof (item.text as { value?: unknown }).value !== 'string') issues.push({ file: F, item: `${fi}.text`, message: 'the fixed text must be a value with a string' });
+      else if (!FRAME_FROM.includes(String((item.text as { from?: unknown }).from))) issues.push({ file: F, item: `${fi}.text`, message: 'the fixed text must say where it came from' });
       const fc = item.color?.value;
-      if (item.color !== undefined && (typeof fc !== 'string' || (!(fc in colors) && !isHexColour(fc)))) issues.push({ file: F, item: `${P}.${kindName}.fixed.${i}.color`, message: 'the colour is not a hex colour or a name in material' });
+      if (item.color !== undefined && (typeof fc !== 'string' || (!(fc in colors) && !isHexColour(fc)))) issues.push({ file: F, item: `${fi}.color`, message: 'the colour is not a hex colour or a name in material' });
+      else if (item.color !== undefined && !FRAME_FROM.includes(String((item.color as { from?: unknown }).from))) issues.push({ file: F, item: `${fi}.color`, message: 'the colour must say where it came from' });
     });
     (k.pictures ?? []).forEach((p, i) => {
-      checkBox(`${P}.${kindName}.pictures.${i}`, p.box?.box, issues);
+      const pi = `${P}.${kindName}.pictures.${i}`;
+      if (!p || typeof p !== 'object') { issues.push({ file: F, item: pi, message: 'a picture must be an object' }); return; }
+      for (const key of Object.keys(p)) if (!['file', 'box', 'fit'].includes(key)) issues.push({ file: F, item: `${pi}.${key}`, message: `the name "${key}" is not in the schema` });
+      checkBox(pi, p.box?.box, issues);
+      if (!(p.box as { from?: unknown } | undefined) || !FRAME_FROM.includes(String((p.box as { from?: unknown }).from))) issues.push({ file: F, item: `${pi}.box`, message: 'the picture box must say where it came from' });
+      if (!p.file || typeof p.file !== 'object' || typeof (p.file as { value?: unknown }).value !== 'string') issues.push({ file: F, item: `${pi}.file`, message: 'the picture file must be a value with a string' });
+      const fit = p.fit as { value?: unknown; from?: unknown } | undefined;
+      if (fit !== undefined) {
+        if (!checkValueFrom(`${pi}.fit`, fit, issues, VALUE_KEYS)) { /* reported */ }
+        else {
+          if (!['cover', 'contain'].includes(String(fit.value))) issues.push({ file: F, item: `${pi}.fit`, message: 'the picture fit must be cover or contain' });
+          if (!FRAME_FROM.includes(String(fit.from))) issues.push({ file: F, item: `${pi}.fit`, message: 'the picture fit must say where it came from' });
+        }
+      }
       const f = inside(raw.dir, p.file?.value);
       if (!p.file?.value || !f || !existsFile(f)) issues.push({ file: F, item: `${P}.${kindName}.pictures.${i}`, message: `the picture ${p.file?.value ?? '(none)'} does not exist inside the look folder` });
       else {

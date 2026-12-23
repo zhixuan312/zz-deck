@@ -288,4 +288,3 @@ p{text-wrap:pretty}
 .option>div{display:grid;gap:6px;align-content:start;padding:18px 0;border-top:1.5px solid var(--rule)}
 .option>div p:last-child{font-size:var(--t3);line-height:1.35}
 .option.on{background:var(--key-ground);color:var(--key-ink);box-shadow:none;--sub:var(--key-ink);--rule:var(--key-rule);--em:var(--key-em)}
-

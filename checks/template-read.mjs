@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import zlib from 'node:zlib';
 import { applyAgentPass } from './agent-pass.mjs';
+import { readZip } from '../packages/deck/dist/template/zip.js';
 
 const ROOT = process.cwd();
 const CLI = path.join(ROOT, 'packages/deck/dist/cli.js');
@@ -210,7 +212,22 @@ for (const dir of dirs) {
     const closingM = /closing page (?:from the ([^;.]+) layout|derived from the cover)/i.exec(factsText);
     if (closingM) {
       check(Boolean(look.frame?.kinds?.closing), 'closing page kind is present', JSON.stringify(Object.keys(look.frame?.kinds ?? {})));
-      if (/derived from the cover/i.test(closingM[0])) check(/note closing: .*cover's frame without its facts, label and chapter line/.test(out), 'derived closing says so in a note', out.split('\n').filter((l) => /closing/.test(l)).join(' | '));
+      if (/derived from the cover/i.test(closingM[0])) {
+        check(/note closing: .*cover's frame without its facts and chapter line/.test(out), 'derived closing says so in a note', out.split('\n').filter((l) => /closing/.test(l)).join(' | '));
+        const cc = look.frame.kinds.closing, cv = look.frame.kinds.cover;
+        check(cc.label.text.value === cv.label.text.value && cc.label.text.value.trim().length > 0, 'derived closing keeps the cover footer words', JSON.stringify([cv.label.text.value, cc.label.text.value]));
+        check(!cc.panel && !cc.labelAbove, 'derived closing leaves out the cover panel and label above the title');
+        check(cc.shapes.some((sh) => sh.rect.measure?.kind === 'word-rule' || sh.rect.measure?.kind === 'edge'), 'derived closing keeps the cover rule or bar', JSON.stringify(cc.shapes.map((sh) => sh.rect.measure?.kind)));
+      }
+    }
+    // Words of a page's body never become frame: only a tagline beside their logo stays as a text shape.
+    if (id === 'hadrevin') check(!(look.frame.kinds.closing?.fixed ?? []).some((f) => /Questions/i.test(f.text.value)), 'Hadrevin closing body words are not carried into the look', JSON.stringify(look.frame.kinds.closing?.fixed));
+    if (id === 'brimmel') check((look.frame.kinds.cover?.fixed ?? []).some((f) => /Oat drinks for the whole table/.test(f.text.value)), 'Brimmel tagline beside the logo stays as frame', JSON.stringify(look.frame.kinds.cover?.fixed));
+    const coverFooterM = /cover footer words: (their read colour|none read, our footer takes the cover text colour) #([0-9A-Fa-f]{6})/i.exec(factsText);
+    if (coverFooterM) {
+      const cp = look.material.textPairs.cover;
+      const theirs = coverFooterM[1].toLowerCase().startsWith('their');
+      check(theirs ? (cp.footer.color.from !== 'ours' && colHex(cp.footer.color.value) === '#' + coverFooterM[2].toUpperCase() && colHex(cp.footer.ground.value) !== '') : (cp.footer.color.from === 'ours' && colHex(cp.title.color.value) === '#' + coverFooterM[2].toUpperCase()), `cover footer colour rule (${theirs ? 'keeps their read colour' : 'takes the cover text colour'})`, JSON.stringify(cp));
     }
     if (id === 'brimmel') {
       check(look.frame.kinds.content.title.align?.value === 'center' && look.frame.kinds.section.title.align?.value === 'left' && look.frame.kinds.cover.title.align?.value === 'left', 'Brimmel reads title alignment per page kind (content centre, section and cover left)', JSON.stringify(KINDS.map((k) => [k, look.frame.kinds[k].title.align?.value])));
@@ -268,8 +285,8 @@ for (const dir of dirs) {
         applyAgentPass(wc, { companyDir: dir, actualFonts: true });
         const wl = JSON.parse(fs.readFileSync(path.join(wc, 'look.json'), 'utf8'));
         const wx = (forFace) => wl.material.faces.find((f) => f.standsFor?.value === forFace);
-        check(wx('Tiempos Headline')?.family.value === 'Source Serif 4' && wx('Tiempos Headline')?.standIn.value === true && wx('Söhne')?.family.value === 'Sora' && wx('Söhne')?.standIn.value === true && wx('Söhne Mono')?.family.value === 'JetBrains Mono', 'Wrenholt serif title and sans body are named as stand-ins of their class', JSON.stringify(wl.material.faces.map((f) => [f.family.value, f.standsFor?.value, f.standIn.value])));
-        check(wl.material.stacks.display.value.startsWith('"Source Serif 4"') && wl.material.stacks.sans.value.startsWith('Sora,') && wl.material.stacks.figure.value.startsWith('"Source Serif 4"') && wl.material.stacks.doc.value.startsWith('Sora,'), 'Wrenholt stacks name the serif and sans stand-ins', JSON.stringify({ display: wl.material.stacks.display.value, sans: wl.material.stacks.sans.value }));
+        check(wx('Tiempos Headline')?.family.value === 'Bone Serif' && wx('Tiempos Headline')?.standIn.value === true && wx('Söhne')?.family.value === 'Sora' && wx('Söhne')?.standIn.value === true && wx('Söhne Mono')?.family.value === 'JetBrains Mono', 'Wrenholt serif title and sans body are named as stand-ins of their class', JSON.stringify(wl.material.faces.map((f) => [f.family.value, f.standsFor?.value, f.standIn.value])));
+        check(wl.material.stacks.display.value.startsWith('"Bone Serif"') && wl.material.stacks.sans.value.startsWith('Sora,') && wl.material.stacks.figure.value.startsWith('"Bone Serif"') && wl.material.stacks.doc.value.startsWith('Sora,'), 'Wrenholt stacks name the serif and sans stand-ins', JSON.stringify({ display: wl.material.stacks.display.value, sans: wl.material.stacks.sans.value }));
         const wcc = spawnSync(process.execPath, [CLI, 'template', 'check', wc], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
         check(wcc.status === 0 && /passes check/.test(wcc.stdout || ''), 'Wrenholt look with stand-ins passes template check', (wcc.stdout || wcc.stderr || '').trim().split('\n').slice(0, 2).join(' | '));
         const body = look.frame.kinds.content.body;
@@ -356,11 +373,11 @@ for (const dir of dirs) {
           check(new RegExp(`^Stand-in: ${their} -> ${drawn};.*--font "${their.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}=<file>@<weight>"`, 'm').test(out), `read prints the stand-in line and --font for ${their}`);
         };
         expectStand('Space Grotesk', 'Sora', 'sans', 'sora-variable.woff2');
-        expectStand('Source Serif 4', 'Source Serif 4', 'serif', 'source-serif-4-latin.woff2');
+        expectStand('Source Serif 4', 'Bone Serif', 'serif', 'bone-serif-latin.woff2');
         expectStand('JetBrains Mono', 'JetBrains Mono', 'mono', 'jetbrains-mono-latin.woff2');
         const fontFiles = fs.existsSync(path.join(a, 'fonts')) ? fs.readdirSync(path.join(a, 'fonts')).filter((f) => /\.(woff2?|ttf|otf)$/i.test(f)).sort() : [];
-        check(fontFiles.join(',') === 'jetbrains-mono-latin.woff2,sora-variable.woff2,source-serif-4-latin.woff2', 'a PDF look receives only the stand-in files its faces use', fontFiles.join(','));
-        check(look.material.stacks.display.value.includes('Sora') && look.material.stacks.sans.value.includes('Source Serif 4') && look.material.stacks.figure.value.includes('JetBrains Mono') && look.material.parts.label.face.value === 'mono', 'PDF stacks and label face follow the measured faces', JSON.stringify({ display: look.material.stacks.display.value, sans: look.material.stacks.sans.value, figure: look.material.stacks.figure.value, label: look.material.parts.label.face.value }));
+        check(fontFiles.join(',') === 'bone-serif-latin.woff2,jetbrains-mono-latin.woff2,sora-variable.woff2', 'a PDF look receives only the stand-in files its faces use', fontFiles.join(','));
+        check(look.material.stacks.display.value.includes('Sora') && look.material.stacks.sans.value.includes('Bone Serif') && look.material.stacks.figure.value.includes('JetBrains Mono') && look.material.parts.label.face.value === 'mono', 'PDF stacks and label face follow the measured faces', JSON.stringify({ display: look.material.stacks.display.value, sans: look.material.stacks.sans.value, figure: look.material.stacks.figure.value, label: look.material.parts.label.face.value }));
         // The company's own files replace the stand-ins: Space Grotesk titles, Source Serif 4 body, JetBrains Mono labels.
         const c = path.join(tmp, 'company');
         fs.cpSync(a, c, { recursive: true });
@@ -428,7 +445,7 @@ if (fs.existsSync(logoPdf) && fs.existsSync(path.join(logoDir, 'facts.md'))) {
       check(light?.from === 'given' && dark?.from === 'given', 'given logo files are recorded with from: given');
       check(light?.value?.kind === 'img' && dark?.value?.kind === 'img' && fs.existsSync(path.join(a, light.value.file)), 'given logo is copied into the look folder');
       check(Boolean(light?.value?.file) && fs.readFileSync(path.join(a, light.value.file)).equals(fs.readFileSync(logoFile)), 'given logo bytes are copied unchanged');
-      for (const kindName of KINDS) {
+      for (const kindName of [...KINDS, 'closing']) {
         const k = look.frame.kinds[kindName];
         if (kindName === 'content') check(k.logos?.length === 1 && k.logos[0].box?.[0] + k.logos[0].box[2] === k.body.box[0] + k.body.box[2] && k.logos[0].box?.[1] === k.title.box[1], 'given logo sits at the right end of the title line on content');
         else check(k.logos?.length === 1 && k.logos[0].box?.[0] === k.body.box[0], `given logo has a slot at the frame left edge on ${kindName}`);
@@ -467,6 +484,63 @@ if (fs.existsSync(logoPdf) && fs.existsSync(path.join(logoDir, 'facts.md'))) {
         && fs.readFileSync(path.join(a, dark.value.file)).equals(fs.readFileSync(path.join(logoDir, 'logo-light.svg'))));
       console.log(`${twoOk ? '  match' : '  MISMATCH'} --logo given twice keeps both variants in the look`);
       if (twoOk) totalMatch++; else totalMismatch++;
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  }
+}
+// A layout renamed "Agenda" is not a closing layout (whole words only); the closing page stays the last slide's Goodbye layout.
+function writeZip(entries) {
+  const parts = [], central = [];
+  let offset = 0;
+  for (const [name, data] of entries) {
+    const nm = Buffer.from(name, 'utf8');
+    const crc = zlib.crc32(data) >>> 0;
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0, 6); local.writeUInt16LE(0, 8);
+    local.writeUInt16LE(0, 10); local.writeUInt16LE(0, 12); local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nm.length, 26); local.writeUInt16LE(0, 28);
+    parts.push(local, nm, data);
+    const cen = Buffer.alloc(46);
+    cen.writeUInt32LE(0x02014b50, 0); cen.writeUInt16LE(20, 4); cen.writeUInt16LE(20, 6); cen.writeUInt16LE(0, 8); cen.writeUInt16LE(0, 10);
+    cen.writeUInt16LE(0, 12); cen.writeUInt16LE(0, 14); cen.writeUInt32LE(crc, 16);
+    cen.writeUInt32LE(data.length, 20); cen.writeUInt32LE(data.length, 24);
+    cen.writeUInt16LE(nm.length, 28); cen.writeUInt16LE(0, 30); cen.writeUInt16LE(0, 32); cen.writeUInt16LE(0, 34);
+    cen.writeUInt16LE(0, 36); cen.writeUInt32LE(0, 38); cen.writeUInt32LE(offset, 42);
+    central.push(cen, nm);
+    offset += 30 + nm.length + data.length;
+  }
+  const cd = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(0, 4); end.writeUInt16LE(0, 6);
+  end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16); end.writeUInt16LE(0, 20);
+  return Buffer.concat([...parts, cd, end]);
+}
+{
+  const brimmelPptx = path.join(SAMPLES, 'brimmel', 'brimmel-template.pptx');
+  if (fs.existsSync(brimmelPptx)) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-read-agenda-'));
+    try {
+      const { entries, names } = readZip(fs.readFileSync(brimmelPptx));
+      const list = names.map((n) => {
+        let data = entries.get(n);
+        if (/^ppt\/slideLayouts\/slideLayout\d+\.xml$/.test(n)) {
+          const text = data.toString('utf8');
+          if (/name="Two up"/.test(text)) data = Buffer.from(text.replace(/name="Two up"/, 'name="Agenda"'), 'utf8');
+        }
+        return [n, data];
+      });
+      const pptx = path.join(tmp, 'agenda.pptx');
+      fs.writeFileSync(pptx, writeZip(list));
+      const outDir = path.join(tmp, 'look');
+      const r = spawnSync(process.execPath, [CLI, 'template', 'read', pptx, '--out', outDir], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      const look = r.status === 0 ? JSON.parse(fs.readFileSync(path.join(outDir, 'look.json'), 'utf8')) : null;
+      const cl = look?.frame?.kinds?.closing;
+      const ok = Boolean(look && cl && cl.ground?.value === 'accent' && (cl.shapes ?? []).length === 3 && !/Closing page from Agenda/i.test(r.stdout || ''));
+      console.log(`${ok ? '  match' : '  MISMATCH'} an Agenda layout is not read as a closing page (whole words only; the closing page stays Goodbye)`);
+      if (ok) totalMatch++; else totalMismatch++;
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
