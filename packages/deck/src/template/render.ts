@@ -370,21 +370,30 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
         const c = colour(shape.fill.value), wt = Number(cssPositiveNumber(shape.arc.weight.value));
         const mask = `radial-gradient(farthest-side,transparent calc(100% - ${cssPositiveNumber(wt)}px),#000 calc(100% - ${cssPositiveNumber(wt)}px))`;
         rules.push(`${sel} .tpl-shape-${kindName}-${i}{${boxCss(shape.rect.box)};background:conic-gradient(from 0deg,transparent 0deg ${s}deg,${c} ${s}deg ${e}deg,transparent ${e}deg 360deg);border-radius:50%;-webkit-mask:${mask};mask:${mask}}`);
+        // Paper breaks a border-radius at the page edge; the same shape as a clip path keeps its arc in print.
+        rules.push(`@media print{${sel} .tpl-shape-${kindName}-${i}{clip-path:ellipse(50% 50% at 50% 50%)}}`);
         if (shape.arc.round !== undefined && cssBoolean(shape.arc.round.value) === 'true') {
           const pt = (deg: number): [number, number] => [(w / 2) + Math.cos(deg * Math.PI / 180) * (w / 2), (h / 2) + Math.sin(deg * Math.PI / 180) * (h / 2)];
           for (const [j, deg] of [[0, a1], [1, a2]] as const) {
             const [x, y] = pt(deg);
             rules.push(`${sel} .tpl-shape-${kindName}-${i}::${j === 0 ? 'before' : 'after'}{content:"";position:absolute;left:${cssPx(x - wt / 2)};top:${cssPx(y - wt / 2)};width:${cssPx(wt)};height:${cssPx(wt)};border-radius:50%;background:${c}}`);
+            rules.push(`@media print{${sel} .tpl-shape-${kindName}-${i}::${j === 0 ? 'before' : 'after'}{clip-path:circle(50%)}}`);
           }
         }
         return;
       }
-      const radius = shape.ellipse?.value ? 'border-radius:50%;' : shape.radius
-        ? (isLengthValue(shape.radius.value) ? `border-radius:${cssLength(shape.radius.value)};`
-          : (CORNER_NAMES as readonly string[]).includes(shape.radius.value) ? `border-radius:var(--corner-${cssCustomName(shape.radius.value)});`
+      const radiusSpec = shape.ellipse?.value ? '50%' : shape.radius
+        ? (isLengthValue(shape.radius.value) ? cssLength(shape.radius.value)
+          : (CORNER_NAMES as readonly string[]).includes(shape.radius.value) ? `var(--corner-${cssCustomName(shape.radius.value)})`
             : (() => { throw new Error('A shape radius is not a length or a corner name.'); })())
         : '';
+      const radius = radiusSpec ? `border-radius:${radiusSpec};` : '';
       rules.push(`${sel} .tpl-shape-${kindName}-${i}{${boxCss(shape.rect.box)};background:${colour(shape.fill.value)};${radius}}`);
+      // A shape that runs past the slide edge is cut by that edge in print and otherwise as on the screen.
+      if (radiusSpec) {
+        const clip = shape.ellipse?.value ? 'ellipse(50% 50% at 50% 50%)' : `inset(0 round ${radiusSpec})`;
+        rules.push(`@media print{${sel} .tpl-shape-${kindName}-${i}{clip-path:${clip}}}`);
+      }
     });
     k.pictures.forEach((pic, i) => {
       const fit = pic.fit?.value ?? 'cover';

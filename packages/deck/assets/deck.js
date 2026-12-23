@@ -1039,21 +1039,42 @@ fit();mark(Math.max(0,hashIndex()),false);
 // A learned look's frame has fixed boxes: our titles, subtitles and section openers step down our own type scale to fit them.
 const tplLayout=JSON.parse($('#zz-template-layout')?.textContent||'null');
 // Each part of a chapter row is at least as wide as its name plus 12 px; the rest of the line is shared by the slides.
-// When the names do not fit together even so, the whole row is left out: a line without a name is never drawn.
+// Every name is measured in the bold cut it has when it is the current one. The row is kept or left out once for the
+// whole deck, on the cover and every section page alike; a line without a name is never drawn.
+let talkFitChoice=null;
 function fitTalkRows(){
-  for(const line of $$('.talk',stage)){
-    if(line.dataset.tplRow)continue;
+  if(talkFitChoice)return;
+  // A look with no chapter slot on the section pages still leaves hidden row markup there; only drawn rows take part.
+  const lines=$$('.talk',stage).filter(line=>getComputedStyle(line).display!=='none'&&line.clientWidth>0);
+  if(!lines.length)return;
+  const rows=[];
+  let allFit=true;
+  for(const line of lines){
     const spans=$$(':scope>span',line),slide=line.closest('.slide');
     const scale=slide?(slide.getBoundingClientRect().width||1440)/1440:1;
     const gap=parseFloat(getComputedStyle(line).columnGap)||0,widths=[];
     let need=gap*Math.max(0,spans.length-1);
-    for(const sp of spans){const b=$('b',sp),r=document.createRange();r.selectNodeContents(b);const w=r.getBoundingClientRect().width/(scale||1);widths.push(w);need+=w+12}
+    for(const sp of spans){
+      const b=$('b',sp),old=b.style.fontWeight,r=document.createRange();
+      b.style.fontWeight='600';r.selectNodeContents(b);
+      const w=r.getBoundingClientRect().width/(scale||1);
+      if(old)b.style.fontWeight=old;else b.style.removeProperty('font-weight');
+      widths.push(w);need+=w+12;
+    }
     const lineW=line.clientWidth||parseFloat(getComputedStyle(line).width)||0;
-    const fits=need<=lineW+0.5;
-    if(!fits){line.remove();continue}
+    if(need>lineW+0.5)allFit=false;
+    rows.push({line,spans,widths});
+  }
+  if(!allFit){
+    for(const {line} of rows)line.remove();
+    talkFitChoice='none';
+    return;
+  }
+  for(const {line,spans,widths} of rows){
     spans.forEach((sp,i)=>{sp.style.minWidth=(widths[i]+12).toFixed(2)+'px'});
     line.dataset.tplRow='fit';
   }
+  talkFitChoice='fit';
 }
 // The block's facts stand side by side in equal columns when each fits its column on one line; otherwise they stand under one another.
 function layoutFacts(){

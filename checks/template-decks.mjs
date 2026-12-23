@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import zlib from 'node:zlib';
 import { applyAgentPass } from './agent-pass.mjs';
 import * as pw from '@playwright/test';
 import { logoMinContrast } from '../packages/deck/dist/template/media.js';
@@ -1258,7 +1259,7 @@ async function sectionPrintProof() {
     await page.goto('file://' + path.resolve(longDeck) + '?shot=2');
     await page.evaluate(() => window.deck?.ready);
     await page.waitForTimeout(250);
-    const talks = await page.evaluate(() => document.querySelectorAll('.talk').length);
+    const talks = await page.evaluate(() => [...document.querySelectorAll('.talk')].filter((l) => getComputedStyle(l).display !== 'none' && l.getBoundingClientRect().width > 0).length);
     ok(talks === 0, 'long chapter names leave no chapter row on the screen', String(talks));
     for (const how of ['fresh', 'open']) {
       const pdf = path.join(tmp, `long-${how}.pdf`);
@@ -1278,8 +1279,130 @@ async function sectionPrintProof() {
   if (fail.length) failures.push('section print proof');
 }
 await sectionPrintProof();
+// A shape, picture or logo past a slide edge is cut by that edge in print as on screen: compare every page of the agreed
+// sample through every look and ours, in both languages, screen beside fresh PDF, masking the letters' own edges.
+function decodePng(buf) {
+  if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error('not a PNG');
+  let pos = 8, w = 0, h = 0, depth = 0, ct = 0; const idat = [];
+  while (pos < buf.length) {
+    const len = buf.readUInt32BE(pos), type = buf.toString('ascii', pos + 4, pos + 8), data = buf.subarray(pos + 8, pos + 8 + len);
+    pos += 12 + len;
+    if (type === 'IHDR') { w = data.readUInt32BE(0); h = data.readUInt32BE(4); depth = data[8]; ct = data[9]; }
+    else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') break;
+  }
+  if (depth !== 8 || ![2, 6, 0].includes(ct)) throw new Error(`unsupported PNG ${depth}/${ct}`);
+  const bpp = ct === 2 ? 3 : ct === 6 ? 4 : 1, stride = w * bpp;
+  const raw = zlib.inflateSync(Buffer.concat(idat)), out = Buffer.alloc(stride * h);
+  let p = 0, prev = Buffer.alloc(stride);
+  for (let y = 0; y < h; y++) {
+    const f = raw[p++]; const line = Buffer.from(raw.subarray(p, p + stride)); p += stride;
+    if (f === 1) for (let x = bpp; x < stride; x++) line[x] = (line[x] + line[x - bpp]) & 255;
+    else if (f === 2) for (let x = 0; x < stride; x++) line[x] = (line[x] + prev[x]) & 255;
+    else if (f === 3) for (let x = 0; x < stride; x++) line[x] = (line[x] + (((x >= bpp ? line[x - bpp] : 0) + prev[x]) >> 1)) & 255;
+    else if (f === 4) for (let x = 0; x < stride; x++) { const a = x >= bpp ? line[x - bpp] : 0, b = prev[x], c = x >= bpp ? prev[x - bpp] : 0; const pa = Math.abs(b - c), pb = Math.abs(a - c), pc = Math.abs(a + b - 2 * c); line[x] = (line[x] + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255; }
+    line.copy(out, y * stride); prev = line;
+  }
+  return { w, h, bpp, data: out };
+}
+function maskedDiff(a, b, rects) {
+  const W = Math.min(a.w, b.w), H = Math.min(a.h, b.h), mask = new Uint8Array(W * H);
+  for (const [x, y, w, h] of rects) {
+    const x0 = Math.max(0, Math.floor(x - 4)), x1 = Math.min(W, Math.ceil(x + w + 4)), y0 = Math.max(0, Math.floor(y - 4)), y1 = Math.min(H, Math.ceil(y + h + 4));
+    for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) mask[yy * W + xx] = 1;
+  }
+  // Compare edges (luminance gradients) outside the letters' own boxes: a photo's colour shift keeps its edges,
+  // while a shape cut at the wrong edge moves or removes its outline.
+  const lum = (img) => {
+    const g = new Int32Array(W * H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = (y * img.w + x) * img.bpp;
+      const r = img.data[i], gg = img.bpp === 1 ? r : img.data[i + 1], bb = img.bpp === 1 ? r : img.data[i + 2];
+      g[y * W + x] = (r * 299 + gg * 587 + bb * 114) / 1000 | 0;
+    }
+    return g;
+  };
+  const edgesOf = (g) => {
+    const e = new Uint8Array(W * H);
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+      if (mask[y * W + x]) continue;
+      const k = y * W + x;
+      if (Math.abs(g[k + 1] - g[k - 1]) + Math.abs(g[k + W] - g[k - W]) > 16) e[k] = 1;
+    }
+    return e;
+  };
+  const ea = edgesOf(lum(a)), eb = edgesOf(lum(b));
+  const dilate = (e) => {
+    const d = new Uint8Array(W * H);
+    for (let y = 2; y < H - 2; y++) for (let x = 2; x < W - 2; x++) if (e[y * W + x]) {
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (dx * dx + dy * dy <= 4) d[(y + dy) * W + x + dx] = 1;
+    }
+    return d;
+  };
+  const da = dilate(ea), db = dilate(eb);
+  let na = 0, nb = 0, mis = 0;
+  for (let y = 2; y < H - 2; y += 2) for (let x = 2; x < W - 2; x += 2) {
+    const k = y * W + x;
+    if (ea[k]) { na++; if (!db[k]) mis++; }
+    if (eb[k]) { nb++; if (!da[k]) mis++; }
+  }
+  return { rate: mis / Math.max(1, na + nb), edges: na + nb, mis };
+}
+async function shapePrintProof() {
+  const tmp = path.join(OUT, 'figure-print');
+  if (!fs.existsSync(tmp)) return;
+  const browser = await pw.chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 810 } });
+  const fail = [];
+  let checks = 0;
+  const ok = (cond, label, extra) => { checks++; if (!cond) fail.push(label + (extra !== undefined ? ` (${extra})` : '')); };
+  const looks = [...lookInfos.map((i) => i.id), 'general'];
+  try {
+    for (const id of looks) {
+      for (const lang of ['en-US', 'zh-CN']) {
+        const deck = path.join(tmp, `${id}-${lang}.html`), pdf = path.join(tmp, `${id}-${lang}.pdf`);
+        if (!fs.existsSync(deck) || !fs.existsSync(pdf)) continue;
+        const prefix = path.join(tmp, `shape-${id}-${lang}`);
+        spawnSync('pdftoppm', ['-r', '96', '-png', pdf, prefix], { encoding: 'utf8' });
+        const pages = fs.readdirSync(tmp).filter((f) => f.startsWith(`shape-${id}-${lang}-`) && f.endsWith('.png')).sort();
+        await page.emulateMedia({ media: 'screen' });
+        await page.goto('file://' + path.resolve(deck) + '?shot=1');
+        await page.evaluate(() => window.deck?.ready);
+        await page.evaluate(() => document.fonts.ready);
+        await page.addStyleTag({ content: '*{transition:none!important}' });
+        await page.waitForTimeout(120);
+        const n = await page.evaluate(() => document.querySelectorAll('.slide').length);
+        ok(pages.length === n, `${id} ${lang} shape proof has one PDF page for each slide`, `${pages.length} vs ${n}`);
+        for (let i = 0; i < Math.min(n, pages.length); i++) {
+          await page.evaluate((k) => window.deck.show(k, false), i);
+          await page.waitForTimeout(70);
+          const shot = decodePng(await page.screenshot({ type: 'png' }));
+          const pdfImg = decodePng(fs.readFileSync(path.join(tmp, pages[i])));
+          const rects = await page.evaluate(() => {
+            const s = document.querySelector('.slide.active'), sr = s.getBoundingClientRect(), k = sr.width / 1440, out = [];
+            const w = document.createTreeWalker(s, NodeFilter.SHOW_TEXT); let node;
+            while ((node = w.nextNode())) {
+              if (!node.textContent.trim()) continue;
+              const pe = node.parentElement; if (!pe || pe.closest('script,style,.notes')) continue;
+              const cs = getComputedStyle(pe); if (cs.visibility === 'hidden' || cs.display === 'none') continue;
+              const r = document.createRange(); r.selectNodeContents(node);
+              for (const q of r.getClientRects()) if (q.width && q.height) out.push([(q.left - sr.left) / k, (q.top - sr.top) / k, q.width / k, q.height / k]);
+            }
+            return out;
+          });
+          const d = maskedDiff(shot, pdfImg, rects);
+          ok(d.rate <= 0.005, `${id} ${lang} page ${i + 1} printed as on screen beyond the edges of letters`, `${(d.rate * 100).toFixed(2)}% of edges differ (${d.mis} of ${d.edges})`);
+        }
+      }
+    }
+  } finally { await browser.close(); }
+  console.log('\nShape print proof: the printed page is the screen page beyond the edges of letters');
+  console.log(`shape print proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}`);
+  if (fail.length) failures.push('shape print proof');
+}
 await coverFactsProof();
 await figurePrintProof();
+await shapePrintProof();
 await chapterRowProof();
 console.log(`total: ${looks} looks, ${totalDecks} decks, ${totalPass} pass, ${totalFlagged} flagged, ${totalNotRun} not run`);
 process.exitCode = looks && failures.length === 0 ? 0 : 1;
