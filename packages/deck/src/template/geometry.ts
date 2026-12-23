@@ -1,10 +1,11 @@
 // Frame-aware geometry for a learned look: our parts stand in the frame's boxes, never on their text, logo or marks.
-import { cssColor, cssCustomName, cssPx } from './writers.ts';
-import { KIND_NAMES, type Box, type FrameJson, type FrameKind, type KindName, type MaterialJson, type ResolvedTemplate } from './types.ts';
+import { cssColor, cssCustomName, cssLength, cssPx } from './writers.ts';
+import { KIND_NAMES, ALL_KIND_NAMES, type Box, type FrameJson, type FrameKind, type KindName, type MaterialJson, type ResolvedTemplate } from './types.ts';
+import { mixHex } from './soft.ts';
 
 export interface FitSpec { left: number; top: number; width: number; maxH: number; maxLines: number; steps: number[] }
 export interface LedeFit { left: number; top: number; width: number; maxH: number; steps: number[] }
-export interface SlotSpec { left: number; top: number; width: number; height: number; color: string }
+export interface SlotSpec { left: number; top: number; width: number; height: number; color: string; ground?: string }
 export interface SectionFit { left: number; top: number; width: number; height: number; noSteps: number[]; hSteps: number[] }
 export interface RuntimeKind {
   titleFit: FitSpec | null;
@@ -112,10 +113,34 @@ function anyOverlap(r: Box, list: Box[], pad = 2): boolean {
 function insidePoint(x: number, y: number, b: Box): boolean {
   return x >= b[0] && x <= b[0] + b[2] && y >= b[1] && y <= b[1] + b[3];
 }
+// Words of ours keep 12 px or more from the edge of any frame shape they do not stand inside.
+function clearOfShapes(m: MaterialJson, k: FrameKind, ground: string, r: Box, inset = 12): boolean {
+  for (const sh of k.shapes) {
+    if (!shapeVisible(m, sh, ground)) continue;
+    const b = sh.rect.box;
+    const inside = r[0] >= b[0] && r[1] >= b[1] && r[0] + r[2] <= b[0] + b[2] && r[1] + r[3] <= b[1] + b[3];
+    if (inside) continue;
+    if (overlaps(r, b, -inset)) return false;
+  }
+  return true;
+}
+// A cover's chapter line is a tint of the cover's words into its ground at 40%, never a loud colour; the share rises only until it holds 1.5:1 on that ground.
+function coverTalkColour(m: MaterialJson, ground: string): string {
+  const words = hex6(resolveColour(m, m.textPairs.cover.title.color.value)) ?? hex6(resolveColour(m, m.textPairs.cover.body.color.value)) ?? '#000000';
+  const g = hex6(ground) ?? '#FFFFFF';
+  let share = 0.4;
+  let tint = mixHex(words, g, share);
+  while (contrastHex(tint, g) < 1.5 - 1e-9 && share < 0.95) {
+    share = Math.min(0.95, share + 0.05);
+    tint = mixHex(words, g, share);
+  }
+  return colourCss(tint);
+}
 function fillHex(m: MaterialJson, fill: string): string | null {
   return hex6(resolveColour(m, fill));
 }
 function shapeVisible(m: MaterialJson, shape: FrameKind['shapes'][number], groundHex: string): boolean {
+  if (shape.arc) return false;
   const f = fillHex(m, shape.fill.value);
   if (!f) return false;
   if (shape.fill.value === 'transparent' || /^#\w{6}00$/i.test(shape.fill.value)) return false;
@@ -126,6 +151,7 @@ function slotGround(m: MaterialJson, k: FrameKind, rect: Box): string {
   let ground = base;
   const cx = rect[0] + rect[2] / 2, cy = rect[1] + rect[3] / 2;
   for (const s of k.shapes) {
+    if (s.arc) continue;
     const b = s.rect.box;
     if (insidePoint(cx, cy, b) && s.fill.value !== 'transparent') {
       const f = fillHex(m, s.fill.value);
@@ -161,10 +187,10 @@ function hardObstacles(m: MaterialJson, k: FrameKind, ground: string, skip: { sh
 function findMeta(m: MaterialJson, k: FrameKind, ground: string, own: Box[]): SlotSpec | null {
   const [tx, ty, tw] = k.title.box;
   const w = tw, h = META_H;
-  const obs = [...hardObstacles(m, k, ground), ...own];
-  for (let y = Math.max(0, Math.floor(ty - 10 - h)); y >= 0; y -= 4) {
+  const obs = [...hardObstacles(m, k, ground, { shapes: true }), ...own];
+  for (let y = Math.max(0, Math.floor(ty - 14 - h)); y >= 0; y -= 4) {
     const r: Box = [tx, y, w, h];
-    if (!anyOverlap(r, obs)) {
+    if (!anyOverlap(r, obs) && clearOfShapes(m, k, ground, r, 12)) {
       const g = slotGround(m, k, r);
       return { left: tx, top: y, width: w, height: h, color: pairColour(m, 'cover', g).css };
     }
@@ -173,6 +199,7 @@ function findMeta(m: MaterialJson, k: FrameKind, ground: string, own: Box[]): Sl
 }
 function shapeCoversPoint(m: MaterialJson, k: FrameKind, x: number, y: number): boolean {
   for (const s of k.shapes) {
+    if (s.arc) continue;
     if (s.fill.value === 'transparent' || /^#\w{6}00$/i.test(s.fill.value)) continue;
     if (fillHex(m, s.fill.value) && insidePoint(x, y, s.rect.box)) return true;
   }
@@ -181,7 +208,10 @@ function shapeCoversPoint(m: MaterialJson, k: FrameKind, x: number, y: number): 
 function findTalk(m: MaterialJson, k: FrameKind, kind: KindName, ground: string, own: Box[]): SlotSpec | null {
   const label = k.label;
   if (!label.text.value.trim() && label.box[3] >= TALK_H && label.box[2] >= 120) {
-    const r: Box = [label.box[0], label.box[1], label.box[2], label.box[3]];
+    // The chapter line starts at the title's left edge, never at the footer box's edge.
+    const x = k.title.box[0];
+    const width = Math.max(label.box[2], Math.min(1440 - 24 - x, k.title.box[2]));
+    const r: Box = [x, label.box[1], width, label.box[3]];
     // An empty label box is a frame slot: text there may sit on their shape, but not on their logo, picture or fixed words.
     const hard: Box[] = [];
     const covered = shapeCoversPoint(m, k, r[0] + r[2] / 2, r[1] + r[3] / 2);
@@ -189,9 +219,9 @@ function findTalk(m: MaterialJson, k: FrameKind, kind: KindName, ground: string,
     for (const b of k.logos) hard.push(b.box);
     for (const fx of k.fixed ?? []) hard.push(fx.box.box);
     hard.push(k.title.box, k.body.box, ...own);
-    if (!anyOverlap(r, hard, 0)) {
+    if (!anyOverlap(r, hard, 0) && (covered || clearOfShapes(m, k, ground, r, 12))) {
       const g = slotGround(m, k, r);
-      return { left: r[0], top: r[1], width: r[2], height: r[3], color: pairColour(m, kind, g).css };
+      return { left: r[0], top: r[1], width: r[2], height: r[3], color: kind === 'cover' ? coverTalkColour(m, g) : pairColour(m, kind, g).css, ground: g };
     }
   }
   const obs = [...hardObstacles(m, k, ground), ...own];
@@ -199,18 +229,18 @@ function findTalk(m: MaterialJson, k: FrameKind, kind: KindName, ground: string,
   const maxRight = Math.min(1440 - 24, Math.max(k.title.box[0] + k.title.box[2], k.body.box[0] + k.body.box[2]));
   const w = Math.max(160, maxRight - x);
   const anchors = new Set<number>();
-  if (label.text.value.trim()) anchors.add(label.box[1] - 2);
+  if (label.text.value.trim()) anchors.add(label.box[1] - 14);
   else anchors.add(810 - 24);
-  anchors.add((sourceFitsInBody(k) ? sourceSlotBox(k)[1] : k.source.box[1]) - 12);
-  anchors.add(k.page.box[1] - 12);
+  anchors.add((sourceFitsInBody(k) ? sourceSlotBox(k)[1] : k.source.box[1]) - 14);
+  anchors.add(k.page.box[1] - 14);
   anchors.add(k.body.box[1] + k.body.box[3] + 52);
   const starts = [...anchors].map((a) => Math.round(a - TALK_H)).filter((y) => y >= k.title.box[1] && y + TALK_H <= 810);
   starts.sort((a, b) => b - a);
   for (const y of starts) {
     const r: Box = [x, y, w, TALK_H];
-    if (!anyOverlap(r, obs)) {
+    if (!anyOverlap(r, obs) && clearOfShapes(m, k, ground, r, 12)) {
       const g = slotGround(m, k, r);
-      return { left: x, top: y, width: w, height: TALK_H, color: pairColour(m, kind, g).css };
+      return { left: x, top: y, width: w, height: TALK_H, color: kind === 'cover' ? coverTalkColour(m, g) : pairColour(m, kind, g).css, ground: g };
     }
   }
   return null;
@@ -244,8 +274,9 @@ function sourceFitsInBody(k: FrameKind): boolean {
 }
 function sourceSlot(m: MaterialJson, k: FrameKind, kind: KindName, ground: string): SlotSpec {
   if (kind === 'content' || sourceFitsInBody(k)) {
-    const r: Box = kind === 'content'
-      ? [k.body.box[0], contentAvailBottom(m, k, ground) - SOURCE_H, k.body.box[2], SOURCE_H]
+    const cb = kind === 'content' ? contentBounds(m, k, ground) : null;
+    const r: Box = cb
+      ? [cb[0], contentAvailBottom(m, k, ground) - SOURCE_H, cb[2], SOURCE_H]
       : sourceSlotBox(k);
     const g = slotGround(m, k, r);
     return { left: r[0], top: r[1], width: r[2], height: r[3], color: pairColour(m, kind, g).css };
@@ -293,24 +324,31 @@ function cardOf(m: MaterialJson, k: FrameKind, ground: string): Box | null {
   for (const s of k.shapes) if (shapeVisible(m, s, ground) && insidePoint(cx, cy, s.rect.box)) card = s.rect.box;
   return card;
 }
-function contentAvailBottom(m: MaterialJson, k: FrameKind, ground: string): number {
+// Content on a panel of theirs keeps 24 px or more from the panel's edges on all four sides.
+const PANEL_INSET = 24;
+function contentBounds(m: MaterialJson, k: FrameKind, ground: string): Box {
   const base = k.body.box;
   const card = cardOf(m, k, ground);
-  if (!card) return base[1] + base[3];
-  const top = Math.min(base[1], card[1] + 8);
-  // The source line keeps at least the card's side inset from the card's bottom edge, and stays inside the body box.
-  const sideLeft = base[0] - card[0], sideRight = card[0] + card[2] - (base[0] + base[2]);
-  const sideInset = Math.max(0, Math.min(sideLeft, sideRight) >= 0 ? Math.max(sideLeft, sideRight) : 0);
-  let bottomLimit = Math.min(base[1] + base[3], card[1] + card[3] - sideInset);
+  if (!card) return [...base] as Box;
+  const left = Math.max(0, card[0] + PANEL_INSET);
+  const top = Math.max(0, card[1] + PANEL_INSET);
+  const right = Math.min(1440, card[0] + card[2] - PANEL_INSET);
+  const bottom = Math.min(810, card[1] + card[3] - PANEL_INSET);
+  if (right - left < 240 || bottom - top < 160) return [...base] as Box;
+  return [left, top, right - left, bottom - top];
+}
+function contentAvailBottom(m: MaterialJson, k: FrameKind, ground: string): number {
+  const base = contentBounds(m, k, ground);
+  const top = base[1];
+  let bottomLimit = base[1] + base[3];
   if (k.page.box[1] > top) bottomLimit = Math.min(bottomLimit, k.page.box[1] - 8);
   if (k.source.box[1] > top) bottomLimit = Math.min(bottomLimit, k.source.box[1] - 8);
   if (k.label.text.value.trim() && k.label.box[1] > top) bottomLimit = Math.min(bottomLimit, k.label.box[1] - 12);
-  return Math.max(base[1] + 80 + SOURCE_H + SOURCE_GAP, bottomLimit);
+  return Math.max(top + 80 + SOURCE_H + SOURCE_GAP, bottomLimit);
 }
 function stageBox(m: MaterialJson, k: FrameKind, ground: string): Box {
-  const base = k.body.box;
-  const card = cardOf(m, k, ground);
-  const top = card ? Math.min(base[1], card[1] + 8) : base[1];
+  const base = contentBounds(m, k, ground);
+  const top = base[1];
   const avail = contentAvailBottom(m, k, ground);
   const bottom = Math.max(top + 80, avail - SOURCE_H - SOURCE_GAP);
   return [base[0], top, base[2], bottom - top];
@@ -327,7 +365,7 @@ export function learnedLayout(rt: ResolvedTemplate): RuntimeLayout {
   const f = rt.frame, m = rt.material;
   const boxed = boxedFrame(f);
   const kinds = {} as Record<KindName, RuntimeKind>;
-  for (const kind of KIND_NAMES) {
+  for (const kind of ALL_KIND_NAMES) {
     kinds[kind] = { titleFit: null, ledeFit: null, meta: null, talk: null, section: null, kickerBody: false };
   }
   if (!boxed) {
@@ -337,6 +375,11 @@ export function learnedLayout(rt: ResolvedTemplate): RuntimeLayout {
       const ground = hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF';
       if (kind === 'cover') kinds[kind].titleFit = { left: k.title.box[0], top: k.title.box[1], width: k.title.box[2], maxH: k.title.box[3], maxLines: 3, steps: COVER_STEPS };
       kinds[kind].talk = findTalk(m, k, kind, ground, []);
+    }
+    if (f.kinds.closing) {
+      const k = f.kinds.closing;
+      kinds.closing.titleFit = { left: k.title.box[0], top: k.title.box[1], width: k.title.box[2], maxH: k.title.box[3], maxLines: 4, steps: STATEMENT_STEPS };
+      kinds.closing.ledeFit = { left: k.body.box[0], top: k.body.box[1], width: k.body.box[2], maxH: Math.max(18, k.body.box[3] - SOURCE_H - SOURCE_GAP), steps: LEDE_STEPS };
     }
     const kc = f.kinds.content;
     let left = kc.title.box[0], top = kc.title.box[1], width = kc.title.box[2];
@@ -361,8 +404,9 @@ export function learnedLayout(rt: ResolvedTemplate): RuntimeLayout {
     kinds.content.kickerBody = kickerBody;
     return { boxed, kinds };
   }
-  for (const kind of KIND_NAMES) {
+  for (const kind of ALL_KIND_NAMES) {
     const k = f.kinds[kind];
+    if (!k) continue;
     const ground = hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF';
     if (kind === 'content') {
       const anchorInside = k.shapes.some((s) => shapeVisible(m, s, ground) && insidePoint(k.title.box[0] + k.title.box[2] / 2, k.title.box[1] + 6, s.rect.box));
@@ -377,7 +421,7 @@ export function learnedLayout(rt: ResolvedTemplate): RuntimeLayout {
       const meta = findMeta(m, k, ground, []);
       kinds[kind].meta = meta;
       kinds[kind].talk = findTalk(m, k, kind, ground, meta ? [[meta.left, meta.top, meta.width, meta.height]] : []);
-    } else if (kind === 'dark') {
+    } else if (kind === 'dark' || kind === 'closing') {
       const maxH = titleMaxH(m, k, ground, k.body.box[1] - 8, 8);
       kinds[kind].titleFit = { left: k.title.box[0], top: k.title.box[1], width: k.title.box[2], maxH, maxLines: 4, steps: STATEMENT_STEPS };
       kinds[kind].ledeFit = { left: k.body.box[0], top: k.body.box[1], width: k.body.box[2], maxH: sourceFitsInBody(k) ? Math.max(18, k.body.box[3] - SOURCE_H - SOURCE_GAP) : k.body.box[3], steps: LEDE_STEPS };
@@ -400,19 +444,22 @@ export function learnedCss(rt: ResolvedTemplate): string {
   const P = 'html.tpl-frame';
   const NR = `${P}:not(.reading)`;
   const sel: Record<KindName, string> = {
-    content: `${P} .slide:not(:has(.cover)):not(:has(.section)):not([data-ground=night])`,
-    cover: `${P} .slide:has(.cover)`,
-    dark: `${P} .slide[data-ground=night]:not(:has(.cover)):not(:has(.section))`,
-    section: `${P} .slide:has(.section):not(:has(.cover))`,
-    closing: `${P} .slide:has(.cover)`,
+    content: `${P} :is(.slide[data-zz-kind="content"],.slide[data-zz-kind="verdict"])`,
+    cover: `${P} .slide[data-zz-kind="cover"]`,
+    dark: `${P} .slide[data-zz-kind="dark"]`,
+    section: `${P} :is(.slide[data-zz-kind="section"],.slide[data-zz-kind="statement-section"])`,
+    closing: `${P} .slide[data-zz-kind="closing"]`,
   };
   const nsel: Record<KindName, string> = {
-    content: `${NR} .slide:not(:has(.cover)):not(:has(.section)):not([data-ground=night])`,
-    cover: `${NR} .slide:has(.cover)`,
-    dark: `${NR} .slide[data-ground=night]:not(:has(.cover)):not(:has(.section))`,
-    section: `${NR} .slide:has(.section):not(:has(.cover))`,
-    closing: `${NR} .slide:has(.cover)`,
+    content: `${NR} :is(.slide[data-zz-kind="content"],.slide[data-zz-kind="verdict"])`,
+    cover: `${NR} .slide[data-zz-kind="cover"]`,
+    dark: `${NR} .slide[data-zz-kind="dark"]`,
+    section: `${NR} :is(.slide[data-zz-kind="section"],.slide[data-zz-kind="statement-section"])`,
+    closing: `${NR} .slide[data-zz-kind="closing"]`,
   };
+  const frameOf = (kind: KindName): FrameKind => f.kinds[kind] ?? f.kinds.cover;
+  const pairOfKind = (kind: KindName) => m.textPairs[kind] ?? m.textPairs.cover;
+  const cssKinds: readonly KindName[] = f.kinds.closing ? ALL_KIND_NAMES : KIND_NAMES;
   const ink = (name: string): string => name.startsWith('#') ? cssColor(name) : colourCss(name);
   // Their title face draws every title: the slides, the opening page, the document, the phone column and the chapter number.
   rules.push(`${P} :is(#door h1,#doc h1,#doc h2,#doc h3,.slide .head h2,.slide .cover>h1,.slide .section h1,.slide .statement h1,.slide .section .no,.slide .quote blockquote){font-family:var(--title-face)}`);
@@ -421,33 +468,47 @@ export function learnedCss(rt: ResolvedTemplate): string {
   const titleAlign = m.parts.title.align?.value === 'center' ? 'center' : 'left';
   // The title alignment of each page kind is read for that kind; the look's own value stands only where none was read.
   const alignOf = (kind: KindName): 'left' | 'center' => {
-    const v = f.kinds[kind].title.align?.value;
+    const v = frameOf(kind).title.align?.value;
     return v === 'center' || v === 'left' ? v : titleAlign;
   };
   const anchorOf = (k: FrameKind): TitleAnchor => {
     const a = k.title.anchor?.value;
     return a === 'middle' || a === 'bottom' ? a : 'top';
   };
+  // A section page's chapter name: one line at the chapter line, or under the title when no chapter line is drawn.
+  const secChapStyle = `position:absolute;position-anchor:--zz-section-title;left:anchor(left);top:anchor(bottom);width:anchor-size(width);right:auto;height:auto;margin:0;margin-top:14px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;clip-path:inset(0);color:${ink(pairOfKind('section').footer.color.value)};text-align:${alignOf('section')};font-size:var(--t1);line-height:1.2`;
+  rules.push(`${NR} .slide[data-zz-kind="section"] .section h1{anchor-name:--zz-section-title}`);
+  rules.push(`${NR} .slide[data-zz-kind="section"]:not(:has(>.talk))>.foot{display:flex}`);
+  rules.push(`${NR} .slide[data-zz-kind="section"]:not(:has(>.talk))>.foot .source.only-chapter{${secChapStyle}}`);
   // Their page number stays in its frame box when the chapter line takes the foot: the chapter line is ours.
   rules.push(`${NR} .slide:has(.section):has(>.talk)>.foot{display:flex}`);
   rules.push(`${NR} .slide:has(.section):has(>.talk)>.foot>.source{display:none}`);
   // The frame's kind decides the ground and the words' pair; our data-ground does not move theirs.
-  for (const kind of KIND_NAMES) {
-    const k = f.kinds[kind];
-    const pair = m.textPairs[kind];
+  for (const kind of cssKinds) {
+    const k = frameOf(kind);
+    const pair = pairOfKind(kind);
     rules.push(`${sel[kind]}{--bg:${ink(k.ground.value)};--fg:${ink(pair.title.color.value)};--sub:${ink(pair.footer.color.value)};--body:${ink(pair.body.color.value)}${k.dark.value ? ';--rule:var(--on-deep-rule);--em:var(--on-deep)' : ''}}`);
+  }
+  // The cover's chapter line (and the cover's footer-role words) take the cover words tint; deck check notes it as their pair.
+  // A closing page keeps its source line visible even when it borrows the cover's frame; its page number is not drawn.
+  rules.push(`${NR} .slide[data-zz-kind="closing"]>.foot{visibility:visible!important;display:flex}`);
+  rules.push(`${NR} .slide[data-zz-kind="closing"]>.foot .no{display:none!important}`);
+  const coverTalkSpec = layout.kinds.cover?.talk;
+  if (coverTalkSpec && coverTalkSpec.color.startsWith('#')) {
+    rules.push(`${sel.cover}{--sub:${coverTalkSpec.color}}`);
+    rules.push(`${sel.cover} .tpl-label{color:${coverTalkSpec.color}}`);
   }
   // In the phone column and paper the frame's shapes and pictures are not drawn, so our words take the pair that reads on the frame's own ground.
   const R = 'html.tpl-frame.reading';
   const rsel: Record<KindName, string> = {
-    content: `${R} .slide:not(:has(.cover)):not(:has(.section)):not([data-ground=night])`,
-    cover: `${R} .slide:has(.cover)`,
-    dark: `${R} .slide[data-ground=night]:not(:has(.cover)):not(:has(.section))`,
-    section: `${R} .slide:has(.section):not(:has(.cover))`,
-    closing: `${R} .slide:has(.cover)`,
+    content: `${R} :is(.slide[data-zz-kind="content"],.slide[data-zz-kind="verdict"])`,
+    cover: `${R} .slide[data-zz-kind="cover"]`,
+    dark: `${R} .slide[data-zz-kind="dark"]`,
+    section: `${R} :is(.slide[data-zz-kind="section"],.slide[data-zz-kind="statement-section"])`,
+    closing: `${R} .slide[data-zz-kind="closing"]`,
   };
-  for (const kind of KIND_NAMES) {
-    const k = f.kinds[kind];
+  for (const kind of cssKinds) {
+    const k = frameOf(kind);
     const g = hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF';
     const col = pairColour(m, kind, g).css;
     rules.push(`${rsel[kind]}{--bg:${ink(k.ground.value)};--fg:${col};--body:${col};--sub:${col}}`);
@@ -509,14 +570,14 @@ export function learnedCss(rt: ResolvedTemplate): string {
     const ci = contrastHex(inkHex, fill), cl = contrastHex(lightHex, fill);
     return ci >= TEXT_MIN || cl >= TEXT_MIN ? (ci >= cl ? INK_NAME : LIGHT_NAME) : null;
   };
-  const colourSlide = `${NR} .slide[data-slide-id="colour"]`;
+  const colourSlide = `${NR} .slide:has(>.stage>.swatches>div>h3+p)`;
   ['ink', 'deep', 'mid', 'pale', 'mist'].forEach((name, i) => {
     const pick = directOn(name), v = `var(--${cssCustomName(name)})`, tag = `${colourSlide} .swatches>div:nth-child(${i + 1})`;
     if (i === 0) rules.push(`${tag}{background:${v}!important;color:var(--${cssCustomName(pick ?? LIGHT_NAME)})!important}`);
     else if (pick) rules.push(`${tag}{color:var(--${cssCustomName(pick)})!important}`);
     else rules.push(`${tag}{background:linear-gradient(${v},${v}) top/100% 58% no-repeat!important;background-color:transparent!important;color:var(--body)!important}`);
   });
-  const groundsSlide = `${NR} .slide[data-slide-id="grounds"]`;
+  const groundsSlide = `${NR} .slide:has(>.stage>.shots>figure.shot>.panel>h2)`;
   ['white', 'paper', 'mist', 'deep'].forEach((name, i) => {
     if (i === 0) return;
     const pick = directOn(name), v = `var(--${cssCustomName(name)})`, tag = `${groundsSlide} .shots>figure:nth-child(${i + 1}) .panel`;
@@ -539,8 +600,8 @@ export function learnedCss(rt: ResolvedTemplate): string {
   rules.push(`${NR} .slide .stage .option>h3{margin:${mixPx(2, 8, rOpt)} 0 ${mixPx(10, 30, rOpt)}}`);
   rules.push(`${NR} .slide .stage .option>div{padding:${mixPx(6, 18, rOpt)} 0;gap:${mixPx(2, 6, rOpt)}}`);
   // The type specimen's rows share the stage height evenly without pushing a glyph out of its line.
-  rules.push(`${NR} .slide[data-slide-id="type"] .rows{grid-auto-rows:minmax(min-content,1fr);height:100%;padding-top:12px}`);
-  rules.push(`${NR} .slide[data-slide-id="type"] .row:first-child{padding:14px 0}`);
+  rules.push(`${NR} .slide:has(>.stage>.rows>.row>span.num.em) .rows{grid-auto-rows:minmax(min-content,1fr);height:100%;padding-top:12px}`);
+  rules.push(`${NR} .slide:has(>.stage>.rows>.row>span.num.em) .row:first-child{padding:14px 0}`);
   // Metrics and the screen mock likewise: comfortable at the look's own space, tighter only where the body is short.
   const rMet = clamp01((stageH - 375) / 105);
   rules.push(`${NR} .slide .stage .metric{padding-top:${mixPx(26, 38, rMet)};gap:${mixPx(10, 12, rMet)}}`);
@@ -551,7 +612,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
   rules.push(`${NR} .slide .stage .app .line{padding:${mixPx(6, 18, rApp)} ${mixPx(14, 22, rApp)}}`);
   rules.push(`${NR} .slide .stage .app .go{padding:${mixPx(8, 14, rApp)} ${mixPx(18, 28, rApp)}}`);
   rules.push(`@media print{${P} #doc .doc-tile :is(h1,.h){line-height:1.4}}`);
-  rules.push(`${P} .slide .head h2,${P} .slide:has(.cover) .cover>h1,${P} .slide:has(.section) .section h1,${P} .slide[data-ground=night] .statement h1{color:var(--fg)}`);
+  rules.push(`${P} .slide .head h2,${P} .slide:has(.cover) .cover>h1,${P} .slide:has(.section) .section h1,${P} .slide[data-ground=night] .statement h1,${P} .slide[data-zz-kind="closing"] .statement h1,${P} .slide[data-zz-kind="statement-section"] .statement h1,${P} .slide[data-zz-kind="verdict"] .verdict h1{color:var(--fg)}`);
   // Reading column: their words and logo stand in the flow, never wider than the column.
   rules.push(`${P} .slide .tpl-label{box-sizing:border-box}`);
   const reading = 'html.tpl-frame.reading';
@@ -563,12 +624,50 @@ export function learnedCss(rt: ResolvedTemplate): string {
   rules.push(`${P}.reading .slide .stage .product-sign>span>img{height:40px;max-width:min(100%,240px);width:auto}`);
   // The in-flow sign steps aside where the frame draws the logo in its own slot.
   if (f.kinds.cover.logos.length > 0) rules.push(`${P} .slide:has(.cover) .cover>:is(.eyebrow,[data-sign]){display:none}`);
+  // A cover label above the title, a rule above it and the panel where our facts stand, when their cover gives them.
+  const coverLabel = f.kinds.cover.labelAbove;
+  const coverRuleIdx = (f.kinds.cover.shapes ?? []).findIndex((sh) => sh.rect.measure?.kind === 'word-rule');
+  if (coverLabel || coverRuleIdx >= 0) {
+    const bits = [
+      'display:block', 'grid-area:2/1/3/3', 'align-self:end', 'justify-self:stretch', 'margin:0 0 24px',
+      `text-align:${alignOf('cover')}`,
+    ];
+    if (coverLabel) {
+      bits.push(`color:${ink(coverLabel.color.value)}`);
+      bits.push(`text-transform:${coverLabel.caps.value ? 'uppercase' : 'none'}`);
+      bits.push(`letter-spacing:${cssLength(coverLabel.tracking.value)}`);
+    }
+    if (coverRuleIdx >= 0) {
+      const sh = f.kinds.cover.shapes[coverRuleIdx]!;
+      const px = Number(sh.rect.measure?.border_px ?? 2);
+      bits.push(`border-top:${px}px solid ${ink(sh.fill.value)}`, 'padding-top:12px', 'margin-bottom:24px');
+      rules.push(`${NR} .slide:has(.cover) .tpl-shape-cover-${coverRuleIdx}{display:none}`);
+    }
+    rules.push(`${P} .slide:has(.cover) .cover>:is(.eyebrow,[data-sign]){display:none}`);
+    rules.push(`${P} .slide:has(.cover) .cover>.tpl-label-above{${bits.join(';')}}`);
+    rules.push(`${P} .slide:has(.cover) .cover>.tpl-label-above>.tpl-fixed{position:static;display:inline;font:inherit;color:inherit;white-space:normal;overflow:visible;pointer-events:none}`);
+  }
+  const coverPanel = f.kinds.cover.panel;
+  if (coverPanel) {
+    const b = coverPanel.box.box;
+    const ca = alignOf('cover');
+    const items = ca === 'center' ? 'center' : 'flex-start';
+    rules.push(`${NR} .slide:has(.cover) .cover>.meta{grid-area:auto;position:absolute;left:${cssPx(b[0] + 24)};top:${cssPx(b[1] + 18)};width:${cssPx(Math.max(0, b[2] - 48))};height:${cssPx(Math.max(0, b[3] - 36))};margin:0;display:flex;flex-direction:column;justify-content:center;align-items:${items};gap:6px;color:${ink(coverPanel.value.value)};font-size:var(--t1);line-height:1.3;text-align:${ca}}`);
+    rules.push(`${NR} .slide:has(.cover) .cover>.meta>span:first-child{color:${ink(coverPanel.label.value)}}`);
+  }
+  // The cover's facts and supporting sentence share the title's alignment.
+  rules.push(`${P} .slide:has(.cover) .cover>.lede{text-align:${alignOf('cover')}}`);
+  rules.push(`${P} .slide:has(.cover) .cover>.meta{text-align:${alignOf('cover')}${!coverPanel ? `;justify-content:${alignOf('cover') === 'center' ? 'center' : 'flex-start'}` : ''}}`);
+  // In a table without vertical lines a marked first cell keeps the same space before its first word as after its last.
+  if (m.forms.table.value !== 'grid') rules.push(`${NR} .slide .table :is(thead,tbody,tfoot) tr>:is(th,td).on:first-child{padding-left:24px}`);
   // Non-reading slide structure: we place our parts in the frame's boxes ourselves.
-  for (const kind of KIND_NAMES) {
-    const k = f.kinds[kind];
+  for (const kind of cssKinds) {
+    const k = frameOf(kind);
     const S = nsel[kind];
+    const pair = pairOfKind(kind);
     // Logo boxes and labels stay where the frame puts them; the label takes the footer pair's colour.
-    if (k.label.text.value) rules.push(`${S} .tpl-label{color:${ink(m.textPairs[kind].footer.color.value)}}`);
+    const labelInk = kind === 'cover' && layout.kinds.cover?.talk?.color?.startsWith('#') ? layout.kinds.cover.talk.color : ink(pair.footer.color.value);
+    if (k.label.text.value) rules.push(`${S} .tpl-label{color:${labelInk}}`);
     // Our source line stands inside the body box, above their footer (or just below a body box too small for both).
     const ss = sourceSlot(m, k, kind, hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF');
     rules.push(`${S} .foot .source{position:absolute;left:${cssPx(ss.left)};top:${cssPx(ss.top)};width:${cssPx(ss.width)};height:${cssPx(ss.height)};margin:0;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;clip-path:inset(0);color:${ss.color};font-size:var(--t1);line-height:${cssPx(ss.height)}}`);
@@ -629,7 +728,27 @@ export function learnedCss(rt: ResolvedTemplate): string {
         rules.push(`${K}>.talk>span{gap:6px}`);
       } else {
         rules.push(`${nsel[kind]}>.talk{display:none}`);
+        if (kind === 'section') {
+          rules.push(`${NR} .slide[data-zz-kind="section"]>.foot{display:flex}`);
+          rules.push(`${NR} .slide[data-zz-kind="section"]>.foot .source.only-chapter{${secChapStyle}}`);
+        }
       }
+    }
+    // Closing and other statement pages flow inside their frame's clear part.
+    for (const [kind, marker] of [['closing', 'closing'], ['section', 'statement-section']] as const) {
+      if (!f.kinds[kind]) continue;
+      const k = f.kinds[kind];
+      const S = `${NR} .slide[data-zz-kind="${marker}"]`;
+      const al = alignOf(kind);
+      rules.push(`${S} .statement{display:grid;align-content:center;justify-items:${al === 'center' ? 'center' : 'start'};gap:24px;max-width:${cssPx(k.title.box[2])};height:100%;text-align:${al}}`);
+      rules.push(`${S} .statement h1{font-size:var(--t7)!important;color:var(--fg);text-align:${al}}`);
+      rules.push(`${S} .statement .lede{color:var(--body);text-align:${al}}`);
+    }
+    // A verdict stays on the content page: its sentence is the page title (moved into the head by the renderer), and its cards take the room it frees.
+    if (f.kinds.content) {
+      rules.push(`${NR} .slide[data-zz-kind="verdict"] .verdict{grid-template-rows:auto minmax(0,1fr);gap:24px}`);
+      rules.push(`${NR} .slide[data-zz-kind="verdict"] .verdict>header{max-width:none;align-content:start;gap:8px}`);
+      rules.push(`${NR} .slide .head h2.verdict-title .em{color:inherit}`);
     }
     return rules.join('\n');
   }
@@ -674,7 +793,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     rules.push(`${S} .cover>.lede{position:absolute;left:${cssPx(l.left)};top:${cssPx(l.top)};width:${cssPx(l.width)};max-width:none;margin:0;text-align:${alignOf('cover')}}`);
     if (spec.meta) {
       const ms = spec.meta;
-      rules.push(`${S} .cover>.meta{position:absolute;left:${cssPx(ms.left)};top:${cssPx(ms.top)};width:${cssPx(ms.width)};height:${cssPx(ms.height)};margin:0;display:flex;flex-wrap:wrap;align-content:flex-end;column-gap:40px;row-gap:2px;font-size:var(--t1);line-height:1.3;color:${ms.color}}`);
+      rules.push(`${S} .cover>.meta{position:absolute;left:${cssPx(ms.left)};top:${cssPx(ms.top)};width:${cssPx(ms.width)};height:${cssPx(ms.height)};margin:0;display:flex;flex-wrap:wrap;justify-content:${alignOf('cover') === 'center' ? 'center' : 'flex-start'};align-content:flex-end;column-gap:40px;row-gap:2px;font-size:var(--t1);line-height:1.3;color:${ms.color};text-align:${alignOf('cover')}}`);
     } else {
       rules.push(`${S} .cover>.meta{display:none}`);
     }
@@ -727,7 +846,49 @@ export function learnedCss(rt: ResolvedTemplate): string {
       rules.push(`${S}>.talk>span{gap:6px}`);
     } else {
       rules.push(`${S}>.talk{display:none}`);
+      rules.push(`${NR} .slide[data-zz-kind="section"]>.foot{display:flex}`);
+      rules.push(`${NR} .slide[data-zz-kind="section"]>.foot .source.only-chapter{${secChapStyle}}`);
     }
+  }
+  // Boxed closing and other statement pages: the statement stands in the frame's title box, its sentence and source under it in the clear part.
+  for (const [kind, marker] of [['closing', 'closing'], ['section', 'statement-section']] as const) {
+    if (!f.kinds[kind]) continue;
+    const k = f.kinds[kind];
+    const S = `${NR} .slide[data-zz-kind="${marker}"]`;
+    const kb = k.title.box;
+    const anchor = anchorOf(k);
+    const titleTop = anchor === 'bottom' ? kb[1] + kb[3] : anchor === 'middle' ? kb[1] + kb[3] / 2 : kb[1];
+    const titleShift = anchor === 'bottom' ? ';transform:translateY(-100%)' : anchor === 'middle' ? ';transform:translateY(-50%)' : '';
+    const steps = kind === 'closing' ? STATEMENT_STEPS : COVER_STEPS;
+    const maxLines = kind === 'closing' ? 2 : 3;
+    const px = steps.find((v) => v * 1.12 * maxLines <= kb[3] && v * 11 <= kb[2]) ?? STATEMENT_STEPS[STATEMENT_STEPS.length - 1]!;
+    const al = alignOf(kind);
+    if (marker === 'statement-section') {
+      // A statement on a section frame flows in the clear part from the title box down to the source line.
+      const ground = hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF';
+      const ss = sourceSlot(m, k, 'section', ground);
+      const top = kb[1];
+      const bottom = ss.top > top ? Math.max(top + 80, ss.top - 16) : Math.min(810 - 16, top + kb[3]);
+      rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
+      rules.push(`${S} .statement{position:absolute;left:${cssPx(kb[0])};top:${cssPx(top)};width:${cssPx(kb[2])};height:${cssPx(Math.max(80, bottom - top))};max-width:none;margin:0;display:grid;align-content:start;justify-items:${al === 'center' ? 'center' : 'start'};gap:16px;text-align:${al}}`);
+      rules.push(`${S} .statement h1{position:static;margin:0;font-family:var(--title-face);font-size:${px}px!important;display:block!important;line-height:1.12;font-weight:var(--title-weight);color:var(--fg);text-align:${al};letter-spacing:0}`);
+      rules.push(`${S} .statement .lede{position:static;margin:0;color:var(--body);text-align:${al}}`);
+      continue;
+    }
+    rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
+    rules.push(`${S} .statement{display:block;max-width:none}`);
+    rules.push(`${S} .statement h1{position:absolute;left:${cssPx(kb[0])};top:${cssPx(titleTop)};width:${cssPx(kb[2])};max-width:none;margin:0;font-family:var(--title-face);font-size:${px}px!important;display:block!important;line-height:1.12;font-weight:var(--title-weight);color:var(--fg);text-align:${al};letter-spacing:0${titleShift}}`);
+    const body = k.body.box;
+    const ledeBox: Box = body[3] >= 40 && body[1] >= kb[1] + Math.min(kb[3], 40)
+      ? body
+      : [kb[0], Math.min(810 - 48, Math.max(kb[1] + 20, kb[1] + kb[3] + 16)), kb[2], 80];
+    rules.push(`${S} .statement .lede{position:absolute;left:${cssPx(ledeBox[0])};top:${cssPx(ledeBox[1])};width:${cssPx(ledeBox[2])};max-width:none;margin:0;color:var(--body);text-align:${al}}`);
+  }
+  // A verdict on a boxed content page: sentence in the title box, cards share the room it frees.
+  if (f.kinds.content) {
+    rules.push(`${NR} .slide[data-zz-kind="verdict"] .verdict{grid-template-rows:auto minmax(0,1fr);gap:24px}`);
+    rules.push(`${NR} .slide[data-zz-kind="verdict"] .verdict>header{max-width:none;align-content:start;gap:8px}`);
+    rules.push(`${NR} .slide .head h2.verdict-title .em{color:inherit}`);
   }
   return rules.join('\n');
 }

@@ -274,25 +274,32 @@ funnel(d,W,H){
   return d.items.map((i,k)=>{const y=band*(k+.5),w=(W-lw-rw)*i[1]/max,on=k===d.focus;return mid(0,y,i[0],on?'s':'q')+bar(lw,y-h/2,w,h,on?'deep':'mid')+mid(lw+w+16,y,num(i[1],d.unit),on?'vv e':'v')}).join('');
 },
 gantt(d,W,H){
-  const lw=Math.max(...d.rows.map(r=>width(r[0],'s')))+40,top=48,foot=d.gates?44:0,n=d.cols.length,cw=(W-lw)/n,ch=(H-top-foot)/d.rows.length,h=Math.min(ch*.62,56);let s='';
-  const step=Math.ceil(Math.max(...d.cols.map(c=>width(c,'l')))*1.15/cw),gateX=(d.gates||[]).map(g=>lw+cw*g[0]);
-  d.cols.forEach((c,i)=>{s+=(i%step?'':text(lw+cw*(i+.5),20,c,'l','middle'))+line(lw+cw*i,top-12,lw+cw*i,H-foot,'grid')});
-  const tpl=inTpl();
-  d.rows.forEach((r,k)=>{const y=top+ch*(k+.5),x=lw+cw*r[1],w=cw*r[2],c=r[4]?'s w':'',cr=r[4]?'s':'',bc=tpl?'l tl':cr;
+  const lw=Math.max(...d.rows.map(r=>width(r[0],'s')))+40,top=48,foot=d.gates?44:0,n=d.cols.length,cw=(W-lw)/n,ch=(H-top-foot)/d.rows.length,h=Math.min(ch*.62,56);
+  const step=Math.ceil(Math.max(...d.cols.map(c=>width(c,'l')))*1.15/cw),gateX=(d.gates||[]).map(g=>lw+cw*g[0]),tpl=inTpl();
+  const rows=d.rows.map((r,k)=>{const y=top+ch*(k+.5),x=lw+cw*r[1],w=cw*r[2],c=r[4]?'s w':'',cr=r[4]?'s':'',bc=tpl?'l tl':cr;
     const tw=width(r[3],c),ow=width(r[3],bc),cross=(gx,t)=>gateX.some(g=>g>=gx&&g<=gx+t);
     let inside=tw+40<w&&!cross(x+22,tw),cls=c;
     if(tpl&&inside){const pick=onFillPick(r[4]?'--fig-main':'--pale');if(pick)cls=r[4]?'s '+pick:pick;else inside=false}
-    const right=x+w+12,rightFits=right+ow<=W,left=x-10;let at;
+    const right=x+w+12,rightFits=right+ow<=W,left=x-10;let at,lb=null;
     if(inside)at=mid(x+22,y,r[3],cls);
-    else if(rightFits&&!cross(right,ow))at=mid(right,y,r[3],bc);
-    else if(left-ow>=0&&!cross(left-ow,ow))at=mid(left,y,r[3],bc,'end');
+    else if(rightFits&&!cross(right,ow)){at=mid(right,y,r[3],bc);lb={x0:right,x1:right+ow,c:bc,n:1,a:'start'}}
+    else if(left-ow>=0&&!cross(left-ow,ow)){at=mid(left,y,r[3],bc,'end');lb={x0:left-ow,x1:left,c:bc,n:1,a:'end'}}
     else if(tpl){
       const room=W-right,ls=room>=48?wrap(r[3],room,bc):[],wmax=ls.length?Math.max(...ls.map(q=>width(q,bc))):0;
-      if(ls.length&&ls.length<=2&&!cross(right,wmax))at=block(right,y,ls,bc);
-      else if(rightFits)at=mid(right,y,r[3],bc);
-      else at=mid(left,y,r[3],bc,'end');
-    } else at=rightFits?mid(right,y,r[3],cr):mid(left,y,r[3],cr,'end');
-    s+=mid(0,y,r[0],r[4]?'s':'q')+rect(x+3,y-h/2,w-6,h,RB,r[4]?'deep':'pale')+at});
+      if(ls.length&&ls.length<=2&&!cross(right,wmax)){at=block(right,y,ls,bc);lb={x0:right,x1:right+wmax,c:bc,n:ls.length,a:'start'}}
+      else if(rightFits){at=mid(right,y,r[3],bc);lb={x0:right,x1:right+ow,c:bc,n:1,a:'start'}}
+      else {at=mid(left,y,r[3],bc,'end');lb={x0:left-ow,x1:left,c:bc,n:1,a:'end'}}
+    } else if(rightFits){at=mid(right,y,r[3],cr);lb={x0:right,x1:right+ow,c:cr,n:1,a:'start'}}
+    else {at=mid(left,y,r[3],cr,'end');lb={x0:left-ow,x1:left,c:cr,n:1,a:'end'}}
+    const box=lb?(()=>{const sz=sizeOf(lb.c),ld=lead(lb.c),b0=y+sz*.35,b1=b0+(lb.n-1)*ld;return {x0:lb.x0-6,x1:lb.x1+6,y0:b0-sz*.85-4,y1:b1+sz*.25+4}})():null;
+    return {r,y,x,w,at,box};
+  });
+  let s='';
+  d.cols.forEach((c,i)=>{s+=(i%step?'':text(lw+cw*(i+.5),20,c,'l','middle'));const gx=lw+cw*i,g0=top-12,g1=H-foot;
+    // A label outside its bar is not crossed by a grid line: the line stops around its words.
+    const cuts=rows.map(q=>q.box).filter(b=>b&&gx>=b.x0&&gx<=b.x1&&b.y1>g0&&b.y0<g1).sort((a,b)=>a.y0-b.y0).reduce((out,c)=>{const l=out.at(-1);if(l&&c.y0<=l[1])l[1]=Math.max(l[1],c.y1);else out.push([c.y0,c.y1]);return out},[]);
+    let cur=g0;for(const[a,b]of cuts){if(a>cur)s+=line(gx,cur,gx,a,'grid');cur=Math.max(cur,b)}if(cur<g1)s+=line(gx,cur,gx,g1,'grid')});
+  rows.forEach(({r,y,x,w,at})=>{s+=mid(0,y,r[0],r[4]?'s':'q')+rect(x+3,y-h/2,w-6,h,RB,r[4]?'deep':'pale')+at});
   (d.gates||[]).forEach((g,i)=>{const x=gateX[i];s+=line(x,top-12,x,H-foot+8,'axis')+text(x,H-6,g[1],'l s',x>W-120?'end':'middle')});
   return s;
 },

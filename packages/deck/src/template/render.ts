@@ -10,9 +10,10 @@ import {
   htmlAttr, htmlText, isColourValue, isHexColour, isLengthValue,
 } from './writers.ts';
 import type { FrameJson, FrameKind, KindName, LogoValue, MaterialJson, ResolvedTemplate } from './types.ts';
-import { KIND_NAMES } from './types.ts';
+import { ALL_KIND_NAMES, KIND_NAMES } from './types.ts';
 import { isDarkColour } from './pptx.ts';
 import { prepareLearnedFonts, readFontTables } from '../subset.ts';
+import { logoMinContrast } from './media.ts';
 
 export const htmlEsc = htmlAttr;
 const kebab = (s: string): string => s.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
@@ -31,13 +32,14 @@ function colourHexOf(m: MaterialJson, v: string): string | null {
   const c = m.colors[v];
   return c && typeof c.value === 'string' && isHexColour(c.value) ? c.value : null;
 }
-// Their logo keeps its face: choose the light or dark logo by the ground under its own slot, not by the kind's flag.
-function logoDarkFor(m: MaterialJson, k: FrameKind): boolean {
+// The ground under the logo slot: the kind's ground, or a shape of theirs that covers the slot's centre.
+function logoGroundHex(m: MaterialJson, k: FrameKind): string {
   let ground = colourHexOf(m, k.ground.value) ?? '#FFFFFF';
   const slot = k.logos[0]?.box;
   if (slot) {
     const cx = slot[0] + slot[2] / 2, cy = slot[1] + slot[3] / 2;
     for (const s of k.shapes) {
+      if (s.arc) continue;
       const b = s.rect.box;
       if (cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3]) {
         const f = colourHexOf(m, s.fill.value);
@@ -45,7 +47,41 @@ function logoDarkFor(m: MaterialJson, k: FrameKind): boolean {
       }
     }
   }
-  return isDarkColour(ground);
+  return ground;
+}
+// Their logo keeps its face: choose the light or dark logo by the ground under its own slot, not by the kind's flag.
+function logoDarkFor(m: MaterialJson, k: FrameKind): boolean {
+  return isDarkColour(logoGroundHex(m, k));
+}
+// Given logos may be two variants: each page takes the one whose every exposed part holds 1.25:1 or more on its ground,
+// and among those the highest contrast. When none holds, the best is placed on a plate in the content page's ground.
+function logoChoice(rt: ResolvedTemplate, k: FrameKind): { logo: LogoValue; plate: boolean } {
+  const m = rt.material, light = m.logos.light, dark = m.logos.dark;
+  if (!(light.from === 'given' || dark.from === 'given')) {
+    return { logo: logoDarkFor(m, k) ? dark.value : light.value, plate: false };
+  }
+  const ground = logoGroundHex(m, k);
+  const contentGround = colourHexOf(m, rt.frame.kinds.content.ground.value) ?? '#FFFFFF';
+  const cands: { key: 'light' | 'dark'; logo: LogoValue; score: number; plateScore: number }[] = [];
+  for (const key of ['light', 'dark'] as const) {
+    const entry = m.logos[key];
+    if (!entry || entry.value.kind === 'none') continue;
+    let score = 21, plateScore = 21;
+    if (entry.value.kind === 'img') {
+      const file = templateLogoPath(rt, entry.value.file);
+      if (fs.existsSync(file)) {
+        const bytes = fs.readFileSync(file), ext = path.extname(file).toLowerCase();
+        score = logoMinContrast(bytes, ext, ground) ?? 21;
+        plateScore = logoMinContrast(bytes, ext, contentGround) ?? 21;
+      }
+    }
+    if (!cands.some((c) => JSON.stringify(c.logo) === JSON.stringify(entry.value))) cands.push({ key, logo: entry.value, score, plateScore });
+  }
+  if (!cands.length) return { logo: light.value, plate: false };
+  const holds = cands.filter((c) => c.score >= 1.25 - 1e-9).sort((a, b) => b.score - a.score || (a.key === 'light' ? -1 : 1));
+  if (holds.length) return { logo: holds[0]!.logo, plate: false };
+  const plate = [...cands].sort((a, b) => b.plateScore - a.plateScore || (a.key === 'light' ? -1 : 1))[0]!;
+  return { logo: plate.logo, plate: true };
 }
 
 export function stackValue(m: MaterialJson, id: string): string {
@@ -86,11 +122,12 @@ export function signMarkup(rt: ResolvedTemplate): string {
   return `<span class="tpl-sign-light">${logoMarkup(rt, light)}</span><span class="tpl-sign-dark">${logoMarkup(rt, dark)}</span>`;
 }
 
-function kindSelector(kind: KindName): string {
-  if (kind === 'cover') return '.slide:has(.cover)';
-  if (kind === 'section') return '.slide:has(.section)';
-  if (kind === 'dark') return '.slide[data-ground=night]';
-  return '.slide';
+function kindSelector(kind: KindName, learned = false): string {
+  if (kind === 'cover') return learned ? '.slide[data-zz-kind="cover"]' : '.slide:has(.cover)';
+  if (kind === 'section') return learned ? ':is(.slide[data-zz-kind="section"],.slide[data-zz-kind="statement-section"])' : '.slide:has(.section)';
+  if (kind === 'dark') return learned ? '.slide[data-zz-kind="dark"]' : '.slide[data-ground=night]';
+  if (kind === 'closing') return '.slide[data-zz-kind="closing"]';
+  return learned ? ':is(.slide[data-zz-kind="content"],.slide[data-zz-kind="verdict"])' : '.slide';
 }
 
 function boxCss(b: [number, number, number, number]): string {
@@ -165,7 +202,7 @@ export function renderFonts(rt: ResolvedTemplate, opts?: RenderFontsOptions): st
   return `<style id="zz-offline-fonts">${faces.join('')}</style>\n<script type="application/json" id="zz-font-licenses" data-encoding="base64">${JSON.stringify(licences).replace(/</g, '\\u003c')}</script>`;
 }
 
-function variables(m: MaterialJson, f: FrameJson): string {
+function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string {
   const rules: string[] = [];
   const colorDecl = Object.entries(m.colors).map(([k, v]) => `--${cssCustomName(k)}:${cssColor(v.value)}`).join(';');
   const color = (name: string): string => {
@@ -193,13 +230,16 @@ function variables(m: MaterialJson, f: FrameJson): string {
     for (const [k, v] of Object.entries(m.shell[part])) shell.push(`--${part}-${cssCustomName(kebab(k))}:${cssColor(v.value)}`);
   }
   rules.push(`:root{${colorDecl};${stackDecl};--sans:${stackValue(m, 'sans')};--display:${stackValue(m, 'display')};--doc-sans:${stackValue(m, 'doc')};--mono:${stackValue(m, 'mono')};--fig-font:${figFace};${cornerDecl};--card-radius:var(--corner-card);--r1:var(--card-radius);--r2:var(--corner-r2);--r3:var(--corner-r3);${parts};${shell.join(';')}}`);
+  const learned = Boolean(rt && rt.source.learnedFrom !== null);
+  const frameKinds = learned && f.kinds.closing ? ALL_KIND_NAMES : KIND_NAMES;
   if (p.title.align) rules.push(`.slide .head h2,.slide .cover>h1,.slide .section h1,.slide .statement h1{text-align:${p.title.align.value === 'center' ? 'center' : 'left'}}`);
   // A learned look reads its title alignment for each page kind; that kind's own value stands over the look's.
-  const titleSel = { content: '.slide .head h2', cover: '.slide .cover>h1', section: '.slide .section h1', dark: '.slide .statement h1' } as const;
+  const titleSel = { content: '.slide .head h2', cover: '.slide .cover>h1', section: '.slide .section h1', dark: '.slide .statement h1', closing: '.slide[data-zz-kind="closing"] .statement h1' } as const;
   for (const kind of KIND_NAMES) {
     const a = f.kinds[kind].title.align?.value;
     if (a === 'left' || a === 'center') rules.push(`${titleSel[kind]}{text-align:${a}}`);
   }
+  if (learned && f.kinds.closing?.title.align) rules.push(`${titleSel.closing}{text-align:${f.kinds.closing.title.align.value}}`);
   if (p.title.caps?.value === true) rules.push(`.slide .head h2,.slide .cover>h1,.slide .section h1,.slide .statement h1{text-transform:uppercase}`);
   if (p.title.tracking) rules.push(`.slide .head h2,.slide .cover>h1,.slide .section h1,.slide .statement h1{letter-spacing:${cssLength(p.title.tracking.value)}}`);
   rules.push(`.tpl-label{position:absolute;margin:0;display:flex;align-items:center;font:var(--label-weight) 18px/1.3 var(--label-face);color:var(--label-color);z-index:1;pointer-events:none;white-space:nowrap;overflow:hidden}`);
@@ -223,9 +263,10 @@ function variables(m: MaterialJson, f: FrameJson): string {
   if (JSON.stringify(light) !== JSON.stringify(dark)) {
     rules.push(`#door .tpl-sign-light{display:contents!important}#door .tpl-sign-dark{display:none!important}`);
     rules.push(`.slide .tpl-sign-dark{display:none}.slide .tpl-sign-light{display:contents}`);
-    for (const kindName of KIND_NAMES) {
-      if (!f.kinds[kindName].dark.value) continue;
-      const sel = kindName === 'content' ? '.slide:not(:has(.cover)):not(:has(.section)):not([data-ground=night])' : kindSelector(kindName);
+    for (const kindName of frameKinds) {
+      const fk = f.kinds[kindName];
+      if (!fk || !fk.dark.value) continue;
+      const sel = kindName === 'content' ? '.slide:not(:has(.cover)):not(:has(.section)):not([data-ground=night])' : kindSelector(kindName, learned);
       rules.push(`${sel} .tpl-sign-light{display:none!important}${sel} .tpl-sign-dark{display:contents!important}`);
     }
   }
@@ -254,10 +295,11 @@ function variables(m: MaterialJson, f: FrameJson): string {
   rules.push(`.fig text{font-family:var(--fig-font)}`);
 
   // Frame boxes, one kind at a time.
-  for (const kindName of KIND_NAMES) {
+  for (const kindName of frameKinds) {
     const k = f.kinds[kindName];
-    const sel = kindSelector(kindName);
-    const pair = m.textPairs[kindName];
+    if (!k) continue;
+    const sel = kindSelector(kindName, learned);
+    const pair = m.textPairs[kindName] ?? m.textPairs.cover;
     const ink = (name: string): string => name.startsWith('#') ? cssColor(name) : color(name);
     const inkVars = `--bg:${ink(k.ground.value)};--fg:${ink(pair.title.color.value)};--sub:${ink(pair.footer.color.value)};--body:${ink(pair.body.color.value)}${k.dark.value ? ';--rule:var(--on-deep-rule);--em:var(--on-deep)' : ''}`;
     rules.push(`${sel}{${inkVars}}`);
@@ -281,14 +323,20 @@ function variables(m: MaterialJson, f: FrameJson): string {
       rules.push(`${sel} .statement{max-width:${cssPx(k.title.box[2])}}`);
     }
     if (k.label.text.value) {
-      rules.push(`${sel} .tpl-label{${boxCss(k.label.box)}}`);
+      const la = k.label.align?.value;
+      rules.push(`${sel} .tpl-label{${boxCss(k.label.box)}${la === 'center' ? ';justify-content:center;text-align:center' : la === 'right' ? ';justify-content:flex-end;text-align:right' : ''}}`);
     }
     if (k.titleMark) rules.push(`${sel} .tpl-title-mark{${boxCss(k.titleMark.box)}}`);
+    const pick = k.logos.length && rt ? logoChoice(rt, k) : null;
     k.logos.forEach((slot, i) => {
       // A logo slot at the frame's right edge draws its picture against that edge, in line with the rule and the body.
       const rightEdge = k.body.box[0] + k.body.box[2];
       const flushRight = slot.box[0] + slot.box[2] >= rightEdge - 2 && slot.box[0] > k.body.box[0] + k.body.box[2] / 2;
       rules.push(`${sel} .tpl-logo-${kindName}-${i}{${boxCss(slot.box)}${flushRight ? ';justify-content:flex-end' : ''}}`);
+      if (pick?.plate) {
+        const q = Math.round(slot.box[3] / 4);
+        rules.push(`${sel} .tpl-logo-${kindName}-${i}::before{content:"";position:absolute;left:-${q}px;top:-${q}px;right:-${q}px;bottom:-${q}px;background:${colour(f.kinds.content.ground.value)};z-index:-1}`);
+      }
       // A content logo read with the visible part of its picture sized to the slot: its transparent margins hang outside the box.
       const lm = slot.measure;
       if (lm && typeof lm.slot_height_px === 'number' && typeof lm.image_width_px === 'number' && typeof lm.visible_right_px === 'number') {
@@ -306,6 +354,23 @@ function variables(m: MaterialJson, f: FrameJson): string {
       }
     });
     k.shapes.forEach((shape, i) => {
+      if (shape.arc) {
+        const w = shape.rect.box[2], h = shape.rect.box[3];
+        const a1 = shape.arc.from.value, a2 = shape.arc.to.value;
+        const s = ((a1 + 90) % 360 + 360) % 360, eRaw = ((a2 + 90) % 360 + 360) % 360;
+        const e = eRaw <= s ? eRaw + 360 : eRaw;
+        const c = colour(shape.fill.value), wt = shape.arc.weight.value;
+        const mask = `radial-gradient(farthest-side,transparent calc(100% - ${wt}px),#000 calc(100% - ${wt}px))`;
+        rules.push(`${sel} .tpl-shape-${kindName}-${i}{${boxCss(shape.rect.box)};background:conic-gradient(from 0deg,transparent 0deg ${s}deg,${c} ${s}deg ${e}deg,transparent ${e}deg 360deg);border-radius:50%;-webkit-mask:${mask};mask:${mask}}`);
+        if (shape.arc.round?.value) {
+          const pt = (deg: number): [number, number] => [(w / 2) + Math.cos(deg * Math.PI / 180) * (w / 2), (h / 2) + Math.sin(deg * Math.PI / 180) * (h / 2)];
+          for (const [j, deg] of [[0, a1], [1, a2]] as const) {
+            const [x, y] = pt(deg);
+            rules.push(`${sel} .tpl-shape-${kindName}-${i}::${j === 0 ? 'before' : 'after'}{content:"";position:absolute;left:${cssPx(x - wt / 2)};top:${cssPx(y - wt / 2)};width:${cssPx(wt)};height:${cssPx(wt)};border-radius:50%;background:${c}}`);
+          }
+        }
+        return;
+      }
       const radius = shape.ellipse?.value ? 'border-radius:50%;' : shape.radius
         ? (isLengthValue(shape.radius.value) ? `border-radius:${cssLength(shape.radius.value)};`
           : (CORNER_NAMES as readonly string[]).includes(shape.radius.value) ? `border-radius:var(--corner-${cssCustomName(shape.radius.value)});`
@@ -337,6 +402,7 @@ function variables(m: MaterialJson, f: FrameJson): string {
     } else if (t === 'grid') {
       rules.push(`html:not(.reading) .table{border-top:1px solid var(--rule);border-left:1px solid var(--rule)}`);
       rules.push(`html:not(.reading) .table :is(th,td){border-right:1px solid var(--rule);border-bottom:1px solid var(--rule)}`);
+      rules.push(`html:not(.reading) .table :is(tbody,tfoot) tr:last-child :is(th,td){border-bottom:1px solid var(--rule)}`);
       rules.push(`html:not(.reading) .table thead th{background:var(--table-head-ground);color:var(--table-head-color);border-bottom:1px solid var(--rule)}`);
       rules.push(`html:not(.reading) .table :is(th,td):first-child{padding-left:24px}`);
     } else if (t === 'zebra') {
@@ -372,13 +438,17 @@ function variables(m: MaterialJson, f: FrameJson): string {
 }
 
 export function renderCss(rt: ResolvedTemplate): string {
-  const base = variables(rt.material, rt.frame);
+  const base = variables(rt.material, rt.frame, rt);
   return rt.source.learnedFrom ? `${base}\n${learnedCss(rt)}` : base;
 }
 
-export function kindOfSlide(openTag: string, inner: string): KindName {
+export function kindOfSlide(openTag: string, inner: string, learned = false, index = 0, total = 0): KindName {
   if (/class="[^"]*\bcover\b/.test(inner)) return 'cover';
   if (/class="[^"]*\bsection\b/.test(inner)) return 'section';
+  if (learned) {
+    if (/class="[^"]*\bverdict\b/.test(inner)) return 'content';
+    if (/class="[^"]*\bstatement\b/.test(inner)) return total > 0 && index === total - 1 ? 'closing' : 'section';
+  }
   if (/data-ground="night"/.test(openTag)) return 'dark';
   return 'content';
 }
@@ -389,9 +459,9 @@ function frameElements(kind: KindName, k: FrameKind, rt: ResolvedTemplate, hasSi
   if (k.titleMark) out.push('<span class="tpl-title-mark" aria-hidden="true"></span>');
   const logos = rt.material.logos;
   if (logos.light.value.kind !== 'none' || logos.dark.value.kind !== 'none') {
-    const markup = logos[logoDarkFor(rt.material, k) ? 'dark' : 'light'].value;
+    const pick = logoChoice(rt, k);
     if (!(kind === 'cover' && hasSign && !learned)) {
-      k.logos.forEach((_slot, i) => out.push(`<span class="tpl-logo tpl-logo-${kind}-${i}" aria-hidden="true">${logoMarkup(rt, markup)}</span>`));
+      k.logos.forEach((_slot, i) => out.push(`<span class="tpl-logo tpl-logo-${kind}-${i}${pick.plate ? ' tpl-logo-plate' : ''}" aria-hidden="true">${logoMarkup(rt, pick.logo)}</span>`));
     }
   }
   // A picture of theirs is usually a background; their panels and bands stand over it.
@@ -401,25 +471,99 @@ function frameElements(kind: KindName, k: FrameKind, rt: ResolvedTemplate, hasSi
     const mime = ext === '.svg' ? 'image/svg+xml' : ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
     out.push(`<img class="tpl-picture tpl-picture-${kind}-${i}" alt="" src="${dataUrl(file, mime)}">`);
   });
-  k.shapes.forEach((_s, i) => out.push(`<span class="tpl-shape tpl-shape-${kind}-${i}" aria-hidden="true"></span>`));
+  k.shapes.forEach((sh, i) => {
+    if (sh.arc) out.push(`<span class="tpl-shape tpl-arc tpl-shape-${kind}-${i}" aria-hidden="true"></span>`);
+    else out.push(`<span class="tpl-shape tpl-shape-${kind}-${i}" aria-hidden="true"></span>`);
+  });
   (k.fixed ?? []).forEach((item, i) => out.push(`<span class="tpl-fixed tpl-fixed-${kind}-${i}">${htmlText(item.text.value)}</span>`));
   void openTag; void inner;
   return out.join('');
 }
 
+// A source line written on a picture-full slide stands inside the panel's clear part, under its words.
+function moveFullSource(pages: string): string {
+  return pages.replace(/(<section\b[^>]*class="[^"]*\bfull\b[^"]*"[^>]*>)([\s\S]*?)(<\/section>)/g, (whole, open: string, inner: string, close: string) => {
+    const sm = /<p\b[^>]*\bclass="[^"]*\bsource\b[^"]*"[^>]*>[\s\S]*?<\/p>/.exec(inner);
+    if (!sm) return whole;
+    const pm = /<div\b[^>]*\bclass="[^"]*\bpanel\b[^"]*"[^>]*>/.exec(inner);
+    if (!pm) return whole;
+    if (sm.index > pm.index) {
+      let depth = 0, end = -1;
+      const re = /<\/?div\b[^>]*>/g; re.lastIndex = pm.index;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(inner))) { if (m[0].startsWith('</')) { depth--; if (depth === 0) { end = m.index; break; } } else depth++; }
+      if (end < 0 || sm.index < end) return whole;
+      const without = inner.slice(0, sm.index) + inner.slice(sm.index + sm[0].length);
+      return open + without.slice(0, end) + sm[0] + without.slice(end) + close;
+    }
+    // A source written inside the panel already is left as it is.
+    return whole;
+  });
+}
+
 export function injectFrame(pages: string, rt: ResolvedTemplate): string {
+  pages = moveFullSource(pages);
   const hasFrame = KIND_NAMES.some((k) => {
     const kind = rt.frame.kinds[k];
-    return kind.label.text.value || kind.titleMark || kind.shapes.length || kind.pictures.length || kind.logos.length;
+    return kind.label.text.value || kind.titleMark || kind.shapes.length || kind.pictures.length || kind.logos.length || kind.labelAbove || kind.panel;
   });
   if (!hasFrame) return pages;
+  const learned = rt.source.learnedFrom !== null;
+  const total = (pages.match(/<section\b[^>]*class="[^"]*\bslide\b/g) ?? []).length;
+  let index = 0;
   return pages.replace(/<section\b([^>]*)>([\s\S]*?)<\/section>/g, (whole, attrs: string, inner: string) => {
-    const open = `<section${attrs}>`;
-    if (!/class="[^"]*\bslide\b/.test(open)) return whole;
-    const kind = kindOfSlide(open, inner);
+    const isSlide = /class="[^"]*\bslide\b/.test(`<section${attrs}>`);
+    if (!isSlide) return whole;
+    const rawOpen = `<section${attrs}>`;
+    const kind = kindOfSlide(rawOpen, inner, learned, index, total);
+    index++;
+    let marker = '';
+    if (learned) {
+      if (kind === 'closing') marker = 'closing';
+      else if (kind === 'section' && /class="[^"]*\bstatement\b/.test(inner)) marker = 'statement-section';
+      else if (kind === 'content' && /class="[^"]*\bverdict\b/.test(inner)) marker = 'verdict';
+      else marker = kind;
+    }
+    let sectionAttrs = attrs;
+    let hiddenKind = '';
+    if (marker === 'closing') {
+      const pairHex = (name: string): string => { const x = name.startsWith('#') ? name : (rt.material.colors[name]?.value ?? ''); return x.slice(0, 7).toLowerCase(); };
+      const samePairs = (a: { title: { color: { value: string }; ground: { value: string } }; body: { color: { value: string }; ground: { value: string } }; footer: { color: { value: string }; ground: { value: string } } }, b: typeof a): boolean =>
+        ['title', 'body', 'footer'].every((r) => pairHex(a[r as 'title' | 'body' | 'footer'].color.value) === pairHex(b[r as 'title' | 'body' | 'footer'].color.value) && pairHex(a[r as 'title' | 'body' | 'footer'].ground.value) === pairHex(b[r as 'title' | 'body' | 'footer'].ground.value));
+      const cp = rt.material.textPairs.closing ?? rt.material.textPairs.cover;
+      const core = ['content', 'dark', 'cover', 'section'].find((k) => rt.material.textPairs[k as 'content'] && samePairs(rt.material.textPairs[k as 'content'], cp));
+      if (core === 'dark') sectionAttrs = /\bdata-ground="/.test(attrs) ? attrs.replace(/data-ground="[^"]*"/, 'data-ground="night"') : `${attrs} data-ground="night"`;
+      else if (core === 'content') sectionAttrs = attrs.replace(/\s*data-ground="[^"]*"/, '');
+      else if (core === 'cover' || core === 'section') { sectionAttrs = attrs.replace(/\s*data-ground="[^"]*"/, ''); hiddenKind = core; }
+    }
+    const open = marker ? `<section${sectionAttrs} data-zz-kind="${marker}">` : rawOpen;
     const hasSign = /\bdata-sign\b/.test(inner);
-    const extra = frameElements(kind, rt.frame.kinds[kind], rt, hasSign, open, inner, rt.source.learnedFrom !== null);
-    return extra ? `${whole.replace(/<\/section>$/, '')}${extra}</section>` : whole;
+    const k = rt.frame.kinds[kind] ?? (kind === 'closing' ? rt.frame.kinds.cover : undefined);
+    const extra = k ? frameElements(kind, k, rt, hasSign, open, inner, learned) : '';
+    let body = inner;
+    if (kind === 'cover' && learned) {
+      const k = rt.frame.kinds.cover;
+      const hasRule = (k.shapes ?? []).some((sh) => sh.rect.measure?.kind === 'word-rule');
+      if (k.labelAbove || hasRule) {
+        // Our cover label above the title: its words from our eyebrow, styled with theirs; the product sign steps aside for the frame's logo.
+        const m = /<p[^>]*\bclass="[^"]*\beyebrow\b[^"]*"[^>]*>([\s\S]*?)<\/p>/.exec(inner);
+        const words = m ? m[1]!.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim() : '';
+        const label = `<p class="tpl-label-above"><span class="tpl-fixed">${htmlText(words)}</span></p>`;
+        body = body.replace(/(<div[^>]*\bclass="[^"]*\bcover\b[^"]*"[^>]*>)/i, (tag) => tag + label);
+      }
+    }
+    if (kind === 'content' && learned && /class="[^"]*\bverdict\b/.test(inner)) {
+      // A verdict's sentence is the page title: move its h1 into the head so it takes the content title box, its face, size and colours.
+      const hm = /<h1\b([^>]*)>([\s\S]*?)<\/h1>/i.exec(body);
+      if (hm) {
+        const title = `<header class="head"><h2 class="verdict-title"${hm[1]}>${hm[2]}</h2></header>\n`;
+        body = body.replace(hm[0], '').replace(/(<div[^>]*\bclass="[^"]*\bverdict\b[^"]*"[^>]*>\s*<header[^>]*>)/i, (tag) => tag);
+        body = body.replace(/(<div\b[^>]*class="[^"]*\bstage\b[^"]*"[^>]*>)/i, (tag) => title + tag);
+      }
+    }
+    if (hiddenKind) body += `<span class="${hiddenKind}" hidden aria-hidden="true"></span>`;
+    if (extra || body !== inner) return `${open}${body}${extra}</section>`;
+    return whole;
   });
 }
 
@@ -453,6 +597,7 @@ export function templateMetaTags(rt: ResolvedTemplate): string {
     let g = resolveHex(fk.ground.value);
     const cx = fk.page.box[0] + fk.page.box[2] / 2, cy = fk.page.box[1] + fk.page.box[3] / 2;
     for (const sh of fk.shapes) {
+      if (sh.arc) continue;
       const b = sh.rect.box;
       if (cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3]) {
         const f = resolveHex(sh.fill.value);
@@ -462,8 +607,9 @@ export function templateMetaTags(rt: ResolvedTemplate): string {
     return g;
   };
   const pairs: Record<string, Record<string, { c: string; g: string; t: boolean }>> = {};
-  for (const kind of KIND_NAMES) {
-    const k = rt.material.textPairs[kind];
+  const pairKinds = rt.source.learnedFrom && rt.frame.kinds.closing ? ALL_KIND_NAMES : KIND_NAMES;
+  for (const kind of pairKinds) {
+    const k = rt.material.textPairs[kind] ?? rt.material.textPairs.cover;
     pairs[kind] = {};
     for (const role of ['title', 'body', 'footer'] as const) {
       const p = k[role];
@@ -472,7 +618,7 @@ export function templateMetaTags(rt: ResolvedTemplate): string {
         && (p.ground.from === 'read' || p.ground.from === 'measured');
       pairs[kind]![role] = { c: hexOf(p.color.value), g: hexOf(p.ground.value), t: theirs };
     }
-    const ps = rt.frame.kinds[kind].pageStyle;
+    const ps = (rt.frame.kinds[kind] ?? rt.frame.kinds.cover).pageStyle;
     if (ps) pairs[kind]!.page = { c: hexOf(ps.color.value), g: pageGround(kind), t: ps.color.from === 'read' || ps.color.from === 'measured' };
   }
   // A read chapter number on the ground under its own box is their pair by the same rule as any read pair.
@@ -484,7 +630,7 @@ export function templateMetaTags(rt: ResolvedTemplate): string {
     let g = resolveHex(fk.ground.value);
     const [x, y, w, h] = num.box.box;
     const cx = x + w / 2, cy = y + h / 2;
-    for (const sh of fk.shapes) { const b = sh.rect.box; if (cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3]) { const f = resolveHex(sh.fill.value); if (f) g = f; } }
+    for (const sh of fk.shapes) { if (sh.arc) continue; const b = sh.rect.box; if (cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3]) { const f = resolveHex(sh.fill.value); if (f) g = f; } }
     if (fg && g) {
       const rgb = (v: string): number[] => [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16));
       const a = fg.length === 9 ? parseInt(fg.slice(7, 9), 16) / 255 : 1;
@@ -493,13 +639,44 @@ export function templateMetaTags(rt: ResolvedTemplate): string {
       pairs.section!.body = { c: comp, g: g.slice(0, 7), t: true };
     }
   }
-  const json = JSON.stringify(pairs).replace(/</g, '\\u003c');
   const learned = rt.source.learnedFrom !== null;
-  const slots = Object.fromEntries(KIND_NAMES.map((kind) => {
+  const slotKinds = learned && rt.frame.kinds.closing ? ALL_KIND_NAMES : KIND_NAMES;
+  const slotLayout = learned ? learnedLayout(rt) : null;
+  if (slotLayout) {
+    for (const kind of slotKinds) {
+      const talk = slotLayout.kinds?.[kind]?.talk;
+      if (!talk || !talk.color.startsWith('#') || !talk.ground) continue;
+      const g = talk.ground.startsWith('#') ? talk.ground.slice(0, 7).toLowerCase() : resolveHex(talk.ground).toLowerCase();
+      if (pairs[kind] && g) {
+        const pair = { c: talk.color.slice(0, 7).toLowerCase(), g, t: true };
+        pairs[kind]!.talk = pair;
+        if (kind === 'cover') pairs[kind]!.footer = pair;
+      }
+    }
+  }
+  const json = JSON.stringify(pairs).replace(/</g, '\\u003c');
+  const slots = Object.fromEntries(slotKinds.map((kind) => {
     const fk = rt.frame.kinds[kind];
     // A section page's chapter number stands in its own box, which counts as a frame slot for overlap checks.
     const body = (learned && kind === 'content') ? stageBoxOf(rt, kind) : (kind === 'section' && fk.number ? fk.number.box.box : fk.body.box);
-    return [kind, { title: fk.title.box, body, label: fk.label.box, page: fk.page.box, source: learned ? sourceBoxOf(rt, kind) : fk.source.box }];
+    const talk = slotLayout?.kinds?.[kind]?.talk;
+    const labelBox = kind === 'cover' && talk && !fk.label.text.value.trim() ? [talk.left, talk.top, talk.width, talk.height] : fk.label.box;
+    const union = (a: number[], b: number[]): number[] => {
+      if (!a || a.length !== 4 || !b || b.length !== 4) return a || b || [];
+      const x = Math.min(a[0]!, b[0]!), y = Math.min(a[1]!, b[1]!);
+      const r = Math.max(a[0]! + a[2]!, b[0]! + b[2]!), bt = Math.max(a[1]! + a[3]!, b[1]! + b[3]!);
+      return [x, y, r - x, bt - y];
+    };
+    const cl = learned && rt.frame.kinds.closing && kind !== 'closing' ? rt.frame.kinds.closing : null;
+    const clSource = cl && learned ? sourceBoxOf(rt, 'closing') : null;
+    const slot = {
+      title: cl ? union(fk.title?.box ?? [], cl.title.box) : (fk.title?.box ?? []),
+      body: cl ? union(body, cl.body.box) : body,
+      label: cl ? union(labelBox, cl.label.box) : labelBox,
+      page: cl ? union(fk.page.box, cl.page.box) : fk.page.box,
+      source: cl && clSource ? union(learned ? sourceBoxOf(rt, kind) : fk.source.box, clSource) : (learned ? sourceBoxOf(rt, kind) : fk.source.box),
+    };
+    return [kind, slot];
   }));
   const extra = learned
     ? `\n<meta name="zz-template-frame" content="learned">\n<script type="application/json" id="zz-template-layout">${JSON.stringify(learnedLayout(rt)).replace(/</g, '\\u003c')}</script>\n<script type="application/json" id="zz-template-slots">${JSON.stringify({ kinds: slots }).replace(/</g, '\\u003c')}</script>`
