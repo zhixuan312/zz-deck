@@ -287,7 +287,9 @@ async function measureNomark(page, file) {
 
 function evaluateLook(id, info, m, facts) {
   const ground = hexOf(m.slideGround) ?? facts.ground;
-  const markCss = hexOf(m.css.mark) ?? (facts.keepFromFile ? facts.figMain : facts.firstSeries);
+  const markSource = facts.keepFromFile ? facts.figMain : facts.firstSeries;
+  const markCss = markSource;
+  ok(hexOf(m.css.mark) === markSource, `${id}: the emitted chosen mark matches the sample's own chart mark or first series`, `${hexOf(m.css.mark)} vs ${markSource}`);
   const otherCss = hexOf(m.css.other);
   const errors = m.errors;
   ok(errors.length === 0, `${id}: the sample opens with no script error`, errors.slice(0, 2).join(' | '));
@@ -543,7 +545,34 @@ async function makeSheet(sheetPage, images, outFile, title) {
   await sheetPage.screenshot({ path: outFile, fullPage: true });
 }
 
+function checkThreeDigit(looks) {
+  const dir = path.join(OUT, 'three-digit');
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const template = path.join(dir, 'template');
+  fs.cpSync(looks.hadrevin.template, template, { recursive: true });
+  const lookFile = path.join(template, 'look.json');
+  const look = JSON.parse(fs.readFileSync(lookFile, 'utf8'));
+  look.material.colors.white.value = '#fff';
+  look.material.colors.ink.value = '#000';
+  look.source.fingerprint = {};
+  look.source.sealed = { by: '', at: '' };
+  fs.writeFileSync(lookFile, JSON.stringify(look, null, 2) + '\n');
+  must(['template', 'seal', template, '--by', 'zz-deck', '--at', '2026-12-22T00:00:00.000Z']);
+  const deck = path.join(dir, 'three-digit.html');
+  must(['deck', 'build', path.join(OUT, 'hadrevin', 'nomark.slides.html'), '--lang', 'en-US', '--template', template, '--out', deck]);
+  const html = fs.readFileSync(deck, 'utf8');
+  const css = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('\n');
+  const vars = {};
+  for (const mm of css.matchAll(/--(fig-(?:mark|other|heat-\d|share-\d|main)):\s*([^;}]+)/g)) vars[mm[1]] = mm[2].trim();
+  const badVars = Object.entries(vars).filter(([, v]) => !/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(v) && !/^var\(--[\w-]+\)$/.test(v));
+  ok(!/NaN/.test(css) && Object.keys(vars).length > 0 && badVars.length === 0,
+    'a learned look with three-digit colours (#fff, #000) builds and writes valid derived figure colours',
+    /NaN/.test(css) ? 'NaN in CSS' : JSON.stringify(badVars.slice(0, 3)));
+}
+
 const looks = await prepare();
+checkThreeDigit(looks);
 const shotsDir = path.join(OUT, 'shots');
 fs.mkdirSync(shotsDir, { recursive: true });
 const browser = await pw.chromium.launch();

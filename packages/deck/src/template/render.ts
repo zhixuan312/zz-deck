@@ -17,8 +17,14 @@ import { imageAspect, logoMinContrast } from './media.ts';
 
 export const htmlEsc = htmlAttr;
 const kebab = (s: string): string => s.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
+// A colour value may be written short (#rgb or #rgba) or long (#rrggbb or #rrggbbaa): expand it once for every reader.
+function expandHex(hex: string): string {
+  const h = hex.trim().replace(/^#/, '');
+  if (h.length === 3 || h.length === 4) return h.slice(0, 3).split('').map((c) => c + c).join('') + (h.length === 4 ? h[3]! + h[3]! : '');
+  return h;
+}
 function colourLuminance(hex: string): number {
-  const h = hex.replace('#', '').slice(0, 6);
+  const h = expandHex(hex).slice(0, 6);
   const c = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
 }
@@ -28,7 +34,7 @@ function colourContrast(a: string, b: string): number {
 }
 // Derived figure colours are mixed only between one of their colours and the ground it stands on.
 function hexToRgb(hex: string): [number, number, number] {
-  const h = hex.replace('#', '').slice(0, 6);
+  const h = expandHex(hex).slice(0, 6);
   return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
 }
 function rgbToHex(rgb: number[]): string {
