@@ -119,6 +119,23 @@ function cellNumber(cell: string): CellNumber | null {
   const sign = m[1] === '-' || m[1] === '\u2212' ? -1 : 1;
   return { value: sign * value, unit: `${m[2] ?? ''}${m[4] ?? ''}`.trim(), raw: s };
 }
+function headingUnit(heading: string): string {
+  const bracket = /(?:[(\uff08])([^()\uff08\uff09]+)(?:[)\uff09])/.exec(heading);
+  if (bracket && bracket[1]!.trim()) return bracket[1]!.trim();
+  if (/%/.test(heading)) return '%';
+  const cur = /(S\$|US\$|[$\u20ac\u00a3\u00a5]|\b(?:GBP|USD|EUR|JPY|CNY|RMB|AUD|CAD|CHF)\b)/.exec(heading);
+  return cur ? cur[1]! : '';
+}
+function amountsOf(nums: CellNumber[], unit: string): boolean {
+  if (unit) return true;
+  if (nums.some((n) => /[.,]/.test(n.raw))) return true;
+  const values = nums.map((n) => n.value);
+  if (!values.every((v) => Number.isInteger(v))) return false;
+  const digits = values.map((v) => String(Math.abs(v)).length);
+  if (new Set(digits).size < 2) return false;
+  const followByOne = values.every((v, i) => i === 0 || Math.abs(v - values[i - 1]!) === 1);
+  return !followByOne;
+}
 function periodRun(values: string[]): boolean {
   const v = values.map((x) => x.trim());
   if (v.length < 3) return false;
@@ -171,22 +188,27 @@ function choose(unit: Unit): [string, string, string, string, string] {
         if (!held) held = `its table has ${rows.length} rows and ${head.length} columns, and a slide holds seven and five: choose the rows that carry the point`;
         continue;
       }
+      let tableNote = '';
       if (head.length === 2 && rows.length >= 3 && rows.length <= 7) {
         const nums = rows.map((r) => cellNumber(r[1] ?? ''));
-        const units = new Set(nums.map((n) => n?.unit.toLowerCase() ?? ''));
+        const hUnit = headingUnit(head[1] ?? '');
+        const units = new Set(nums.map((n) => (n ? n.unit || hUnit : '').toLowerCase()));
         if (nums.every(Boolean) && units.size === 1) {
-          const kind = periodRun(rows.map((r) => r[0] ?? '')) ? 'columns' : 'bars';
-          const unit = nums[0]!.unit;
-          const data: Record<string, unknown> = { items: rows.map((r, k) => [r[0] ?? '', nums[k]!.value]) };
-          if (unit) data.unit = unit;
-          const say = zhLang
-            ? `${head[1]}：${rows.map((r, k) => `${r[0]} ${nums[k]!.raw}`).join('，')}。`
-            : `${head[1]} by ${head[0]}: ${rows.map((r, k) => `${r[0]} ${nums[k]!.raw}`).join(', ')}.`;
-          const layout = meta().figureLayout[kind] ?? kind;
-          const body = `<figure class="fig" data-fig="${kind}" aria-label="${e(say)}"><script type="application/json">`
-            + pyJsonDumps(data, { ensureAscii: false }).replaceAll('<', '\\u003c') + '</script></figure>';
-          const info = `its table (one text column and one numeric column in one unit) is drawn as ${kind} (${layout}); run npx zz-deck layouts records to keep it as a table`;
-          return [layout, body, '', '', info];
+          const unit = nums[0]!.unit || hUnit;
+          if (amountsOf(nums as CellNumber[], unit)) {
+            const kind = periodRun(rows.map((r) => r[0] ?? '')) ? 'columns' : 'bars';
+            const data: Record<string, unknown> = { items: rows.map((r, k) => [r[0] ?? '', nums[k]!.value]) };
+            if (unit) data.unit = unit;
+            const say = zhLang
+              ? `${head[1]}：${rows.map((r, k) => `${r[0]} ${nums[k]!.raw}`).join('，')}。`
+              : `${head[1]} by ${head[0]}: ${rows.map((r, k) => `${r[0]} ${nums[k]!.raw}`).join(', ')}.`;
+            const layout = meta().figureLayout[kind] ?? kind;
+            const body = `<figure class="fig" data-fig="${kind}" aria-label="${e(say)}"><script type="application/json">`
+              + pyJsonDumps(data, { ensureAscii: false }).replaceAll('<', '\\u003c') + '</script></figure>';
+            const info = `its table (one text column and one numeric column in one unit) is drawn as ${kind} (${layout}); run npx zz-deck layouts records to keep it as a table`;
+            return [layout, body, '', '', info];
+          }
+          tableNote = 'its numbers have no unit; when they are amounts, draw them as bars (ranking): write the unit in the cells or the column heading, or run npx zz-deck layouts bars';
         }
       }
       const side = head.map((_h, k) => {
@@ -198,7 +220,7 @@ function choose(unit: Unit): [string, string, string, string, string] {
         + head.map((c, k) => `<th${n[k]}>${e(c)}</th>`).join('') + '</tr></thead><tbody>'
         + rows.map((r) => '<tr>' + r.map((c, k) => (k ? `<td${n[k]}>${e(c)}</td>` : `<th>${e(c)}</th>`)).join('') + '</tr>').join('')
         + '</tbody></table>';
-      return ['records', body, '', '', ''];
+      return ['records', body, '', '', tableNote];
     }
     if (block[0] === 'ol' || block[0] === 'ul') {
       let items = block[1];

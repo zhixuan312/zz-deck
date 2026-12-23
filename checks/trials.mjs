@@ -22,14 +22,15 @@ const CLI_PACKAGE = path.join(ROOT, 'packages/deck');
 function usage() {
   console.log(`usage:
   node checks/trials.mjs --agent <claude|codex> --company <id|all> --lang <zh-CN|en-US|all>
-                        --input <${KINDS.join('|')}|all> --runs <n> --out <dir>
+                        --input <${KINDS.join('|')}|all> --runs <n> --out <dir> [--learn]
   node checks/trials.mjs read <dir>`);
 }
 
 function parseArgs(argv) {
-  const out = { agent: '', company: 'all', lang: 'all', input: 'all', runs: 1, out: '', timeout: 900 };
+  const out = { agent: '', company: 'all', lang: 'all', input: 'all', runs: 1, out: '', timeout: 900, learn: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if (a === '--learn') { out.learn = true; continue; }
     if (!a.startsWith('--')) throw new Error(`unexpected argument: ${a}`);
     const eq = a.indexOf('=');
     const key = a.slice(2, eq >= 0 ? eq : undefined);
@@ -123,10 +124,13 @@ function repeatableLogo(project) {
 }
 
 // Lumaquill's light and dark logo files, as a person would give them; pass both when --logo may be given twice.
-function logoArgs(project, companyDir, id) {
+function logoFiles(companyDir, id) {
   if (id !== 'lumaquill') return [];
   const pick = (base) => ['svg', 'png'].map((ext) => path.join(companyDir, `${base}.${ext}`)).find((f) => fs.existsSync(f));
-  const logos = [pick('logo'), pick('logo-light')].filter(Boolean);
+  return [pick('logo'), pick('logo-light')].filter(Boolean);
+}
+function logoArgs(project, companyDir, id) {
+  const logos = logoFiles(companyDir, id);
   if (!logos.length) return [];
   const use = repeatableLogo(project) ? logos : [logos[0]];
   return use.flatMap((file) => ['--logo', file]);
@@ -148,7 +152,13 @@ function prepareLook(project, id) {
   return look;
 }
 
-function promptFor(lang, inputFile) {
+function promptFor(lang, inputFile, learn = null) {
+  if (learn) {
+    const pages = learn.pagesFile ? (lang === 'zh-CN' ? `；他们的页面 PDF 是 ${learn.pagesFile}（用 --pages 传给 template read）` : `; their page PDF is ${learn.pagesFile} (pass it to template read with --pages)`) : '';
+    const logos = learn.logoFiles.length ? (lang === 'zh-CN' ? `；标志文件是 ${learn.logoFiles.join('、')}（用 --logo 传给 template read）` : `; the logo files are ${learn.logoFiles.join(', ')} (pass them with --logo to template read as the CLI allows)`) : '';
+    if (lang === 'zh-CN') return `请先按 zz-deck 技能，用 template read 从 ${learn.companyFile} 学会公司模板${pages}${logos}：依据他们自己的页面选择 read 留下的 chosen 项，写好 house 规则，检查并 seal 这个模板，然后用这个模板把 ${inputFile} 做成一份演示文稿。`;
+    return `Please use the zz-deck skill to learn our company's look from ${learn.companyFile} with template read${pages}${logos}: choose every value the read leaves open from our own pages, write the house rules, check and seal the look, then make me a presentation from ${inputFile} in that look.`;
+  }
   if (lang === 'zh-CN') return `请用 template/look.json 里的公司模板，把 ${inputFile} 做成一份演示文稿。`;
   return `Please make me a presentation from ${inputFile}, using the company template in template/look.json.`;
 }
@@ -411,6 +421,36 @@ function writeSummary(out, summary) {
   fs.writeFileSync(path.join(out, 'summary.txt'), summary.runs.map(summaryLine).join('\n') + (summary.runs.length ? '\n' : ''), 'utf8');
 }
 
+function copyCompanyPages(lookDir, pagesDir) {
+  const theirs = path.join(lookDir, 'theirs');
+  if (!fs.existsSync(theirs)) return 0;
+  const pages = fs.readdirSync(theirs).filter((f) => /^page-\d+\.png$/.test(f)).sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]));
+  if (!pages.length) return 0;
+  fs.mkdirSync(pagesDir, { recursive: true });
+  for (const f of pages) fs.copyFileSync(path.join(theirs, f), path.join(pagesDir, f));
+  return pages.length;
+}
+
+function findLearnedLook(project) {
+  const skip = new Set(['node_modules', '.agents', '.claude']);
+  const found = [];
+  const walk = (dir, depth) => {
+    if (depth > 4) return;
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (e.isDirectory()) { if (!skip.has(e.name)) walk(path.join(dir, e.name), depth + 1); continue; }
+      if (e.isFile() && e.name === 'look.json') found.push(dir);
+    }
+  };
+  walk(project, 0);
+  found.sort((a, b) => {
+    const pa = fs.existsSync(path.join(a, 'theirs')) ? 1 : 0, pb = fs.existsSync(path.join(b, 'theirs')) ? 1 : 0;
+    return pb - pa || fs.statSync(path.join(b, 'look.json')).mtimeMs - fs.statSync(path.join(a, 'look.json')).mtimeMs;
+  });
+  return found[0] ?? null;
+}
+
 async function runTrials(argv) {
   const args = parseArgs(argv);
   const out = path.resolve(args.out);
@@ -423,7 +463,7 @@ async function runTrials(argv) {
   const packDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-trials-pack-'));
   const tgz = packTarball(packDir);
   const summary = {
-    agent: args.agent, company: args.company, lang: args.lang, input: args.input, runs: args.runs,
+    agent: args.agent, company: args.company, lang: args.lang, input: args.input, runs: args.runs, learn: args.learn,
     startedAt: new Date().toISOString(), finishedAt: null, seconds: 0,
     cliVersions: versions, runs: [],
   };
@@ -443,7 +483,7 @@ async function runTrials(argv) {
         const entry = {
           company, lang, input: kind, run: n, agent: args.agent, dir: relDir, status: 'setup',
           startedAt: new Date().toISOString(), seconds: 0, timedOut: false, exitCode: null,
-          transcript: 'transcript.txt', lastMessage: 'last-message.txt', deck: null, article: null,
+          transcript: 'transcript.txt', lastMessage: 'last-message.txt', deck: null, article: null, learn: args.learn, look: null,
           check: null, surfaces: null, pictures: 0, companyPages: 0, createdFiles: [], pass: null,
         };
         summary.runs.push(entry);
@@ -454,21 +494,41 @@ async function runTrials(argv) {
           mustCli(project, ['skill']);
           const inputName = INPUT_FILE[kind];
           fs.copyFileSync(inputPath, path.join(project, inputName));
-          const look = prepareLook(project, company);
-          const pagesDir = path.join(runDir, 'company-pages');
-          const theirs = path.join(look, 'theirs');
-          if (fs.existsSync(theirs)) {
-            const pages = fs.readdirSync(theirs).filter((f) => /^page-\d+\.png$/.test(f)).sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]));
-            fs.mkdirSync(pagesDir, { recursive: true });
-            for (const f of pages) fs.copyFileSync(path.join(theirs, f), path.join(pagesDir, f));
-            entry.companyPages = pages.length;
+          const companyDir = path.join(ROOT, 'checks/samples/companies', company);
+          let learn = null;
+          if (args.learn) {
+            const sample = sampleLook(companyDir, company);
+            fs.copyFileSync(path.join(companyDir, sample.file), path.join(project, sample.file));
+            let pagesFile = null;
+            if (sample.kind !== 'pdf' && fs.existsSync(path.join(companyDir, 'pages.pdf'))) {
+              pagesFile = 'pages.pdf';
+              fs.copyFileSync(path.join(companyDir, pagesFile), path.join(project, pagesFile));
+            }
+            const logos = sample.kind === 'pdf' ? logoFiles(companyDir, company) : [];
+            const logoNames = [];
+            for (const file of logos) {
+              const base = path.basename(file);
+              if (!fs.existsSync(path.join(project, base))) fs.copyFileSync(file, path.join(project, base));
+              logoNames.push(base);
+            }
+            learn = { companyFile: sample.file, pagesFile, logoFiles: logoNames };
+          } else {
+            const look = prepareLook(project, company);
+            entry.companyPages = copyCompanyPages(look, path.join(runDir, 'company-pages'));
           }
           const before = new Set(listFiles(project, project, new Set(['node_modules', '.agents', '.claude'])));
-          const prompt = promptFor(lang, inputName);
+          const prompt = promptFor(lang, inputName, learn);
           const agentRun = runAgent(args.agent, prompt, project, runDir, args.timeout * 1000);
           Object.assign(entry, { seconds: agentRun.seconds, timedOut: agentRun.timedOut, exitCode: agentRun.exitCode });
           const after = listFiles(project, project, new Set(['node_modules', '.agents', '.claude']));
           entry.createdFiles = after.filter((f) => !before.has(f));
+          if (args.learn) {
+            const learnedLook = findLearnedLook(project);
+            if (learnedLook) {
+              entry.look = path.relative(project, learnedLook).split(path.sep).join('/') || '.';
+              entry.companyPages = copyCompanyPages(learnedLook, path.join(runDir, 'company-pages'));
+            }
+          }
           const decks = deckFiles(project);
           if (decks.length) {
             const deck = decks[0];

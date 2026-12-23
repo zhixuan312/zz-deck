@@ -267,6 +267,32 @@ function labelStrings(value: unknown, out: string[] = []): string[] {
   }
   return out;
 }
+// The units a table heading or a numeric cell names, matching what deck draft puts in a figure's unit.
+function tableHeadingUnit(heading: string): string {
+  const bracket = /(?:[(\uff08])([^()\uff08\uff09]+)(?:[)\uff09])/.exec(heading);
+  if (bracket && bracket[1]!.trim()) return bracket[1]!.trim();
+  if (/%/.test(heading)) return '%';
+  const cur = /(S\$|US\$|[$\u20ac\u00a3\u00a5]|\b(?:GBP|USD|EUR|JPY|CNY|RMB|AUD|CAD|CHF)\b)/.exec(heading);
+  return cur ? cur[1]! : '';
+}
+function tableCellUnit(cell: string): string {
+  const m = /^([-\u2212+]?)\s*(S\$|US\$|[$\u20ac\u00a3\u00a5])?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(%|[A-Za-z\u4e00-\u9fff]{1,12})?$/.exec(cell.trim());
+  return m ? `${m[2] ?? ''}${m[4] ?? ''}`.trim() : '';
+}
+function tableLabels(head: string[], rows: string[][]): string[] {
+  const out = new Set<string>();
+  for (const h of head) {
+    out.add(h);
+    const unit = tableHeadingUnit(h);
+    if (unit) out.add(unit);
+  }
+  for (const row of rows) for (const cell of row) {
+    out.add(cell);
+    const unit = tableCellUnit(cell);
+    if (unit) out.add(unit);
+  }
+  return [...out];
+}
 
 export function labelAgree(pages: string, entries: { number: number; id: string | null }[], cites: [number, string][], document: Document): [string[], Finding[]] {
   interface LabelSlide { figures: FigureLabels[] }
@@ -318,6 +344,9 @@ export function labelAgree(pages: string, entries: { number: number; id: string 
     } else if (part[0] === 'figure') {
       const labels = [...new Set(labelStrings(part[3]))];
       for (const [, anchor] of stack) addDoc(anchor, part[1], labels);
+    } else if (part[0] === 'table') {
+      const labels = tableLabels(part[1], part[2]);
+      for (const [, anchor] of stack) for (const kind of ['bars', 'columns']) addDoc(anchor, kind, labels);
     }
   }
   const names = new Map(document.headings.map((h) => [h[2], h[1]]));

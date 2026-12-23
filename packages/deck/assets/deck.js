@@ -482,7 +482,11 @@ function joinNumbers(nums){return nums.length<2?String(nums[0]??''):nums.slice(0
 function repetitionFindings(slides,comps){
   const out=slides.map(()=>[]),n=slides.length;
   if(n<3)return out;
-  const body=slides.map((_,i)=>i).filter(i=>i>0&&i<n-1);
+  const excluded=slides.map((_,i)=>{
+    const c=comps[i];
+    return i===0||c==='cover'||c==='cover-picture'||c==='section'||c==='statement'||c==='verdict';
+  });
+  const body=slides.map((_,i)=>i).filter(i=>!excluded[i]);
   const limit=Math.max(2,Math.ceil(body.length/3));
   const by=new Map();
   for(const i of body){const c=comps[i];if(!c)continue;(by.get(c)||by.set(c,[]).get(c)).push(i)}
@@ -493,13 +497,14 @@ function repetitionFindings(slides,comps){
     }
   }
   for(let i=0;i<n;){
+    if(excluded[i]){i++;continue}
     const c=comps[i];let j=i+1;
-    while(j<n&&comps[j]===c)j++;
+    while(j<n&&!excluded[j]&&comps[j]===c)j++;
     const len=j-i;
-    if(c&&c!=='cover'&&len>=3){
-      const nums=slides.slice(i,j).map((_,k)=>i+k+1),shown=slides.slice(i,j);
+    if(c&&len>=3){
+      const nums=slides.slice(i,j).map((_,k)=>i+k+1);
       const msg=`Slides ${joinNumbers(nums)} use the same composition (${c}) on ${len===3?'three slides':len+' slides'} in a row. Run npx zz-deck layouts and vary the layout where the claim asks for another.`;
-      for(const sl of shown){const k=slides.indexOf(sl);if(!out[k].some(x=>x[0]==='Repeat'))out[k].push(['Repeat',msg])}
+      for(let k=i;k<j;k++)if(!out[k].some(x=>x[0]==='Repeat'&&x[1].includes('in a row')))out[k].push(['Repeat',msg]);
     }
     i=j;
   }

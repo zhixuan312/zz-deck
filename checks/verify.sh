@@ -289,6 +289,24 @@ for name in short row many; do
     many) if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF 'Repeat: Slides 2, 4 and 6 use the same composition (reasons) on 3 of 6 content slides' && printf '%s' "$out" | grep -qF 'npx zz-deck layouts'; then echo "ok    one composition on too many slides is flagged and names the slides and layouts"; else echo "FAIL  repeated many: exit $rc, got: $(printf '%s' "$out" | grep -E 'Repeat|flagged|Not run' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi;;
   esac
 done
+# A deck of six chapters with six section pages and varied content is not flagged for repetition.
+mkdir -p "$V/variety-sections"
+node -e '
+const fs=require("fs"),dir=process.argv[1];
+const cover=`<section class="slide" data-slide-id="cover" data-chapter="Open" data-ground="paper" aria-label="Six chapters"><div class="stage"><div class="cover"><h1>Six chapters</h1><p class="lede">A short talk.</p></div></div></section>`;
+const section=(n)=>`<section class="slide" data-slide-id="s${n}" data-chapter="Chapter ${n}" data-ground="mist" aria-label="Chapter ${n}"><div class="stage"><div class="section"><span class="no">${n}</span><h1>Chapter ${n}</h1></div></div></section>`;
+const row=(id,n)=>`<section class="slide" data-slide-id="${id}" data-chapter="Chapter ${n}" aria-label="${id}"><header class="head"><h2>${id}</h2></header><div class="stage"><div class="rows"><div class="row"><span class="no">1</span><h3>First</h3><p>The first point.</p></div><div class="row"><span class="no">2</span><h3>Second</h3><p>The second point.</p></div><div class="row"><span class="no">3</span><h3>Third</h3><p>The third point.</p></div></div></div></section>`;
+const copy=(id,n)=>`<section class="slide" data-slide-id="${id}" data-chapter="Chapter ${n}" aria-label="${id}"><header class="head"><h2>${id}</h2></header><div class="stage"><div class="copy"><p>The pickup desk opens at noon and closes at eight.</p><p>Readers who reserved a book can collect it later in the day.</p><p>Another line of explanation follows here.</p></div></div></section>`;
+const quote=(id,n)=>`<section class="slide" data-slide-id="${id}" data-chapter="Chapter ${n}" data-ground="paper" aria-label="${id}"><div class="stage"><div class="quote"><blockquote>“I finish work at six. So does the library.”</blockquote><p class="lede">A reader with three reservations</p></div></div></section>`;
+const close=`<section class="slide" data-slide-id="close" data-chapter="Close" data-ground="paper" aria-label="Close"><div class="stage"><div class="statement"><h1>Close</h1></div></div></section>`;
+const slides=[cover];
+for(let n=1;n<=6;n++){slides.push(section(n)); const kind=n%3, id="c"+n; slides.push(kind===0?quote(id,n):kind===1?row(id,n):copy(id,n));}
+slides.push(close);
+fs.writeFileSync(dir+"/six.html",slides.join("\n\n")+"\n");
+' "$V/variety-sections"
+out="$(zz-deck deck build "$V/variety-sections/six.html" --lang en-US --out "$V/variety-sections/six-deck.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ]; then out="$(zz-deck deck check "$V/variety-sections/six-deck.html" 2>&1)"; rc=$?; keep "$out"; fi
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'All 14 pass' && ! printf '%s' "$out" | grep -q 'Repeat'; then echo "ok    a six-chapter deck with section pages and varied content is not flagged"; else echo "FAIL  section repetition: exit $rc, got: $(printf '%s' "$out" | grep -E 'Repeat|flagged|All |Not run' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
 # An article table no slide cites, and a deck with no figure beside side-by-side numbers, are notes without a flag.
 mkdir -p "$V/article-notes"
 cat > "$V/article-notes/article.md" <<'EOF'
@@ -322,9 +340,9 @@ cat > "$V/draft-table/article.md" <<'EOF'
 
 | Week | Parcels returned |
 |---|---|
-| Week 1 | 212 |
-| Week 2 | 198 |
-| Week 3 | 224 |
+| Week 1 | 212 parcels |
+| Week 2 | 198 parcels |
+| Week 3 | 224 parcels |
 
 ## Returns by depot
 
@@ -344,8 +362,79 @@ EOF
 out="$(zz-deck deck draft "$V/draft-table/article.md" --brief "$V/draft-table/brief.md" --out "$V/draft-table/slides.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'is drawn as columns (columns)' && printf '%s' "$out" | grep -qF 'is drawn as bars (ranking)' && grep -q 'data-fig="columns"' "$V/draft-table/slides.html" && grep -q 'data-fig="bars"' "$V/draft-table/slides.html"; then echo "ok    deck draft draws a one-unit two-column table as columns or bars and says so"; else echo "FAIL  draft table figure: exit $rc, got: $(printf '%s' "$out" | head -4 | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(zz-deck deck build "$V/draft-table/slides.html" --doc "$V/draft-table/article.md" --lang en-US --out "$V/draft-table/talk.html" 2>&1)"; rc=$?; keep "$out"
+bout="$out"
 if [ "$rc" -eq 0 ]; then out="$(zz-deck deck check "$V/draft-table/talk.html" 2>&1)"; rc=$?; keep "$out"; fi
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'All 4 pass'; then echo "ok    the drafted table figures build and pass check"; else echo "FAIL  drafted table figures: exit $rc, got: $(printf '%s' "$out" | grep -E 'Fit|flagged|All |Not run|refused' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'All 4 pass' && ! printf '%s' "$bout" | grep -q 'Labels:' && ! printf '%s' "$bout" | grep -q 'Numbers:.*does not'; then echo "ok    the drafted table figures agree with their cited tables and pass check"; else echo "FAIL  drafted table figures: exit $rc, got: $(printf '%s' "$bout" | grep -E 'Labels|Numbers|not in' | head -3 | cut -c1-300) / $(printf '%s' "$out" | grep -E 'Fit|flagged|All |Not run|refused' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+# A label changed on a table-derived figure, and a number changed on it, each give a note against the cited table.
+node -e 'const fs=require("fs"),s=fs.readFileSync(process.argv[1],"utf8"); fs.writeFileSync(process.argv[2],s.replace("[\"Central\", 42]","[\"Central depot\", 42]")); fs.writeFileSync(process.argv[3],s.replace("[\"Central\", 42]","[\"Central\", 43]"));' "$V/draft-table/slides.html" "$V/draft-table/label.html" "$V/draft-table/number.html"
+out="$(zz-deck deck build "$V/draft-table/label.html" --doc "$V/draft-table/article.md" --lang en-US --out "$V/draft-table/talk-label.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Labels:' && printf '%s' "$out" | grep -q '"Central depot" (bars figure)' && printf '%s' "$out" | grep -qF 'is not in "Returns by depot"' ; then echo "ok    a table-derived figure with a changed label is noted against its table"; else echo "FAIL  table label drift: exit $rc, got: $(printf '%s' "$out" | grep -E 'Labels|not in' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(zz-deck deck build "$V/draft-table/number.html" --doc "$V/draft-table/article.md" --lang en-US --out "$V/draft-table/talk-number.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Numbers:' && printf '%s' "$out" | grep -q '43 (figure) is not in' && printf '%s' "$out" | grep -qF '"Returns by depot"'; then echo "ok    a table-derived figure with a changed number is noted against its table"; else echo "FAIL  table number drift: exit $rc, got: $(printf '%s' "$out" | grep -E 'Numbers|not in' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+# Amounts only: identifiers and ranks stay tables; tickets, GBP and decimals become figures; a no-unit table says how to use bars.
+mkdir -p "$V/draft-amounts"
+cat > "$V/draft-amounts/article.md" <<'EOF'
+# Amounts and identifiers
+
+## Extensions
+
+| Team | Extension |
+|---|---|
+| A | 4021 |
+| B | 4088 |
+| C | 4107 |
+
+## Years
+
+| Year | Launches |
+|---|---|
+| 2023 | 2 |
+| 2024 | 3 |
+| 2025 | 4 |
+
+## Ranks
+
+| Team | Rank |
+|---|---|
+| A | 1 |
+| B | 2 |
+| C | 3 |
+| D | 4 |
+| E | 5 |
+
+## Tickets
+
+| Team | Tickets |
+|---|---|
+| A | 120 |
+| B | 95 |
+| C | 40 |
+
+## GBP amounts
+
+| Team | Cost (GBP) |
+|---|---|
+| A | 120 |
+| B | 95 |
+| C | 40 |
+
+## Decimals
+
+| Team | Share |
+|---|---|
+| A | 12.5 |
+| B | 9.4 |
+| C | 7.1 |
+EOF
+cat > "$V/draft-amounts/brief.md" <<'EOF'
+Audience: Managers
+Point: Amounts and identifiers
+Ask: none
+Time: 8
+Language: en-US
+EOF
+out="$(zz-deck deck draft "$V/draft-amounts/article.md" --brief "$V/draft-amounts/brief.md" --out "$V/draft-amounts/slides.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'its numbers have no unit; when they are amounts, draw them as bars (ranking)' && node -e 'const fs=require("fs"),s=fs.readFileSync(process.argv[1],"utf8"); const secs=s.split("<section").slice(1).map((x)=>"<section"+x.split("</section>")[0]+"</section>"); const sec=(id)=>secs.find((x)=>x.includes(`data-slide-id="${id}"`))||""; for(const id of ["extensions","years","ranks"]){if(!/<table\b/.test(sec(id))||/<figure\b/.test(sec(id)))process.exit(1)} for(const id of ["tickets","gbp-amounts","decimals"]){if(!/<figure[^>]*data-fig="bars"/.test(sec(id)))process.exit(1)}' "$V/draft-amounts/slides.html"; then echo "ok    draft draws only amounts as figures and leaves identifiers and ranks as tables"; else echo "FAIL  draft amounts: exit $rc, got: $(printf '%s' "$out" | grep -E 'extensions|years|ranks|tickets|gbp|decimals|no unit' | head -6 | cut -c1-300)"; bad=$((bad+1)); fi
 # A document table wider than its box, with real scrolling, is a note; hidden overflow and a table cut in print stay flagged.
 mkdir -p "$V/doc-scroll"
 cat > "$V/doc-scroll/slides.html" <<'EOF'
