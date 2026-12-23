@@ -840,5 +840,104 @@ async function drawnProof() {
 }
 await fontProof();
 await drawnProof();
+
+// Chapter rows: every part at least its name plus 12 px, a row with a missing name left out whole, and print keeping the screen's choice.
+async function chapterRowProof() {
+  if (!lookInfos.length) return;
+  const browser = await pw.chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const fail = [];
+  let checks = 0;
+  const ok = (cond, label, extra) => { checks++; if (!cond) fail.push(label + (extra !== undefined ? ` (${extra})` : '')); };
+  try {
+    for (const info of lookInfos) {
+      for (const lang of ['en-US', 'zh-CN']) {
+        const deck = path.join(info.dest, 'decks', `${info.id}-${lang}-talk.html`);
+        if (!fs.existsSync(deck)) continue;
+        await page.emulateMedia({ media: 'screen' });
+        // Open the file at the door in a small window, where the stage is scaled down when the first layout is chosen.
+        await page.goto('file://' + path.resolve(deck));
+        await page.evaluate(() => window.deck?.ready);
+        await page.evaluate(() => document.fonts.ready);
+        await page.evaluate(() => { const s = document.querySelector('.slide'); location.hash = '#' + encodeURIComponent(s.dataset.slideId); });
+        await page.waitForTimeout(450);
+        const rows = () => page.evaluate(() => [...document.querySelectorAll('.slide')].map((s) => {
+          const line = s.querySelector(':scope>.talk');
+          if (!line) return null;
+          const prev = s.style.visibility; s.style.visibility = 'visible';
+          const k = s.getBoundingClientRect().width / 1440 || 1;
+          const cs = getComputedStyle(line);
+          const out = {
+            id: s.dataset.slideId, kind: s.getAttribute('data-zz-kind'),
+            shown: cs.display !== 'none' && line.offsetWidth > 0 && line.offsetHeight > 0,
+            display: cs.display, inline: line.style.display,
+            names: [...line.querySelectorAll(':scope>span')].map((sp) => {
+              const b = sp.querySelector('b'), r = document.createRange();
+              r.selectNodeContents(b);
+              const bc = getComputedStyle(b), bb = b.getBoundingClientRect();
+              return { text: b.textContent, nameW: r.getBoundingClientRect().width / k, w: sp.getBoundingClientRect().width / k, vis: bc.visibility !== 'hidden' && bc.visibility !== 'collapse' && bc.display !== 'none', bW: bb.width };
+            }),
+          };
+          s.style.visibility = prev;
+          return out;
+        }).filter(Boolean));
+        const screen = await rows();
+        for (const r of screen) {
+          if (!r.shown) continue;
+          ok(r.names.length > 0 && r.names.every((n) => n.vis && n.bW > 0), `${info.id} ${lang} ${r.id}: every drawn chapter part shows its name`, JSON.stringify(r.names.map((n) => [n.text, n.vis, n.bW])));
+          ok(r.names.every((n) => n.w >= n.nameW + 12 - 0.75), `${info.id} ${lang} ${r.id}: each chapter part is at least its name plus 12 px`, JSON.stringify(r.names.map((n) => [n.text, n.w.toFixed(1), n.nameW.toFixed(1)])));
+        }
+        const cover = screen.find((r) => r.kind === 'cover') || screen[0];
+        if (info.id === 'brimmel' && lang === 'en-US') ok(cover && cover.shown && cover.names.length === 3 && cover.names.every((n) => n.vis && n.bW > 0), 'brimmel en-US cover chapter row draws all three names', JSON.stringify(cover));
+        if (info.id === 'wrenholt' && lang === 'zh-CN') ok(cover && cover.shown && cover.names.every((n) => n.vis && n.bW > 0), 'wrenholt zh-CN cover chapter row is drawn on the screen', JSON.stringify(cover));
+        // The row's choice is made once on the screen; print keeps it.
+        await page.emulateMedia({ media: 'print' });
+        await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+        await page.waitForTimeout(80);
+        const printed = await rows();
+        await page.emulateMedia({ media: 'screen' });
+        for (let i = 0; i < screen.length; i++) {
+          const a = screen[i], b = printed[i];
+          ok(a && b && a.shown === b.shown, `${info.id} ${lang} ${a?.id}: the printed chapter row keeps the screen's choice`, JSON.stringify([a?.shown, a?.display, a?.inline, b?.shown, b?.display, b?.inline]));
+          if (a?.shown && b?.shown) ok(b.names.every((n) => n.vis && n.bW > 0), `${info.id} ${lang} ${a.id}: the printed chapter row shows every name`, JSON.stringify(b.names.map((n) => [n.text, n.vis, n.bW])));
+        }
+      }
+    }
+    // Names that cannot fit the whole line leave no row behind, and a section page then says its chapter in the foot.
+    const base = lookInfos[0].dest;
+    const a = 'A first chapter name that is much too long to share the line', b = 'A second chapter name that is much too long to share the line', cName = 'A third chapter name that is much too long to share the line';
+    const overflowSlides = path.join(base, 'examples', 'en-US', 'chapter-overflow.html');
+    fs.mkdirSync(path.dirname(overflowSlides), { recursive: true });
+    fs.writeFileSync(overflowSlides, `<section class="slide" data-slide-id="cover" data-chapter="${a}" data-ground="paper" aria-label="A long chapter cover"><div class="stage"><div class="cover"><h1>A long chapter cover</h1><p class="lede">One line.</p></div></div></section>
+<section class="slide" data-slide-id="s1" data-chapter="${a}" aria-label="First page"><header class="head"><h2>First page</h2></header><div class="stage"><div class="copy"><p>One.</p></div></div></section>
+<section class="slide" data-slide-id="s2" data-chapter="${b}" aria-label="Second page"><header class="head"><h2>Second page</h2></header><div class="stage"><div class="copy"><p>Two.</p></div></div></section>
+<section class="slide" data-slide-id="s3" data-chapter="${cName}" aria-label="Third chapter"><div class="stage"><div class="section"><p class="no">3</p><h1>${cName}</h1></div></div></section>
+`, 'utf8');
+    const overflowDeck = path.join(base, 'decks', 'chapter-overflow.html');
+    must(['deck', 'build', overflowSlides, '--lang', 'en-US', '--out', overflowDeck]);
+    await page.emulateMedia({ media: 'screen' });
+    await page.goto('file://' + path.resolve(overflowDeck) + '?shot=4');
+    await page.evaluate(() => window.deck?.ready);
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(200);
+    const overflow = await page.evaluate(() => ({
+      talks: document.querySelectorAll('.talk').length,
+      names: [...document.querySelectorAll('.talk b')].map((b) => b.textContent),
+      secFoot: (() => { const s = document.querySelector('.slide[data-slide-id="s3"]'), f = s?.querySelector(':scope>.foot .source'); if (!f) return null; const cs = getComputedStyle(f); return { text: f.textContent.trim(), display: cs.display, visible: cs.visibility !== 'hidden' && f.getBoundingClientRect().width > 0 }; })(),
+    }));
+    ok(overflow.talks === 0 && overflow.names.length === 0, 'chapter row whose names cannot fit is left out whole', JSON.stringify(overflow));
+    ok(overflow.secFoot && overflow.secFoot.visible && overflow.secFoot.text === cName, 'section page says its chapter in the foot when its chapter row is left out', JSON.stringify(overflow.secFoot));
+    await page.emulateMedia({ media: 'print' });
+    await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+    await page.waitForTimeout(80);
+    const printedOverflow = await page.evaluate(() => document.querySelectorAll('.talk').length);
+    await page.emulateMedia({ media: 'screen' });
+    ok(printedOverflow === 0, 'the printed chapter row whose names cannot fit stays left out', String(printedOverflow));
+  } finally { await browser.close(); }
+  console.log('\nChapter rows: names or no row, on screen and in print');
+  console.log(`chapter rows: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}`);
+  if (fail.length) failures.push('chapter rows');
+}
+await chapterRowProof();
 console.log(`total: ${looks} looks, ${totalDecks} decks, ${totalPass} pass, ${totalFlagged} flagged, ${totalNotRun} not run`);
 process.exitCode = looks && failures.length === 0 ? 0 : 1;

@@ -1014,7 +1014,24 @@ addEventListener('hashchange',()=>{if(!measured)return;if(doc)route();else{const
 fit();mark(Math.max(0,hashIndex()),false);
 // A learned look's frame has fixed boxes: our titles, subtitles and section openers step down our own type scale to fit them.
 const tplLayout=JSON.parse($('#zz-template-layout')?.textContent||'null');
-function fitTpl(){
+// Each part of a chapter row is at least as wide as its name plus 12 px; the rest of the line is shared by the slides.
+// When the names do not fit together even so, the whole row is left out: a line without a name is never drawn.
+function fitTalkRows(){
+  for(const line of $$('.talk',stage)){
+    if(line.dataset.tplRow)continue;
+    const spans=$$(':scope>span',line),slide=line.closest('.slide');
+    const scale=slide?(slide.getBoundingClientRect().width||1440)/1440:1;
+    const gap=parseFloat(getComputedStyle(line).columnGap)||0,widths=[];
+    let need=gap*Math.max(0,spans.length-1);
+    for(const sp of spans){const b=$('b',sp),r=document.createRange();r.selectNodeContents(b);const w=r.getBoundingClientRect().width/(scale||1);widths.push(w);need+=w+12}
+    const lineW=line.clientWidth||parseFloat(getComputedStyle(line).width)||0;
+    const fits=need<=lineW+0.5;
+    if(!fits){line.remove();continue}
+    spans.forEach((sp,i)=>{sp.style.minWidth=(widths[i]+12).toFixed(2)+'px'});
+    line.dataset.tplRow='fit';
+  }
+}
+function fitTpl(isPrint=false){
   if(!tplLayout)return;
   const wasReading=root.classList.contains('reading');if(wasReading)root.classList.remove('reading');
   const pick=(el,steps,ok)=>{if(!el)return;for(const px of steps){el.style.fontSize=px+'px';if(ok(el,px))return;}el.style.display='none';el.dataset.tplFit='smallest'};
@@ -1055,7 +1072,11 @@ function fitTpl(){
       const l=kind==='cover'?$('.cover>.lede',s):$('.statement .lede',s);
       if(l&&spec.ledeFit){const maxH=spec.ledeFit.maxH;pick(l,spec.ledeFit.steps,el=>el.offsetHeight<=maxH+1)}
       // A long cover title that leaves no room for the chapter row drops the row first; nothing else is squeezed.
-      if(kind==='cover'&&spec.panel){const talk=$(':scope>.talk',s),foot=$(':scope>.tpl-label',s);if(talk&&foot){const tb=talk.getBoundingClientRect(),fb=foot.getBoundingClientRect();if(fb.height>0&&tb.bottom>fb.top-24+0.5)talk.style.display='none'}}
+      // The choice is made once from the screen's layout, in layout pixels, and print keeps it.
+      if(kind==='cover'&&spec.panel){const talk=$(':scope>.talk',s),foot=$(':scope>.tpl-label',s);if(talk&&foot){
+        if(isPrint){if(talk.dataset.tplRow)talk.style.display=talk.dataset.tplRow==='none'?'none':''}
+        else if(talk.dataset.tplRow!=='none'){const scale=(s.getBoundingClientRect().width||1440)/1440,tb=talk.getBoundingClientRect(),fb=foot.getBoundingClientRect();if(fb.height>0&&(fb.top-tb.bottom)/scale<24-0.5){talk.style.display='none';talk.dataset.tplRow='none'}}
+      }}
     }else if(kind==='section'&&spec.section){
       const sec=$('.section',s);if(!sec)continue;
       const no=$('.no',sec),h1=$('h1',sec);
@@ -1069,7 +1090,7 @@ function fitTpl(){
   if(wasReading)root.classList.add('reading');
 }
 // Printing a file that has been opened freshly (the handout PDF) lays it out with the fitted sizes before the print snapshot.
-addEventListener('beforeprint',()=>{if(!tplLayout)return;const st=$('#stage'),laid=st.offsetWidth>0;if(!laid){st.style.setProperty('display','block','important');st.style.visibility='hidden'}try{fitTpl()}finally{if(!laid){st.style.removeProperty('display');st.style.removeProperty('visibility')}}});
+addEventListener('beforeprint',()=>{if(!tplLayout)return;const st=$('#stage'),laid=st.offsetWidth>0;if(!laid){st.style.setProperty('display','block','important');st.style.visibility='hidden'}try{fitTpl(true)}finally{if(!laid){st.style.removeProperty('display');st.style.removeProperty('visibility')}}});
 // Every face the file declares is loaded before anything is measured, so no figure or line is laid out in a fallback face.
 // The same layout also settles synchronously at load, so a printed page waits for neither image decode nor a promise turn.
 let settling=null;
@@ -1086,9 +1107,9 @@ function settle(){
   for(const g of figs){g._box=[g.clientWidth,g.clientHeight];g._cap=document.createElement('figcaption');g._cap.textContent=g.getAttribute('aria-label')}
   root.classList.toggle('reading',reading);
   drawFigures();
+  fitTalkRows();
   fitTpl();
-  // Names that do not fit their pieces are left out, all but the chapter a slide opens. A cover title past three lines steps down a size.
-  for(const line of $$('.talk',stage))line.classList.toggle('close',$$('b',line).some(b=>b.scrollWidth>b.parentElement.clientWidth+1));
+  // A cover title past three lines steps down a size.
   for(const h of $$('.cover>h1',stage))h.classList.toggle('long',h.offsetHeight>parseFloat(getComputedStyle(h).lineHeight)*3.2);
   if(!laid){stage.style.removeProperty('display');stage.style.visibility=''}
   if(asked.has('surface')){const res=runSurface(asked.get('surface'));parent.postMessage(res,'*');return}

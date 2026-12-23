@@ -44,9 +44,6 @@ b,strong{font-weight:600}h1,h2,h3{font-weight:var(--title-weight)}
 .talk :is(.read,.now) i{background:var(--em)}
 .talk b{font-weight:400;white-space:nowrap}
 .talk .now b{font-weight:600;color:var(--fg)}
-.talk.close b{visibility:hidden}
-.talk.close .now b{visibility:visible}
-.talk.close .now.end b{justify-self:end}
 .slide:has(>.talk)>.foot{display:none}
 .cover .eyebrow{color:var(--em);font-size:var(--t2);font-weight:600}
 .slide h1,.slide h2,.slide h3{overflow-wrap:break-word}
