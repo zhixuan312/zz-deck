@@ -401,6 +401,7 @@ async function prepareDecks() {
     const args = ['template', 'read', path.join(dir, sample.file), '--out', template];
     const pages = path.join(dir, 'pages.pdf');
     if (sample.kind !== 'pdf' && fs.existsSync(pages)) args.push('--pages', pages);
+    if (id === 'lumaquill' && sample.kind === 'pdf') args.push('--slides', '6');
     if (sample.kind === 'pdf') for (const logo of ['logo.svg', 'logo-light.svg']) {
       const f = path.join(dir, logo);
       if (fs.existsSync(f)) args.push('--logo', f);

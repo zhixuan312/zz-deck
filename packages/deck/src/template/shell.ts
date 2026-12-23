@@ -316,28 +316,54 @@ function openingPart(m: MaterialJson, f: FrameJson, swatches: Swatch[]): { door:
   return { door, ground, ink, muted, lede, hoverHex: hover.hex };
 }
 
+// The document ground and ink template read recorded from their own document pages (a PDF that shows its own slides
+// keeps its guide pages' pair, recorded on the kind's ground and in the look's shell); shell uses them as they stand.
+function recordedDocument(m: MaterialJson, f: FrameJson): { ground: string; ink: string } | null {
+  const isGuide = (v: Value<string> | undefined): boolean =>
+    Boolean(v && (v.from === 'read' || v.from === 'measured') && v.measure?.source === 'guide pages');
+  const doc = m.shell?.doc;
+  if (doc && isGuide(doc.ground) && isGuide(doc.ink)) {
+    const ground = resolveHex(m, doc.ground!.value), ink = resolveHex(m, doc.ink!.value);
+    if (ground && ink) return { ground, ink };
+  }
+  const cg = f.kinds.content?.ground;
+  if (isGuide(cg) && isTheirs(m.colors.ink)) {
+    const ground = resolveHex(m, cg!.value), ink = resolveHex(m, 'ink');
+    if (ground && ink) return { ground, ink };
+  }
+  return null;
+}
+
 function docPart(m: MaterialJson, f: FrameJson, swatches: Swatch[], opening: ReturnType<typeof openingPart>): Record<string, Value<string>> {
-  const content = groundOf(m, f.kinds.content);
-  const contentLight = content && !isDark(content.hex);
+  const recorded = recordedDocument(m, f);
   let groundHex: string;
   let groundRule: string;
-  if (content && contentLight) {
-    groundHex = content.hex;
-    groundRule = 'document ground: their content ground, which is light';
+  let inkHex: string;
+  if (recorded) {
+    groundHex = recorded.ground;
+    groundRule = 'document ground: the ground template read recorded from their own document pages';
+    inkHex = recorded.ink;
   } else {
-    // Their slides are dark and their file records no own document ground: use white, never another light colour of theirs.
-    groundHex = '#FFFFFF';
-    groundRule = 'document ground: white, because their slides are dark and their file has no own document ground';
+    const content = groundOf(m, f.kinds.content);
+    const contentLight = content && !isDark(content.hex);
+    if (content && contentLight) {
+      groundHex = content.hex;
+      groundRule = 'document ground: their content ground, which is light';
+    } else {
+      // Their slides are dark and their file records no own document ground: use white, never another light colour of theirs.
+      groundHex = '#FFFFFF';
+      groundRule = 'document ground: white, because their slides are dark and their file has no own document ground';
+    }
+    const theirInkHex = isTheirs(m.colors.ink) ? resolveHex(m, 'ink') : null;
+    const holdingInk = swatches
+      .filter((s) => contrastOf(s.hex, groundHex) + 1e-9 >= 4.5)
+      .sort((a, b) => luminanceOf(a.hex) - luminanceOf(b.hex) || contrastOf(b.hex, groundHex) - contrastOf(a.hex, groundHex))[0];
+    inkHex = theirInkHex && contrastOf(theirInkHex, groundHex) + 1e-9 >= 4.5
+      ? theirInkHex
+      : holdingInk
+        ? holdingInk.hex
+        : '#22242A';
   }
-  const theirInkHex = isTheirs(m.colors.ink) ? resolveHex(m, 'ink') : null;
-  const holdingInk = swatches
-    .filter((s) => contrastOf(s.hex, groundHex) + 1e-9 >= 4.5)
-    .sort((a, b) => luminanceOf(a.hex) - luminanceOf(b.hex) || contrastOf(b.hex, groundHex) - contrastOf(a.hex, groundHex))[0];
-  const inkHex = theirInkHex && contrastOf(theirInkHex, groundHex) + 1e-9 >= 4.5
-    ? theirInkHex
-    : holdingInk
-      ? holdingInk.hex
-      : '#22242A';
   const quietHex = pickHex(swatches, groundHex, { min: 4.5, prefer: QUIET_ORDER, avoid: [inkHex] }, inkHex);
   const deepPrefer = ['deep', 'accent', 'emphasis', 'focus', 'quiet', 'mid', 'press', 'part-1', 'part-2', 'part-3', 'part-4', 'ink', 'pale', 'mist', 'whisper', 'paper', 'on-deep', 'white'];
   const deepHex = pickHex(swatches, groundHex, { min: 4.5, prefer: deepPrefer }, quietHex);
