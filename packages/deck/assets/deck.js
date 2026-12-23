@@ -256,6 +256,15 @@ function notDrawn(s){
   }
   return out;
 }
+// In a learned look a night slide is their statement page: a figure or a marked layout there runs into their logo and shapes.
+function nightMarkFinding(root,prefix){
+  if(!document.documentElement.classList.contains('tpl-frame'))return null;
+  const slide=root.matches?.('.slide')?root:root.closest?.('.slide');if(!slide)return null;
+  if(slide.getAttribute('data-ground')!=='night')return null;
+  if(!$('.fig,.timeline,.step.on,.layer.on,.ring.on,.quad>.cell.on,.table .on,.tag--on,.row--on,.option.on,.panel--deep,.figure-no,.app .line.on,.choices [aria-pressed=true]',slide))return null;
+  const pre=prefix?prefix+', ':'';
+  return ['Overlap',`${pre}A figure or marked layout stands on their statement page: put it on a content slide.`];
+}
 function check(s){
   // A slide off screen inherits visibility:hidden from the stage; show it for measuring so only its own hidden parts stay hidden.
   const sVis=s.style.visibility,sTrans=s.style.transition;if(getComputedStyle(s).visibility!=='visible'){s.style.transition='none';s.style.visibility='visible';}
@@ -266,6 +275,7 @@ function check(s){
   const cov=$('.cover h1',s),cwords=cov?cov.textContent.trim().split(/\s+/).filter(Boolean).length:0;if(cov&&((!zh&&cwords>9)||cov.classList.contains('long')))bad.push(['Title',!zh&&cwords>9?`The cover title runs to ${cwords} words, and a cover holds nine. Shorten it.`:'The cover title runs past three lines. Shorten it.']);
   const om=overMark(s);if(om)bad.push(['Overlap',om]);
   for(const f of frameOverlap(s,''))bad.push(f);
+  {const nm=nightMarkFinding(s,'');if(nm&&!bad.some(x=>x[0]===nm[0]&&x[1]===nm[1]))bad.push(nm)}
   {const nl=nearLogoFinding(s,'');if(nl&&!bad.some(x=>x[0]==='Overlap'&&/their logo|picture or figure/.test(x[1])))bad.push(nl)}
   for(const f of closingCardFindings(s,''))if(!bad.some(x=>x[0]===f[0]&&x[1]===f[1]))bad.push(f);
   const tall=(e,n)=>{const c=getComputedStyle(e);return e.getBoundingClientRect().height/k>(parseFloat(c.lineHeight)||parseFloat(c.fontSize)*1.2)*n};
@@ -535,6 +545,7 @@ function surfaceBad(root,prefix,o){
   }
   if(!bad.some(x=>x[0]==='Overlap'))outer2:for(const [,a,ta] of lines)for(const el of $$('svg,img',root)){if(el.closest('.notes,details,.tpl-picture')||(o.kind==='slide'&&el.closest('.slide.full>.visual')))continue;const b=el.getBoundingClientRect();if(!b.width||!b.height||!hits(a,b,3))continue;say(['Overlap',`${prefix}, text overlaps a picture or figure: "${ta.slice(0,30)}".`]);break outer2}
   if(o.kind==='slide')for(const f of frameOverlap(root,prefix))if(!bad.some(x=>x[0]===f[0]&&x[1]===f[1]))bad.push(f);
+  if(o.kind==='slide'){const nm=nightMarkFinding(root,prefix);if(nm&&!bad.some(x=>x[0]===nm[0]&&x[1]===nm[1]))bad.push(nm)}
   if(o.kind==='slide'){const nl=nearLogoFinding(root,prefix);if(nl&&!bad.some(x=>x[0]==='Overlap'&&/their logo|picture or figure/.test(x[1])))bad.push(nl)}
   if(o.kind==='slide')for(const f of closingCardFindings(root,prefix))if(!bad.some(x=>x[0]===f[0]&&x[1]===f[1]))bad.push(f);
   if(o.kind==='slide')for(const f of sourceFindings(root,prefix))if(!bad.some(x=>x[0]===f[0]&&x[1]===f[1]))bad.push(f);

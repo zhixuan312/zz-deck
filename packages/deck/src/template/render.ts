@@ -415,7 +415,19 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
       const other = keepFromFile
         ? (colourHexOf(m, 'mid') ?? mark)
         : mixToContrast(mark, contentGround, Math.min(2, Math.sqrt(1.5 * maxContrast / 1.6)));
-      rules.push(`:root{--fig-mark:${cssColor(mark)};--fig-other:${cssColor(other)}}`);
+      // The chosen mark of figures is their chart mark when the file shows one; otherwise their emphasis colour
+      // when it holds 3:1 from the content ground (accent, emphasis, then their other colours), and the ink only when none does.
+      let figureMark = figMainHex ?? mark;
+      if (!mainFromFile) {
+        const roles = new Map<string, string>();
+        for (const [name, v] of Object.entries(m.colors)) {
+          if (v && (v.from === 'read' || v.from === 'measured') && typeof v.value === 'string' && isHexColour(v.value)) roles.set(name, v.value);
+        }
+        const order = ['accent', 'emphasis', 'deep', 'ink', 'quiet', 'mid', 'pale', 'mist', 'white', 'on-deep', 'focus', 'press', 'whisper'];
+        const held = order.map((k) => roles.get(k)).find((h) => h && colourContrast(h, contentGround) + 1e-9 >= 3);
+        if (held) figureMark = held;
+      }
+      rules.push(`:root{--fig-mark:${cssColor(mark)};--fig-other:${cssColor(other)};--fig-main:${cssColor(figureMark)}}`);
       // Single-series columns and bars: the chosen bar keeps their first chart series, the others take it mixed with the ground.
       rules.push(`.fig[data-fig="columns"] .deep.s1,.fig[data-fig="bars"] .deep.s1{fill:var(--fig-mark)}`);
       rules.push(`.fig[data-fig="columns"]:has(.deep.s1) .mid.s1,.fig[data-fig="bars"]:has(.deep.s1) .mid.s1{fill:var(--fig-other)}`);
@@ -438,15 +450,36 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
         return Boolean(h && colourContrast(h, contentGround) + 1e-9 >= 1.25);
       });
       if (!theirFour || partOurs) {
-        const shares: string[] = [];
-        for (let j = 0; j < 3; j++) {
-          const cj = minContrast * Math.pow(maxContrast / minContrast, j / 3);
+        // The first piece (the one the title speaks of) is the strongest step; each next piece is weaker, the last weakest.
+        const shares: string[] = [mark];
+        for (let j = 1; j < 4; j++) {
+          const cj = minContrast * Math.pow(maxContrast / minContrast, (3 - j) / 3);
           shares.push(mixToLuminance(mark, contentGround, targetLuminanceForContrast(contentGround, mark, cj)));
         }
-        shares.push(mark);
         rules.push(`:root{${shares.map((h, i) => `--fig-share-${i + 1}:${cssColor(h)}`).join(';')}}`);
         rules.push(`.fig .part-1{fill:var(--fig-share-1)}.fig .part-2{fill:var(--fig-share-2)}.fig .part-3{fill:var(--fig-share-3)}.fig .part-4{fill:var(--fig-share-4)}`);
       }
+      // A mark needs 3:1 from its ground; its words need 4.5:1: their ink, their paper, black, white, the first that holds.
+      const inkHex = colourHexOf(m, 'ink') ?? '#000000';
+      const paperHex = colourHexOf(m, 'paper') ?? '#FFFFFF';
+      const wordCandidates: [string, string][] = [[inkHex, cssColor(inkHex)], [paperHex, cssColor(paperHex)], ['#000000', '#000000'], ['#FFFFFF', '#ffffff']];
+      const wordOn = (fill: string): string => {
+        for (const [hex, css] of wordCandidates) if (colourContrast(hex, fill) + 1e-9 >= 4.5) return css;
+        const white = colourContrast('#FFFFFF', fill), black = colourContrast('#000000', fill);
+        return white >= black ? '#ffffff' : '#000000';
+      };
+      const figureWord = wordOn(figureMark);
+      // In a learned look a marked layer takes the chosen mark's colour with words that hold on it; the marked step's
+      // line takes the mark too, while its words keep the look's emphasis; words on the chosen mark hold on its fill.
+      rules.push(`html.tpl-frame .slide .stage .layer.on{background:var(--fig-main);color:${figureWord};--body:${figureWord};--sub:${figureWord};--em:${figureWord}}`);
+      rules.push(`html.tpl-frame:not(.reading) .slide .stage .quad>.cell.on{background:var(--fig-main);color:${figureWord};--body:${figureWord};--sub:${figureWord};--em:${figureWord}}`);
+      rules.push(`html.tpl-frame:not(.reading) .slide .stage .ring.ring.on{background:var(--fig-main);color:${figureWord};--body:${figureWord};--sub:${figureWord};--em:${figureWord};box-shadow:inset 0 0 0 3px ${figureWord}}`);
+      rules.push(`html.tpl-frame:not(.reading) .slide .stage .ring.on>.core{background:${figureWord};color:${cssColor(figureMark)}}`);
+      rules.push(`html.tpl-frame .slide .stage .step.on{border-color:var(--fig-main)}`);
+      rules.push(`html.tpl-frame .slide .stage .fig text.w{fill:${figureWord}}`);
+      rules.push(`html.tpl-frame .fig text.g-paper{fill:var(--paper)}`);
+      rules.push(`html.tpl-frame .fig text.g-black{fill:#000000}`);
+      rules.push(`html.tpl-frame .fig text.g-white{fill:#ffffff}`);
     }
   }
 

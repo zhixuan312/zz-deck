@@ -13,7 +13,7 @@ const SAMPLES = process.env.ZZ_SAMPLES_DIR ? path.resolve(process.env.ZZ_SAMPLES
 const OUT = path.join(ROOT, 'out/look-marks');
 const COMPANIES = ['brimmel', 'eskerlune', 'hadrevin', 'lumaquill', 'tarvenby', 'wrenholt'];
 const CHART_SLIDES = ['columns', 'ranking', 'groups', 'shares', 'bridge', 'trend', 'scatter', 'heat', 'dots'];
-const MARK_SLIDES = ['timeline', 'process', 'gantt', 'coverage', 'layers'];
+const MARK_SLIDES = ['timeline', 'process', 'gantt', 'coverage', 'layers', 'quadrant', 'rings'];
 const GENERAL = JSON.parse(fs.readFileSync(path.join(ROOT, 'packages/deck/assets/templates/general/look.json'), 'utf8'));
 // Our pale blues are the general look's chart slots; a share piece carrying one of them is a colour of ours.
 const OUR_PIECES = new Set(['part-1', 'part-2', 'part-3', 'part-4'].map((k) => String(GENERAL.material.colors[k]?.value ?? '').toLowerCase()));
@@ -107,7 +107,17 @@ function lookFacts(look) {
     return Boolean(c && (c.from === 'read' || c.from === 'measured') && h && contrast(h, ground) + 1e-9 >= 1.25);
   });
   const groundDark = lum(ground) < 0.3 || Boolean(look.frame.kinds.content?.dark?.value);
-  return { ground, ink, light, readParts, paletteNames, palette, figMain, mainFromFile, keepFromFile, partOurs, theirFour, groundDark, firstSeries: palette[0] ?? figMain }
+  // The chosen mark of figures: their chart mark when the file shows one, else their emphasis colour when it holds 3:1
+  // from the content ground (accent, emphasis, then their other colours), with the ground's ink when none does.
+  let figureMark = figMain;
+  if (!mainFromFile) {
+    const roles = {};
+    for (const [name, v] of Object.entries(m.colors ?? {})) if (v && (v.from === 'read' || v.from === 'measured') && /^#[0-9a-f]{6}$/i.test(String(v.value))) roles[name] = String(v.value).toLowerCase();
+    const order = ['accent', 'emphasis', 'deep', 'ink', 'quiet', 'mid', 'pale', 'mist', 'white', 'on-deep', 'focus', 'press', 'whisper'];
+    const held = order.find((k) => roles[k] && contrast(roles[k], ground) + 1e-9 >= 3);
+    figureMark = held ? roles[held] : figMain;
+  }
+  return { ground, ink, light, readParts, paletteNames, palette, figMain, figureMark, mainFromFile, keepFromFile, partOurs, theirFour, groundDark, firstSeries: palette[0] ?? figMain }
 }
 
 async function prepare() {
@@ -214,6 +224,12 @@ async function measure(page, file) {
           return { n, text: t.textContent, cls, fill: getComputedStyle(t).fill };
         });
       }
+      if (svg) {
+        if (type === 'waterfall') info.deep = [...svg.querySelectorAll('rect.deep')].map((e) => getComputedStyle(e).fill);
+        if (type === 'scatter' || type === 'dots') info.deepCircles = [...svg.querySelectorAll('circle.deep')].map((e) => getComputedStyle(e).fill);
+        if (type === 'gantt') info.deepRects = [...svg.querySelectorAll('rect.deep')].map((e) => getComputedStyle(e).fill);
+        if (type === 'funnel') info.deepPaths = [...svg.querySelectorAll('path.deep')].map((e) => getComputedStyle(e).fill);
+      }
       if (svg && type === 'heat') {
         const cells = [...svg.querySelectorAll('rect')].filter((r) => !r.classList.contains('plate')).map((r) => {
           const cs = getComputedStyle(r);
@@ -257,8 +273,54 @@ async function measure(page, file) {
       }
     }
     const slideGround = (() => { const s = find('columns') || slides.find((x) => x.dataset.zzKind === 'content'); return s ? getComputedStyle(s).backgroundColor : null; })();
+    const layers = (() => {
+      const s = find('layers'); if (!s) return null;
+      const on = s.querySelector('.layer.on');
+      const others = [...s.querySelectorAll('.layer:not(.on)')];
+      return {
+        hasOn: Boolean(on),
+        onBg: on ? getComputedStyle(on).backgroundColor : null,
+        onTexts: on ? [...on.querySelectorAll('h3,p,.label')].map((e) => getComputedStyle(e).color) : [],
+        otherBgs: others.map((e) => getComputedStyle(e).backgroundColor),
+        ground: getComputedStyle(s).backgroundColor,
+      };
+    })();
+    const stepLine = (() => {
+      const one = (sid, sel) => { const s = find(sid); const e = s?.querySelector(sel); return s && e ? { border: getComputedStyle(e).borderTopColor, ground: getComputedStyle(s).backgroundColor } : null; };
+      return { process: one('process', '.step.on'), roadmap: one('roadmap', '.steps--stages .step.on') };
+    })();
+    const dotsNo = (() => { const s = find('dots'); if (!s) return null; const e = s.querySelector('.figure-no'); return e ? { color: getComputedStyle(e).color, ground: getComputedStyle(s).backgroundColor } : null; })();
+    const quad = (() => {
+      const s = find('quadrant'); if (!s) return null;
+      const on = s.querySelector('.quad>.cell.on');
+      const others = [...s.querySelectorAll('.quad>.cell:not(.on)')];
+      return {
+        hasOn: Boolean(on),
+        onBg: on ? getComputedStyle(on).backgroundColor : null,
+        onTexts: on ? [...on.querySelectorAll('h3,p,.label')].map((e) => getComputedStyle(e).color) : [],
+        otherBgs: others.map((e) => effBg(e)),
+        ground: getComputedStyle(s).backgroundColor,
+        chips: on ? [...on.querySelectorAll('.chips span')].map((e) => ({ bg: getComputedStyle(e).backgroundColor, color: getComputedStyle(e).color })) : [],
+      };
+    })();
+    const rings = (() => {
+      const s = find('rings'); if (!s) return null;
+      const on = s.querySelector('.ring.on');
+      if (!on) return { hasOn: false };
+      const outer = on.parentElement;
+      const core = on.querySelector('.core');
+      return {
+        hasOn: true,
+        onBg: getComputedStyle(on).backgroundColor,
+        onTexts: [...on.querySelectorAll('p,.label,.label.em')].map((e) => getComputedStyle(e).color),
+        outerBg: effBg(outer),
+        coreBg: core ? getComputedStyle(core).backgroundColor : null,
+        coreColor: core ? getComputedStyle(core).color : null,
+        ground: getComputedStyle(s).backgroundColor,
+      };
+    })();
     return {
-      figs, timeline, tags, slideGround,
+      figs, timeline, tags, slideGround, layers, stepLine, dotsNo, quad, rings,
       css: { mark: cssVar('--fig-mark'), other: cssVar('--fig-other'), heat: [0, 1, 2, 3, 4, 5].map((i) => cssVar('--fig-heat-' + i)), share: [1, 2, 3, 4].map((i) => cssVar('--fig-share-' + i)) },
     };
   });
@@ -400,6 +462,9 @@ function evaluateLook(id, info, m, facts) {
       ok(arr.every(Boolean) && fits.every((f) => f && f.t > 0 && f.t <= 1.001 && f.residual <= 3),
         `${id}: share pieces are steps of their main figure colour mixed with the ground`, `${arr.join(',')} via ${main} on ${ground}: ${fits.map((f) => f ? `${f.t.toFixed(2)}/${f.residual.toFixed(0)}` : 'none').join(' ')}`);
       ok(new Set(arr).size === 4, `${id}: the four share pieces are distinct colours`, arr.join(','));
+      ok(fits[0] && fits[0].t >= 0.999 && fits[1] && fits[1].t < fits[0].t && fits[2] && fits[2].t < fits[1].t && fits[3] && fits[3].t < fits[2].t,
+        `${id}: the first share piece is the strongest step and each next piece a weaker one`,
+        `${arr.join(',')} shares ${fits.map((f) => f ? f.t.toFixed(3) : 'none').join(' ')}`);
       const neighbours = [contrast(arr[0], arr[1]), contrast(arr[1], arr[2]), contrast(arr[2], arr[3])];
       ok(neighbours.every((r) => r + 1e-9 >= 1.3), `${id}: neighbouring share pieces stand at least 1.3:1 apart`, neighbours.map((r) => r.toFixed(2)).join(' '));
       ok(arr.every((h) => contrast(h, ground) + 1e-9 >= 1.2), `${id}: every share piece can be seen on the ground`, arr.map((h) => contrast(h, ground).toFixed(2)).join(' '));
@@ -456,31 +521,19 @@ function evaluateLook(id, info, m, facts) {
       ok(ratios.every((r) => r + 1e-9 >= 1.15), `${id}: each heat step is told from the next without its number`, ratios.map((r) => r.toFixed(2)).join(' ') + ` (want >=1.15)`);
       const spread = Math.max(...ratios) / Math.min(...ratios);
       ok(spread <= 1.2, `${id}: the heat steps are spread evenly`, `spread ${spread.toFixed(3)} (${ratios.map((r) => r.toFixed(3)).join(' ')})`);
-      // Every number reads on its cell, and the strongest needs no plate when its mark holds 4.5:1.
-      const badWords = [], plateBad = [];
+      // No white plate stands in any heat cell: each number holds 4.5:1 on its own cell's fill.
+      ok((heat.plates || []).length === 0, `${id}: no white plate stands in any heat cell`, `${(heat.plates || []).length} plates`);
+      const badWords = [];
       for (const [level, list] of byLevel) {
         if (level < 0) continue;
         for (const cell of list) {
-          const cx = cell.x + cell.w / 2, cy = cell.y + cell.h / 2;
           const txt = (heat.texts || []).find((t) => t.x >= cell.x - 1 && t.x <= cell.x + cell.w + 1 && t.y >= cell.y - 1 && t.y <= cell.y + cell.h + 12);
           if (!txt) continue;
-          const plate = (heat.plates || []).find((p) => cx >= p.x && cx <= p.x + p.w && cy >= p.y && cy <= p.y + p.h);
-          if (plate) {
-            const pf = blend(plate.fill, cell.fill) || '#ffffff';
-            const fg = blend(txt.fill, pf);
-            if (contrast(fg, pf) + 1e-9 < 4.5) badWords.push(`L${level} "${txt.text}" on plate ${fg}/${pf} ${contrast(fg, pf).toFixed(2)}:1`);
-            if (level === 5) {
-              const holds = Math.max(contrast(facts.ink, stepHex[5]), contrast(facts.light, stepHex[5])) + 1e-9 >= 4.5;
-              if (holds) plateBad.push(`strongest "${txt.text}" stands on a white plate though ${stepHex[5]} holds 4.5:1`);
-            }
-          } else {
-            const fg = blend(txt.fill, cell.fill);
-            if (contrast(fg, cell.fill) + 1e-9 < 4.5) badWords.push(`L${level} "${txt.text}" ${fg} on ${cell.fill} ${contrast(fg, cell.fill).toFixed(2)}:1`);
-          }
+          const fg = blend(txt.fill, cell.fill);
+          if (contrast(fg, cell.fill) + 1e-9 < 4.5) badWords.push(`L${level} "${txt.text}" ${fg} on ${cell.fill} ${contrast(fg, cell.fill).toFixed(2)}:1`);
         }
       }
-      ok(badWords.length === 0, `${id}: every number on the heat grid holds 4.5:1`, badWords.slice(0, 3).join(' | '));
-      ok(plateBad.length === 0, `${id}: the strongest heat number stands without a white plate when its colour holds 4.5:1`, plateBad.join(' | '));
+      ok(badWords.length === 0, `${id}: every number on the heat grid holds 4.5:1 on its cell`, badWords.slice(0, 3).join(' | '));
       // The chosen mark must be present at the peak cell even if the grid's numbers are hidden.
       const peak = (byLevel.get(5) || [])[0];
       ok(Boolean(peak && peak.fill === markCss), `${id}: the peak cell is drawn in the chosen mark colour`, peak ? `${peak.fill} vs ${markCss}` : 'no peak cell');
@@ -513,6 +566,92 @@ function evaluateLook(id, info, m, facts) {
     const lines = [...String(markedTag.line || '').matchAll(/rgba?\([^)]*\)/g)].map((mm) => blend(mm[0], markedTag.ground)).filter(Boolean);
     const lr = lines.reduce((best, c) => Math.max(best, contrast(c, groundT)), 0);
     ok(r + 1e-9 >= 1.5 || lr + 1e-9 >= 1.5, `${id}: the marked column's tag stands out (fill or line)`, `fill ${fill} on ${groundT} ${r.toFixed(2)}:1, line ${lr.toFixed(2)}:1`);
+  }
+
+  // The marked layer takes the chosen mark's colour, stands 1.6:1 from the other layers and its words hold 4.5:1.
+  const layers = m.layers;
+  ok(Boolean(layers && layers.hasOn), `${id}: the layers slide has a marked layer`);
+  if (layers && layers.hasOn) {
+    const onBg = hexOf(layers.onBg);
+    const others = [...new Set(layers.otherBgs.map((s) => blend(s, layers.ground)).filter(Boolean))];
+    ok(onBg === facts.figureMark, `${id}: the marked layer takes the chosen mark's colour`, `${onBg} vs ${facts.figureMark}`);
+    ok(others.length > 0 && others.every((h) => contrast(onBg, h) + 1e-9 >= 1.6),
+      `${id}: the marked layer stands at least 1.6:1 from the other layers`,
+      `${others.map((h) => `${h} ${onBg && h ? contrast(onBg, h).toFixed(2) : '?'}:1`).join(', ')}`);
+    const texts = layers.onTexts.map((s) => blend(s, layers.onBg)).filter(Boolean);
+    ok(texts.length > 0 && texts.every((h) => contrast(h, onBg) + 1e-9 >= 4.5),
+      `${id}: the marked layer's words hold 4.5:1 on it`, texts.map((h) => `${h} ${onBg ? contrast(h, onBg).toFixed(2) : '?'}:1`).join(', '));
+  }
+
+  // The marked quadrant and the marked ring take the chosen mark's colour, stand 1.6:1 from what lies beside them
+  // and their words hold 4.5:1; the small tags inside the marked quadrant stand 1.5:1 from it and are readable.
+  const quad = m.quad;
+  ok(Boolean(quad && quad.hasOn), `${id}: the quadrant slide has a marked cell`);
+  if (quad && quad.hasOn) {
+    const onBg = hexOf(quad.onBg);
+    const others = [...new Set(quad.otherBgs.map((b) => hexOf(b)).filter(Boolean))];
+    ok(onBg === facts.figureMark, `${id}: the marked quadrant takes the chosen mark's colour`, `${onBg} vs ${facts.figureMark}`);
+    ok(others.length > 0 && others.every((h) => contrast(onBg, h) + 1e-9 >= 1.6),
+      `${id}: the marked quadrant stands at least 1.6:1 from the cells beside it`,
+      others.map((h) => `${h} ${onBg && h ? contrast(onBg, h).toFixed(2) : '?'}:1`).join(', '));
+    const texts = quad.onTexts.map((s) => blend(s, quad.onBg)).filter(Boolean);
+    ok(texts.length > 0 && texts.every((h) => contrast(h, onBg) + 1e-9 >= 4.5),
+      `${id}: the marked quadrant's words hold 4.5:1 on it`, texts.map((h) => `${h} ${onBg ? contrast(h, onBg).toFixed(2) : '?'}:1`).join(', '));
+    const chipBad = [];
+    for (const c of quad.chips) {
+      const bg = blend(c.bg, quad.onBg), fg = blend(c.color, bg);
+      if (onBg && bg && contrast(bg, onBg) + 1e-9 < 1.5) chipBad.push(`tag fill ${bg} on ${onBg} ${contrast(bg, onBg).toFixed(2)}:1`);
+      if (bg && fg && contrast(fg, bg) + 1e-9 < 4.5) chipBad.push(`tag words ${fg} on ${bg} ${contrast(fg, bg).toFixed(2)}:1`);
+    }
+    ok(chipBad.length === 0, `${id}: the small tags inside the marked quadrant stand 1.5:1 from it and their words hold 4.5:1`, chipBad.slice(0, 3).join(' | '));
+  }
+  const rings = m.rings;
+  ok(Boolean(rings && rings.hasOn), `${id}: the rings slide has a marked ring`);
+  if (rings && rings.hasOn) {
+    const onBg = hexOf(rings.onBg);
+    const outside = [rings.outerBg, rings.coreBg].map((b) => hexOf(b)).filter(Boolean);
+    ok(onBg === facts.figureMark, `${id}: the marked ring takes the chosen mark's colour`, `${onBg} vs ${facts.figureMark}`);
+    ok(outside.length > 0 && outside.every((h) => contrast(onBg, h) + 1e-9 >= 1.6),
+      `${id}: the marked ring stands at least 1.6:1 from what lies beside it`,
+      outside.map((h) => `${h} ${onBg && h ? contrast(onBg, h).toFixed(2) : '?'}:1`).join(', '));
+    const texts = rings.onTexts.map((s) => blend(s, rings.onBg)).filter(Boolean);
+    ok(texts.length > 0 && texts.every((h) => contrast(h, onBg) + 1e-9 >= 4.5),
+      `${id}: the marked ring's words hold 4.5:1 on it`, texts.map((h) => `${h} ${onBg ? contrast(h, onBg).toFixed(2) : '?'}:1`).join(', '));
+    const coreBg = hexOf(rings.coreBg), coreColor = hexOf(rings.coreColor);
+    if (coreBg && coreColor) ok(contrast(coreColor, coreBg) + 1e-9 >= 4.5, `${id}: the marked ring's core words hold 4.5:1`, `${coreColor} on ${coreBg} ${contrast(coreColor, coreBg).toFixed(2)}:1`);
+  }
+
+  // One colour for the chosen mark inside a look: the bridge focus, scatter point, filled dots, gantt bar, funnel bar
+  // and the marked step's line take the figure mark, not the colour of words.
+  const markSlides = [
+    ['bridge', 'waterfall', (f) => f.deep],
+    ['scatter', 'scatter', (f) => f.deepCircles],
+    ['dots', 'dots', (f) => f.deepCircles],
+    ['gantt', 'gantt', (f) => f.deepRects],
+    ['funnel', 'funnel', (f) => f.deepPaths],
+  ];
+  const markBad = [];
+  for (const [sid, type, get] of markSlides) {
+    const f = m.figs.find((x) => x.slide === sid && x.type === type);
+    if (!f) { markBad.push(`${sid}: no ${type} figure`); continue; }
+    const cols = [...new Set((get(f) || []).map((s) => blend(s, ground)).filter(Boolean))];
+    if (cols.length !== 1 || cols[0] !== facts.figureMark) markBad.push(`${sid}: ${cols.join(',') || 'missing'} want ${facts.figureMark}`);
+  }
+  ok(markBad.length === 0, `${id}: the chosen mark of every figure is one colour`, markBad.join(' | '));
+  const stepBad = [];
+  for (const key of ['process', 'roadmap']) {
+    const st = m.stepLine?.[key];
+    if (!st) { stepBad.push(`${key}: no marked step`); continue; }
+    const col = hexOf(st.border);
+    if (col !== facts.figureMark) stepBad.push(`${key} line ${col} want ${facts.figureMark}`);
+    else if (contrast(col, hexOf(st.ground)) + 1e-9 < 3) stepBad.push(`${key} line ${col} on ${hexOf(st.ground)} under 3:1`);
+  }
+  ok(stepBad.length === 0, `${id}: the marked step's line takes the chosen mark and stands 3:1 from the ground`, stepBad.join(' | '));
+  const dotsNo = m.dotsNo;
+  if (dotsNo) {
+    const fg = blend(dotsNo.color, dotsNo.ground);
+    const gr = hexOf(dotsNo.ground);
+    ok(fg && gr && contrast(fg, gr) + 1e-9 >= 4.5, `${id}: the big number beside the filled dots stays a word at 4.5:1`, `${fg} on ${gr} ${fg && gr ? contrast(fg, gr).toFixed(2) : '?'}:1`);
   }
 }
 
@@ -571,8 +710,49 @@ function checkThreeDigit(looks) {
     /NaN/.test(css) ? 'NaN in CSS' : JSON.stringify(badVars.slice(0, 3)));
 }
 
+function nightSlidesHtml() {
+  return `<section class="slide" data-slide-id="night-columns" data-ground="night" aria-label="columns on night"><header class="head"><h2>columns on night</h2></header><div class="stage"><figure class="fig" data-fig="columns" aria-label="Values: A 4, B 7, C 5 and D 3."><script type="application/json">{"items":[["A",4],["B",7,1],["C",5],["D",3]]}</script></figure></div><p class="source">Source: fictional test.</p></section>
+<section class="slide" data-slide-id="night-bars" data-ground="night" aria-label="bars on night"><header class="head"><h2>bars on night</h2></header><div class="stage"><figure class="fig" data-fig="bars" aria-label="Values: A 4, B 7, C 5 and D 3."><script type="application/json">{"items":[["A",4],["B",7,1],["C",5],["D",3]]}</script></figure></div><p class="source">Source: fictional test.</p></section>
+<section class="slide" data-slide-id="night-heat" data-ground="night" aria-label="heat on night"><header class="head"><h2>heat on night</h2></header><div class="stage"><figure class="fig" data-fig="heat" aria-label="Readers at the door: Monday 2, 4, 6, 8 and 10."><script type="application/json">{"cols":["A","B","C","D","E"],"rows":[["Monday",[2,4,6,8,10]]]}</script></figure></div><p class="source">Source: fictional test.</p></section>
+<section class="slide" data-slide-id="night-shares" data-ground="night" aria-label="stacked on night"><header class="head"><h2>stacked on night</h2></header><div class="stage"><figure class="fig" data-fig="stacked" aria-label="Reasons in percent: 40, 30, 20 and 10."><script type="application/json">{"series":["One","Two","Three","Four"],"unit":"%","items":[["A",[40,30,20,10]]]}</script></figure></div><p class="source">Source: fictional test.</p></section>
+<section class="slide" data-slide-id="night-timeline" data-ground="night" aria-label="timeline on night"><header class="head"><h2>timeline on night</h2></header><div class="stage"><div class="timeline"><div><p class="when num">May</p><h3>First</h3><p>One.</p></div><div><p class="when num">June</p><h3>Second</h3><p>Two.</p></div><div class="on"><p class="when num">July</p><h3>Third</h3><p>Three.</p></div></div></div><p class="source">Source: fictional test.</p></section>
+<section class="slide" data-slide-id="night-steps" data-ground="night" aria-label="steps on night"><header class="head"><h2>steps on night</h2></header><div class="stage"><div class="steps"><div class="step"><span class="no">1</span><div><h3>One</h3><p>First.</p></div></div><div class="step on"><span class="no">2</span><div><h3>Two</h3><p>Second.</p></div></div></div></div><p class="source">Source: fictional test.</p></section>
+<section class="slide" data-slide-id="night-stages" data-ground="night" aria-label="stages on night"><header class="head"><h2>stages on night</h2></header><div class="stage"><div class="steps steps--stages"><div class="step"><span class="no">1</span><div><h3>Now</h3><p>First.</p></div></div><div class="step on"><span class="no">2</span><div><h3>Next</h3><p>Second.</p></div></div></div></div><p class="source">Source: fictional test.</p></section>
+<section class="slide" data-slide-id="night-layers" data-ground="night" aria-label="layers on night"><header class="head"><h2>layers on night</h2></header><div class="stage"><div class="layers"><div class="layer on"><h3>Top</h3><p>Marked.</p><p class="label">New</p></div><div class="layer"><h3>Base</h3><p>Beside.</p><p class="label">In use</p></div></div></div><p class="source">Source: fictional test.</p></section>
+<section class="slide" data-slide-id="night-rings" data-ground="night" aria-label="rings on night"><header class="head"><h2>rings on night</h2></header><div class="stage"><div class="split"><div class="copy"><h3>One door</h3><p>Beside.</p></div><div class="ring"><p class="label">Outer</p><div class="ring on"><p class="label em">Inner</p><div class="core">Core</div></div></div></div></div><p class="source">Source: fictional test.</p></section>
+<section class="slide" data-slide-id="night-quadrant" data-ground="night" aria-label="quadrant on night"><header class="head"><h2>quadrant on night</h2></header><div class="stage"><div class="quad"><p class="axis axis--y"><span>Few</span><span>Many</span></p><div class="cell"><div><h3>Plan</h3><p>One.</p></div></div><div class="cell on"><div><h3>Do now</h3><p>Two.</p></div><div class="chips"><span>Now</span></div></div><div class="cell"><div><h3>Leave</h3><p>Three.</p></div></div><div class="cell"><div><h3>Fold in</h3><p>Four.</p></div></div><p class="axis axis--x"><span>Hard</span><span>Easy</span></p></div></div><p class="source">Source: fictional test.</p></section>
+<section class="slide" data-slide-id="night-tags" data-ground="night" aria-label="tags on night"><header class="head"><h2>tags on night</h2></header><div class="stage"><table class="table table--fill"><thead><tr><th>Who</th><th class="c">Day</th><th class="c on">Night</th></tr></thead><tbody><tr><th>Desk</th><td class="c">Staffed</td><td class="c on"><span class="tag tag--on">Nobody</span></td></tr></tbody></table></div><p class="source">Source: fictional test.</p></section>`;
+}
+
+function checkNightFinding(looks) {
+  const dir = path.join(OUT, 'night');
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const slides = path.join(dir, 'night.slides.html');
+  fs.writeFileSync(slides, nightSlidesHtml());
+  const ids = ['night-columns', 'night-bars', 'night-heat', 'night-shares', 'night-timeline', 'night-steps', 'night-stages', 'night-layers', 'night-rings', 'night-quadrant', 'night-tags'];
+  const learnedDeck = path.join(dir, 'night-learned.html');
+  must(['deck', 'build', slides, '--lang', 'en-US', '--template', looks.hadrevin.template, '--out', learnedDeck]);
+  const lr = cli(['deck', 'check', learnedDeck]);
+  const flagged = new Set();
+  for (const line of lr.out.split('\n')) if (/put it on a content slide/i.test(line)) {
+    const m = /^\s+\d+\s+(\S+)\s/.exec(line);
+    if (m) flagged.add(m[1]);
+  }
+  const missing = ids.filter((id) => !flagged.has(id));
+  ok(lr.status !== 0 && missing.length === 0 && !/Not run:/i.test(lr.out),
+    'a figure or marked layout on a learned look\'s night slide is flagged: put it on a content slide',
+    missing.length ? `missing ${missing.join(', ')}` : lr.out.split('\n').slice(0, 4).join(' | '));
+  // Our own look keeps passing a figure on a night slide: no such finding there.
+  const ownDeck = path.join(dir, 'night-own.html');
+  must(['deck', 'build', slides, '--lang', 'en-US', '--out', ownDeck]);
+  const or = cli(['deck', 'check', ownDeck]);
+  ok(!/put it on a content slide/i.test(or.out), 'our own look gains no night-slide finding');
+}
+
 const looks = await prepare();
 checkThreeDigit(looks);
+checkNightFinding(looks);
 const shotsDir = path.join(OUT, 'shots');
 fs.mkdirSync(shotsDir, { recursive: true });
 const browser = await pw.chromium.launch();

@@ -118,13 +118,14 @@ function cell(v,max,x,y,w,h,show,unit,peak){
   if(show){const label=v==null?'\u2014':num(v,unit),cx=x+w/2,cy=y+h/2;
     let plate=level>=4,cls=c;
     if(heatVar){
-      const fill=varRgb('--fig-heat-'+level),ink=varRgb('--ink'),light=varRgb('--on-deep');
-      if(fill&&ink&&light){
-        const ci=contrastRgb(ink,fill),cl=contrastRgb(light,fill);
-        if(Math.max(ci,cl)>=MIN_CONTRAST){plate=false;cls=c+(ci>=cl?' g-ink':' g-light')}
-        else {plate=true;cls=c+' g-ink'}
-      } else if(tplCell) cls=plate?c+' g-ink':c;
-    } else if(tplCell) cls=(level<0||level>=4)?c+' g-ink':c;
+      // No plate: their ink, their paper, black, white, the first that holds 4.5:1 on the cell's own fill.
+      const fill=varRgb('--fig-heat-'+level),ink=varRgb('--ink'),paper=varRgb('--paper');
+      const cands=[[ink,'g-ink'],[paper,'g-paper'],[[0,0,0],'g-black'],[[255,255,255],'g-white']];
+      let hit=null;
+      if(fill)for(const [rgb,cl] of cands)if(rgb&&contrastRgb(rgb,fill)+1e-9>=MIN_CONTRAST){hit=cl;break}
+      cls=c+' '+(hit||(fill&&contrastRgb([0,0,0],fill)>=contrastRgb([255,255,255],fill)?'g-black':'g-white'));
+      plate=false;
+    } else if(tplCell){cls=(level<0||level>=4)?c+' g-ink':c}
     if(plate){const pw=width(label,c)+(peak?20:12),ph=lead(c)+(peak?10:-2);s+=rect(cx-pw/2,cy-ph/2,pw,ph,RB,'plate')}
     s+=mid(cx,cy,label,cls,'middle')}
   return s;
