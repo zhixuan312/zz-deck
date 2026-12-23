@@ -69,6 +69,14 @@ function fullHtml(lang) {
 </section>
 `;
 }
+// A person's own reasons slide may take the id `type`; the kit's type page is keyed on its markup, so this one takes no kit spacing.
+function userTypeHtml() {
+  return `<section class="slide" data-slide-id="type" data-chapter="Say it" aria-label="A staffed desk answers our question first">
+<header class="head"><h2>A staffed desk answers our question first</h2></header>
+<div class="stage"><div class="rows"><div class="row"><span class="no">1</span><h3>We learn within a month</h3><p>Four evenings are enough to see whether readers come, before we order anything.</p></div><div class="row"><span class="no">2</span><h3>Every reader can use it</h3><p>A person can check a library card, find a late book and help with a pram at the door.</p></div><div class="row"><span class="no">3</span><h3>We can stop the same week</h3><p>Nothing is installed. The lobby is a lobby again on Friday morning.</p></div></div></div>
+</section>
+`;
+}
 function flagsOf(out) {
   const lines = out.split('\n');
   const flagLines = [];
@@ -225,6 +233,22 @@ for (const dir of companyDirs) {
         for (const f of flags) console.log(`    ${f}`);
         if (!flags.length) console.log(`    ${rf.out.trim().split('\n').slice(0, 4).join('\n    ')}`);
         failures.push(`${id} en-US picture-full source`);
+      }
+      const userSlides = path.join(dest, 'examples', lang, 'user-type.html');
+      fs.writeFileSync(userSlides, userTypeHtml(), 'utf8');
+      const userDeck = path.join(dest, 'decks', `${id}-en-US-user-type.html`);
+      must(['deck', 'build', userSlides, '--lang', lang, '--template', template, '--out', userDeck]);
+      const ru = cli(['deck', 'check', userDeck]);
+      const cu = countOf(ru.out);
+      totalDecks++;
+      if (ru.status === 0 && cu && cu.flagged === 0) { totalPass++; console.log(`${id} en-US user slide id type: pass`); }
+      else {
+        const flags = flagsOf(ru.out);
+        if (!cu || /^Not run:/m.test(ru.out)) { totalNotRun++; console.log(`${id} en-US user slide id type: check did not run`); }
+        else { totalFlagged += cu.flagged; console.log(`${id} en-US user slide id type: ${cu.flagged} flagged, ${cu.pass} pass`); }
+        for (const f of flags) console.log(`    ${f}`);
+        if (!flags.length) console.log(`    ${ru.out.trim().split('\n').slice(0, 4).join('\n    ')}`);
+        failures.push(`${id} en-US user slide id type`);
       }
     }
   }
@@ -520,6 +544,21 @@ async function drawnProof() {
         ok(fph.src && fph.src.visible && Math.abs(parseFloat(fph.src.fontSize) - 12) <= 0.5, `${id} picture-full source line is shown in the phone column`, JSON.stringify({ src: fph.src, reading: fph.reading }));
         await page.setViewportSize({ width: 1440, height: 810 });
       }
+      // A person's own slide with the id `type` uses rows without taking the kit type page's spacing.
+      const userDeck = path.join(dest, 'decks', `${id}-en-US-user-type.html`);
+      if (fs.existsSync(userDeck)) {
+        await page.goto('file://' + path.resolve(userDeck) + '?shot=1');
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForTimeout(120);
+        const ur = await page.evaluate(() => {
+          const sl = document.querySelector('.slide');
+          const rows = sl?.querySelector('.stage>.rows'), row = rows?.querySelector('.row');
+          if (!rows || !row) return null;
+          const cs = getComputedStyle(rows), rc = getComputedStyle(row);
+          return { id: sl.getAttribute('data-slide-id'), rowsPadTop: parseFloat(cs.paddingTop), gridAutoRows: cs.gridAutoRows, rowPadTop: parseFloat(rc.paddingTop), rowPadBottom: parseFloat(rc.paddingBottom) };
+        });
+        ok(ur && ur.id === 'type' && ur.rowsPadTop === 0 && ur.rowPadTop === 0 && ur.rowPadBottom === 0 && !/min-content/.test(ur.gridAutoRows), `${id} user slide with id type using rows takes no kit spacing`, JSON.stringify(ur));
+      }
       const arcs = (look.frame.kinds.content.shapes ?? []).filter((sh) => sh.arc);
       if (arcs.length) {
         const a = arcs[0];
@@ -578,8 +617,16 @@ async function drawnProof() {
               if (cross) ganttCross.push(tx.textContent.trim());
             }
           }
-          return { tables, cardBox, stageBox, sourceBox, section, ganttCross };
+          const kitType = (() => {
+            const sl = slides.find((x) => x.querySelector(':scope>.stage>.rows>.row>span.num.em'));
+            if (!sl) return null;
+            const rows = sl.querySelector('.stage>.rows'), row = rows.querySelector('.row');
+            const cs = getComputedStyle(rows), rc = getComputedStyle(row);
+            return { rowsPadTop: parseFloat(cs.paddingTop), gridAutoRows: cs.gridAutoRows, rowPadTop: parseFloat(rc.paddingTop), rowPadBottom: parseFloat(rc.paddingBottom) };
+          })();
+          return { tables, cardBox, stageBox, sourceBox, section, ganttCross, kitType };
         });
+        if (sp.kitType) ok(sp.kitType.rowsPadTop >= 11.5 && sp.kitType.rowPadTop >= 13.5 && sp.kitType.rowPadBottom >= 13.5, `${id} kit type page keeps its row spacing`, JSON.stringify(sp.kitType));
         if (look.material.forms?.table?.value === 'grid' && sp.tables.length) {
           ok(sp.tables.every((t) => t.bottom > 0 && Math.abs(t.bottom - t.firstBottom) < 0.6), `${id} grid table last row closes with the same rule as the others`, JSON.stringify(sp.tables.slice(0, 4)));
         }
