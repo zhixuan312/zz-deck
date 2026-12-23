@@ -256,7 +256,7 @@ function shapeCoversPoint(m: MaterialJson, k: FrameKind, x: number, y: number): 
   }
   return false;
 }
-function findTalk(m: MaterialJson, k: FrameKind, kind: KindName, ground: string, own: Box[]): SlotSpec | null {
+function findTalk(m: MaterialJson, k: FrameKind, kind: KindName, ground: string, own: Box[], skipBoxes = false): SlotSpec | null {
   const label = k.label;
   // A cover chapter line is compact (a 4 px bar, a 6 px gap, the names) so it can keep 12 px from their shapes and footer words under it.
   const h = kind === 'cover' ? 24 : TALK_H;
@@ -277,7 +277,7 @@ function findTalk(m: MaterialJson, k: FrameKind, kind: KindName, ground: string,
       return { left: r[0], top: r[1], width: r[2], height: r[3], color: kind === 'cover' ? coverTalkColour(m, g) : pairColour(m, kind, g).css, ground: g };
     }
   }
-  const obs = [...hardObstacles(m, k, ground), ...own];
+  const obs = [...hardObstacles(m, k, ground, { title: skipBoxes, body: skipBoxes }), ...own];
   const x = k.title.box[0];
   const maxRight = Math.min(1440 - 24, Math.max(k.title.box[0] + k.title.box[2], k.body.box[0] + k.body.box[2]));
   const w = Math.max(160, maxRight - x);
@@ -433,7 +433,7 @@ export function learnedLayout(rt: ResolvedTemplate): RuntimeLayout {
         kinds[kind].titleFit = { left: k.title.box[0], top: k.title.box[1], width: k.title.box[2], maxH: k.title.box[3], maxLines: 3, steps: COVER_STEPS };
         kinds[kind].panel = Boolean(k.panel);
       }
-      kinds[kind].talk = findTalk(m, k, kind, ground, []);
+      kinds[kind].talk = findTalk(m, k, kind, ground, [], kind === 'section');
     }
     if (f.kinds.closing) {
       const k = f.kinds.closing;
@@ -751,7 +751,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
   // In our flow (a measured frame) the block is the facts' own box: the stack runs in one column, the facts inside it.
   // A boxed frame keeps the read block box and places the facts within it.
   const coverPanelFlow = !layout.boxed && Boolean(coverPanelBox);
-  const coverNoFacts = `${NR} .slide:not(:has(.cover>.meta:not(:empty)))`;
+  const coverNoFacts = `${NR} .slide:has(.cover):not(:has(.cover>.meta:not(:empty)))`;
   if (coverPanel) {
     const b = coverPanel.box.box;
     const ca = alignOf('cover');
