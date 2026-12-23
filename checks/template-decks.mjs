@@ -11,6 +11,12 @@ const ROOT = process.cwd();
 const CLI = path.join(ROOT, 'packages/deck/dist/cli.js');
 const SAMPLES = process.env.ZZ_SAMPLES_DIR ? path.resolve(process.env.ZZ_SAMPLES_DIR) : path.join(ROOT, 'checks/samples/companies');
 const OUT = path.join(ROOT, 'out/template-decks');
+const CHROME_BIN = process.env.DECK_BROWSER || [
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+  '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+].find((f) => fs.existsSync(f)) || pw.chromium.executablePath();
 
 function cli(args) {
   const r = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -481,7 +487,9 @@ async function drawnProof() {
         if (sh.rect.measure?.kind === 'word-rule') {
           ok(got.label && parseFloat(got.label.borderTopWidth) > 0 && got.label.borderTopColor === rgbOf(hexOfLook(look, sh.fill.value)), `${id} cover rule is drawn above the label in its colour`);
         } else {
-          ok(d && d.display !== 'none' && d.bg === rgbOf(hexOfLook(look, sh.fill.value)) && d.w > 0 && d.h > 0, `${id} cover shape ${i} is drawn in its fill`);
+          const panelShape = cover.panel && sh.rect.box.every((v, k2) => v === cover.panel.box.box[k2]);
+          const flowBlock = panelShape && got.meta && got.meta.display !== 'none' && got.meta.bg === rgbOf(hexOfLook(look, sh.fill.value));
+          ok((d && d.display !== 'none' && d.bg === rgbOf(hexOfLook(look, sh.fill.value)) && d.w > 0 && d.h > 0) || flowBlock, `${id} cover shape ${i} is drawn in its fill`);
           coverShapeChecks.push(sh);
         }
       });
@@ -492,15 +500,29 @@ async function drawnProof() {
         // 28 px under the line below, the row 24 px under the block and 24 px or more above the footer words.
         const panelIdx = cover.shapes.findIndex((sh) => !sh.arc && sh.rect.measure?.kind !== 'word-rule' && sh.rect.box.every((v, i) => v === b[i]));
         const drawnPanel = got.shapes.find((x) => x.cls && x.cls.split(/\s+/).includes(`tpl-shape-cover-${panelIdx}`));
-        const pb = drawnPanel && drawnPanel.w > 0 && drawnPanel.h > 0 ? drawnPanel : { x: b[0], y: b[1], w: b[2], h: b[3] };
+        const panelFill = rgbOf(hexOfLook(look, pn.fill.value));
+        // In our flow the block is the facts' own box, painted in the panel's fill; on a boxed frame it is their read shape.
+        const flowBlock = got.meta && got.meta.bg === panelFill && got.meta.display !== 'none';
+        const pb = flowBlock ? got.meta : (drawnPanel && drawnPanel.w > 0 && drawnPanel.h > 0 ? drawnPanel : { x: b[0], y: b[1], w: b[2], h: b[3] });
         ok(got.meta && got.meta.x >= pb.x - 2 && got.meta.y >= pb.y - 2 && got.meta.x + got.meta.w <= pb.x + pb.w + 2 && got.meta.y + got.meta.h <= pb.y + pb.h + 2, `${id} cover facts stand inside the panel`);
         ok(got.metaSpans.length >= 1 && got.metaSpans[0].color === rgbOf(hexOfLook(look, pn.label.value)), `${id} panel label words take the label colour`);
         if (got.metaSpans.length >= 2) ok(got.metaSpans[1].color === rgbOf(hexOfLook(look, pn.value.value)), `${id} panel value words take the value colour`);
         if (got.meta && got.lede && panelIdx >= 0) {
-          ok(drawnPanel && drawnPanel.display !== 'none' && drawnPanel.w > 0 && drawnPanel.h > 0, `${id} cover panel is drawn`);
-          ok(Math.abs((got.meta.y - pb.y) - 24) <= 1.5, `${id} cover panel holds 24 px above its facts`, `${(got.meta.y - pb.y).toFixed(1)} px`);
-          ok(Math.abs((pb.y + pb.h) - (got.meta.y + got.meta.h) - 24) <= 1.5, `${id} cover panel holds 24 px below its facts`, `${(pb.y + pb.h - (got.meta.y + got.meta.h)).toFixed(1)} px`);
+          ok(flowBlock || (drawnPanel && drawnPanel.display !== 'none' && drawnPanel.w > 0 && drawnPanel.h > 0), `${id} cover panel is drawn`);
+          const spanTop = Math.min(...got.metaSpans.map((x) => x.y)), spanBottom = Math.max(...got.metaSpans.map((x) => x.y + x.h));
+          ok(Math.abs((spanTop - pb.y) - 24) <= 1.5, `${id} cover panel holds 24 px above its facts`, `${(spanTop - pb.y).toFixed(1)} px`);
+          ok(Math.abs((pb.y + pb.h) - spanBottom - 24) <= 1.5, `${id} cover panel holds 24 px below its facts`, `${(pb.y + pb.h - spanBottom).toFixed(1)} px`);
           ok(Math.abs(pb.y - (got.lede.y + got.lede.h) - 28) <= 1.5, `${id} cover panel stands 28 px under the line below the title`, `${(pb.y - (got.lede.y + got.lede.h)).toFixed(1)} px`);
+          if (flowBlock && got.metaSpans.length >= 2) {
+            // The facts stand side by side in equal columns over the block's width, 24 px in from its sides, when each fits one line.
+            const sameLine = got.metaSpans.every((sp) => Math.abs(sp.y - got.metaSpans[0].y) <= 1.5);
+            if (sameLine) {
+              const inner = got.meta.w - 48, col = inner / got.metaSpans.length;
+              ok(got.metaSpans.every((sp) => Math.abs(sp.w - col) <= 1.5), `${id} cover facts stand in equal columns`, JSON.stringify(got.metaSpans.map((sp) => [sp.x, sp.w])));
+              ok(Math.abs(got.metaSpans[0].x - (got.meta.x + 24)) <= 1.5 && Math.abs(got.metaSpans[got.metaSpans.length - 1].x + got.metaSpans[got.metaSpans.length - 1].w - (got.meta.x + got.meta.w - 24)) <= 1.5, `${id} cover facts keep 24 px from the block's sides`, JSON.stringify(got.metaSpans.map((sp) => [sp.x, sp.x + sp.w])));
+              ok(Math.abs(got.meta.h - (spanBottom - spanTop + 48)) <= 1.5, `${id} cover block with one line of facts is one line high plus 24 px above and below`, `${got.meta.h.toFixed(1)} vs ${(spanBottom - spanTop + 48).toFixed(1)}`);
+            }
+          }
           if (got.coverTalk && got.footLabel) {
             ok(got.coverTalk.w > 0 && got.coverTalk.h > 0, `${id} cover chapter row is drawn`, JSON.stringify(got.coverTalk));
             ok(Math.abs(got.coverTalk.y - (pb.y + pb.h) - 24) <= 1.5, `${id} cover chapter row stands 24 px under the panel`, `${(got.coverTalk.y - (pb.y + pb.h)).toFixed(1)} px`);
@@ -532,15 +554,18 @@ async function drawnProof() {
           await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(220);
           const st = await page.evaluate(() => {
             const s = document.querySelector('.slide');
-            const r = (e) => { if (!e) return null; const b = e.getBoundingClientRect(), cs = getComputedStyle(e); return { y: b.y, h: b.height, w: b.width, display: cs.display }; };
-            return { panel: r(s.querySelector('.tpl-shape-cover-1')), lede: r(s.querySelector('.cover>.lede')), meta: r(s.querySelector('.cover>.meta')), h1: r(s.querySelector('.cover>h1')), talk: r(s.querySelector('.talk')), foot: r(s.querySelector('.tpl-label')) };
+            const r = (e) => { if (!e) return null; const b = e.getBoundingClientRect(), cs = getComputedStyle(e); return { y: b.y, h: b.height, w: b.width, display: cs.display, bg: cs.backgroundColor }; };
+            const metaEl = s.querySelector('.cover>.meta'), shape = s.querySelector('.tpl-shape-cover-1');
+            const flow = Boolean(metaEl && getComputedStyle(metaEl).backgroundColor !== 'rgba(0, 0, 0, 0)' && getComputedStyle(metaEl).position === 'static');
+            return { flow, panel: flow ? r(metaEl) : r(shape), lede: r(s.querySelector('.cover>.lede')), meta: r(metaEl), metaSpans: [...s.querySelectorAll('.cover>.meta>span')].map(r), h1: r(s.querySelector('.cover>h1')), talk: r(s.querySelector('.talk')), foot: r(s.querySelector('.tpl-label')) };
           });
           if (kind === 'empty') {
             ok(st.panel && st.panel.display === 'none', `${id} cover with no facts draws no dark block`, JSON.stringify(st.panel));
             ok(st.talk && st.lede && Math.abs(st.talk.y - (st.lede.y + st.lede.h) - 28) <= 1.5, `${id} cover with no facts moves the chapter row up to the block's place`, st.talk && st.lede ? `${(st.talk.y - (st.lede.y + st.lede.h)).toFixed(1)} px` : 'no talk');
           } else {
             ok(st.talk && st.talk.display === 'none', `${id} long cover title leaves out the chapter row first`, JSON.stringify(st.talk));
-            ok(st.panel && st.panel.display !== 'none' && st.meta && Math.abs(st.panel.h - (st.meta.h + 48)) <= 1.5, `${id} long cover title does not squeeze the dark block`, st.panel && st.meta ? `${st.panel.h.toFixed(1)} vs ${(st.meta.h + 48).toFixed(1)}` : 'no panel');
+            const linesH = st.flow && st.metaSpans.length ? Math.max(...st.metaSpans.map((x) => x.y + x.h)) - Math.min(...st.metaSpans.map((x) => x.y)) : (st.meta?.h ?? 0);
+            ok(st.panel && st.panel.display !== 'none' && st.meta && (!st.flow || (Math.abs(st.panel.y - st.meta.y) < 0.01 && Math.abs(st.panel.h - st.meta.h) < 0.01)) && Math.abs(st.panel.h - (linesH + 48)) <= 1.5, `${id} long cover title does not squeeze the dark block`, st.panel && st.meta ? `${st.panel.h.toFixed(1)} vs ${(linesH + 48).toFixed(1)}` : 'no panel');
             ok(st.panel && st.lede && Math.abs(st.panel.y - (st.lede.y + st.lede.h) - 28) <= 1.5, `${id} long cover title keeps the 28 px above the dark block`);
           }
         }
@@ -890,6 +915,26 @@ async function chapterRowProof() {
         const cover = screen.find((r) => r.kind === 'cover') || screen[0];
         if (info.id === 'brimmel' && lang === 'en-US') ok(cover && cover.shown && cover.names.length === 3 && cover.names.every((n) => n.vis && n.bW > 0), 'brimmel en-US cover chapter row draws all three names', JSON.stringify(cover));
         if (info.id === 'wrenholt' && lang === 'zh-CN') ok(cover && cover.shown && cover.names.every((n) => n.vis && n.bW > 0), 'wrenholt zh-CN cover chapter row is drawn on the screen', JSON.stringify(cover));
+        // The same cover keeps the same chapter row at every window size.
+        if (info.id === 'wrenholt' && lang === 'zh-CN') {
+          for (const [vw, vh] of [[2560, 1440], [1920, 1080], [1440, 810], [1280, 720], [1024, 768], [800, 450]]) {
+            await page.setViewportSize({ width: vw, height: vh });
+            await page.emulateMedia({ media: 'screen' });
+            await page.goto('file://' + path.resolve(deck));
+            await page.evaluate(() => window.deck?.ready);
+            await page.evaluate(() => document.fonts.ready);
+            await page.evaluate(() => { const s = document.querySelector('.slide'); location.hash = '#' + encodeURIComponent(s.dataset.slideId); });
+            await page.waitForTimeout(350);
+            const at = (await rows()).find((r) => r.kind === 'cover');
+            ok(at && at.shown === cover.shown && (!at.shown || at.names.every((n) => n.vis && n.bW > 0)), `wrenholt zh-CN cover chapter row is the same at ${vw} x ${vh}`, JSON.stringify(at && { shown: at.shown, names: at.names.map((n) => [n.text, n.vis, n.bW]) }));
+          }
+          await page.setViewportSize({ width: 1280, height: 720 });
+          await page.goto('file://' + path.resolve(deck));
+          await page.evaluate(() => window.deck?.ready);
+          await page.evaluate(() => document.fonts.ready);
+          await page.evaluate(() => { const s = document.querySelector('.slide'); location.hash = '#' + encodeURIComponent(s.dataset.slideId); });
+          await page.waitForTimeout(350);
+        }
         // The row's choice is made once on the screen; print keeps it.
         await page.emulateMedia({ media: 'print' });
         await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
@@ -938,6 +983,303 @@ async function chapterRowProof() {
   console.log(`chapter rows: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}`);
   if (fail.length) failures.push('chapter rows');
 }
+
+// A fresh print of the agreed sample through every look and ours: every slide that has a figure on the screen has it in the PDF,
+// and the PDF has one page for each slide.
+async function figurePrintProof() {
+  const CHROME = CHROME_BIN;
+  const tmp = path.join(OUT, 'figure-print');
+  fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
+  const browser = await pw.chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 810 } });
+  const cmpPage = await browser.newPage({ viewport: { width: 800, height: 600 } });
+  const fail = [];
+  let checks = 0;
+  const ok = (cond, label, extra) => { checks++; if (!cond) fail.push(label + (extra !== undefined ? ` (${extra})` : '')); };
+  const looks = [...lookInfos.map((i) => ({ id: i.id, template: i.template })), { id: 'general', template: null }];
+  const compare = async (withBuf, noBuf, pdfBuf, box) => cmpPage.evaluate(async ({ a, b, c, box }) => {
+    const load = (src) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = src; });
+    const [ia, ib, ic] = await Promise.all([load(a), load(b), load(c)]);
+    const W = ia.naturalWidth, H = ia.naturalHeight;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    const data = (im) => { ctx.clearRect(0, 0, W, H); ctx.drawImage(im, 0, 0); return ctx.getImageData(0, 0, W, H).data; };
+    const da = data(ia), db = data(ib), dc = data(ic);
+    const x0 = Math.max(0, Math.floor(box.x)), y0 = Math.max(0, Math.floor(box.y));
+    const x1 = Math.min(W, Math.ceil(box.x + box.w)), y1 = Math.min(H, Math.ceil(box.y + box.h));
+    let sab = 0, sac = 0, n = 0;
+    for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) {
+      const i = (y * W + x) * 4;
+      const ra = da[i] + da[i + 1] + da[i + 2], rb = db[i] + db[i + 1] + db[i + 2], rc = dc[i] + dc[i + 1] + dc[i + 2];
+      sab += Math.abs(ra - rb); sac += Math.abs(ra - rc); n++;
+    }
+    return { with: sab / (3 * n), without: sac / (3 * n) };
+  }, { a: 'data:image/png;base64,' + withBuf.toString('base64'), b: 'data:image/png;base64,' + pdfBuf.toString('base64'), c: 'data:image/png;base64,' + noBuf.toString('base64'), box });
+  try {
+    for (const look of looks) {
+      for (const lang of ['en-US', 'zh-CN']) {
+        const slides = path.join(ROOT, 'checks/samples/sample-set', lang, 'slides.html');
+        const doc = path.join(ROOT, 'checks/samples/sample-set', lang, 'article.md');
+        if (!fs.existsSync(slides)) continue;
+        const deck = path.join(tmp, `${look.id}-${lang}.html`);
+        const args = ['deck', 'build', slides, '--doc', doc, '--lang', lang, '--out', deck];
+        if (look.template) args.push('--template', look.template);
+        must(args);
+        await page.emulateMedia({ media: 'screen' });
+        await page.goto('file://' + path.resolve(deck));
+        await page.evaluate(() => window.deck?.ready);
+        await page.waitForTimeout(250);
+        const screen = await page.evaluate(() => ({
+          slides: document.querySelectorAll('.slide').length,
+          figs: [...document.querySelectorAll('.slide')].map((s, i) => ({
+            n: i + 1, id: s.dataset.slideId,
+            figs: [...s.querySelectorAll('.fig')].filter((g) => g.querySelector('svg')).map(() => ({})),
+          })).filter((x) => x.figs.length),
+        }));
+        const pdf = path.join(tmp, `${look.id}-${lang}.pdf`);
+        const prof = fs.mkdtempSync(path.join(tmp, 'prof-'));
+        spawnSync(CHROME, ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio', `--user-data-dir=${prof}`, '--window-size=1440,810', '--virtual-time-budget=12000', '--no-pdf-header-footer', `--print-to-pdf=${pdf}`, 'file://' + path.resolve(deck)], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+        fs.rmSync(prof, { recursive: true, force: true });
+        if (!fs.existsSync(pdf)) { ok(false, `${look.id} ${lang} fresh print makes a PDF`); continue; }
+        const info = spawnSync('pdfinfo', [pdf], { encoding: 'utf8' }).stdout || '';
+        const pages = Number((/Pages:\s+(\d+)/.exec(info) || [])[1] || 0);
+        ok(pages === screen.slides, `${look.id} ${lang} fresh PDF has one page for each slide`, `${pages} vs ${screen.slides}`);
+        const pageTexts = (spawnSync('pdftotext', [pdf, '-'], { encoding: 'utf8' }).stdout || '').split('\f');
+        for (let i = 1; i <= screen.slides; i++) ok((pageTexts[i - 1] || '').trim().length > 0, `${look.id} ${lang} fresh PDF page ${i} has its content`);
+        for (const sl of screen.figs) {
+          const base = path.join(tmp, `${look.id}-${lang}-p${sl.n}`);
+          spawnSync('pdftoppm', ['-f', String(sl.n), '-l', String(sl.n), '-r', '96', '-png', '-singlefile', pdf, base], { encoding: 'utf8' });
+          const pdfPng = base + '.png';
+          if (!fs.existsSync(pdfPng)) { ok(false, `${look.id} ${lang} slide ${sl.id} page ${sl.n} renders`); continue; }
+          await page.goto('file://' + path.resolve(deck) + '?shot=' + sl.n);
+          await page.evaluate(() => window.deck?.ready);
+          await page.evaluate(() => document.fonts.ready);
+          await page.waitForTimeout(260);
+          const box0 = await page.evaluate(() => {
+            const s = document.querySelector('.slide.active'), g = s.querySelector('.fig'), b = g.getBoundingClientRect(), sb = s.getBoundingClientRect(), k = sb.width / 1440;
+            return { x: (b.x - sb.x) / k, y: (b.y - sb.y) / k, w: b.width / k, h: b.height / k };
+          });
+          const withBuf = await page.screenshot({ type: 'png' });
+          await page.evaluate(() => { for (const g of document.querySelectorAll('.slide.active .fig')) g.style.visibility = 'hidden'; });
+          await page.waitForTimeout(40);
+          const noBuf = await page.screenshot({ type: 'png' });
+          const pdfBuf = fs.readFileSync(pdfPng);
+          const res = await compare(withBuf, noBuf, pdfBuf, { x: box0.x - 4, y: box0.y - 4, w: box0.w + 8, h: box0.h + 8 });
+          ok(res.with < res.without, `${look.id} ${lang} slide ${sl.id} (${sl.figs.length} figure${sl.figs.length > 1 ? 's' : ''}) has its figure in a fresh PDF`, `with ${res.with.toFixed(2)} vs without ${res.without.toFixed(2)}`);
+        }
+      }
+    }
+  } finally { await browser.close(); }
+  console.log('\nFigure print proof: every slide with a figure has it in a fresh PDF');
+  console.log(`figure print proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}`);
+  if (fail.length) failures.push('figure print proof');
+}
+// The block's facts stand side by side in one line, 24 px in from its sides (or under one another when one does not fit),
+// and the chapter row has its place in the agreed sample in both languages, at three window sizes, on screen and in fresh print.
+async function coverFactsProof() {
+  const info = lookInfos.find((i) => i.id === 'wrenholt');
+  if (!info) return;
+  const CHROME = CHROME_BIN;
+  const tmp = path.join(OUT, 'cover-facts'); fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
+  const look = JSON.parse(fs.readFileSync(path.join(info.template, 'look.json'), 'utf8'));
+  const fillHex = (look.frame.kinds.cover.panel?.fill?.value || '').startsWith('#') ? look.frame.kinds.cover.panel.fill.value : (look.material.colors[look.frame.kinds.cover.panel.fill.value]?.value || '#17382F');
+  const fillRgb = [parseInt(fillHex.slice(1, 3), 16), parseInt(fillHex.slice(3, 5), 16), parseInt(fillHex.slice(5, 7), 16)];
+  const browser = await pw.chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 810 } });
+  const fail = [];
+  let checks = 0;
+  const ok = (cond, label, extra) => { checks++; if (!cond) fail.push(label + (extra !== undefined ? ` (${extra})` : '')); };
+  const decode = (t) => t.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  const wordsOfPdf = (pdf) => {
+    const xml = spawnSync('pdftotext', ['-f', '1', '-l', '1', '-bbox', pdf, '-'], { encoding: 'utf8' }).stdout || '';
+    return [...xml.matchAll(/<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">([\s\S]*?)<\/word>/g)].map((m) => ({ x0: +m[1], y0: +m[2], x1: +m[3], y1: +m[4], t: decode(m[5]) }));
+  };
+  try {
+    for (const lang of ['en-US', 'zh-CN']) {
+      const slides = path.join(ROOT, 'checks/samples/sample-set', lang, 'slides.html');
+      const doc = path.join(ROOT, 'checks/samples/sample-set', lang, 'article.md');
+      if (!fs.existsSync(slides)) continue;
+      const deck = path.join(tmp, `wrenholt-${lang}.html`);
+      must(['deck', 'build', slides, '--doc', doc, '--lang', lang, '--template', info.template, '--out', deck]);
+      const deckText = fs.readFileSync(deck, 'utf8');
+      ok(!/anchor\(|anchor-name|position-anchor|position-try/.test(deckText), `wrenholt ${lang} deck carries no CSS anchor positioning`);
+      let screenRef = null;
+      for (const [vw, vh] of [[1440, 810], [1280, 720], [1024, 576]]) {
+        await page.setViewportSize({ width: vw, height: vh });
+        await page.emulateMedia({ media: 'screen' });
+        await page.goto('file://' + path.resolve(deck));
+        await page.evaluate(() => window.deck?.ready);
+        await page.evaluate(() => document.fonts.ready);
+        await page.evaluate(() => { const s = document.querySelector('.slide'); location.hash = '#' + encodeURIComponent(s.dataset.slideId); });
+        await page.waitForTimeout(380);
+        const cov = await page.evaluate(() => {
+          const s = document.querySelector('.slide'), sr = s.getBoundingClientRect(), k = sr.width / 1440;
+          const R = (e) => { if (!e) return null; const b = e.getBoundingClientRect(), cs = getComputedStyle(e); return { x: (b.x - sr.x) / k, y: (b.y - sr.y) / k, w: b.width / k, h: b.height / k, display: cs.display, bg: cs.backgroundColor, color: cs.color, vis: cs.visibility !== 'hidden' && cs.display !== 'none' && b.width > 0 && b.height > 0 }; };
+          const meta = s.querySelector('.cover>.meta'), spans = [...s.querySelectorAll('.cover>.meta>span')];
+          return {
+            meta: R(meta), metaClass: meta?.className || '',
+            spans: spans.map((e) => ({ ...R(e), t: e.textContent.trim() })),
+            talk: R(s.querySelector('.talk')), names: [...s.querySelectorAll('.talk>span')].map((sp) => ({ ...R(sp), t: sp.querySelector('b')?.textContent.trim(), vis: sp.querySelector('b') ? getComputedStyle(sp.querySelector('b')).visibility !== 'hidden' : false })),
+            foot: R(s.querySelector('.tpl-label')), h1: R(s.querySelector('.cover>h1')), lede: R(s.querySelector('.cover>.lede')),
+          };
+        });
+        if (!screenRef) screenRef = cov;
+        ok(cov.meta && cov.meta.display !== 'none' && cov.spans.length >= 2, `wrenholt ${lang} ${vw}x${vh} block is drawn with its facts`, JSON.stringify(cov.meta));
+        const sameLine = cov.spans.every((sp) => Math.abs(sp.y - cov.spans[0].y) <= 1.5);
+        ok(sameLine && !cov.metaClass.includes('stacked'), `wrenholt ${lang} ${vw}x${vh} facts stand side by side in one line`, JSON.stringify(cov.spans.map((sp) => [sp.t, sp.y])));
+        if (sameLine && cov.meta) {
+          const inner = cov.meta.w - 48, col = inner / cov.spans.length;
+          ok(cov.spans.every((sp) => Math.abs(sp.w - col) <= 1.5), `wrenholt ${lang} ${vw}x${vh} facts stand in equal columns over the block's width`, JSON.stringify(cov.spans.map((sp) => sp.w)));
+          ok(Math.abs(cov.spans[0].x - (cov.meta.x + 24)) <= 1.5 && Math.abs(cov.spans[cov.spans.length - 1].x + cov.spans[cov.spans.length - 1].w - (cov.meta.x + cov.meta.w - 24)) <= 1.5, `wrenholt ${lang} ${vw}x${vh} facts keep 24 px from the block's sides`);
+          const lineH = Math.max(...cov.spans.map((sp) => sp.y + sp.h)) - Math.min(...cov.spans.map((sp) => sp.y));
+          ok(Math.abs(cov.meta.h - (lineH + 48)) <= 1.5, `wrenholt ${lang} ${vw}x${vh} block is one line high plus 24 px above and below`, `${cov.meta.h.toFixed(2)} vs ${(lineH + 48).toFixed(2)}`);
+          ok(cov.talk && cov.talk.vis && cov.names.length >= 2 && cov.names.every((n) => n.vis), `wrenholt ${lang} ${vw}x${vh} chapter row is drawn with every name`, JSON.stringify(cov.names.map((n) => [n.t, n.vis])));
+          ok(cov.talk && Math.abs(cov.talk.y - (cov.meta.y + cov.meta.h) - 24) <= 1.5, `wrenholt ${lang} ${vw}x${vh} chapter row stands 24 px under the block`, cov.talk ? `${(cov.talk.y - (cov.meta.y + cov.meta.h)).toFixed(2)} px` : 'no talk');
+          ok(cov.talk && cov.foot && cov.foot.y - (cov.talk.y + cov.talk.h) >= 23.5, `wrenholt ${lang} ${vw}x${vh} chapter row keeps 24 px above the footer words`);
+        }
+        // Fresh print at this window size: one page per slide, the same block and chapter row in the PDF.
+        const pdf = path.join(tmp, `wrenholt-${lang}-${vw}.pdf`);
+        const prof = fs.mkdtempSync(path.join(tmp, 'prof-'));
+        spawnSync(CHROME, ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio', `--user-data-dir=${prof}`, `--window-size=${vw},${vh}`, '--virtual-time-budget=12000', '--no-pdf-header-footer', `--print-to-pdf=${pdf}`, 'file://' + path.resolve(deck)], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+        fs.rmSync(prof, { recursive: true, force: true });
+        if (!fs.existsSync(pdf)) { ok(false, `wrenholt ${lang} ${vw}x${vh} fresh print makes a PDF`); continue; }
+        const pdfPngBase = path.join(tmp, `wrenholt-${lang}-${vw}-p1`);
+        spawnSync('pdftoppm', ['-f', '1', '-l', '1', '-r', '96', '-png', '-singlefile', pdf, pdfPngBase], { encoding: 'utf8' });
+        const png = pdfPngBase + '.png';
+        if (!fs.existsSync(png)) { ok(false, `wrenholt ${lang} ${vw}x${vh} PDF page 1 renders`); continue; }
+        const bounds = await page.evaluate(async ({ src, rgb, yMin, yMax }) => {
+          const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+          const cv = document.createElement('canvas'); cv.width = im.naturalWidth; cv.height = im.naturalHeight;
+          const ctx = cv.getContext('2d'); ctx.drawImage(im, 0, 0);
+          const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+          let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+          for (let y = Math.max(0, Math.floor(yMin)); y < Math.min(cv.height, Math.ceil(yMax)); y++) for (let x = 80; x < Math.min(cv.width, 1360); x++) {
+            const i = (y * cv.width + x) * 4;
+            if (Math.abs(d[i] - rgb[0]) <= 6 && Math.abs(d[i + 1] - rgb[1]) <= 6 && Math.abs(d[i + 2] - rgb[2]) <= 6) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+          }
+          return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+        }, { src: 'data:image/png;base64,' + fs.readFileSync(png).toString('base64'), rgb: fillRgb, yMin: cov.meta.y - 20, yMax: cov.meta.y + cov.meta.h + 20 });
+        ok(bounds && Math.abs(bounds.w - cov.meta.w) <= 2 && Math.abs(bounds.h - cov.meta.h) <= 2 && Math.abs(bounds.x - cov.meta.x) <= 2 && Math.abs(bounds.y - cov.meta.y) <= 2, `wrenholt ${lang} ${vw}x${vh} fresh PDF draws the same block`, JSON.stringify(bounds) + ' vs ' + JSON.stringify({ x: cov.meta.x, y: cov.meta.y, w: cov.meta.w, h: cov.meta.h }));
+        const words = wordsOfPdf(pdf);
+        const pt = (v) => v * 0.75;
+        const bx0 = pt(cov.meta.x) - 2, bx1 = pt(cov.meta.x + cov.meta.w) + 2, by0 = pt(cov.meta.y) - 3, by1 = pt(cov.meta.y + cov.meta.h) + 3;
+        const inBlock = words.filter((w) => { const cx = (w.x0 + w.x1) / 2, cy = (w.y0 + w.y1) / 2; return cx >= bx0 && cx <= bx1 && cy >= by0 && cy <= by1; });
+        const wantFacts = cov.spans.flatMap((sp) => sp.t.split(/\s+/).filter(Boolean));
+        const gotFacts = inBlock.map((w) => w.t);
+        ok(wantFacts.every((tok) => gotFacts.includes(tok)) && inBlock.length <= wantFacts.length + 1, `wrenholt ${lang} ${vw}x${vh} fresh PDF draws the facts inside the block`, JSON.stringify({ want: wantFacts, got: gotFacts }));
+        if (inBlock.length) ok(Math.max(...inBlock.map((w) => w.y0)) - Math.min(...inBlock.map((w) => w.y0)) <= 2, `wrenholt ${lang} ${vw}x${vh} fresh PDF facts stand in one line`);
+        const belowBlock = words.filter((w) => (w.y0 + w.y1) / 2 > by1);
+        const wantNames = cov.names.flatMap((n) => (n.t || '').split(/\s+/).filter(Boolean));
+        const nameWords = belowBlock.filter((w) => cov.foot && (w.y0 + w.y1) / 2 <= pt(cov.foot.y) + 2 && cov.names.some((n) => Math.abs((w.x0 + w.x1) / 2 - pt(n.x + n.w / 2)) <= pt(n.w / 2) + 6));
+        ok(wantNames.every((tok) => nameWords.some((w) => w.t === tok)), `wrenholt ${lang} ${vw}x${vh} fresh PDF draws every chapter name below the block`, JSON.stringify({ want: wantNames, got: nameWords.map((w) => w.t) }));
+        if (nameWords.length && cov.foot) ok(nameWords.every((w) => w.y1 <= pt(cov.foot.y) + 4), `wrenholt ${lang} ${vw}x${vh} fresh PDF chapter row stays above the footer words`);
+      }
+      // A long fact wraps the facts under one another as now.
+      {
+        const lf = path.join(tmp, `longfacts-${lang}.html`);
+        const longText = lang === 'zh-CN'
+          ? ['读者服务与晚间服务台团队以及夜间值班人员安排', '提交董事会与财务委员会的提案以及下一季度的预算', '虚构样例']
+          : ['Reader Services and the evening desk team every night', 'Proposal to the board of trustees and the finance committee', 'Fictional sample'];
+        fs.writeFileSync(lf, `<section class="slide" data-slide-id="cover" data-chapter="The problem" data-ground="paper" aria-label="Long facts"><div class="stage"><div class="cover"><p class="tpl-label-above"><span class="tpl-fixed">Central Library</span></p><p class="eyebrow" data-sign>Central Library</p><h1>Pick up on Thursday</h1><p class="lede">Reserved books.</p><p class="meta">${longText.map((t) => `<span>${esc(t)}</span>`).join('')}</p></div></div></section>
+<section class="slide" data-slide-id="s1" data-chapter="The trial" aria-label="Trial"><header class="head"><h2>A staffed desk answers our question first</h2></header><div class="stage"><div class="copy"><p>One.</p></div></div><p class="source">Source: test</p></section>\n`, 'utf8');
+        const ldeck = path.join(tmp, `longfacts-${lang}-deck.html`);
+        must(['deck', 'build', lf, '--lang', lang, '--template', info.template, '--out', ldeck]);
+        await page.setViewportSize({ width: 1440, height: 810 });
+        await page.goto('file://' + path.resolve(ldeck) + '?shot=1');
+        await page.evaluate(() => window.deck?.ready);
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForTimeout(260);
+        const st = await page.evaluate(() => { const m = document.querySelector('.cover>.meta'), b = m.getBoundingClientRect(); return { cls: m.className, spans: [...m.children].map((e) => { const r = e.getBoundingClientRect(); return { y: r.y, h: r.height }; }), h: b.height }; });
+        ok(st.cls.includes('stacked') && st.spans.every((sp, i) => i === 0 || sp.y > st.spans[i - 1].y + st.spans[i - 1].h - 1), `wrenholt ${lang} a fact wider than its column stands the facts under one another`, JSON.stringify(st));
+      }
+    }
+  } finally { await browser.close(); }
+  console.log('\nCover facts proof: side by side in one line, or under one another');
+  console.log(`cover facts proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}`);
+  if (fail.length) failures.push('cover facts proof');
+}
+// A section page's chapter line in the foot prints under the title, not at the top-left corner: every look, one chapter,
+// printed fresh and after the page was open; long chapter names that leave the row out print as on the screen.
+async function sectionPrintProof() {
+  const tmp = path.join(OUT, 'section-print'); fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
+  const browser = await pw.chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 810 } });
+  const fail = [];
+  let checks = 0;
+  const ok = (cond, label, extra) => { checks++; if (!cond) fail.push(label + (extra !== undefined ? ` (${extra})` : '')); };
+  const wordsOf = (pdf, p) => {
+    const xml = spawnSync('pdftotext', ['-f', String(p), '-l', String(p), '-bbox', pdf, '-'], { encoding: 'utf8' }).stdout || '';
+    return [...xml.matchAll(/<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">([\s\S]*?)<\/word>/g)].map((m) => ({ x0: +m[1], y0: +m[2], x1: +m[3], y1: +m[4], t: m[5] }));
+  };
+  const pageCount = (pdf) => Number((/Pages:\s+(\d+)/.exec(spawnSync('pdfinfo', [pdf], { encoding: 'utf8' }).stdout || '') || [])[1] || 0);
+  const fresh = (deck, pdf) => {
+    const prof = fs.mkdtempSync(path.join(tmp, 'prof-'));
+    spawnSync(CHROME_BIN, ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio', `--user-data-dir=${prof}`, '--window-size=1440,810', '--virtual-time-budget=10000', '--no-pdf-header-footer', `--print-to-pdf=${pdf}`, 'file://' + path.resolve(deck)], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    fs.rmSync(prof, { recursive: true, force: true });
+  };
+  const afterOpen = async (deck, pdf) => {
+    await page.goto('file://' + path.resolve(deck));
+    await page.evaluate(() => window.deck?.ready);
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(300);
+    await page.emulateMedia({ media: 'print' });
+    await page.pdf({ path: pdf, preferCSSPageSize: true, printBackground: true });
+    await page.emulateMedia({ media: 'screen' });
+  };
+  const oneSlides = `<section class="slide" data-slide-id="cover" data-chapter="Only chapter" data-ground="paper" aria-label="A short cover"><div class="stage"><div class="cover"><h1>A short cover</h1><p class="lede">One line.</p></div></div></section>
+<section class="slide" data-slide-id="part" data-chapter="Only chapter" aria-label="How do we try it safely?"><div class="stage"><div class="section"><span class="no">01</span><h1>How do we try it safely?</h1></div></div></section>
+<section class="slide" data-slide-id="c1" data-chapter="Only chapter" aria-label="A content page"><header class="head"><h2>A content page</h2></header><div class="stage"><div class="copy"><p>Words.</p></div></div></section>
+`;
+  const longNames = ['A first chapter name thirty eight c', 'A second chapter name thirty eight', 'A third chapter name thirty eight c', 'A fourth chapter name thirty eight'];
+  const longSlides = `<section class="slide" data-slide-id="cover" data-chapter="${longNames[0]}" data-ground="paper" aria-label="A short cover"><div class="stage"><div class="cover"><h1>A short cover</h1><p class="lede">One line.</p></div></div></section>\n`
+    + longNames.map((n, i) => `<section class="slide" data-slide-id="s${i}" data-chapter="${n}" data-ground="paper" aria-label="Section heading ${i + 1}"><div class="stage"><div class="section"><span class="no">0${i + 1}</span><h1>Section heading ${i + 1}</h1></div></div></section>`).join('\n') + '\n';
+  try {
+    fs.writeFileSync(path.join(tmp, 'one.html'), oneSlides, 'utf8');
+    fs.writeFileSync(path.join(tmp, 'long.html'), longSlides, 'utf8');
+    for (const info of lookInfos) {
+      const deck = path.join(tmp, `one-${info.id}.html`);
+      must(['deck', 'build', path.join(tmp, 'one.html'), '--lang', 'en-US', '--template', info.template, '--out', deck]);
+      for (const how of ['fresh', 'open']) {
+        const pdf = path.join(tmp, `one-${info.id}-${how}.pdf`);
+        if (how === 'fresh') fresh(deck, pdf); else await afterOpen(deck, pdf);
+        if (!fs.existsSync(pdf)) { ok(false, `${info.id} ${how} one-chapter PDF written`); continue; }
+        ok(pageCount(pdf) === 3, `${info.id} ${how} one-chapter PDF has 3 pages`, String(pageCount(pdf)));
+        const ws = wordsOf(pdf, 2);
+        const title = ws.filter((w) => ['How', 'do', 'we', 'try', 'it', 'safely?'].includes(w.t));
+        const chap = ws.filter((w) => w.t === 'Only' || w.t === 'chapter');
+        const ty = title.length ? Math.min(...title.map((w) => w.y0)) : -1, tx = title.length ? Math.min(...title.map((w) => w.x0)) : 0;
+        ok(chap.length >= 2 && chap.every((w) => w.y0 > ty + 12 && w.y0 > 40 && w.x0 >= tx - 6), `${info.id} ${how} section chapter line stands under the title in print`, JSON.stringify({ ty, tx, chap: chap.map((w) => [w.x0, w.y0]) }));
+      }
+    }
+    // Long chapter names that leave the row out: the same in a fresh print and after the page was open.
+    const longDeck = path.join(tmp, 'long-esk.html');
+    must(['deck', 'build', path.join(tmp, 'long.html'), '--lang', 'en-US', '--template', lookInfos.find((i) => i.id === 'eskerlune')?.template || path.join(ROOT, 'out/template-decks/eskerlune/template'), '--out', longDeck]);
+    await page.emulateMedia({ media: 'screen' });
+    await page.goto('file://' + path.resolve(longDeck) + '?shot=2');
+    await page.evaluate(() => window.deck?.ready);
+    await page.waitForTimeout(250);
+    const talks = await page.evaluate(() => document.querySelectorAll('.talk').length);
+    ok(talks === 0, 'long chapter names leave no chapter row on the screen', String(talks));
+    for (const how of ['fresh', 'open']) {
+      const pdf = path.join(tmp, `long-${how}.pdf`);
+      if (how === 'fresh') fresh(longDeck, pdf); else await afterOpen(longDeck, pdf);
+      const p1 = spawnSync('pdftotext', ['-f', '1', '-l', '1', pdf, '-'], { encoding: 'utf8' }).stdout || '';
+      ok(longNames.every((n) => !p1.replace(/\s+/g, ' ').includes(n)), `long chapter names ${how} print without the row on the cover`);
+      const ws = wordsOf(pdf, 2);
+      const head = ws.filter((w) => w.t === 'Section' || w.t === 'heading' || w.t === '1');
+      const hy = head.length ? Math.max(...head.map((w) => w.y1)) : -1;
+      const firstWords = longNames[0].split(/\s+/).slice(0, 3);
+      const chap = ws.filter((w) => firstWords.includes(w.t));
+      ok(chap.length >= 2 && chap.every((w) => w.y0 > hy && w.y0 > 40), `long chapter names ${how} print the section chapter line under the title`, JSON.stringify(chap.map((w) => [w.t, w.x0, w.y0])));
+    }
+  } finally { await browser.close(); }
+  console.log('\nSection print proof: the chapter line stands under the title in print');
+  console.log(`section print proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}`);
+  if (fail.length) failures.push('section print proof');
+}
+await sectionPrintProof();
+await coverFactsProof();
+await figurePrintProof();
 await chapterRowProof();
 console.log(`total: ${looks} looks, ${totalDecks} decks, ${totalPass} pass, ${totalFlagged} flagged, ${totalNotRun} not run`);
 process.exitCode = looks && failures.length === 0 ? 0 : 1;

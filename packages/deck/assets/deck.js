@@ -338,6 +338,20 @@ function sourceFindings(root,prefix){
       if(hit)note=['Overlap',`${pre}the source line overlaps text "${hit.tb.slice(0,30)}" by ${Math.round(hit.w)} x ${Math.round(hit.h)} px: "${src.textContent.trim().slice(0,30)}".`];
     }
     if(note)break;
+    // A logo of theirs that covers the source line, even when the words are painted above it.
+    const logoHit=(()=>{
+      for(const lg of $$('.tpl-logo',slide)){
+        if(lg.contains(src)||src.contains(lg))continue;
+        const inner=$(':scope>img,:scope>svg,:scope>span',lg)||lg,b=inner.getBoundingClientRect();
+        if(!b.width||!b.height)continue;
+        for(const [,a] of sLines){
+          const w=Math.min(a.right,b.right)-Math.max(a.left,b.left),h=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);
+          if(w>3&&h>3&&w*h>.05*Math.min(a.width*a.height,b.width*b.height))return {w,h};
+        }
+      }
+      return null;
+    })();
+    if(logoHit){note=['Overlap',`${pre}the source line overlaps their logo by ${Math.round(logoHit.w)} x ${Math.round(logoHit.h)} px: "${src.textContent.trim().slice(0,30)}".`];break}
     const srcColor=rgb(cs.color),slideBg=rgb(getComputedStyle(slide).backgroundColor);
     let covered=null;
     for(const el of $$('*',slide)){
@@ -712,7 +726,7 @@ function readingIndex(){
 // While the browser lays the page out for paper it resizes and scrolls it. None of that is the reader moving, so nothing follows it.
 let printing=false,printed=0;
 // Paper takes the slide's own figures, and the document's at the width of a page.
-addEventListener('beforeprint',()=>{if(!measured)return;printing=true;clearTimeout(printed);drawFigures();if(doc)D.figures(true)});
+addEventListener('beforeprint',()=>{printing=true;clearTimeout(printed);const st=$('#stage'),laid=st.offsetWidth>0;if(!laid){st.style.setProperty('display','block','important');st.style.visibility='hidden'}try{measureFigures(true);drawFigures(true)}finally{if(!laid){st.style.removeProperty('display');st.style.removeProperty('visibility')}}if(doc)D.figures(true)});
 addEventListener('afterprint',()=>{printed=setTimeout(()=>{printing=false;drawFigures();if(doc&&view==='doc')D.figures()},600)});
 addEventListener('scroll',()=>{
   if(printing||(mode!=='reading'&&view!=='doc')||pending)return;
@@ -738,8 +752,18 @@ function close(){
 /* A figure is drawn for where it stands: on the slide at the size of its place, and in a phone's column in the form that runs
    down the page. Where that form cannot be drawn in the column, or its labels would touch, the figure's sentence stands alone. */
 const figs=$$('.fig',stage);
-function drawFigures(){
-  if(!measured)return;
+function measureFigures(fresh=false){
+  const reading=root.classList.contains('reading');root.classList.remove('reading');
+  for(const g of figs){
+    const w=g.clientWidth,h=g.clientHeight;
+    if(fresh&&g._box&&(g._box[0]!==w||g._box[1]!==h))g._key=null;
+    if(fresh||!g._box)g._box=[w,h];
+    if(!g._cap){g._cap=document.createElement('figcaption');g._cap.textContent=g.getAttribute('aria-label')}
+  }
+  root.classList.toggle('reading',reading);
+}
+function drawFigures(force=false){
+  if(!measured&&!force)return;
   const down=narrow()&&mode==='reading'&&view==='deck'&&!printing;
   for(const g of figs){
     if(!g._box)continue;
@@ -1031,6 +1055,19 @@ function fitTalkRows(){
     line.dataset.tplRow='fit';
   }
 }
+// The block's facts stand side by side in equal columns when each fits its column on one line; otherwise they stand under one another.
+function layoutFacts(){
+  for(const meta of $$('.cover>.meta',stage)){
+    const spans=$$(':scope>span',meta);if(!spans.length)continue;
+    meta.classList.remove('stacked');
+    if(!meta.clientWidth)continue;
+    const cs=getComputedStyle(meta),inner=meta.clientWidth-(parseFloat(cs.paddingLeft)||0)-(parseFloat(cs.paddingRight)||0),col=inner/spans.length;
+    const slide=meta.closest('.slide'),k=slide?(slide.getBoundingClientRect().width||1440)/1440:1;
+    let fits=true;
+    for(const sp of spans){const r=document.createRange();r.selectNodeContents(sp);if(r.getBoundingClientRect().width/(k||1)>col+0.5){fits=false;break}}
+    meta.classList.toggle('stacked',!fits);
+  }
+}
 function fitTpl(isPrint=false){
   if(!tplLayout)return;
   const wasReading=root.classList.contains('reading');if(wasReading)root.classList.remove('reading');
@@ -1065,7 +1102,7 @@ function fitTpl(isPrint=false){
       let titleSize=null;
       if(t){for(const px of spec.titleFit.steps){t.style.fontSize=px+'px';const lh=parseFloat(getComputedStyle(t).lineHeight)||px*1.2;const h=t.offsetHeight;if(h<=spec.titleFit.maxH+1&&h<=lh*spec.titleFit.maxLines+1){titleSize=px;break}}if(titleSize===null){t.style.display='none';t.dataset.tplFit='smallest'}}
       const l=$('.statement .lede',s);
-      if(l&&spec.ledeFit){const maxH=spec.ledeFit.maxH;const base=titleSize??18;const cap=Math.min(28,Math.max(18,Math.floor(base*0.6)));const steps=spec.ledeFit.steps.filter(v=>v>=18&&v<=cap);const list=steps.length?steps:[18];pick(l,list,el=>el.offsetHeight<=maxH+1)}
+      if(l&&spec.ledeFit){const maxH=spec.ledeFit.maxH;const base=titleSize??18;const cap=Math.min(28,Math.max(18,Math.floor(base*0.6)));const steps=spec.ledeFit.steps.filter(v=>v>=18&&v<=cap);const list=steps.length?steps:[18];let done=false;for(const px of list){l.style.fontSize=px+'px';if(l.offsetHeight<=maxH+1){done=true;break}}if(!done)l.style.fontSize=list[list.length-1]+'px'}
     }else if(kind==='cover'||kind==='dark'){
       const t=kind==='cover'?$('.cover>h1',s):$('.statement h1',s);
       if(t&&spec.titleFit){const {maxH,maxLines}=spec.titleFit;pick(t,spec.titleFit.steps,el=>{const lh=parseFloat(getComputedStyle(el).lineHeight)||parseFloat(el.style.fontSize)*1.2;const h=el.offsetHeight;return h<=maxH+1&&h<=lh*maxLines+1})}
@@ -1086,11 +1123,23 @@ function fitTpl(isPrint=false){
       outer:for(const ns of spec.section.noSteps){if(no)no.style.fontSize=ns+'px';for(const hs of spec.section.hSteps){if(h1)h1.style.fontSize=hs+'px';if(fits()){done=true;break outer}}}
       if(!done){sec.style.display='none';sec.dataset.tplFit='smallest'}
     }
+    // A section page with no chapter row names its chapter under the title. The line follows the title it is measured against.
+    if(mark==='section'){
+      const h1=$('.section h1',s),line=$(':scope>.foot .source.only-chapter',s);
+      if(h1&&line){
+        const sr=s.getBoundingClientRect(),hr=h1.getBoundingClientRect(),k=(sr.width||1440)/1440;
+        if(hr.width>0&&hr.height>0){
+          line.style.left=((hr.left-sr.left)/k).toFixed(2)+'px';
+          line.style.top=((hr.bottom-sr.top)/k+14).toFixed(2)+'px';
+          line.style.width=(hr.width/k).toFixed(2)+'px';
+        }
+      }
+    }
   }
   if(wasReading)root.classList.add('reading');
 }
 // Printing a file that has been opened freshly (the handout PDF) lays it out with the fitted sizes before the print snapshot.
-addEventListener('beforeprint',()=>{if(!tplLayout)return;const st=$('#stage'),laid=st.offsetWidth>0;if(!laid){st.style.setProperty('display','block','important');st.style.visibility='hidden'}try{fitTpl(true)}finally{if(!laid){st.style.removeProperty('display');st.style.removeProperty('visibility')}}});
+addEventListener('beforeprint',()=>{if(!tplLayout)return;const st=$('#stage'),laid=st.offsetWidth>0;if(!laid){st.style.setProperty('display','block','important');st.style.visibility='hidden'}try{fitTalkRows();fitTpl(true);layoutFacts()}finally{if(!laid){st.style.removeProperty('display');st.style.removeProperty('visibility')}}});
 // Every face the file declares is loaded before anything is measured, so no figure or line is laid out in a fallback face.
 // The same layout also settles synchronously at load, so a printed page waits for neither image decode nor a promise turn.
 let settling=null;
@@ -1103,12 +1152,11 @@ function settle(){
   const laid=stage.offsetWidth>0;
   if(!laid){stage.style.setProperty('display','block','important');stage.style.visibility='hidden'}
   // A figure's place on the slide is measured once, since the canvas never changes. Its sentence is kept beside it.
-  const reading=root.classList.contains('reading');root.classList.remove('reading');
-  for(const g of figs){g._box=[g.clientWidth,g.clientHeight];g._cap=document.createElement('figcaption');g._cap.textContent=g.getAttribute('aria-label')}
-  root.classList.toggle('reading',reading);
+  measureFigures();
   drawFigures();
   fitTalkRows();
   fitTpl();
+  layoutFacts();
   // A cover title past three lines steps down a size.
   for(const h of $$('.cover>h1',stage))h.classList.toggle('long',h.offsetHeight>parseFloat(getComputedStyle(h).lineHeight)*3.2);
   if(!laid){stage.style.removeProperty('display');stage.style.visibility=''}

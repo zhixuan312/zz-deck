@@ -610,13 +610,20 @@ function writeZip(entries) {
       }
       {
         // A plain text box in the footer band stays as frame; body words away from the logo and footer go.
-        const sp = (id, name, y, text) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="3352830" y="${y}"/><a:ext cx="5486400" cy="310896"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-GB" sz="1200"/><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`;
+        const spBox = (id, name, x, y, cx, cy, inner) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p>${inner}</a:p></p:txBody></p:sp>`;
+        const sp = (id, name, y, text) => spBox(id, name, 3352830, y, 5486400, 310896, `<a:r><a:rPr lang="en-GB" sz="1200"/><a:t>${text}</a:t></a:r>`);
+        const fieldSp = (id, name, y, type, text) => spBox(id, name, 3352830, y, 5486400, 310896, `<a:fld id="{11111111-2222-3333-4444-5555555555${String(id).padStart(2, '0')}}" type="${type}"><a:rPr lang="en-GB" sz="1200"/><a:t>${text}</a:t></a:fld>`);
         const dir = path.join(tmp, 'footer-text'); fs.mkdirSync(dir, { recursive: true });
         const pptx = path.join(dir, 't.pptx'), outDir = path.join(dir, 'look');
         const list = names.map((n) => {
           let data = entries.get(n);
           if (n === 'ppt/slideMasters/slideMaster1.xml') {
-            const xml = data.toString('utf8').replace('</p:spTree>', sp(99, 'Footer text', 6150000, 'Brimmel Foods - Strictly confidential') + sp(100, 'Body words', 3000000, 'Body words that must go') + '</p:spTree>');
+            const xml = data.toString('utf8').replace('</p:spTree>', sp(99, 'Footer text', 6150000, 'Brimmel Foods - Strictly confidential')
+              + sp(100, 'Body words', 3000000, 'Body words that must go')
+              + spBox(101, 'Reaching box', 7000000, 2200000, 4200000, 4500000, '<a:r><a:rPr lang="en-GB" sz="1200"/><a:t>Reaching the band by its bottom</a:t></a:r>')
+              + fieldSp(102, 'Slide number field', 6150000, 'slidenum', '\u2039#\u203a')
+              + fieldSp(103, 'Date field', 6150000, 'datetime1', '14/03/2019')
+              + '</p:spTree>');
             data = Buffer.from(xml, 'utf8');
           }
           return [n, data];
@@ -627,6 +634,9 @@ function writeZip(entries) {
         const fixed = look?.frame?.kinds?.content?.fixed ?? [];
         check(fixed.some((f) => /Brimmel Foods - Strictly confidential/.test(f.text.value)), 'a plain text box in the footer band stays as frame');
         check(!fixed.some((f) => /Body words that must go/.test(f.text.value)), 'body words away from the logo and footer still go');
+        check(!fixed.some((f) => /Reaching the band by its bottom/.test(f.text.value)), 'a text box whose bottom merely reaches the footer band does not stay as frame');
+        check(!fixed.some((f) => /\u2039#\u203a/.test(f.text.value)), 'a slide-number field box is never words in the frame');
+        check(!fixed.some((f) => /14\/03\/2019/.test(f.text.value)), 'a date field box is never words in the frame');
       }
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

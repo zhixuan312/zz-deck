@@ -3,6 +3,21 @@ import { readZip, ZipRefusal } from './zip.ts';
 import { attr, child, descendants, descendant, kids, nodeText, parseXml, type XmlNode } from './xml.ts';
 import { classFromPptx } from './standins.ts';
 
+// The words a text body holds: <a:t> runs, but never a field's own text (‹#›, a date or a slide number).
+function textOf(n: XmlNode | undefined | null): string {
+  let out = '';
+  const walk = (x: XmlNode, field: boolean): void => {
+    for (const c of x.children) {
+      const tag = c.tag.replace(/^.*:/, '');
+      if (tag === 'fld') walk(c, true);
+      else if (tag === 't') { if (!field) out += nodeText(c); }
+      else walk(c, field);
+    }
+  };
+  if (n) walk(n, false);
+  return out;
+}
+
 export const CANVAS_W = 1440, CANVAS_H = 810;
 const SLOT: Record<string, string> = { bg1: 'lt1', tx1: 'dk1', bg2: 'lt2', tx2: 'dk2' };
 
@@ -286,7 +301,7 @@ export class Pptx {
       const explicit = (txBody ? this.firstColourIn(txBody) : null) ?? this.firstColourIn(run) ?? null;
       const styleCol = type === 'title' || type === 'ctrTitle' ? this.titleColour : type === 'body' || type === 'subTitle' ? this.bodyColour : null;
       const colour = explicit ?? styleCol;
-      const text = txBody ? descendants(txBody, 't').map((t) => nodeText(t)).join('') : '';
+      const text = txBody ? textOf(txBody) : '';
       const fill = spPr ? this.colourNode(spPr) : null;
       const geom = spPr ? descendant(spPr, 'prstGeom') : undefined;
       const nameNode = descendant(descendant(node, 'nvSpPr') ?? node, 'cNvPr');
@@ -311,7 +326,7 @@ export class Pptx {
     const grad = spPr ? child(spPr, 'gradFill') : undefined;
     const geomNode = spPr ? descendant(spPr, 'prstGeom') : undefined;
     const geom = geomNode ? attr(geomNode, 'prst') ?? 'rect' : 'rect';
-    const text = descendants(node, 't').map((t) => nodeText(t)).join('').trim();
+    const text = textOf(node).trim();
     if (grad && geom === 'rect') {
       const lin = child(grad, 'lin');
       const stops = kids(child(grad, 'gsLst'), 'gs').map((gs) => {

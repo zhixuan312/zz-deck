@@ -201,7 +201,7 @@ interface SvgTag { name: string; id: string; href: string | null; children: SvgT
 export function svgLogoIssue(text: string): string | null {
   if (Buffer.byteLength(text, 'utf8') > MAX_SVG_BYTES) return `the logo SVG is larger than ${MAX_SVG_BYTES} bytes`;
   const re = /<(\/?)([A-Za-z][\w:-]*)([^>]*?)(\/?)>/g;
-  let depth = 0, elements = 0, uses = 0;
+  let elements = 0, uses = 0;
   const root: SvgTag = { name: '#root', id: '', href: null, children: [] };
   const stack: SvgTag[] = [root];
   const ids = new Map<string, SvgTag>();
@@ -212,7 +212,7 @@ export function svgLogoIssue(text: string): string | null {
     if (closing) { if (stack.length > 1) stack.pop(); continue; }
     elements++;
     if (elements > MAX_SVG_ELEMENTS) return `the logo SVG has more than ${MAX_SVG_ELEMENTS} elements`;
-    if (!self) { depth++; if (depth > MAX_SVG_DEPTH) return `the logo SVG nests deeper than ${MAX_SVG_DEPTH} levels`; }
+    if (!self) { if (stack.length > MAX_SVG_DEPTH) return `the logo SVG nests deeper than ${MAX_SVG_DEPTH} levels`; }
     if (name === 'path') {
       const d = attrOf(attrs, 'd') ?? '';
       if (d.length > MAX_SVG_PATH_CHARS) return `the logo SVG has a path longer than ${MAX_SVG_PATH_CHARS} characters`;
@@ -246,14 +246,15 @@ export function svgLogoIssue(text: string): string | null {
     for (const c of node.children) { const d = chainOf(c); if (d > best) best = d; }
     chainStack.delete(node);
     const capped = Math.min(best, MAX_SVG_USE_CHAIN + 1);
-    if (!cycle) chainMemo.set(node, capped);
+    chainMemo.set(node, capped);
     return capped;
   };
-  for (const u of useNodes) if (chainOf(u) > MAX_SVG_USE_CHAIN) {
+  for (const u of useNodes) {
+    const d = chainOf(u);
     if (cycle) return 'the logo SVG has a use chain that refers to itself';
+    if (d > MAX_SVG_USE_CHAIN) return `the logo SVG has a use chain longer than ${MAX_SVG_USE_CHAIN}`;
   }
   if (cycle) return 'the logo SVG has a use chain that refers to itself';
-  for (const u of useNodes) if (chainOf(u) > MAX_SVG_USE_CHAIN) return `the logo SVG has a use chain longer than ${MAX_SVG_USE_CHAIN}`;
   // A use expands its target, whose own uses expand too: the element count is summed over the expanded tree, not the text.
   const sizeMemo = new Map<SvgTag, number>();
   const sizeStack = new Set<SvgTag>();

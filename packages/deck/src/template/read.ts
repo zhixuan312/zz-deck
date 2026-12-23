@@ -334,7 +334,8 @@ function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withM
   });
   // Footer words written as a plain text box stay in the footer band; body words away from logo and footer still go.
   const footerBandTop = Math.min(labelBox[1], footerBox[1]) - 24;
-  const inFooterBand = (b: Box): boolean => b[1] + b[3] > footerBandTop && b[1] < CANVAS_H;
+  // Only words whose whole box lies in the footer band stay: a box that merely reaches up into it is body words.
+  const inFooterBand = (b: Box): boolean => b[1] >= footerBandTop - 1 && b[1] + b[3] <= CANVAS_H + 1 && b[2] > 0 && b[3] > 0;
   const fixedKept = fixed.filter((f) => !f.text.value.trim() || nearLogo(f.box.box) || inFooterBand(f.box.box));
   fixed.length = 0;
   fixed.push(...fixedKept);

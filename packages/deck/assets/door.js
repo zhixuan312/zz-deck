@@ -29,7 +29,7 @@ if(doc){
   const level=[1,2,3,4].find(n=>heads.filter(h=>lv(h)===n).length>1)??(heads[0]?lv(heads[0]):1);
   const tops=heads.filter(h=>lv(h)===level),outline=heads.filter(h=>lv(h)>=level&&lv(h)<=level+2);
   const name=new Map(heads.map(h=>[h,h.textContent.trim()]));
-  const anchor=h=>'#/doc/'+encodeURIComponent(h.id.slice(4));
+  const docRef=h=>'#/doc/'+encodeURIComponent(h.id.slice(4));
   // The tree: a heading's level places it, and a lettered section (2a) stands under its number (2) when that came first.
   const numOf=h=>name.get(h).match(/^(\d+)([a-z])?[.)、:：]?(?=\s)/i),depth=new Map,trunkOf=new Map,topOf=new Map;
   {let trunk=null,under=false,last=null,top=null;
@@ -77,7 +77,7 @@ if(doc){
       }
       for(const [i,n] of spots.reverse()){
         const tail=t.splitText(i),rest=tail.splitText(n.length),a=document.createElement('a');
-        a.className='ref';a.href=anchor(numbered.get(n.toLowerCase()));tail.before(a);a.append(tail);void rest;
+        a.className='ref';a.href=docRef(numbered.get(n.toLowerCase()));tail.before(a);a.append(tail);void rest;
       }
     }
   }
@@ -166,7 +166,7 @@ if(doc){
     control('next').setAttribute('aria-disabled',k>=tops.length-1);
     document.title=(k>=0?name.get(tops[k])+' · ':'')+man.doc.title;
     // The address follows the reading, and is written only when it changes: a browser closes its print preview when the page it prints changes address.
-    const to=k>=0?anchor(tops[k]):'#/doc';
+    const to=k>=0?docRef(tops[k]):'#/doc';
     if(location.hash.startsWith('#/doc')&&decodeURIComponent(location.hash)!==decodeURIComponent(to))try{history.replaceState(null,'',to)}catch{}
     if(k>=0){
       const id=tops[k].id,end=cardOf(tops[k]).getBoundingClientRect().bottom<=innerHeight-bar.offsetHeight+8;
@@ -245,7 +245,7 @@ if(doc){
   const arrow=svg('next');
   const parts=chapters.map(c=>['#'+encodeURIComponent(slides[c.from].dataset.slideId),c.n,c.name,String(c.from+1).padStart(2,'0')]);
   // Slides that name no chapters leave the line to the document's own sections.
-  const stops=named?parts:tops.map((h,i)=>[anchor(h),size[i]||1,name.get(h),String(i+1).padStart(2,'0')]);
+  const stops=named?parts:tops.map((h,i)=>[docRef(h),size[i]||1,name.get(h),String(i+1).padStart(2,'0')]);
   // The pen takes 960 ms for the whole line, each piece its share, after the page has come in.
   const whole=stops.reduce((a,s)=>a+s[1],0)||1;let inked=0;
   const tracks=least=>stops.map(s=>`minmax(${least},${s[1]}fr)`).join(' ');

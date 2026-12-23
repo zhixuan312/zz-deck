@@ -1,5 +1,6 @@
 // Frame-aware geometry for a learned look: our parts stand in the frame's boxes, never on their text, logo or marks.
-import { cssColor, cssCustomName, cssLength, cssPx } from './writers.ts';
+import { cssColor, cssCustomName, cssLength, cssPx, isLengthValue } from './writers.ts';
+import { CORNER_NAMES } from './schema.ts';
 import { KIND_NAMES, ALL_KIND_NAMES, type Box, type FrameJson, type FrameKind, type KindName, type MaterialJson, type ResolvedTemplate } from './types.ts';
 import { mixHex } from './soft.ts';
 
@@ -497,8 +498,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     return a === 'middle' || a === 'bottom' ? a : 'top';
   };
   // A section page's chapter name: one line at the chapter line, or under the title when no chapter line is drawn.
-  const secChapStyle = `position:absolute;position-anchor:--zz-section-title;left:anchor(left);top:anchor(bottom);width:anchor-size(width);right:auto;height:auto;margin:0;margin-top:14px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;clip-path:inset(0);color:${ink(pairOfKind('section').footer.color.value)};text-align:${alignOf('section')};font-size:var(--t1);line-height:1.2`;
-  rules.push(`${NR} .slide[data-zz-kind="section"] .section h1{anchor-name:--zz-section-title}`);
+  const secChapStyle = `position:absolute;left:0;top:0;width:auto;right:auto;height:auto;margin:0;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;clip-path:inset(0);color:${ink(pairOfKind('section').footer.color.value)};text-align:${alignOf('section')};font-size:var(--t1);line-height:1.2`;
   rules.push(`${NR} .slide[data-zz-kind="section"]:not(:has(>.talk))>.foot{display:flex}`);
   rules.push(`${NR} .slide[data-zz-kind="section"]:not(:has(>.talk))>.foot .source.only-chapter{${secChapStyle}}`);
   // Their page number stays in its frame box when the chapter line takes the foot: the chapter line is ours.
@@ -679,35 +679,21 @@ export function learnedCss(rt: ResolvedTemplate): string {
     : -1;
   // A cover with a dark block keeps the order logo, rule, label, title, line below, block, chapter row, footer words.
   // The block is its words plus 24 px above and below, 28 px under the line below; the chapter row stands 24 px under it.
-  const coverPanelFlow = Boolean(coverPanelBox);
-  const coverTalkSlot = layout.kinds.cover?.talk ?? null;
+  // A cover with a dark block keeps the order logo, rule, label, title, line below, block, chapter row, footer words.
+  // In our flow (a measured frame) the block is the facts' own box: the stack runs in one column, the facts inside it.
+  // A boxed frame keeps the read block box and places the facts within it.
+  const coverPanelFlow = !layout.boxed && Boolean(coverPanelBox);
   const coverNoFacts = `${NR} .slide:not(:has(.cover>.meta:not(:empty)))`;
-  const panelFallback = coverPanelBox
-    ? {
-        ledeBottom: coverPanelBox[1] - 48,
-        metaTop: coverPanelBox[1] - 48 + 52,
-        metaHeight: Math.max(0, coverPanelBox[3] - 48),
-        metaBottom: coverPanelBox[1] - 48 + 52 + Math.max(0, coverPanelBox[3] - 48),
-      }
-    : null;
-  if (coverPanelFlow && panelFallback) {
-    rules.push(`${NR} .slide:has(.cover) .cover>.lede{anchor-name:--zz-cover-lede}`);
-    rules.push(`${NR} .slide:has(.cover) .cover>.meta{anchor-name:--zz-cover-meta}`);
-  }
   if (coverPanel) {
     const b = coverPanel.box.box;
     const ca = alignOf('cover');
     const items = ca === 'center' ? 'center' : 'flex-start';
-    const metaTop = coverPanelFlow && panelFallback
-      ? `calc(anchor(--zz-cover-lede bottom, ${cssPx(panelFallback.ledeBottom)}) + 52px)`
-      : cssPx(b[1] + 18);
-    rules.push(`${NR} .slide:has(.cover) .cover>.meta{grid-area:auto;position:absolute;left:${cssPx(b[0] + 24)};top:${metaTop};width:${cssPx(Math.max(0, b[2] - 48))};height:auto;margin:0;display:flex;flex-direction:column;justify-content:flex-start;align-items:${items};gap:6px;color:${ink(coverPanel.value.value)};font-size:var(--t1);line-height:1.3;text-align:${ca}}`);
     rules.push(`${NR} .slide:has(.cover) .cover>.meta>span:first-child{color:${ink(coverPanel.label.value)}}`);
-    if (coverPanelShapeIdx >= 0 && panelFallback) {
-      rules.push(`${NR} .slide:has(.cover) .tpl-shape-cover-${coverPanelShapeIdx}{top:calc(anchor(--zz-cover-lede bottom, ${cssPx(panelFallback.ledeBottom)}) + 28px);height:calc(anchor-size(--zz-cover-meta height, ${cssPx(panelFallback.metaHeight)}) + 48px)}`);
-      // No facts: the block is not drawn, and the chapter row moves up to its place.
-      rules.push(`${coverNoFacts} .tpl-shape-cover-${coverPanelShapeIdx}{display:none}`);
-      if (coverTalkSlot) rules.push(`${coverNoFacts}>.talk{top:calc(anchor(--zz-cover-lede bottom, ${cssPx(panelFallback.ledeBottom)}) + 28px)}`);
+    if (coverPanelFlow) {
+      rules.push(`${coverNoFacts} .cover>.meta{display:none}`);
+    } else {
+      rules.push(`${NR} .slide:has(.cover) .cover>.meta{grid-area:auto;position:absolute;left:${cssPx(b[0] + 24)};top:${cssPx(b[1] + 18)};width:${cssPx(Math.max(0, b[2] - 48))};height:auto;margin:0;display:flex;flex-direction:column;justify-content:flex-start;align-items:${items};gap:6px;color:${ink(coverPanel.value.value)};font-size:var(--t1);line-height:1.3;text-align:${ca}}`);
+      if (coverPanelShapeIdx >= 0) rules.push(`${coverNoFacts} .tpl-shape-cover-${coverPanelShapeIdx}{display:none}`);
     }
   }
   // The cover's facts and supporting sentence share the title's alignment.
@@ -780,7 +766,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
       if (sp.talk) {
         const K = nsel[kind];
         const tk = sp.talk;
-        const talkTop = kind === 'cover' && coverPanelFlow && panelFallback && coverTalkSlot ? `calc(anchor(--zz-cover-meta bottom, ${cssPx(panelFallback.metaBottom)}) + 48px)` : cssPx(tk.top);
+        const talkTop = cssPx(tk.top);
         rules.push(`${K}>.talk{position:absolute;grid-row:auto;left:${cssPx(tk.left)};top:${talkTop};width:${cssPx(tk.width)};height:auto;z-index:1;color:${tk.color};font-size:var(--t1);line-height:${kind === 'cover' ? 1 : 1.2}}`);
         rules.push(`${K}>.talk>span{gap:${kind === 'cover' ? 2 : 6}px}`);
       } else {
@@ -807,6 +793,40 @@ export function learnedCss(rt: ResolvedTemplate): string {
       rules.push(`${NR} .slide[data-zz-kind="verdict"] .verdict{grid-template-rows:auto minmax(0,1fr);gap:24px}`);
       rules.push(`${NR} .slide[data-zz-kind="verdict"] .verdict>header{max-width:none;align-content:start;gap:8px}`);
       rules.push(`${NR} .slide .head h2.verdict-title .em{color:inherit}`);
+    }
+
+    // A measured frame's cover: label, title, line below, block with its facts inside it, chapter row flow in one column.
+    // The facts stand side by side in equal columns; when one does not fit its column they stand under one another.
+    if (coverPanelFlow && coverPanelBox) {
+      const k = f.kinds.cover, S = `${NR} .slide[data-zz-kind="cover"]`;
+      const ca = alignOf('cover');
+      const panelShape = coverPanelShapeIdx >= 0 ? k.shapes[coverPanelShapeIdx] : undefined;
+      const fill = panelShape ? ink(panelShape.fill.value) : ink(coverPanel.fill.value);
+      let radius = '';
+      if (panelShape) {
+        if (panelShape.ellipse?.value) radius = 'border-radius:50%;';
+        else if (panelShape.radius) {
+          if (isLengthValue(panelShape.radius.value)) radius = `border-radius:${cssLength(panelShape.radius.value)};`;
+          else if ((CORNER_NAMES as readonly string[]).includes(panelShape.radius.value)) radius = `border-radius:var(--corner-${cssCustomName(panelShape.radius.value)});`;
+        }
+      }
+      const logoBox = k.logos[0]?.box;
+      const coverTop = k.body.box[1];
+      const padTop = logoBox ? Math.max(0, logoBox[1] + logoBox[3] + 24 - coverTop) : 0;
+      if (coverPanelShapeIdx >= 0) rules.push(`${NR} .slide:has(.cover) .tpl-shape-cover-${coverPanelShapeIdx}{display:none}`);
+      rules.push(`${S}{display:flex!important;flex-direction:column;align-items:stretch;row-gap:0!important}`);
+      rules.push(`${S}>.stage{display:block!important;position:static!important;width:100%;height:auto;flex:none;min-height:0}`);
+      rules.push(`${S}>.foot{display:none!important}`);
+      rules.push(`${S} .cover{display:flex;flex-direction:column;align-items:flex-start;height:auto;width:100%;padding-top:${cssPx(padTop)};row-gap:0;column-gap:0}`);
+      rules.push(`${S} .cover>.tpl-label-above{align-self:stretch;width:100%}`);
+      rules.push(`${S} .cover>h1{position:static;width:100%;max-width:${cssPx(k.title.box[2])};margin:0;left:auto;top:auto;transform:none}`);
+      rules.push(`${S} .cover>.lede{position:static;width:100%;max-width:820px;margin:28px 0 0;left:auto;top:auto;transform:none}`);
+      rules.push(`${S} .cover>.meta{grid-area:auto;position:static;align-self:stretch;width:100%;max-width:100%;box-sizing:border-box;height:auto;margin:28px 0 0;padding:24px;display:flex;flex-wrap:nowrap;justify-content:flex-start;align-items:flex-start;column-gap:0;background:${fill};${radius}color:${ink(coverPanel.value.value)};font-size:var(--t1);line-height:1.3;text-align:${ca}}`);
+      rules.push(`${S} .cover>.meta>span{flex:1 1 0;min-width:0;white-space:nowrap;text-align:inherit}`);
+      rules.push(`${S} .cover>.meta.stacked{flex-direction:column;row-gap:6px}`);
+      rules.push(`${S} .cover>.meta.stacked>span{flex:none;min-width:0;white-space:normal}`);
+      rules.push(`${S}>.talk{position:static!important;left:auto!important;top:auto!important;margin:24px 0 0;width:100%!important;height:auto;flex:none;align-self:stretch;grid-row:auto}`);
+      rules.push(`${coverNoFacts}>.talk{margin-top:28px}`);
     }
     return rules.join('\n');
   }
@@ -857,7 +877,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     }
     if (spec.talk) {
       const ts = spec.talk;
-      const talkTop = coverPanelFlow && panelFallback && coverTalkSlot ? `calc(anchor(--zz-cover-meta bottom, ${cssPx(panelFallback.metaBottom)}) + 48px)` : cssPx(ts.top);
+      const talkTop = cssPx(ts.top);
       rules.push(`${S}>.talk{position:absolute;grid-row:auto;left:${cssPx(ts.left)};top:${talkTop};width:${cssPx(ts.width)};height:auto;z-index:1;color:${ts.color};font-size:var(--t1);line-height:1}`);
       rules.push(`${S}>.talk>span{gap:2px}`);
     } else {
