@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import zlib from 'node:zlib';
+import { chromium } from '@playwright/test';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 process.chdir(ROOT);
@@ -57,9 +59,186 @@ function clean(text) {
   return s;
 }
 
+
+// A minimal font name-table reader: the family a font file really draws (TTF, OTF, WOFF and WOFF2).
+const FONT_KNOWN_TAGS = ['cmap', 'head', 'hhea', 'hmtx', 'maxp', 'name', 'OS/2', 'post', 'cvt ', 'fpgm', 'glyf', 'loca', 'prep',
+  'CFF ', 'VORG', 'EBDT', 'EBLC', 'gasp', 'hdmx', 'kern', 'LTSH', 'PCLT', 'VDMX', 'vhea', 'vmtx', 'BASE', 'GDEF', 'GPOS',
+  'GSUB', 'EBSC', 'JSTF', 'MATH', 'CBDT', 'CBLC', 'COLR', 'CPAL', 'SVG ', 'sbix', 'acnt', 'avar', 'bdat', 'bloc', 'bsln',
+  'cvar', 'fdsc', 'feat', 'fmtx', 'fvar', 'gvar', 'hsty', 'just', 'lcar', 'mort', 'morx', 'opbd', 'prop', 'trak', 'Zapf',
+  'Silf', 'Glat', 'Gloc', 'Feat', 'Sill'];
+function parseNameTable(t) {
+  const count = t.readUInt16BE(2), strOff = t.readUInt16BE(4);
+  let family = null, typographic = null;
+  for (let i = 0; i < count; i++) {
+    const r = 6 + i * 12;
+    const platform = t.readUInt16BE(r), lang = t.readUInt16BE(r + 4), nameID = t.readUInt16BE(r + 6);
+    if (nameID !== 1 && nameID !== 16) continue;
+    const raw = t.subarray(strOff + t.readUInt16BE(r + 10), strOff + t.readUInt16BE(r + 10) + t.readUInt16BE(r + 8));
+    let text;
+    if (platform === 3 || platform === 0) {
+      const b = Buffer.from(raw);
+      for (let j = 0; j + 1 < b.length; j += 2) { const x = b[j]; b[j] = b[j + 1]; b[j + 1] = x; }
+      text = b.toString('utf16le');
+    } else text = raw.toString('latin1');
+    if (platform === 3 && lang === 0x409) {
+      if (nameID === 16) typographic = text; else if (family === null) family = text;
+    } else if (nameID === 16 && typographic === null) typographic = text;
+    else if (nameID === 1 && family === null) family = text;
+  }
+  return typographic ?? family;
+}
+function fontFamily(data) {
+  const sig = data.toString('latin1', 0, 4);
+  if (sig === 'wOFF') {
+    const num = data.readUInt16BE(12);
+    for (let i = 0, off = 44; i < num; i++, off += 20) {
+      if (data.toString('latin1', off, off + 4) !== 'name') continue;
+      const offset = data.readUInt32BE(off + 4), compLen = data.readUInt32BE(off + 8), origLen = data.readUInt32BE(off + 12);
+      const raw = data.subarray(offset, offset + compLen);
+      return parseNameTable(compLen === origLen ? raw : zlib.inflateSync(raw));
+    }
+    return null;
+  }
+  if (sig === 'wOF2') {
+    const num = data.readUInt16BE(12), totalCompressedSize = data.readUInt32BE(20);
+    let dir = 48;
+    const readBase = () => {
+      let v = 0;
+      for (let i = 0; i < 5; i++) { const b = data[dir++]; v = (v << 7) | (b & 0x7f); if (!(b & 0x80)) return v; }
+      throw new Error('bad WOFF2 base-128 number');
+    };
+    const tables = [];
+    for (let i = 0; i < num; i++) {
+      const flags = data[dir++], tagIdx = flags & 0x3f, tv = (flags >> 6) & 3;
+      let tag;
+      if (tagIdx === 63) { tag = data.toString('latin1', dir, dir + 4); dir += 4; } else tag = FONT_KNOWN_TAGS[tagIdx];
+      const origLen = readBase();
+      const transformed = tag === 'glyf' || tag === 'loca' ? tv === 0 : tv !== 0;
+      const len = transformed ? readBase() : origLen;
+      tables.push({ tag, len });
+    }
+    const raw = zlib.brotliDecompressSync(data.subarray(dir, dir + totalCompressedSize));
+    let pos = 0;
+    for (const t of tables) {
+      if (t.tag === 'name') return parseNameTable(raw.subarray(pos, pos + t.len));
+      pos += t.len;
+    }
+    return null;
+  }
+  const num = data.readUInt16BE(4);
+  for (let i = 0; i < num; i++) {
+    const off = 12 + i * 16;
+    if (data.toString('latin1', off, off + 4) !== 'name') continue;
+    const offset = data.readUInt32BE(off + 8), len = data.readUInt32BE(off + 12);
+    return parseNameTable(data.subarray(offset, offset + len));
+  }
+  return null;
+}
+function faceFamily(face, templateDir, cache) {
+  const file = (face.weights ?? []).map((w) => w.file?.value).find(Boolean);
+  if (!file) return face.family.value;
+  const abs = path.join(templateDir, file);
+  if (!cache.has(abs)) {
+    try { cache.set(abs, fontFamily(fs.readFileSync(abs)) || ''); } catch { cache.set(abs, ''); }
+  }
+  return cache.get(abs) || face.family.value;
+}
+function firstStackFamily(value) {
+  return String(value ?? '').split(',')[0].trim().replace(/^["']|["']$/g, '').replace(/\\(.)/g, '$1').trim();
+}
+function chooseFace(look, templateDir, role, cache, heading) {
+  const m = look.material;
+  const stackName = role === 'heading' ? m.parts?.title?.face?.value : m.parts?.label?.face?.value;
+  const first = firstStackFamily(m.stacks?.[stackName]?.value ?? m.stacks?.sans?.value);
+  const weight = String(role === 'heading' ? m.parts?.title?.weight?.value : m.parts?.label?.weight?.value);
+  let candidates = (m.faces ?? []).filter((f) => f.family?.value === first || faceFamily(f, templateDir, cache) === first);
+  if (!candidates.length) return (m.faces ?? [])[0];
+  const hasWeight = (f) => (f.weights ?? []).some((w) => String(w.weight?.value ?? w.weight) === weight);
+  const withWeight = candidates.filter(hasWeight);
+  if (withWeight.length) candidates = withWeight;
+  if (candidates.length > 1 && role === 'text' && heading) {
+    const others = candidates.filter((f) => f !== heading);
+    if (others.length) candidates = others;
+    candidates = [...candidates].sort((a, b) => (b.weights?.length ?? 0) - (a.weights?.length ?? 0));
+  }
+  return candidates[0];
+}
+function collectOrigins(v, into) {
+  if (Array.isArray(v)) { for (const x of v) collectOrigins(x, into); return; }
+  if (!v || typeof v !== 'object') return;
+  if (typeof v.from === 'string' && ORIGINS.includes(v.from)) into.add(v.from);
+  for (const [k, x] of Object.entries(v)) if (k !== 'from') collectOrigins(x, into);
+}
+function faceFact(look, templateDir, face, cache) {
+  const family = faceFamily(face, templateDir, cache);
+  const weightOrigins = [...new Set((face.weights ?? []).map((w) => w.weight?.from).filter((x) => ORIGINS.includes(x)))];
+  const familyFrom = family !== face.family.value ? (face.weights?.[0]?.file?.from ?? 'ours') : face.family.from;
+  const standsFor = face.standsFor?.value ?? null;
+  const origins = new Set([familyFrom, ...weightOrigins]);
+  if (standsFor !== null && face.standsFor?.from) origins.add(face.standsFor.from);
+  return { from: familyFrom, ...(origins.size > 1 ? { mixed: true } : {}),
+    value: { family, weights: (face.weights ?? []).length, standsFor } };
+}
+function factsFor(look, templateDir) {
+  const cache = new Map();
+  const heading = chooseFace(look, templateDir, 'heading', cache, null);
+  const text = chooseFace(look, templateDir, 'text', cache, heading);
+  const kindsPresent = ['cover', 'section', 'content', 'dark'].filter((k) => look.frame?.kinds && Object.hasOwn(look.frame.kinds, k));
+  const kindOrigins = new Set();
+  for (const k of kindsPresent) collectOrigins(look.frame.kinds[k], kindOrigins);
+  const frameFrom = look.frame.kinds?.content?.body?.from ?? kindsPresent.map((k) => look.frame.kinds[k]?.body?.from).find(Boolean) ?? [...kindOrigins][0] ?? 'ours';
+  const ck = look.frame.kinds.content;
+  const [bx, by, bw, bh] = ck.body.box;
+  let rounded = false, roundedFrom = null;
+  for (const s of ck.shapes ?? []) {
+    const box = s.rect?.box, radius = parseFloat(String(s.radius?.value ?? ''));
+    if (!box || !(radius > 0)) continue;
+    if (box[0] <= bx && box[1] <= by && box[0] + box[2] >= bx + bw && box[1] + box[3] >= by + bh) {
+      rounded = true; roundedFrom = s.radius?.from ?? s.fill?.from ?? s.rect?.from ?? null; break;
+    }
+  }
+  const areaOrigins = new Set([ck.body.from]);
+  if (roundedFrom) areaOrigins.add(roundedFrom);
+  const form = (id, key) => ({ id, from: look.material.forms[key].from, value: { form: look.material.forms[key].value } });
+  return [
+    { id: 'headingFace', ...faceFact(look, templateDir, heading, cache) },
+    { id: 'textFace', ...faceFact(look, templateDir, text, cache) },
+    { id: 'frames', from: frameFrom, ...(kindOrigins.size > 1 ? { mixed: true } : {}), value: { kinds: kindsPresent } },
+    { id: 'contentArea', from: ck.body.from, ...(areaOrigins.size > 1 ? { mixed: true } : {}),
+      value: { width: bw, height: bh, canvas: [...look.frame.canvas], rounded } },
+    form('numbers', 'numbers'),
+    form('table', 'table'),
+  ];
+}
+function pptxCounts(file) {
+  const buf = fs.readFileSync(file);
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) return { layouts: null, slides: null };
+  const count = buf.readUInt16LE(eocd + 10);
+  let pos = buf.readUInt32LE(eocd + 16);
+  let layouts = 0, slides = 0;
+  for (let i = 0; i < count; i++) {
+    if (buf.readUInt32LE(pos) !== 0x02014b50) break;
+    const nameLen = buf.readUInt16LE(pos + 28), extra = buf.readUInt16LE(pos + 30), comment = buf.readUInt16LE(pos + 32);
+    const name = buf.toString('utf8', pos + 46, pos + 46 + nameLen);
+    if (/^ppt\/slideLayouts\/slideLayout\d+\.xml$/.test(name)) layouts++;
+    if (/^ppt\/slides\/slide\d+\.xml$/.test(name)) slides++;
+    pos += 46 + nameLen + extra + comment;
+  }
+  return { layouts, slides };
+}
+function pagePictures(template) {
+  const dir = path.join(template, 'theirs');
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((f) => /^page-\d+\.png$/.test(f))
+    .sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]))
+    .map((f) => rel(path.join(dir, f)));
+}
+
 // A fresh temporary project with zz-deck installed from the tarball (or built and packed from this tree).
 const TMP = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zz-deck-sample-set-')));
-let PROJECT;
+let PROJECT, browser;
 try {
   let tarball;
   if (args.pack) {
@@ -89,6 +268,7 @@ try {
   const logoSupported = /--logo\b/.test(readHelp);
 
   fs.mkdirSync(OUT, { recursive: true });
+  fs.rmSync(path.join(OUT, 'article'), { recursive: true, force: true });
   for (const dir of ['ours', ...fs.readdirSync(COMPANIES, { withFileTypes: true })
     .filter((e) => e.isDirectory() && fs.existsSync(path.join(COMPANIES, e.name, 'facts.md')))
     .map((e) => e.name).sort()]) {
@@ -192,12 +372,15 @@ try {
     const kind = /\.pptx?$|\.potx$/i.test(learned) ? 'pptx'
       : /\.docx?$|\.dotx$/i.test(learned) ? 'docx'
         : /\.pdf$/i.test(learned) ? 'pdf' : sample.kind;
+    const pptx = kind === 'pptx' ? pptxCounts(path.join(dir, sample.file)) : { layouts: null, slides: null };
     const look = {
       id,
       name: lookJson.source?.name || id,
       kind,
       folder: rel(template),
       origins: countOrigins(lookJson),
+      given: { file: sample.file, kind, layouts: pptx.layouts, slides: pptx.slides, pages: pagePictures(template) },
+      facts: factsFor(lookJson, template),
       languages: {},
     };
     looks.push(look);
@@ -230,6 +413,18 @@ try {
       else flagged++;
       const entry = {};
       entry.talk = rel(talk);
+      if (built.status === 0 && fs.existsSync(talk)) {
+        const phone = path.join(deckDir, 'phone.png');
+        if (!browser) browser = await chromium.launch();
+        const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
+        await page.goto('about:blank');
+        await page.goto(pathToFileURL(talk).href + '?shot=door');
+        await page.evaluate(() => window.deck?.ready);
+        await page.waitForTimeout(80);
+        await page.screenshot({ path: phone, type: 'png' });
+        await page.close();
+        entry.phone = rel(phone);
+      }
       if (look.id !== 'ours') {
         const proof = path.join(deckDir, 'proof.html');
         const proved = zz(['template', 'proof', path.join(OUT, look.folder), '--lang', lang, '--out', proof], { timeout: 600000 });
@@ -254,8 +449,22 @@ try {
     }
   }
 
+  const articleDir = path.join(OUT, 'article');
+  fs.mkdirSync(articleDir, { recursive: true });
+  const article = {};
+  for (const lang of LANGS) {
+    const src = path.join(SAMPLE, lang, 'article.md');
+    const dst = path.join(articleDir, `${lang}.md`);
+    fs.copyFileSync(src, dst);
+    const text = fs.readFileSync(src, 'utf8');
+    const count = lang === 'en-US'
+      ? (text.trim().match(/\S+/g) ?? []).length
+      : [...text].filter((c) => !/\s/.test(c)).length;
+    article[lang] = { file: rel(dst), count, unit: lang === 'en-US' ? 'words' : 'characters' };
+  }
   const manifest = {
     version,
+    article,
     looks,
     origins: sumOrigins(looks.map((l) => l.origins)),
   };
@@ -266,5 +475,6 @@ try {
   console.error(`sample-set: ${clean(e instanceof Error ? e.message : String(e))}`);
   process.exitCode = 1;
 } finally {
+  await browser?.close().catch(() => {});
   fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
