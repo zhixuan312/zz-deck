@@ -1124,6 +1124,14 @@ function fitTpl(isPrint=false){
       if(t){for(const px of spec.titleFit.steps){t.style.fontSize=px+'px';const lh=parseFloat(getComputedStyle(t).lineHeight)||px*1.2;const h=t.offsetHeight;if(h<=spec.titleFit.maxH+1&&h<=lh*spec.titleFit.maxLines+1){titleSize=px;break}}if(titleSize===null){t.style.display='none';t.dataset.tplFit='smallest'}}
       const l=$('.statement .lede',s);
       if(l&&spec.ledeFit){const maxH=spec.ledeFit.maxH;const base=titleSize??18;const cap=Math.min(28,Math.max(18,Math.floor(base*0.6)));const steps=spec.ledeFit.steps.filter(v=>v>=18&&v<=cap);const list=steps.length?steps:[18];let done=false;for(const px of list){l.style.fontSize=px+'px';if(l.offsetHeight<=maxH+1){done=true;break}}if(!done)l.style.fontSize=list[list.length-1]+'px'}
+      // A closing page's chapter line (no source of its own) is left out first when the stack leaves the slide;
+      // a source line stays in the stack, and the check flags it where it cannot fit.
+      const ch=$(':scope>.foot .source[data-foot-chapter]',s);
+      if(ch){
+        if(ch.dataset.tplOut){ch.style.display='';ch.removeAttribute('data-tpl-out')}
+        const sr=s.getBoundingClientRect(),k=(sr.width||1440)/1440,b=ch.getBoundingClientRect();
+        if(b.height>0&&b.bottom>sr.bottom-12*k+0.5){ch.style.display='none';ch.dataset.tplOut='1'}
+      }
     }else if(kind==='cover'||kind==='dark'){
       const t=kind==='cover'?$('.cover>h1',s):$('.statement h1',s);
       if(t&&spec.titleFit){const {maxH,maxLines}=spec.titleFit;pick(t,spec.titleFit.steps,el=>{const lh=parseFloat(getComputedStyle(el).lineHeight)||parseFloat(el.style.fontSize)*1.2;const h=el.offsetHeight;return h<=maxH+1&&h<=lh*maxLines+1})}
@@ -1150,8 +1158,16 @@ function fitTpl(isPrint=false){
       if(h1&&line){
         const sr=s.getBoundingClientRect(),hr=h1.getBoundingClientRect(),k=(sr.width||1440)/1440;
         if(hr.width>0&&hr.height>0){
+          let top=(hr.bottom-sr.top)/k+14;
+          // A rule under the title keeps 12 px above the chapter line (Eskerlune and Hadrevin have one).
+          for(const sh of $$(':scope>.tpl-shape',s)){
+            if(!(sh.className||'').includes('tpl-shape-section-'))continue;
+            const cs=getComputedStyle(sh);if(cs.display==='none')continue;
+            const b=sh.getBoundingClientRect(),bh=b.height/k,bw=b.width/k;
+            if(bh>0&&bh<=12*k&&bw>=8&&b.right>hr.left&&b.left<hr.right&&b.top>=hr.bottom-2*k)top=Math.max(top,(b.bottom-sr.top)/k+12);
+          }
           line.style.left=((hr.left-sr.left)/k).toFixed(2)+'px';
-          line.style.top=((hr.bottom-sr.top)/k+14).toFixed(2)+'px';
+          line.style.top=top.toFixed(2)+'px';
           line.style.width=(hr.width/k).toFixed(2)+'px';
         }
       }

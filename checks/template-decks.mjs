@@ -807,7 +807,8 @@ async function drawnProof() {
             if (!sl) return null;
             const h = sl.querySelector('.section h1'), t = sl.querySelector(':scope>.talk'), f = sl.querySelector(':scope>.foot .source');
             const box = (e) => { if (!e) return null; const b = e.getBoundingClientRect(), cs = getComputedStyle(e); return { x: b.x, y: b.y, w: b.width, h: b.height, visible: b.width > 0 && b.height > 0 && cs.display !== 'none' }; };
-            const out = { chapter: sl.dataset.chapter, h1: box(h), talk: box(t), foot: box(f) };
+            const out = { chapter: sl.dataset.chapter, h1: box(h), talk: box(t), foot: box(f), rules: [] };
+            if (h) out.rules = [...sl.querySelectorAll('.tpl-shape')].map(box).filter((b) => b.visible && b.h > 0 && b.h <= 12 && b.w >= 8 && b.y >= h.getBoundingClientRect().bottom - 2);
             if (t) {
               const keep = t.nextSibling; t.remove();
               const f2 = sl.querySelector(':scope>.foot .source');
@@ -853,7 +854,11 @@ async function drawnProof() {
           if (sn.noTalkFoot && sn.h1) {
             ok(sn.noTalkFoot.visible, `${id} section chapter name stays when no chapter line is drawn`);
             const gap = sn.noTalkFoot.y - (sn.h1.y + sn.h1.h);
-            ok(gap >= -1 && gap <= 24.5, `${id} section chapter name without a chapter line stands within 24 px under the title`, gap);
+            const rules = (sn.rules || []).filter((r) => r.y >= sn.h1.y + sn.h1.h - 2 && r.y <= sn.noTalkFoot.y);
+            if (rules.length) {
+              const rb = Math.max(...rules.map((r) => r.y + r.h));
+              ok(sn.noTalkFoot.y - rb >= 11.5, `${id} section chapter name keeps 12 px below the rule under the title`, `${(sn.noTalkFoot.y - rb).toFixed(1)} px`);
+            } else ok(gap >= -1 && gap <= 24.5, `${id} section chapter name without a chapter line stands within 24 px under the title`, gap);
           }
         }
         ok(sp.ganttCross.length === 0, `${id} no gantt grid line crosses a label outside its bar`, JSON.stringify(sp.ganttCross));
@@ -1400,6 +1405,247 @@ async function shapePrintProof() {
   console.log(`shape print proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}`);
   if (fail.length) failures.push('shape print proof');
 }
+// A cover's chapter row uses the section pages' line to letters: the same gap and line height on both, screen and print,
+// in both languages; its names keep away from the footer words (Lumaquill at least Tarvenby's cover), Wrenholt keeps 24 px
+// under its block and 24 px above the footer words, and our own look keeps its 14 px gap.
+async function coverRowProof() {
+  if (!lookInfos.length) return;
+  const tmp = path.join(OUT, 'cover-row'); fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
+  const browser = await pw.chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 810 }, deviceScaleFactor: 1 });
+  const fail = [];
+  let checks = 0;
+  const ok = (cond, label, extra) => { checks++; if (!cond) fail.push(label + (extra !== undefined ? ` (${extra})` : '')); };
+  const namesOf = { 'en-US': ['The problem', 'The proposal', 'The pilot', 'The decision'], 'zh-CN': ['问题', '方案', '试点', '决定'] };
+  const slidesFor = (lang) => {
+    const n = namesOf[lang];
+    return `<section class="slide" data-slide-id="cover" data-chapter="${n[0]}" data-ground="paper" aria-label="A short cover"><div class="stage"><div class="cover"><h1>A short cover</h1><p class="lede">One line.</p><p class="meta"><span>Support team</span><span>Decision proposal</span><span>Fictional sample</span></p></div></div></section>\n`
+      + `<section class="slide" data-slide-id="part" data-chapter="${n[0]}" data-ground="mist" aria-label="A section page"><div class="stage"><div class="section"><span class="no">01</span><h1>A section page</h1></div></div></section>\n`
+      + n.map((name, i) => `<section class="slide" data-slide-id="c${i + 1}" data-chapter="${name}" aria-label="Page ${i + 1}"><header class="head"><h2>Page ${i + 1}</h2></header><div class="stage"><div class="copy"><p>Words.</p></div></div></section>`).join('\n') + '\n';
+  };
+  for (const lang of ['en-US', 'zh-CN']) fs.writeFileSync(path.join(tmp, `row-${lang}.html`), slidesFor(lang), 'utf8');
+  const inkOf = (im, box) => {
+    const x0 = Math.max(0, Math.floor(box.x)), x1 = Math.min(im.w, Math.ceil(box.x + box.w));
+    const y0 = Math.max(0, Math.floor(box.y)), y1 = Math.min(im.h, Math.ceil(box.y + box.h));
+    const counts = new Map();
+    for (let y = Math.max(0, y0 - 3); y < Math.min(im.h, y1 + 3); y++) for (let x = Math.max(0, x0 - 3); x < Math.min(im.w, x1 + 3); x++) { const i = (y * im.w + x) * im.bpp; const k = `${im.data[i]},${im.data[i + 1]},${im.data[i + 2]}`; counts.set(k, (counts.get(k) || 0) + 1); }
+    let bgKey = '', n = -1; for (const [k, v] of counts) if (v > n) { n = v; bgKey = k; }
+    const bg = bgKey.split(',').map(Number);
+    let top = null, bot = null;
+    for (let y = y0; y < y1; y++) {
+      let hit = 0;
+      for (let x = x0; x < x1; x++) { const i = (y * im.w + x) * im.bpp; if (Math.abs(im.data[i] - bg[0]) + Math.abs(im.data[i + 1] - bg[1]) + Math.abs(im.data[i + 2] - bg[2]) > 60) hit++; }
+      if (hit >= 2) { if (top === null) top = y; bot = y; }
+    }
+    return { top, bot };
+  };
+  const measure = async (deck, shot, media) => {
+    await page.emulateMedia({ media });
+    await page.goto('file://' + path.resolve(deck) + '?shot=' + shot);
+    await page.evaluate(() => window.deck?.ready);
+    await page.evaluate(() => document.fonts.ready);
+    if (media === 'print') await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+    await page.waitForTimeout(120);
+    const dom = await page.evaluate(() => {
+      const s = [...document.querySelectorAll('.slide')].find((x) => getComputedStyle(x).visibility !== 'hidden' && x.getBoundingClientRect().width > 0);
+      if (!s) return null;
+      const kind = s.getAttribute('data-zz-kind');
+      const R = (e) => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, top: b.top, bottom: b.bottom }; };
+      const talk = s.querySelector(':scope>.talk');
+      if (!talk || getComputedStyle(talk).display === 'none' || !talk.querySelector('b')?.getBoundingClientRect().width) return { kind, talk: false };
+      const spans = [...talk.querySelectorAll(':scope>span')].map((sp) => {
+        const i = sp.querySelector('i'), b = sp.querySelector('b');
+        const ir = R(i), br = R(b), cs = getComputedStyle(b), spcs = getComputedStyle(sp);
+        return { gap: +(br.top - ir.bottom).toFixed(3), lh: parseFloat(cs.lineHeight), fs: parseFloat(cs.fontSize), ff: cs.fontFamily, spanGap: parseFloat(spcs.gap), lineBox: ir, bBox: br };
+      });
+      const meta = s.querySelector('.cover>.meta');
+      const lbl = [...s.querySelectorAll('.tpl-label')].find((e) => getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0);
+      return { kind, talk: true, spans, talkBox: R(talk), metaBox: meta && getComputedStyle(meta).display !== 'none' && meta.getBoundingClientRect().height ? R(meta) : null, lblBox: lbl ? R(lbl) : null };
+    });
+    if (!dom || !dom.talk) return dom;
+    const im = decodePng(await page.screenshot({ type: 'png' }));
+    const line = inkOf(im, dom.spans[0].lineBox);
+    dom.lineInk = line;
+    dom.spans = dom.spans.map((sp) => ({ ...sp, ink: inkOf(im, sp.bBox) }));
+    dom.lblInk = dom.lblBox ? inkOf(im, dom.lblBox) : null;
+    const worst = Math.max(...dom.spans.map((sp) => sp.ink.bot));
+    dom.nameBottom = worst;
+    dom.footDist = dom.lblInk ? dom.lblInk.top - worst : null;
+    return dom;
+  };
+  try {
+    const per = {};
+    for (const info of [...lookInfos, { id: 'ours', template: null }]) {
+      for (const lang of ['en-US', 'zh-CN']) {
+        const deck = path.join(tmp, `row-${info.id}-${lang}.html`);
+        const args = ['deck', 'build', path.join(tmp, `row-${lang}.html`), '--lang', lang, '--out', deck];
+        if (info.template) args.push('--template', info.template);
+        must(args);
+        for (const media of ['screen', 'print']) {
+          const cov = await measure(deck, 1, media);
+          const sec = await measure(deck, 2, media);
+          if (info.id === 'ours') {
+            ok(cov?.talk && cov.spans.every((sp) => Math.abs(sp.spanGap - 14) < 0.01 && Math.abs(sp.lh - 23.4) < 0.05), `ours ${lang} ${media} cover chapter row keeps its own gap and line height`, cov?.talk ? JSON.stringify(cov.spans.map((sp) => [sp.spanGap, sp.lh])) : 'no talk');
+            continue;
+          }
+          if (!cov?.talk) continue;
+          ok(cov.spans.every((sp) => Math.abs(sp.spanGap - 6) < 0.01 && Math.abs(sp.gap - 6) < 0.05 && Math.abs(sp.lh - sp.fs * 1.2) < 0.05), `${info.id} ${lang} ${media} cover chapter row has the section gap and line height`, JSON.stringify(cov.spans.map((sp) => [sp.spanGap, sp.gap, sp.lh, sp.fs])));
+          if (sec?.talk) {
+            ok(cov.spans.length === sec.spans.length && cov.spans.every((sp, i) => {
+              const q = sec.spans[i];
+              return Math.abs(sp.gap - q.gap) < 0.05 && Math.abs(sp.lh - q.lh) < 0.05 && Math.abs(sp.fs - q.fs) < 0.05 && sp.ff === q.ff && Math.abs((sp.ink.top - cov.lineInk.bot) - (q.ink.top - sec.lineInk.bot)) <= 1;
+            }), `${info.id} ${lang} ${media} cover line to letters matches the section page`, JSON.stringify({ cover: cov.spans.map((sp) => [sp.gap, sp.lh, sp.ink.top - cov.lineInk.bot]), section: sec.spans.map((sp) => [sp.gap, sp.lh, sp.ink.top - sec.lineInk.bot]) }));
+          }
+          if (info.id === 'wrenholt') {
+            ok(cov.metaBox && Math.abs(cov.talkBox.top - (cov.metaBox.y + cov.metaBox.h) - 24) <= 0.5, `wrenholt ${lang} ${media} cover chapter row stands 24 px under the block`, cov.metaBox ? `${(cov.talkBox.top - (cov.metaBox.y + cov.metaBox.h)).toFixed(2)} px` : 'no block');
+            ok(cov.lblBox && cov.lblBox.top - cov.talkBox.bottom >= 23.5, `wrenholt ${lang} ${media} cover chapter row keeps 24 px above the footer words`, cov.lblBox ? `${(cov.lblBox.top - cov.talkBox.bottom).toFixed(2)} px` : 'no footer');
+          }
+          if (cov.footDist !== null) ok(cov.footDist >= 21, `${info.id} ${lang} ${media} cover names keep clear of the footer words`, String(cov.footDist));
+          per[`${info.id}-${lang}-${media}`] = cov;
+        }
+      }
+    }
+    for (const lang of ['en-US', 'zh-CN']) for (const media of ['screen', 'print']) {
+      const tar = per[`tarvenby-${lang}-${media}`], lum = per[`lumaquill-${lang}-${media}`];
+      ok(lum?.footDist != null && tar?.footDist != null && lum.footDist >= tar.footDist, `lumaquill ${lang} ${media} cover names stand at least as far from the footer words as Tarvenby's`, JSON.stringify({ lumaquill: lum?.footDist, tarvenby: tar?.footDist }));
+    }
+  } finally { await browser.close(); }
+  console.log('\nCover chapter row proof: the section pages\' gap and line height, room from above, clear of the footer words');
+  console.log(`cover row proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}`);
+  if (fail.length) failures.push('cover row proof');
+}
+// Closing pages flow: title, lede, then the source or chapter line under it. Ledes of 60, 180 and 300 characters
+// keep the line under the lede on screen and in print in both languages; the chapter line is left out first when
+// no room, a source line stays, and the check flags a slide where the text cannot fit. A section page's chapter
+// line keeps 12 px below the rule under the title when its chapter row is absent.
+async function closingProof() {
+  if (!lookInfos.length) return;
+  const tmp = path.join(OUT, 'closing-flow'); fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
+  const browser = await pw.chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 810 } });
+  const fail = [];
+  let checks = 0;
+  const ok = (cond, label, extra) => { checks++; if (!cond) fail.push(label + (extra !== undefined ? ` (${extra})` : '')); };
+  const baseEn = 'Six weeks, three ticket types, from 11 January 2027. The agent answers first on one ticket type a week, always drafts before it sends, and stops at once if a wrong answer appears in the daily sample of twenty. We ask for staffed hours for four evenings and a report to the trustees in October. ';
+  const baseZh = '六周试点，三类工单，从 2027 年 1 月 11 日开始。客服智能体每周接手一类工单，先起草再由人工发送，如果每日抽样的二十个回答里出现错误，就立即停止。我们申请四个晚间的人工值班时长，并在十月向董事会报告。请各位在十月给出决定，延长试点或恢复人工坐席。';
+  const ledeOf = (lang, n) => {
+    const base = lang === 'en-US' ? baseEn : baseZh;
+    let t = ''; while (t.length < n + base.length) t += base;
+    t = t.slice(0, n);
+    if (t.endsWith(' ')) t = t.slice(0, n - 1) + '.';
+    return t;
+  };
+  const slideFor = (text, src) => `<section class="slide" data-slide-id="cover" data-chapter="The decision" data-ground="paper" aria-label="A short cover"><div class="stage"><div class="cover"><h1>A short cover</h1><p class="lede">One line.</p></div></div></section>\n`
+    + `<section class="slide" data-slide-id="close" data-chapter="The decision" aria-label="We report to the trustees in October"><div class="stage"><div class="statement"><h1>We report to the trustees in October</h1><p class="lede">${text}</p></div></div>${src ? '<p class="source">Source: proposal</p>' : ''}</section>\n`;
+  const measure = async (deck, media) => {
+    await page.emulateMedia({ media });
+    await page.goto('file://' + path.resolve(deck) + '?shot=2');
+    await page.evaluate(() => window.deck?.ready);
+    await page.evaluate(() => document.fonts.ready);
+    if (media === 'print') await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+    await page.waitForTimeout(80);
+    return await page.evaluate(() => {
+      const s = document.querySelector('.slide[data-zz-kind="closing"]');
+      const sr = s.getBoundingClientRect();
+      const R = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); return { top: b.top - sr.top, bottom: b.bottom - sr.top, height: b.height, display: getComputedStyle(e).display, text: e.textContent.trim() }; };
+      const h1 = R(s.querySelector('.statement h1')), lede = R(s.querySelector('.statement .lede')), src = R(s.querySelector(':scope>.foot .source'));
+      return { h1, lede, src, slideH: sr.height, chapter: Boolean(s.querySelector(':scope>.foot .source[data-foot-chapter]')) };
+    });
+  };
+  const overlap = (a, b) => a && b && a.display !== 'none' && b.display !== 'none' ? Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)) : 0;
+  const overflowDecks = new Set();
+  const moved = {};
+  try {
+    for (const info of lookInfos) {
+      for (const lang of ['en-US', 'zh-CN']) {
+        for (const n of [60, 180, 300]) {
+          for (const src of [true, false]) {
+            const text = ledeOf(lang, n);
+            const slides = path.join(tmp, `close-${info.id}-${lang}-${n}-${src}.html`);
+            fs.writeFileSync(slides, slideFor(text, src), 'utf8');
+            const deck = path.join(tmp, `close-${info.id}-${lang}-${n}-${src}-deck.html`);
+            must(['deck', 'build', slides, '--lang', lang, '--template', info.template, '--out', deck]);
+            for (const media of ['screen', 'print']) {
+              const d = await measure(deck, media);
+              const tag = `${info.id} ${lang} ${n}${src ? ' with source' : ' chapter line'} ${media}`;
+              ok(d.h1?.display !== 'none' && d.h1?.height > 0 && d.lede?.display !== 'none' && d.lede?.height > 0, `${tag} title and lede are drawn`, JSON.stringify({ h1: d.h1, lede: d.lede }));
+              ok(overlap(d.h1, d.lede) === 0, `${tag} title and lede do not overlap`, String(overlap(d.h1, d.lede)));
+              const srcOn = d.src && d.src.display !== 'none' && d.src.height > 0;
+              if (src) ok(srcOn, `${tag} source line stays in the stack`);
+              if (srcOn) {
+                ok(overlap(d.lede, d.src) === 0, `${tag} lede and line under it do not overlap`, String(overlap(d.lede, d.src)));
+                ok(d.src.top - d.lede.bottom >= 15.5, `${tag} line under the lede keeps its space`, `${(d.src.top - d.lede.bottom).toFixed(1)} px`);
+              }
+              if (src && srcOn && d.src.bottom > d.slideH - 12 + 0.5) overflowDecks.add(deck);
+              if (d.lede.bottom > d.slideH - 12 + 0.5) overflowDecks.add(deck);
+              if (!src && d.chapter) {
+                // A chapter line is left out first; when it stays it is fully on the slide.
+                if (srcOn) ok(d.src.bottom <= d.slideH - 12 + 0.5, `${tag} chapter line that stays is on the slide`, JSON.stringify({ bottom: d.src.bottom, slideH: d.slideH }));
+                else ok(d.lede.bottom > d.slideH - 12 - 16 - 24, `${tag} chapter line is left out only when it has no room`, JSON.stringify({ ledeBottom: d.lede.bottom, slideH: d.slideH }));
+              }
+              if (info.id === 'eskerlune' && src && (lang === 'en-US' || lang === 'zh-CN')) {
+                moved[`${lang}-${media}-${n}`] = d.src.top;
+              }
+            }
+          }
+        }
+      }
+    }
+    // The line under a long lede moves down with it (Eskerlune's 180-character lede pushes the source line down).
+    for (const lang of ['en-US', 'zh-CN']) for (const media of ['screen', 'print']) {
+      ok(moved[`${lang}-${media}-180`] > moved[`${lang}-${media}-60`] + 10, `eskerlune ${lang} ${media} the line under a long lede moves down with the text`, JSON.stringify({ short: moved[`${lang}-${media}-60`], long: moved[`${lang}-${media}-180`] }));
+    }
+    // Where the lede or the source line leaves the slide, the deck's own check flags it.
+    for (const deck of overflowDecks) {
+      const r = cli(['deck', 'check', deck]);
+      ok(/flagged/i.test(r.out) && !/All \d+ pass/i.test(r.out), `closing page with text past the slide is flagged: ${path.basename(deck)}`, r.out.trim().slice(0, 200));
+    }
+    // A section page without its chapter row: the chapter line keeps 12 px below a rule under the title.
+    const longNames = ['A first chapter name that is far too long to share the chapter line at all', 'A second chapter name that is far too long to share the chapter line', 'A third chapter name that is far too long to share the chapter line too', 'A fourth chapter name that is far too long to share the chapter line here'];
+    for (const info of lookInfos) {
+      for (const lang of ['en-US', 'zh-CN']) {
+        const slides = path.join(tmp, `rule-${info.id}-${lang}.html`);
+        fs.writeFileSync(slides, `<section class="slide" data-slide-id="cover" data-chapter="${longNames[0]}" data-ground="paper" aria-label="A short cover"><div class="stage"><div class="cover"><h1>A short cover</h1><p class="lede">One line.</p></div></div></section>\n`
+          + longNames.map((name, i) => `<section class="slide" data-slide-id="s${i}" data-chapter="${name}" data-ground="paper" aria-label="Section heading ${i + 1}"><div class="stage"><div class="section"><span class="no">0${i + 1}</span><h1>Section heading ${i + 1}</h1></div></div></section>`).join('\n') + '\n', 'utf8');
+        const deck = path.join(tmp, `rule-${info.id}-${lang}-deck.html`);
+        must(['deck', 'build', slides, '--lang', lang, '--template', info.template, '--out', deck]);
+        for (const media of ['screen', 'print']) {
+          await page.emulateMedia({ media });
+          await page.goto('file://' + path.resolve(deck) + '?shot=2');
+          await page.evaluate(() => window.deck?.ready);
+          await page.evaluate(() => document.fonts.ready);
+          if (media === 'print') await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+          await page.waitForTimeout(80);
+          const d = await page.evaluate(() => {
+            const s = document.querySelector('.slide[data-slide-id="s0"]');
+            const sr = s.getBoundingClientRect();
+            const R = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); return { top: b.top - sr.top, bottom: b.bottom - sr.top, width: b.width, height: b.height, display: getComputedStyle(e).display }; };
+            const h1 = R(s.querySelector('.section h1'));
+            const line = s.querySelector(':scope>.foot .source.only-chapter');
+            const lineR = R(line);
+            const talk = s.querySelector(':scope>.talk');
+            const rules = [...s.querySelectorAll('.tpl-shape')].map((e) => R(e)).filter((b) => b && b.display !== 'none' && b.height > 0 && b.height <= 12 && b.width >= 8 && b.top >= h1.bottom - 2);
+            return { h1, line: lineR, talk: talk ? getComputedStyle(talk).display !== 'none' && talk.getBoundingClientRect().width > 0 : false, rules };
+          });
+          if (d.talk) continue;
+          ok(d.line && d.line.display !== 'none', `${info.id} ${lang} ${media} section chapter line is drawn without its row`);
+          if (d.rules.length && d.line) {
+            const gap = d.line.top - Math.max(...d.rules.map((r) => r.bottom));
+            ok(gap >= 11.5, `${info.id} ${lang} ${media} section rule keeps 12 px above the chapter line`, `${gap.toFixed(1)} px`);
+          }
+          if (info.id === 'eskerlune' || info.id === 'hadrevin') {
+            ok(d.rules.length > 0 && d.line && d.line.top - Math.max(...d.rules.map((r) => r.bottom)) >= 11.5, `${info.id} ${lang} ${media} section page has a rule 12 px above its chapter line`, JSON.stringify({ rules: d.rules, line: d.line }));
+          }
+        }
+      }
+    }
+  } finally { await browser.close(); }
+  console.log('\nClosing flow proof: long ledes push the line under them down, screen and print, and the section rule keeps 12 px');
+  console.log(`closing flow proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}`);
+  if (fail.length) failures.push('closing flow proof');
+}
+await closingProof();
+await coverRowProof();
 await coverFactsProof();
 await figurePrintProof();
 await shapePrintProof();

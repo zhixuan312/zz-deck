@@ -25,6 +25,16 @@ const STATEMENT_STEPS = [86, 69, 44, 34, 28, 24, 18];
 const SECTION_H_STEPS = [69, 44, 34, 28, 24, 18];
 const LEDE_STEPS = [28, 24, 18];
 const TALK_H = 32;
+// A cover's chapter row has the section pages' line to letters: a 6 px gap and a 1.2 line height (not 2 px and 1).
+// The row's top rises by the 4 px gap and 1.8 px half-leading at 18 px (the room comes from above), and 2 px more so its names stay put.
+// A non-boxed cover row rises 10 px more: its footer label stands high in its box, so the names keep clear of the footer words.
+const COVER_TALK_SHIFT = 4 + 1.8;
+const COVER_TALK_RAISE = COVER_TALK_SHIFT + 2;
+const COVER_TALK_RAISE_OPEN = COVER_TALK_SHIFT + 10;
+const COVER_TALK_LH = 1.2;
+const COVER_TALK_GAP = 6;
+// A closing page's line (source or chapter) stands this far under the lede when the stack flows down.
+const CLOSING_LINE_GAP = 16;
 const META_H = 48;
 const SOURCE_H = 24;
 // One line of our body text (--t2) between the last content and the source line; inside a card the source also clears the card's side inset.
@@ -223,7 +233,7 @@ function shapeCoversPoint(m: MaterialJson, k: FrameKind, x: number, y: number): 
 }
 function findTalk(m: MaterialJson, k: FrameKind, kind: KindName, ground: string, own: Box[]): SlotSpec | null {
   const label = k.label;
-  // A cover chapter line is compact (a 4 px bar, 2 px, the names) so it can keep 12 px from their shapes and footer words under it.
+  // A cover chapter line is compact (a 4 px bar, a 6 px gap, the names) so it can keep 12 px from their shapes and footer words under it.
   const h = kind === 'cover' ? 24 : TALK_H;
   if (!label.text.value.trim() && label.box[3] >= h && label.box[2] >= 120) {
     // The chapter line starts at the title's left edge, never at the footer box's edge.
@@ -766,9 +776,9 @@ export function learnedCss(rt: ResolvedTemplate): string {
       if (sp.talk) {
         const K = nsel[kind];
         const tk = sp.talk;
-        const talkTop = cssPx(tk.top);
-        rules.push(`${K}>.talk{position:absolute;grid-row:auto;left:${cssPx(tk.left)};top:${talkTop};width:${cssPx(tk.width)};height:auto;z-index:1;color:${tk.color};font-size:var(--t1);line-height:${kind === 'cover' ? 1 : 1.2}}`);
-        rules.push(`${K}>.talk>span{gap:${kind === 'cover' ? 2 : 6}px}`);
+        const talkTop = cssPx(kind === 'cover' ? tk.top - COVER_TALK_RAISE_OPEN : tk.top);
+        rules.push(`${K}>.talk{position:absolute;grid-row:auto;left:${cssPx(tk.left)};top:${talkTop};width:${cssPx(tk.width)};height:auto;z-index:1;color:${tk.color};font-size:var(--t1);line-height:${kind === 'cover' ? COVER_TALK_LH : 1.2}}`);
+        rules.push(`${K}>.talk>span{gap:${kind === 'cover' ? COVER_TALK_GAP : 6}px}`);
       } else {
         rules.push(`${nsel[kind]}>.talk{display:none}`);
         if (kind === 'section') {
@@ -783,10 +793,26 @@ export function learnedCss(rt: ResolvedTemplate): string {
       const k = f.kinds[kind];
       const S = `${NR} .slide[data-zz-kind="${marker}"]`;
       const al = alignOf(kind);
+      if (marker === 'closing') {
+        // The closing stack flows in one column: title, lede, then the source or chapter line under it.
+        // The foot line keeps its frame place when short and moves down with the lede when long; nothing is drawn over it.
+        const ground = hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF';
+        const ss = sourceSlot(m, k, 'closing', ground);
+        const padLeft = k.title.box[0], padRight = Math.max(0, 1440 - (padLeft + k.title.box[2]));
+        const padBottom = Math.max(0, 810 - (ss.top + SOURCE_H));
+        const padTop = k.title.box[1] + SOURCE_H + CLOSING_LINE_GAP;
+        rules.push(`${S}{display:flex!important;flex-direction:column;align-items:stretch;row-gap:0!important;padding:${cssPx(padTop)} ${cssPx(padRight)} ${cssPx(padBottom)} ${cssPx(padLeft)}}`);
+        rules.push(`${S}>.stage{position:static!important;inset:auto!important;display:flex!important;flex-direction:column;flex:1 0 auto;width:auto;height:auto!important;min-height:0;padding:0;margin:0}`);
+        rules.push(`${S} .statement{display:flex;flex-direction:column;align-items:${al === 'center' ? 'center' : 'flex-start'};gap:24px;width:100%;max-width:${cssPx(k.title.box[2])};height:auto;margin:auto 0;text-align:${al}}`);
+        rules.push(`${S} .statement h1{font-size:var(--t7);color:var(--fg);text-align:${al};width:100%}`);
+        rules.push(`${S} .statement .lede{color:var(--body);text-align:${al};width:100%;max-width:820px}`);
+        rules.push(`${S}>.foot{position:static!important;display:flex;flex:none;align-self:stretch;margin:0;padding:${cssPx(CLOSING_LINE_GAP)} 0 0;width:auto;height:auto;box-sizing:border-box}`);
+        rules.push(`${S}>.foot .source{position:static!important;left:auto!important;top:auto!important;display:block;width:100%!important;height:${cssPx(SOURCE_H)}px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;clip-path:inset(0);font-size:var(--t1);line-height:${cssPx(SOURCE_H)};text-align:${al}}`);
+        continue;
+      }
       rules.push(`${S} .statement{display:grid;align-content:center;justify-items:${al === 'center' ? 'center' : 'start'};gap:24px;max-width:${cssPx(k.title.box[2])};height:100%;text-align:${al}}`);
       rules.push(`${S} .statement h1{font-size:var(--t7);color:var(--fg);text-align:${al}}`);
       rules.push(`${S} .statement .lede{color:var(--body);text-align:${al}}`);
-      if (marker === 'closing') rules.push(`${S} .foot .source{text-align:${al}}`);
     }
     // A verdict stays on the content page: its sentence is the page title (moved into the head by the renderer), and its cards take the room it frees.
     if (f.kinds.content) {
@@ -877,9 +903,9 @@ export function learnedCss(rt: ResolvedTemplate): string {
     }
     if (spec.talk) {
       const ts = spec.talk;
-      const talkTop = cssPx(ts.top);
-      rules.push(`${S}>.talk{position:absolute;grid-row:auto;left:${cssPx(ts.left)};top:${talkTop};width:${cssPx(ts.width)};height:auto;z-index:1;color:${ts.color};font-size:var(--t1);line-height:1}`);
-      rules.push(`${S}>.talk>span{gap:2px}`);
+      const talkTop = cssPx(ts.top - COVER_TALK_RAISE);
+      rules.push(`${S}>.talk{position:absolute;grid-row:auto;left:${cssPx(ts.left)};top:${talkTop};width:${cssPx(ts.width)};height:auto;z-index:1;color:${ts.color};font-size:var(--t1);line-height:${COVER_TALK_LH}}`);
+      rules.push(`${S}>.talk>span{gap:${COVER_TALK_GAP}px}`);
     } else {
       rules.push(`${S}>.talk{display:none}`);
     }
@@ -961,17 +987,26 @@ export function learnedCss(rt: ResolvedTemplate): string {
       rules.push(`${S} .statement .lede{position:static;margin:0;color:var(--body);text-align:${al}}`);
       continue;
     }
-    rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
-    rules.push(`${S} .statement{display:block;max-width:none}`);
-    rules.push(`${S} .statement h1{position:absolute;left:${cssPx(kb[0])};top:${cssPx(titleTop)};width:${cssPx(kb[2])};max-width:none;margin:0;font-family:var(--title-face);font-size:${px}px;display:block;line-height:1.12;font-weight:var(--title-weight);color:var(--fg);text-align:${al};letter-spacing:0${titleShift}}`);
     const body = k.body.box;
     const ledeBox: Box = body[3] >= 40 && body[1] >= kb[1] + Math.min(kb[3], 40)
       ? body
       : [kb[0], Math.min(810 - 48, Math.max(kb[1] + 20, kb[1] + kb[3] + 16)), kb[2], 80];
     // The line under the title steps down with it, so the title is always the largest words on the page.
     const ledePx = LEDE_STEPS.find((v) => v <= px * 0.6 - 1e-9) ?? Math.max(12, Math.round(px * 0.6));
-    rules.push(`${S} .statement .lede{position:absolute;left:${cssPx(ledeBox[0])};top:${cssPx(ledeBox[1])};width:${cssPx(ledeBox[2])};max-width:none;margin:0;color:var(--body);text-align:${al};font-size:${ledePx}px}`);
-    rules.push(`${S} .foot .source{text-align:${al}}`);
+    // The closing stack flows in one column: the title stays in its box, the lede and the line under it (source or
+    // chapter) flow below it, so a long lede pushes the line down instead of drawing over it. The foot line keeps
+    // its frame place when short and moves down when long.
+    const ground = hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF';
+    const ss = sourceSlot(m, k, 'closing', ground);
+    const padLeft = ledeBox[0], padRight = Math.max(0, 1440 - (padLeft + ledeBox[2]));
+    const padBottom = Math.max(0, 810 - (ss.top + SOURCE_H));
+    rules.push(`${S}{display:flex!important;flex-direction:column;align-items:stretch;row-gap:0!important;padding:0 0 ${cssPx(padBottom)} 0}`);
+    rules.push(`${S}>.stage{position:static!important;inset:auto!important;display:block!important;flex:1 0 auto;width:auto;height:auto!important;min-height:0;padding:${cssPx(ledeBox[1])} ${cssPx(padRight)} 0 ${cssPx(padLeft)};margin:0;box-sizing:border-box}`);
+    rules.push(`${S} .statement{display:block;width:100%;max-width:none;margin:0}`);
+    rules.push(`${S} .statement h1{position:absolute;left:${cssPx(kb[0])};top:${cssPx(titleTop)};width:${cssPx(kb[2])};max-width:none;margin:0;font-family:var(--title-face);font-size:${px}px;display:block;line-height:1.12;font-weight:var(--title-weight);color:var(--fg);text-align:${al};letter-spacing:0${titleShift}}`);
+    rules.push(`${S} .statement .lede{position:static;display:block;width:100%;max-width:none;margin:0;color:var(--body);text-align:${al};font-size:${ledePx}px}`);
+    rules.push(`${S}>.foot{position:static!important;display:flex;flex:none;align-self:stretch;margin:0;padding:${cssPx(CLOSING_LINE_GAP)} ${cssPx(padRight)} 0 ${cssPx(padLeft)};width:auto;height:auto;box-sizing:border-box}`);
+    rules.push(`${S}>.foot .source{position:static!important;left:auto!important;top:auto!important;display:block;width:100%!important;height:${cssPx(SOURCE_H)}px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;clip-path:inset(0);font-size:var(--t1);line-height:${cssPx(SOURCE_H)};text-align:${al}}`);
   }
   // A verdict on a boxed content page: sentence in the title box, cards share the room it frees.
   if (f.kinds.content) {

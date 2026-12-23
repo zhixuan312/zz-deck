@@ -73,7 +73,6 @@ export async function printedOverlaps(pdfFile: string, htmlFile: string, slides:
     const slidePage = W / H > 1.4;
     const tc = await page.getTextContent();
     const raw: { str: string; x: number; y: number; w: number; h: number; font: string }[] = [];
-    const styles = (tc.styles ?? {}) as Record<string, { fontFamily?: string }>;
     for (const item of tc.items as any[]) {
       const str = norm(String(item.str ?? ''));
       if (!str) continue;
@@ -81,9 +80,7 @@ export async function printedOverlaps(pdfFile: string, htmlFile: string, slides:
       const w = Number(item.width ?? 0);
       const h = Number(item.height) > 0 ? Number(item.height) : Math.hypot(tr[2] ?? 0, tr[3] ?? 0);
       if (!(w > 0) || !(h > 0)) continue;
-      // A PDF names each embedded subset separately (g_d0_f15, g_d0_f17); compare the face family so the lines of one
-      // heading or paragraph are one block, whatever subset wrote each line.
-      raw.push({ str, x: Number(tr[4]), y: Number(tr[5]), w, h, font: String(styles[String(item.fontName ?? '')]?.fontFamily ?? item.fontName ?? '') });
+      raw.push({ str, x: Number(tr[4]), y: Number(tr[5]), w, h, font: String(item.fontName ?? '') });
     }
     // Fragments of one line become one box; nearby lines in the same style, column and spacing are one block.
     const lines: TextLine[] = [];
