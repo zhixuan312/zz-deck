@@ -15,7 +15,7 @@ const OUT = path.join(ROOT, 'out/look-marks');
 const COMPANIES = ['brimmel', 'eskerlune', 'hadrevin', 'lumaquill', 'tarvenby', 'wrenholt'];
 const CHART_SLIDES = ['columns', 'ranking', 'groups', 'shares', 'bridge', 'trend', 'scatter', 'heat', 'dots'];
 const MARK_SLIDES = ['timeline', 'process', 'gantt', 'coverage', 'layers', 'quadrant', 'rings'];
-const PAGE_SLIDES = ['picture-full', 'profiles', 'groups', 'trend', 'columns', 'timeline', 'rings', 'quadrant', 'colour', 'grounds'];
+const PAGE_SLIDES = ['picture-full', 'profiles', 'groups', 'trend', 'columns', 'timeline', 'rings', 'quadrant', 'before-after', 'colour', 'grounds'];
 const PHONE_SHOTS = ['brimmel', 'hadrevin'];
 const GENERAL = JSON.parse(fs.readFileSync(path.join(ROOT, 'packages/deck/assets/templates/general/look.json'), 'utf8'));
 // Our pale blues are the general look's chart slots; a share piece carrying one of them is a colour of ours.
@@ -209,6 +209,7 @@ async function prepare() {
     // The radar with the other series marked and the key lines written in the other order.
     const altSlides = path.join(OUT, id, 'radar-alt.slides.html');
     fs.writeFileSync(altSlides, `<section class="slide" data-slide-id="profiles-alt" data-chapter="Test" aria-label="Two profiles in the other order"><header class="head"><h2>Two profiles in the other order</h2></header><div class="stage"><div class="split"><div class="copy"><h3>Another order</h3><p>Two profiles.</p><p class="key key--dash"><i></i>First</p><p class="key"><i></i>Second</p></div><figure class="fig" data-fig="radar" aria-label="Scores from 1 to 5, first then second: A 5 and 2, B 4 and 4, C 5 and 1, D 2 and 5, E 2 and 4."><script type="application/json">${JSON.stringify({ max: 5, axes: ['A', 'B', 'C', 'D', 'E'], series: [{ values: [5, 4, 5, 2, 2] }, { values: [2, 4, 1, 5, 4], focus: 1 }] })}</script></figure></div></div><p class="source">Source: fictional test.</p></section>
+<section class="slide" data-slide-id="profiles-keyfirst" data-chapter="Test" aria-label="Two profiles with the marked key written first"><header class="head"><h2>Two profiles with the marked key written first</h2></header><div class="stage"><div class="split"><div class="copy"><h3>Marked key first</h3><p>Two profiles.</p><p class="key"><i></i>Second</p><p class="key key--dash"><i></i>First</p></div><figure class="fig" data-fig="radar" aria-label="Scores from 1 to 5, first then second: A 5 and 2, B 4 and 4, C 5 and 1, D 2 and 5, E 2 and 4."><script type="application/json">${JSON.stringify({ max: 5, axes: ['A', 'B', 'C', 'D', 'E'], series: [{ values: [5, 4, 5, 2, 2] }, { values: [2, 4, 1, 5, 4], focus: 1 }] })}</script></figure></div></div><p class="source">Source: fictional test.</p></section>
 `);
     const radarAlt = path.join(OUT, id, 'radar-alt.html');
     must(['deck', 'build', altSlides, '--lang', 'en-US', '--template', template, '--out', radarAlt]);
@@ -336,6 +337,14 @@ async function measure(page, file) {
       }
     }
     const slideGround = (() => { const s = find('columns') || slides.find((x) => x.dataset.zzKind === 'content'); return s ? getComputedStyle(s).backgroundColor : null; })();
+    const tableHead = (() => {
+      for (const s of slides) {
+        const th = s.querySelector('.table thead th'); if (!th) continue;
+        const cs = getComputedStyle(th);
+        return { slide: s.dataset.slideId || '', borderColor: cs.borderBottomColor, borderWidth: parseFloat(cs.borderBottomWidth) || 0, ink: getComputedStyle(s).color, ground: effBg(th) };
+      }
+      return null;
+    })();
     const layers = (() => {
       const s = find('layers'); if (!s) return null;
       const on = s.querySelector('.layer.on');
@@ -367,6 +376,7 @@ async function measure(page, file) {
         ground: getComputedStyle(s).backgroundColor,
         chips: on ? [...on.querySelectorAll('.chips span')].map((e) => ({ bg: getComputedStyle(e).backgroundColor, color: getComputedStyle(e).color, box: rectOf(e) })) : [],
         cellBox: rectOf(on), quadBox: rectOf(q), stageBox: rectOf(stage),
+        cross: getComputedStyle(q, '::before').backgroundImage, ink: getComputedStyle(q).color, crossGround: effBg(q),
       };
     })();
     const rings = (() => {
@@ -431,7 +441,7 @@ async function measure(page, file) {
       return { colour: read(find('colour')), grounds: read(find('grounds')) };
     })();
     return {
-      figs, timeline, tags, slideGround, layers, stepLine, dotsNo, quad, rings, beforeAfter, picFull, profiles, kit,
+      figs, timeline, tags, slideGround, tableHead, layers, stepLine, dotsNo, quad, rings, beforeAfter, picFull, profiles, kit,
       css: { mark: cssVar('--fig-mark'), other: cssVar('--fig-other'), ground: cssVar('--fig-ground'), series: [1, 2, 3, 4].map((i) => cssVar('--fig-series-' + i)), heat: [0, 1, 2, 3, 4, 5].map((i) => cssVar('--fig-heat-' + i)), share: [1, 2, 3, 4].map((i) => cssVar('--fig-share-' + i)) },
     };
   });
@@ -464,11 +474,15 @@ async function measureAlt(page, file) {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(80);
   return page.evaluate(() => {
-    const s = document.querySelector('.slide'); const svg = s?.querySelector('.fig[data-fig="radar"] svg');
-    if (!svg) return { hasSvg: false };
-    const lines = [...svg.querySelectorAll('polygon.area,polygon.ln')].map((p) => { const cs = getComputedStyle(p); return { cls: p.getAttribute('class') || '', fill: cs.fill, stroke: cs.stroke, dash: cs.strokeDasharray }; });
-    const keys = [...s.querySelectorAll('.key')].map((k) => { const i = k.querySelector('i'), cs = getComputedStyle(i); return { cls: k.getAttribute('class') || '', text: k.textContent.trim(), color: cs.borderTopColor, style: cs.borderTopStyle }; });
-    return { hasSvg: true, lines, keys, ground: getComputedStyle(s).backgroundColor };
+    const read = (sid) => {
+      const s = [...document.querySelectorAll('.slide')].find((x) => x.dataset.slideId === sid);
+      const svg = s?.querySelector('.fig[data-fig="radar"] svg');
+      if (!svg) return { hasSvg: false };
+      const lines = [...svg.querySelectorAll('polygon.area,polygon.ln')].map((p) => { const cs = getComputedStyle(p); return { cls: p.getAttribute('class') || '', fill: cs.fill, stroke: cs.stroke, dash: cs.strokeDasharray }; });
+      const keys = [...s.querySelectorAll('.key')].map((k) => { const i = k.querySelector('i'), cs = getComputedStyle(i); return { cls: k.getAttribute('class') || '', text: k.textContent.trim(), color: cs.borderTopColor, style: cs.borderTopStyle }; });
+      return { hasSvg: true, lines, keys, ground: getComputedStyle(s).backgroundColor };
+    };
+    return { ...read('profiles-alt'), keyfirst: read('profiles-keyfirst') };
   });
 }
 
@@ -733,6 +747,18 @@ function evaluateLook(id, info, m, facts) {
     }
     ok(chipBad.length === 0, `${id}: the small tags inside the marked quadrant stand 1.5:1 from it and their words hold 4.5:1`, chipBad.slice(0, 3).join(' | '));
   }
+  if (quad) {
+    const ink = hexOf(quad.ink);
+    const crossCols = [...String(quad.cross || '').matchAll(/rgba?\([^)]*\)/g)].map((m) => hexOf(m[0])).filter(Boolean);
+    const uniq = [...new Set(crossCols)];
+    ok(uniq.length > 0 && uniq.length === 1 && uniq[0] === ink, `${id}: the quadrant's cross takes the ink of the ground it stands on`, `${uniq.join(',') || 'none'} want ${ink}`);
+    const cg = hexOf(quad.crossGround) ?? ground;
+    ok(uniq.length > 0 && contrast(uniq[0], cg) + 1e-9 >= 3, `${id}: the quadrant's cross stands out from its ground`, uniq[0] ? `${uniq[0]} on ${cg} ${contrast(uniq[0], cg).toFixed(2)}:1` : 'none');
+  }
+  if (m.tableHead) {
+    const th = m.tableHead, ink = hexOf(th.ink), bc = hexOf(th.borderColor);
+    if (th.borderWidth >= 2) ok(bc === ink, `${id}: the rule under a table-like head takes the body ink of its ground`, `${th.slide}: ${th.borderColor} ${th.borderWidth}px want ${ink}`);
+  }
   const rings = m.rings;
   ok(Boolean(rings && rings.hasOn), `${id}: the rings slide has a marked ring`);
   if (rings && rings.hasOn) {
@@ -809,12 +835,13 @@ function evaluateLook(id, info, m, facts) {
     if (!pr || !pr.hasSvg) return;
     const g = hexOf(pr.ground) ?? ground;
     const series = facts.palette;
+    const wantFor = (idx, marked) => info.look.material.theme ? series[idx - 1] : (marked ? facts.figureMark : (cssHex(info.look, 'mid') ?? facts.figureMark));
     // order: [key position, series number (1-based), marked?]
     const badKey = [];
     for (const [pos, idx, marked] of order) {
       const line = pr.lines.find((l) => l.cls.split(/\s+/).includes('s' + idx) && (marked ? /\barea\b/.test(l.cls) : /\bln\b/.test(l.cls)));
       const key = pr.keys[pos];
-      const want = series[idx - 1];
+      const want = wantFor(idx, marked);
       if (!line || !key) { badKey.push(`key ${pos + 1}: line ${idx} ${marked ? 'marked' : 'other'} missing`); continue; }
       const lc = hexOf(marked ? line.stroke : line.stroke), kc = hexOf(key.color);
       if (!want || lc !== want || kc !== want) badKey.push(`key ${pos + 1} (${key.text}): ${kc} line ${lc} want ${want}`);
@@ -827,7 +854,7 @@ function evaluateLook(id, info, m, facts) {
     }
     ok(badKey.length === 0, `${id}: ${label} key lines keep the colour and stroke of the lines they name`, badKey.slice(0, 4).join(' | '));
     for (const [pos, idx, marked] of order) {
-      const want = series[idx - 1];
+      const want = wantFor(idx, marked);
       if (!want) continue;
       const line = pr.lines.find((l) => l.cls.split(/\s+/).includes('s' + idx) && (marked ? /\barea\b/.test(l.cls) : /\bln\b/.test(l.cls)));
       if (!line) continue;
@@ -845,6 +872,7 @@ function evaluateLook(id, info, m, facts) {
   };
   radarCheck(m.profiles, [[0, 1, true], [1, 2, false]], 'the radar');
   radarCheck(m.alt, [[0, 1, false], [1, 2, true]], 'the radar with the other series marked', true);
+  radarCheck(m.alt?.keyfirst, [[0, 2, true], [1, 1, false]], 'the radar with its marked key written first', true);
 
   // 9. A number beside a mark takes that mark's colour when it holds 4.5:1 on its ground, otherwise the ink.
   {
@@ -999,6 +1027,36 @@ function evaluateLook(id, info, m, facts) {
   ok(kitLineBad.length === 0, `${id}: a swatch that cannot be seen against the slide gets the look's thin line`, kitLineBad.slice(0, 4).join(' | '));
 }
 
+async function measurePhoneRadar(page, sid) {
+  return page.evaluate((sid) => {
+    const s = [...document.querySelectorAll('.slide')].find((x) => x.dataset.slideId === sid);
+    if (!s) return null;
+    const f = s.querySelector('.fig[data-fig="radar"]'), svg = f?.querySelector('svg');
+    const bars = svg ? [...svg.querySelectorAll('path')].map((p) => ({ cls: p.getAttribute('class') || '', fill: getComputedStyle(p).fill })) : [];
+    const keys = [...s.querySelectorAll('.key')].map((k) => { const i = k.querySelector('i'), cs = getComputedStyle(i); return { cls: k.getAttribute('class') || '', text: k.textContent.trim(), color: cs.borderTopColor, style: cs.borderTopStyle }; });
+    return { hasSvg: Boolean(svg), bars, keys, ground: getComputedStyle(s).backgroundColor };
+  }, sid);
+}
+
+function evaluatePhoneAlt(id, info, facts, pr) {
+  ok(Boolean(pr && pr.hasSvg), `${id}: the phone column draws the radar with its marked key written first as grouped bars`);
+  if (!pr || !pr.hasSvg) return;
+  const series = facts.palette, bad = [];
+  const wantFor = (idx, marked) => info.look.material.theme ? series[idx - 1] : (marked ? facts.figureMark : (cssHex(info.look, 'mid') ?? facts.figureMark));
+  for (const [pos, idx, marked] of [[0, 2, true], [1, 1, false]]) {
+    const bar = pr.bars.find((b) => b.cls.split(/\s+/).includes('s' + idx));
+    const key = pr.keys[pos], want = wantFor(idx, marked);
+    if (!bar || !key) { bad.push(`series ${idx}: bar or key missing`); continue; }
+    if (hexOf(bar.fill) !== want || hexOf(key.color) !== want) bad.push(`series ${idx}: bar ${hexOf(bar.fill)} key ${hexOf(key.color)} want ${want}`);
+    if (key.style !== 'solid') bad.push(`series ${idx}: key stroke ${key.style}`);
+    if (marked) {
+      const g = hexOf(pr.ground) ?? facts.ground, raw = want ? contrast(want, g) : 0;
+      if (raw + 1e-9 >= 3 && contrast(hexOf(bar.fill), g) + 1e-9 < 3) bad.push(`marked bar contrast ${contrast(hexOf(bar.fill), g).toFixed(2)}`);
+    }
+  }
+  ok(bad.length === 0, `${id}: in the phone column each radar key line with the marked key written first matches the grouped bar it names`, bad.slice(0, 4).join(' | '));
+}
+
 async function measurePhone(page) {
   return page.evaluate(() => {
     const slides = [...document.querySelectorAll('.slide')];
@@ -1043,10 +1101,11 @@ function evaluatePhone(id, info, facts, m) {
     if (pr.hasSvg) {
       const series = facts.palette;
       const bad = [];
+      const wantFor = (idx, marked) => info.look.material.theme ? series[idx - 1] : (marked ? facts.figureMark : (cssHex(info.look, 'mid') ?? facts.figureMark));
       for (const [pos, idx, marked] of [[0, 1, true], [1, 2, false]]) {
         const bar = pr.bars.find((b) => b.cls.split(/\s+/).includes('s' + idx));
         const key = pr.keys[pos];
-        const want = series[idx - 1];
+        const want = wantFor(idx, marked);
         if (!bar || !key) { bad.push(`series ${idx}: bar or key missing`); continue; }
         if (hexOf(bar.fill) !== want || hexOf(key.color) !== want) bad.push(`series ${idx}: bar ${hexOf(bar.fill)} key ${hexOf(key.color)} want ${want}`);
         if (key.style !== 'solid') bad.push(`series ${idx}: key stroke ${key.style}`);
@@ -1193,6 +1252,16 @@ try {
       await phone.locator('.slide[data-slide-id="profiles"]').screenshot({ path: path.join(shotsDir, `${id}-phone-profiles.png`) }).catch(() => {});
     }
     await phone.close();
+    const phoneAlt = await phoneCtx.newPage();
+    await phoneAlt.goto('file://' + path.resolve(info.radarAlt) + '?shot=1');
+    await phoneAlt.evaluate(() => window.deck?.ready);
+    await phoneAlt.evaluate(() => document.fonts.ready);
+    await phoneAlt.evaluate(() => window.deck?.setMode('reading'));
+    await phoneAlt.waitForFunction(() => document.documentElement.classList.contains('reading')).catch(() => {});
+    await phoneAlt.waitForTimeout(500);
+    const pma = await measurePhoneRadar(phoneAlt, 'profiles-keyfirst');
+    evaluatePhoneAlt(id, info, facts, pma);
+    await phoneAlt.close();
   }
   await phoneCtx.close();
 } finally {

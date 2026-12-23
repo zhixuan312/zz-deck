@@ -459,6 +459,15 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
       // The look's series colours in order, for the radar's lines, its key and the bars it becomes on a phone.
       const seriesVars = palette.map((name, i) => `--fig-series-${i + 1}:${name in m.colors ? color(name) : 'transparent'}`).join(';');
       rules.push(`:root{${seriesVars}}`);
+      if (!m.theme) {
+        // A look read from a PDF has no theme: its radar takes its marked figure colour and the other colour its trend figure uses.
+        rules.push(':root{--fig-radar-focus:var(--fig-mark);--fig-radar-other:var(--fig-other)}');
+        const radarSel = (cls: string) => [1, 2, 3, 4].map((i) => `html.tpl-frame .fig[data-fig="radar"] ${cls}.s${i}`).join(',');
+        rules.push(`${radarSel(':is(.mid,.pale)')}{fill:var(--fig-radar-other)}`);
+        rules.push(`${radarSel('.deep')}{fill:var(--fig-radar-focus)}`);
+        rules.push(`${radarSel('.ln')}{stroke:var(--fig-radar-other)}`);
+        rules.push(`${radarSel('.area')}{fill:var(--fig-radar-focus);stroke:var(--fig-radar-focus)}`);
+      }
       // Single-series columns and bars: the chosen bar takes the mark, the others their first series or its lighter mix.
       rules.push(`.fig[data-fig="columns"] .deep.s1,.fig[data-fig="bars"] .deep.s1{fill:var(--fig-mark)}`);
       rules.push(`.fig[data-fig="columns"]:has(.deep.s1) .mid.s1,.fig[data-fig="bars"]:has(.deep.s1) .mid.s1{fill:var(--fig-other)}`);

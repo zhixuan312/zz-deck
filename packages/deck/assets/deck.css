@@ -20,7 +20,7 @@ b,strong{font-weight:600}h1,h2,h3{font-weight:var(--title-weight)}
 #stage{position:fixed;left:50%;top:50%;width:1440px;height:810px;overflow:hidden;background:var(--white);box-shadow:0 1px 3px var(--shadow-slide-1),0 8px 28px var(--shadow-slide-2)}
 .slide{--bg:var(--white);--fg:var(--title-color);--sub:var(--label-color);--rule:var(--hair);--em:var(--emphasis);
   position:absolute;inset:0;width:1440px;height:810px;display:grid;grid-template-rows:auto minmax(0,1fr) 24px;row-gap:38px;
-  padding:54px 80px 34px;background:var(--bg);color:var(--fg);font-size:var(--t2);line-height:1.42;
+  padding:54px 80px 34px;background:var(--bg);color:var(--body,var(--fg));font-size:var(--t2);line-height:1.42;
   visibility:hidden;opacity:0;transition:opacity 0s var(--view-time),visibility 0s var(--view-time);overflow:hidden;isolation:isolate}
 .slide.active{visibility:visible;opacity:1;z-index:2;transition:opacity var(--view-time) var(--ease)}
 .slide[data-ground=paper]{--bg:var(--paper)}
@@ -146,7 +146,7 @@ p{text-wrap:pretty}
 .table:has(tfoot){--end:80px}
 .table:is([data-rows="1"],[data-rows="2"],[data-rows="3"]) tbody th{font-size:var(--t3)}
 .table :is(th,td){padding:0 24px;text-align:left;vertical-align:middle;border-bottom:1.5px solid var(--rule)}
-.table thead th{font-size:var(--t1);font-weight:500;color:var(--sub);height:56px;border-bottom:2px solid var(--fg)}
+.table thead th{font-size:var(--t1);font-weight:500;color:var(--sub);height:56px;border-bottom:2px solid var(--body,var(--fg))}
 .table tbody th{font-weight:600}
 .table :is(th,td):first-child{padding-left:0}
 .table .n{text-align:right;font-variant-numeric:tabular-nums}
@@ -163,7 +163,7 @@ html.tpl-frame .slide .stage .table .tag--on,html.tpl-frame .slide .stage .table
 
 /* 7. Matrices, layers and rings. A two by two is drawn by its two axes: four open corners, and a tile only on the one to act on. */
 .quad{display:grid;grid-template:repeat(2,minmax(0,1fr)) auto/auto repeat(2,minmax(0,1fr));min-height:0}
-.quad::before{content:"";grid-area:1/2/3/4;background:linear-gradient(var(--fg),var(--fg)) center/2px 100% no-repeat,linear-gradient(var(--fg),var(--fg)) center/100% 2px no-repeat}
+.quad::before{content:"";grid-area:1/2/3/4;background:linear-gradient(var(--body,var(--fg)),var(--body,var(--fg))) center/2px 100% no-repeat,linear-gradient(var(--body,var(--fg)),var(--body,var(--fg))) center/100% 2px no-repeat}
 .quad>.cell{margin:12px;border-radius:var(--r2);padding:22px 28px;display:grid;align-content:space-between;gap:8px;corner-shape:squircle;min-height:0}
 .quad>.cell:nth-child(2){grid-area:1/2}.quad>.cell:nth-child(3){grid-area:1/3}.quad>.cell:nth-child(4){grid-area:2/2}.quad>.cell:nth-child(5){grid-area:2/3}
 .quad>.cell.on{background:var(--key-ground);color:var(--key-ink);--sub:var(--key-ink)}
