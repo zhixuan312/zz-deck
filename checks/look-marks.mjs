@@ -191,6 +191,14 @@ function unmarkedSlidesHtml() {
   ]].map(([id, inner]) => `<section class="slide" data-slide-id="${id}" data-chapter="Test" aria-label="${id}">${inner}</section>`).join('\n') + '\n';
 }
 
+function findingSlidesHtml() {
+  return `<section class="slide" data-slide-id="finding" data-chapter="Test" aria-label="A finding">
+<header class="head"><h2>A finding</h2></header>
+<div class="stage"><div class="finding"><div class="copy"><p class="label">A label</p><p class="figure-no">+12</p><h3>A heading</h3><p>A sentence under the figure.</p></div><figure class="fig" data-fig="columns" aria-label="Four values: A 1, B 2, C 3 and D 4."><script type="application/json">{"items":[["A",1],["B",2],["C",3],["D",4]]}</script></figure></div></div>
+<p class="source">Source: fictional test.</p></section>
+`;
+}
+
 function tablesSlidesHtml() {
   return `<section class="slide" data-slide-id="tables" data-chapter="Test" aria-label="Marked cells on a striped row and a plain row"><header class="head"><h2>Marked cells on a striped row and a plain row</h2></header><div class="stage"><table class="table"><thead><tr><th>Stage</th><th class="n">Count</th><th class="n">Status</th></tr></thead><tbody><tr><th>Row one</th><td class="n">12</td><td class="n on">Marked one</td></tr><tr><th>Row two</th><td class="n">18</td><td class="n on">Marked two</td></tr><tr><th>Row three</th><td class="n">24</td><td class="n">Plain</td></tr><tr><th>Row four</th><td class="n">30</td><td class="n">Plain</td></tr></tbody></table></div><p class="source">Source: fictional test.</p></section>
 `;
@@ -261,7 +269,11 @@ async function prepare() {
   fs.writeFileSync(oursSlides, unmarkedSlidesHtml());
   const oursDeck = path.join(oursDir, 'unmarked.html');
   must(['deck', 'build', oursSlides, '--lang', 'en-US', '--out', oursDeck]);
-  looks.ours = { dir: oursDir, look: GENERAL, unmarkedDeck: oursDeck, ours: true };
+  const oursFindingSlides = path.join(oursDir, 'finding.slides.html');
+  fs.writeFileSync(oursFindingSlides, findingSlidesHtml());
+  const oursFindingDeck = path.join(oursDir, 'finding.html');
+  must(['deck', 'build', oursFindingSlides, '--lang', 'en-US', '--out', oursFindingDeck]);
+  looks.ours = { dir: oursDir, look: GENERAL, unmarkedDeck: oursDeck, findingDeck: oursFindingDeck, ours: true };
   return looks;
 }
 
@@ -1424,6 +1436,58 @@ function evaluateTables(id, info, facts, desktop, phone) {
   }
 }
 
+function readFindingDom() {
+  const slides = [...document.querySelectorAll('.slide')];
+  const s = slides.find((x) => x.querySelector('.finding .copy'));
+  if (!s) return null;
+  const copy = s.querySelector('.finding .copy');
+  const stage = s.querySelector('.stage');
+  if (!copy || !stage) return null;
+  const cs = getComputedStyle(copy);
+  const first = copy.firstElementChild;
+  const cr = copy.getBoundingClientRect();
+  const sr = stage.getBoundingClientRect();
+  const fr = first ? first.getBoundingClientRect() : cr;
+  return {
+    slideId: s.dataset.slideId || null,
+    borderTop: parseFloat(cs.borderTopWidth) || 0,
+    paddingTop: parseFloat(cs.paddingTop) || 0,
+    firstTop: fr.top,
+    stageTop: sr.top,
+    firstText: first ? first.textContent.trim().slice(0, 40) : '',
+  };
+}
+
+async function measureFinding(page, file) {
+  await page.goto('file://' + path.resolve(file) + '?shot=1');
+  await page.evaluate(() => window.deck?.ready);
+  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(() => {
+    const list = window.deck?.slides || [];
+    const s = list.find((x) => x.querySelector('.finding .copy'));
+    if (s) window.deck.show(list.indexOf(s), false);
+  });
+  await page.waitForTimeout(120);
+  return page.evaluate(readFindingDom);
+}
+
+function evaluateFinding(id, data, ours = false) {
+  if (!data) {
+    ok(false, `${id}: the finding slide draws its copy`, 'slide or copy missing');
+    return;
+  }
+  if (ours) {
+    ok(data.borderTop === 5, 'ours: the finding copy keeps its 5 px top rule', `top border ${data.borderTop}px`);
+    return;
+  }
+  const offset = data.firstTop - data.stageTop;
+  const noRule = data.borderTop === 0 && data.paddingTop === 0;
+  const atTop = offset >= -1 && offset <= 2;
+  ok(noRule && atTop,
+    `${id}: in a learned look the finding copy draws no top rule and its first line starts at the top of the body box`,
+    JSON.stringify({ borderTop: data.borderTop, paddingTop: data.paddingTop, offset: Math.round(offset * 100) / 100 }));
+}
+
 async function captureSlides(page, sample, shotsDir, id, slides, tag) {
   await page.goto('file://' + path.resolve(sample) + '?shot=1');
   await page.evaluate(() => window.deck?.ready);
@@ -1529,6 +1593,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 810 } });
   const sheetPage = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
   const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  const findingImages = [];
   for (const id of COMPANIES) {
     const info = looks[id];
     const facts = lookFacts(info.look);
@@ -1536,6 +1601,10 @@ try {
     const nomark = await measureNomark(page, info.nomarkDeck);
     const alt = await measureAlt(page, info.radarAlt);
     evaluateLook(id, info, { ...measured, nomark, alt }, facts);
+    const finding = await measureFinding(page, info.sample);
+    evaluateFinding(id, finding);
+    const findingShots = await captureSlides(page, info.sample, shotsDir, id, ['finding'], 'finding');
+    if (findingShots[0]) findingImages.push({ sid: id, file: findingShots[0].file });
     const chartShots = await captureSlides(page, info.sample, shotsDir, id, CHART_SLIDES, 'charts');
     await makeSheet(sheetPage, chartShots, path.join(shotsDir, `${id}-charts.png`), `${id} charts`);
     const markShots = await captureSlides(page, info.sample, shotsDir, id, MARK_SLIDES, 'marks');
@@ -1606,10 +1675,15 @@ try {
     }
     await phoneUn.close();
   }
+  if (findingImages.length) {
+    await makeSheet(sheetPage, findingImages, path.join(shotsDir, 'finding.png'), 'finding');
+  }
   {
     // Our own look: the same unmarked radar and grouped, on the slide and on the phone.
     const info = looks.ours;
     const facts = lookFacts(info.look);
+    const oursFinding = await measureFinding(page, info.findingDeck);
+    evaluateFinding('ours', oursFinding, true);
     const desktop = await measureUnmarked(page, info.unmarkedDeck);
     const phoneUn = await phoneCtx.newPage();
     const phone = await measureUnmarkedPhone(phoneUn, info.unmarkedDeck);

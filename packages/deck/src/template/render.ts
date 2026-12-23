@@ -858,11 +858,15 @@ function tableMarkCss(m: MaterialJson, f: FrameJson): string {
   return `html.tpl-frame .slide .stage .table tbody .on,html.tpl-frame .slide .stage .table thead .on{background:${bg};color:${fg}${weight}}`;
 }
 
+// In a learned look the body starts close under the title: a finding's copy draws no top rule and no padding for it,
+// so its first line starts at the top of the figure's area on the slide, in print and in the phone's column.
+const FINDING_COPY_CSS = 'html.tpl-frame .slide .stage .finding .copy{border-top:0;padding-top:0}';
+
 export function renderCss(rt: ResolvedTemplate): string {
   const base = variables(rt.material, rt.frame, rt);
   if (!rt.source.learnedFrom) return base;
   const mark = tableMarkCss(rt.material, rt.frame);
-  return [base, learnedCss(rt), mark].filter(Boolean).join('\n');
+  return [base, learnedCss(rt), mark, FINDING_COPY_CSS].filter(Boolean).join('\n');
 }
 
 export function kindOfSlide(openTag: string, inner: string, learned = false, index = 0, total = 0): KindName {

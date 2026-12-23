@@ -170,23 +170,18 @@ function sampleLook(companyDir, id) {
   throw new Error(`no PowerPoint, Word or PDF template found for ${id}`);
 }
 
-function repeatableLogo(project) {
-  const r = cli(project, ['template', 'read', '--help']);
-  const text = `${r.stdout || ''}${r.stderr || ''}`;
-  return /--logo\s+<[^>]*>\]?\.\.\./.test(text) || /--logo\b[^\n]*--logo\b/.test(text);
-}
-
-// Lumaquill's light and dark logo files, as a person would give them; pass both when --logo may be given twice.
+// Lumaquill's light and dark logo files, as a person would give them; both are always passed, and a missing file stops the run.
 function logoFiles(companyDir, id) {
   if (id !== 'lumaquill') return [];
-  const pick = (base) => ['svg', 'png'].map((ext) => path.join(companyDir, `${base}.${ext}`)).find((f) => fs.existsSync(f));
-  return [pick('logo'), pick('logo-light')].filter(Boolean);
+  const pick = (base) => {
+    const found = ['svg', 'png'].map((ext) => path.join(companyDir, `${base}.${ext}`)).find((f) => fs.existsSync(f));
+    if (!found) throw new Error(`${id}: missing logo file ${base}.svg or ${base}.png`);
+    return found;
+  };
+  return [pick('logo'), pick('logo-light')];
 }
-function logoArgs(project, companyDir, id) {
-  const logos = logoFiles(companyDir, id);
-  if (!logos.length) return [];
-  const use = repeatableLogo(project) ? logos : [logos[0]];
-  return use.flatMap((file) => ['--logo', file]);
+function logoArgs(companyDir, id) {
+  return logoFiles(companyDir, id).flatMap((file) => ['--logo', file]);
 }
 
 function prepareLook(project, id) {
@@ -196,7 +191,8 @@ function prepareLook(project, id) {
   const look = path.join(project, 'template');
   const args = ['template', 'read', path.join(companyDir, sample.file), '--out', look];
   if (sample.kind !== 'pdf' && fs.existsSync(pages)) args.push('--pages', pages);
-  args.push(...logoArgs(project, companyDir, id));
+  args.push(...logoArgs(companyDir, id));
+  if (id === 'lumaquill') args.push('--slides', '6');
   if (sample.kind !== 'pdf') args.push(...fontArgsFor(companyDir, path.join(companyDir, sample.file), sample.kind));
   mustCli(project, args);
   if (sample.kind === 'pdf') attachCompanyFonts(look, companyDir);
