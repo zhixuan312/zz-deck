@@ -3,7 +3,7 @@ name: zz-deck
 description: Create or revise a standalone offline HTML presentation for any product, company or topic, with the full document behind it in the same file. Use for product demos, launches, proposals, reviews, spec walkthroughs, pitches and talks, with a look set by a template folder, speaker notes, reader remarks, a separate audience copy and print-to-PDF support.
 ---
 
-# ZZ Deck
+# zz-deck
 
 Version {{VERSION}}. Run Node 22.18 or newer with `npx zz-deck`. Keep each talk in a new work folder, and set `W` to that folder's path, such as `W=~/decks/east-depot`: every command below names your files through `$W`. The package needs no repository, network or external modules. Read layouts and examples through the commands, to avoid loading the embedded fonts. The commands read `deck-chassis.html`, `deck-guidebook.html`, `templates/` and `examples/` themselves: do not open them as text. `agents/` holds another host's settings.
 
@@ -122,6 +122,7 @@ A layout has slots, and some slots need a fact: the option you recommend, an own
 The look of a deck comes from a template folder: its colours, faces, corners, forms and the positions of its frame. There is no free CSS in a template, and the engine carries no look of its own. Run `npx zz-deck template check <folder>` to check a template and `npx zz-deck template seal <folder>` to write its fingerprints, frame hash, seal and sample deck.
 
 - **Our look.** Omit `--template`, and leave the brief's Template line empty. It uses Azurite, with no product mark. Use the `cover` layout, or `cover-picture` when a real picture shows the subject.
+- **A pigment look.** The package ships nine material-only pigment looks as template folders: `cinnabar`, `malachite`, `viridian`, `verdigris`, `green-earth`, `indigo`, `cobalt-violet`, `tyrian-purple` and `ink`. Pass the folder as `--template <folder>`, and write the same folder in the brief's Template line. The package names no family app and carries no family app mark.
 - **A company or product.** Pass its template folder as `--template <folder>`, and write the same folder in the brief's Template line. Never invent a logo or a look for an existing product. When the material has only a brand profile, ask for a template learned from it; never write one yourself in free CSS.
 - **An example template.** The product example includes a material-only template folder, `template/`, converted from a brand profile. Copy it only to see the folder's shape.
 
@@ -157,7 +158,7 @@ Then make the `chosen` items and write the house lines yourself:
 - Run `npx zz-deck template proof $W/look --lang en-US --out $W/proof-en.html` (and `zh-CN`) and look at every page: their page beside ours for cover, section, content and dark, the document page, the phone page, the source of every item and every note. Fix the `chosen` items and house lines where the proof is not good-looking, professional, recognisably theirs and better than theirs.
 - Run `npx zz-deck template seal $W/look --by <name> --at <time>` last. Without pictures in `theirs/` it refuses.
 
-Keep a single `<p class="eyebrow" data-sign></p>` or `<div data-sign></div>` where the template's logo should stand, and check logo legibility and brand requirements by eye. The look's own house lines in its `look.json` say how that company lays out a deck.
+The template places its own logo in its frame slot; check logo legibility and brand requirements by eye. The look's own house lines in its `look.json` say how that company lays out a deck.
 
 ## 5. Build
 

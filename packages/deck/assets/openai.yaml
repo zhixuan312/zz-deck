@@ -1,5 +1,5 @@
 interface:
-  display_name: "ZZ Deck"
+  display_name: "zz-deck"
   short_description: "Offline presentations for any product or brand"
   default_prompt: "Use $zz-deck to turn my material into a clear HTML presentation for this audience, using the product’s identity if supplied."
 policy:

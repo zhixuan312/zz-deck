@@ -63,7 +63,7 @@ for d in "$S"/packages/deck/assets/templates/*; do
   out="$(zz-deck template check "$d" 2>&1)"; rc=$?; keep "$out"
   if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check'; then echo "ok    $(basename "$d") passes template check"; else echo "FAIL  $(basename "$d") template check: exit $rc, $(printf '%s' "$out" | head -1)"; bad=$((bad+1)); fi
 done
-# Every family preset's accent and deep/mid/pale colours must equal its family.json entry, so no preset can drift from the family.
+# Every pigment look's accent and deep/mid/pale colours must equal its family.json entry, and general stays on Azurite.
 family_bad="$(node -e '
 const fs = require("fs"), path = require("path");
 const root = process.argv[1];
@@ -82,21 +82,24 @@ const pairs = [
 ];
 const get = (o, p) => p.split(".").reduce((v, k) => v && v[k], o);
 const bad = [];
-for (const name of Object.keys(family)) {
+for (const name of fs.readdirSync(templates)) {
+  const key = name === "general" ? "azurite" : name;
   const file = path.join(templates, name, "look.json");
   if (!fs.existsSync(file)) { bad.push("templates/" + name + " has no look.json"); continue; }
+  if (!(key in family)) { bad.push("templates/" + name + " has no family.json entry"); continue; }
   const look = JSON.parse(fs.readFileSync(file, "utf8"));
   for (const [p, k] of pairs) {
-    const value = get(look, p)?.value, want = family[name][k];
-    if (typeof want !== "string" || String(value).toLowerCase() !== want.toLowerCase()) bad.push(name + " " + p + " " + value + " != family." + name + "." + k + " " + want);
+    const value = get(look, p)?.value, want = family[key][k];
+    if (typeof want !== "string" || String(value).toLowerCase() !== want.toLowerCase()) bad.push(name + " " + p + " " + value + " != family." + key + "." + k + " " + want);
   }
 }
-for (const name of fs.readdirSync(templates)) {
-  if (!(name in family)) bad.push("templates/" + name + " has no family.json entry");
+for (const name of Object.keys(family)) {
+  if (name === "azurite") continue;
+  if (!fs.existsSync(path.join(templates, name, "look.json"))) bad.push("family." + name + " has no template folder");
 }
 console.log(bad.join("; "));
 ' "$S")"
-if [ -z "$family_bad" ]; then echo "ok    every family preset's accent and deep/mid/pale colours equal its family.json entry"; else echo "FAIL  a family preset's colours drift from family.json: $(printf '%s' "$family_bad" | cut -c1-300)"; bad=$((bad+1)); fi
+if [ -z "$family_bad" ]; then echo "ok    every pigment look's accent and deep/mid/pale colours equal its family.json entry"; else echo "FAIL  a pigment look's colours drift from family.json: $(printf '%s' "$family_bad" | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(zz-deck template check "$V/product.en-US/template" 2>&1)"; keep "$out"
 want "the product example template passes template check" "$out" "passes check"
 # The refusal rules, each with its sample template.
@@ -483,8 +486,8 @@ out="$(zz-deck template proof "$V/product.en-US/template" --lang en-US --out "$V
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'proof for tessimer' && [ -s "$V/proof-en.html" ] && grep -q 'No picture of their pages is in theirs/' "$V/proof-en.html"; then echo "ok    template proof writes an en-US proof and names missing page pictures as a note"; else echo "FAIL  template proof en: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(zz-deck template proof "$V/product.en-US/template" --lang zh-CN --out "$V/proof-zh.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && [ -s "$V/proof-zh.html" ] && grep -q 'theirs/ 里没有他们页面的图片' "$V/proof-zh.html"; then echo "ok    template proof writes a zh-CN proof and names missing page pictures as a note"; else echo "FAIL  template proof zh: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
-fam_accent="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).family.general.pigment' "$S/packages/deck/assets/family.json")"
-if grep -q -- "--accent:${fam_accent}" "$V/proof-en.html"; then echo "ok    template proof accent reads family.general ($fam_accent)"; else echo "FAIL  template proof accent: wanted --accent:${fam_accent}"; bad=$((bad+1)); fi
+fam_accent="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).family.azurite.pigment' "$S/packages/deck/assets/family.json")"
+if grep -q -- "--accent:${fam_accent}" "$V/proof-en.html"; then echo "ok    template proof accent reads family.azurite ($fam_accent)"; else echo "FAIL  template proof accent: wanted --accent:${fam_accent}"; bad=$((bad+1)); fi
 # layouts --template leaves out a layout that does not fit.
 out="$(zz-deck layouts --template "$T/frame-body" 2>&1)"; keep "$out"
 want "layouts --template names a left-out layout" "$out" "Left out for this look:"
@@ -540,7 +543,7 @@ if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'unknown command'; then echo 
 # --brand and --product are gone.
 out="$(zz-deck deck build "$V/talk.en-US/slides.html" --brand "$V/brand.json" --out "$V/brand.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'unrecognized arguments: --brand'; then echo "ok    --brand is refused"; else echo "FAIL  --brand: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
-out="$(zz-deck deck build "$V/talk.en-US/slides.html" --product wish --out "$V/product.html" 2>&1)"; rc=$?; keep "$out"
+out="$(zz-deck deck build "$V/talk.en-US/slides.html" --product green-earth --out "$V/product.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'unrecognized arguments: --product'; then echo "ok    --product is refused"; else echo "FAIL  --product: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(zz-deck template 2>&1)"; rc=$?
 if [ "$rc" -ne 0 ] && [ "$(printf '%s\n' "$out" | grep -c .)" -eq 1 ] && printf '%s' "$out" | grep -q 'later version'; then echo "ok    template says it comes in a later version and exits non-zero"; else echo "FAIL  template: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi

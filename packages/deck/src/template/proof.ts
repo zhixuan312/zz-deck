@@ -150,10 +150,10 @@ export function writeProof(folder: string, lang: 'zh-CN' | 'en-US', outFile: str
     const notes = noPages ? [t.missingNote, ...report.notes] : report.notes;
     const noteHtml = notes.length ? `<ul>${notes.map((n) => `<li>${htmlEsc(n)}</li>`).join('')}</ul>` : `<p>${htmlEsc(t.none)}</p>`;
     const family = JSON.parse(fs.readFileSync(path.join(PAYLOAD, 'family.json'), 'utf8')) as {
-      family: { general: Record<string, string> };
+      family: { azurite: Record<string, string> };
       base: Record<string, string>;
     };
-    const g = family.family.general;
+    const g = family.family.azurite;
     const vars = {
       ink: cssColor(family.base.ink), card: cssColor(g.whisper),
       quiet: cssColor(g['pigment-text']), paper: cssColor(g['pigment-soft']), line: cssColor(g['part-line']), accent: cssColor(g.pigment),

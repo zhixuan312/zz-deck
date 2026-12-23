@@ -52,6 +52,9 @@ import { spawnSync, execFileSync } from 'node:child_process';
 // 14. Intended words since 2.5.1: a fixed map of each 2.5.1 passage to its new text, applied to the 2.5.1 side before
 //    comparing, for exactly five places: the deck start hint, the BRIEF_FILE line, the unfinished-brief message,
 //    SKILL.md and article.md. Anything else that differs still prints DIFF.
+// 15. Brand-strip names and markup placeholders (both directions): `ZZ Deck` -> `zz-deck`, `<!-- ZZ:CONTENT -->` ->
+//    `<!-- deck:content -->`, `<!-- ZZ:DOC -->` -> `<!-- deck:doc -->`. Used on package deck-chassis.html,
+//    deck-guidebook.html, agents/openai.yaml and SKILL.md; no other comparison changes.
 const ROOT = path.resolve(import.meta.dirname, '..');
 const REF_COMMIT = 'a369df4';
 const REF_VERSION = '2.5.1';
@@ -91,6 +94,10 @@ function productRename(text) {
   return text.split('Dockline').join('<PRODUCT>').split('Tessimer').join('<PRODUCT>')
     .split('dockline').join('<PRODUCT-ID>').split('tessimer').join('<PRODUCT-ID>');
 }
+
+// Normalisation 15, both directions: brand-strip names and markup placeholders.
+const brandStripMap = (text) => text.split('ZZ Deck').join('zz-deck')
+  .split('<!-- ZZ:CONTENT -->').join('<!-- deck:content -->').split('<!-- ZZ:DOC -->').join('<!-- deck:doc -->');
 
 // Normalisation 14: "intended words since 2.5.1", applied to the 2.5.1 side before comparing.
 const INTENDED_WORDS = [
@@ -196,7 +203,7 @@ function withoutOfflineFonts(text) {
 }
 
 function builtPage(text) {
-  return productRename(guideWording(withoutTemplateMarkup(versionStamps(withoutViewerFiles(withoutOfflineFonts(text))))));
+  return brandStripMap(productRename(guideWording(withoutTemplateMarkup(versionStamps(withoutViewerFiles(withoutOfflineFonts(text)))))));
 }
 
 function compareBuiltPage(name, a, b) {
@@ -205,9 +212,9 @@ function compareBuiltPage(name, a, b) {
 
 // Normalisation 11, for the package deck-chassis.html skeleton only.
 function chassisPage(text) {
-  return withoutTemplateMarkup(versionStamps(withoutViewerFiles(withoutOfflineFonts(text)
+  return brandStripMap(withoutTemplateMarkup(versionStamps(withoutViewerFiles(withoutOfflineFonts(text)
     .replace(/<!--TEMPLATE_FONTS-->\n?/g, '')
-    .replace(/<!--TEMPLATE_META-->\n?/g, '').replace(/\n+<\/head>/g, '\n</head>'))));
+    .replace(/<!--TEMPLATE_META-->\n?/g, '').replace(/\n+<\/head>/g, '\n</head>')))));
 }
 
 // Normalisation 2, docs part: canonical command tokens for comparing old and new docs.
@@ -258,7 +265,7 @@ function fixedDoc(p, f, reference = false) {
     .replaceAll('Keep each talk in a new work folder outside it,', 'Keep each talk in a new work folder,')
     .replaceAll('The package needs no repository, network, Node or external Python modules.', 'The package needs no repository, network or external modules.');
   if (f === 'SKILL.md') text = skillTemplate(text);
-  return productRename(docCommands(text));
+  return brandStripMap(productRename(docCommands(text)));
 }
 
 function compareTree(label, refDir, newDir, skipRef = new Set(), skipNew = new Set()) {
@@ -301,7 +308,7 @@ try {
     const [a, b] = [path.join(REF_PKG, f), path.join(NEW_PKG, 'payload', f)];
     if (f === 'deck-chassis.html') compareFile(`package ${f}`, a, b, chassisPage);
     else if (f === 'deck-guidebook.html') compareBuiltPage(`package ${f}`, a, b);
-    else compareFile(`package ${f}`, a, b);
+    else compareFile(`package ${f}`, a, b, brandStripMap);
   }
   for (const f of ['SKILL.md', 'article.md', 'figures.md']) {
     same(`package ${f}`, fixedDoc(path.join(REF_PKG, f), f, true) === fixedDoc(path.join(NEW_PKG, 'payload', f), f));

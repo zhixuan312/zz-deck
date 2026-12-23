@@ -1,13 +1,13 @@
 {
   "frame": null,
   "house": [
-    "ours | * | Material-only family template: ours frame and faces, with the meridian pigment and mark."
+    "ours | * | Material-only family template: ours frame and faces, with the cobalt-violet pigment."
   ],
   "material": {
     "colors": {
       "accent": {
         "from": "ours",
-        "value": "#666197"
+        "value": "#835782"
       },
       "backdrop": {
         "from": "ours",
@@ -15,7 +15,7 @@
       },
       "deep": {
         "from": "ours",
-        "value": "#4d4978"
+        "value": "#664066"
       },
       "disabled": {
         "from": "ours",
@@ -23,7 +23,7 @@
       },
       "emphasis": {
         "from": "ours",
-        "value": "#4d4978"
+        "value": "#664066"
       },
       "field-line": {
         "from": "ours",
@@ -31,7 +31,7 @@
       },
       "focus": {
         "from": "ours",
-        "value": "#625c92"
+        "value": "#80547f"
       },
       "hair": {
         "from": "ours",
@@ -43,11 +43,11 @@
       },
       "mid": {
         "from": "ours",
-        "value": "#8e8cb4"
+        "value": "#a584a4"
       },
       "mist": {
         "from": "ours",
-        "value": "#eae9f2"
+        "value": "#efe8ee"
       },
       "on-deep": {
         "from": "ours",
@@ -91,7 +91,7 @@
       },
       "pale": {
         "from": "ours",
-        "value": "#cecde2"
+        "value": "#dbc9da"
       },
       "paper": {
         "from": "ours",
@@ -99,23 +99,23 @@
       },
       "part-1": {
         "from": "ours",
-        "value": "#bcbbd3"
+        "value": "#cab6c9"
       },
       "part-2": {
         "from": "ours",
-        "value": "#d0cfe1"
+        "value": "#daccd9"
       },
       "part-3": {
         "from": "ours",
-        "value": "#dfdeeb"
+        "value": "#e6dce5"
       },
       "part-4": {
         "from": "ours",
-        "value": "#ececf3"
+        "value": "#f1ebf0"
       },
       "part-line": {
         "from": "ours",
-        "value": "#8481aa"
+        "value": "#9b7999"
       },
       "presenting": {
         "from": "ours",
@@ -183,7 +183,7 @@
       },
       "whisper": {
         "from": "ours",
-        "value": "#f3f3f9"
+        "value": "#f7f2f6"
       },
       "white": {
         "from": "ours",
@@ -392,15 +392,13 @@
       "dark": {
         "from": "ours",
         "value": {
-          "file": "pictures/logo-light.svg",
-          "kind": "img"
+          "kind": "none"
         }
       },
       "light": {
         "from": "ours",
         "value": {
-          "file": "pictures/logo-light.svg",
-          "kind": "img"
+          "kind": "none"
         }
       }
     },
@@ -500,7 +498,7 @@
         },
         "activeInk": {
           "from": "ours",
-          "value": "#4d4978"
+          "value": "#664066"
         },
         "activeShadow": {
           "from": "ours",
@@ -524,7 +522,7 @@
         },
         "focus": {
           "from": "ours",
-          "value": "#625c92"
+          "value": "#80547f"
         },
         "frameGround": {
           "from": "ours",
@@ -552,15 +550,15 @@
         },
         "mid": {
           "from": "ours",
-          "value": "#8e8cb4"
+          "value": "#a584a4"
         },
         "mist": {
           "from": "ours",
-          "value": "#eae9f2"
+          "value": "#efe8ee"
         },
         "pale": {
           "from": "ours",
-          "value": "#cecde2"
+          "value": "#dbc9da"
         },
         "presenting": {
           "from": "ours",
@@ -576,11 +574,11 @@
         },
         "primaryGround": {
           "from": "ours",
-          "value": "#4d4978"
+          "value": "#664066"
         },
         "primaryHover": {
           "from": "ours",
-          "value": "#666197"
+          "value": "#835782"
         },
         "primaryInk": {
           "from": "ours",
@@ -594,7 +592,7 @@
       "doc": {
         "accent": {
           "from": "ours",
-          "value": "#666197"
+          "value": "#835782"
         },
         "backdrop": {
           "from": "ours",
@@ -602,7 +600,7 @@
         },
         "deep": {
           "from": "ours",
-          "value": "#4d4978"
+          "value": "#664066"
         },
         "fieldLine": {
           "from": "ours",
@@ -614,7 +612,7 @@
         },
         "focus": {
           "from": "ours",
-          "value": "#625c92"
+          "value": "#80547f"
         },
         "ground": {
           "from": "ours",
@@ -634,15 +632,15 @@
         },
         "mid": {
           "from": "ours",
-          "value": "#8e8cb4"
+          "value": "#a584a4"
         },
         "mist": {
           "from": "ours",
-          "value": "#eae9f2"
+          "value": "#efe8ee"
         },
         "pale": {
           "from": "ours",
-          "value": "#cecde2"
+          "value": "#dbc9da"
         },
         "popShadow": {
           "from": "ours",
@@ -682,7 +680,7 @@
         },
         "tileGround": {
           "from": "ours",
-          "value": "#4d4978"
+          "value": "#664066"
         },
         "tileHit": {
           "from": "ours",
@@ -706,7 +704,7 @@
         },
         "whisper": {
           "from": "ours",
-          "value": "#f3f3f9"
+          "value": "#f7f2f6"
         }
       },
       "door": {
@@ -720,7 +718,7 @@
         },
         "ground": {
           "from": "ours",
-          "value": "#4d4978"
+          "value": "#664066"
         },
         "hover": {
           "from": "ours",
@@ -752,7 +750,7 @@
         },
         "plateInk": {
           "from": "ours",
-          "value": "#4d4978"
+          "value": "#664066"
         },
         "wayGround": {
           "from": "ours",
@@ -760,11 +758,11 @@
         },
         "wayHover": {
           "from": "ours",
-          "value": "#eae9f2"
+          "value": "#efe8ee"
         },
         "wayInk": {
           "from": "ours",
-          "value": "#4d4978"
+          "value": "#664066"
         }
       }
     },
@@ -935,15 +933,13 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "8ec29409aee75ae5f38fa05948e1add3c637c17799e797e796eebd9deecb05c1",
-      "pictures/logo-dark.svg": "93a2865efd92d36454f75d188bf34cab7f11a68607eed0879633868210382e8e",
-      "pictures/logo-light.svg": "93a2865efd92d36454f75d188bf34cab7f11a68607eed0879633868210382e8e"
+      "look.json": "786a05fa9e06988bf2850d59843b6f16d0ff278fb8429f25ebd36b8e15456b90"
     },
     "frameHash": null,
-    "id": "meridian",
+    "id": "cobalt-violet",
     "learnedFrom": null,
     "materialOnly": true,
-    "name": "meridian",
+    "name": "cobalt-violet",
     "sealed": {
       "at": "2026-12-22T00:00:00.000Z",
       "by": "zz-deck"

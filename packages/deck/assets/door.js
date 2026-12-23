@@ -260,8 +260,7 @@ if(doc){
 <header><h1>${esc(man.name)}</h1><p class="lede">${point?esc(point):W.two}</p>
 <p class="ways"><a class="way" href="#/doc">${W.openDoc}<kbd>D</kbd></a><a class="way way--deck" href="#${encodeURIComponent(slides[0].dataset.slideId)}">${W.openDeck}${arrow}<kbd>Enter</kbd></a></p></header>
 ${path}`;
-  const sign=signs[root.dataset.product];
-  if(sign){$('.eyebrow',door).innerHTML=sign;$('.eyebrow',door).classList.add('product-sign')}
+  if(TEMPLATE_LOGO){$('.eyebrow',door).innerHTML=TEMPLATE_LOGO;$('.eyebrow',door).classList.add('product-sign')}
   document.body.append(door);
   // Opening the slides goes on from the slide last shown, and the light stands at it on the line.
   door.place=()=>{

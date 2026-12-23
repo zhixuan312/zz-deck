@@ -1,7 +1,7 @@
 {
   "frame": null,
   "house": [
-    "ours | * | Material-only family template: ours frame and faces, with the liquidity pigment and mark."
+    "ours | * | Material-only family template: ours frame and faces, with the verdigris pigment."
   ],
   "material": {
     "colors": {
@@ -392,15 +392,13 @@
       "dark": {
         "from": "ours",
         "value": {
-          "file": "pictures/logo-light.svg",
-          "kind": "img"
+          "kind": "none"
         }
       },
       "light": {
         "from": "ours",
         "value": {
-          "file": "pictures/logo-light.svg",
-          "kind": "img"
+          "kind": "none"
         }
       }
     },
@@ -935,15 +933,13 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "3c27f7ff1f6cd156a115ea84a876f5fe9454b03ca7fd37964f93ca001be6298c",
-      "pictures/logo-dark.svg": "12bdb224796e9e0e486c80704204c8aaada0d7bee8d634eefa93e199e73ff7ce",
-      "pictures/logo-light.svg": "12bdb224796e9e0e486c80704204c8aaada0d7bee8d634eefa93e199e73ff7ce"
+      "look.json": "ab2139eddc4580f0c24ead8d7018fe0a129441d622c65192a55beb2764fc6cef"
     },
     "frameHash": null,
-    "id": "liquidity",
+    "id": "verdigris",
     "learnedFrom": null,
     "materialOnly": true,
-    "name": "liquidity",
+    "name": "verdigris",
     "sealed": {
       "at": "2026-12-22T00:00:00.000Z",
       "by": "zz-deck"

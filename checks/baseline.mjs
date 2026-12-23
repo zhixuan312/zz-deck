@@ -1,5 +1,5 @@
 // node checks/baseline.mjs [--ref <commit>]  Builds every sample at <commit> (git archive, as parity does) and with
-// this tree (ours, the product template and every preset as a template), and compares in Chromium a picture of every
+// this tree (ours, the product template and every pigment look as a template), and compares in Chromium a picture of every
 // slide, the opening page and the document page, pixel for pixel. Prints `same` or `DIFF <deck> <view>` for each
 // comparison and a total line.
 //
@@ -219,13 +219,17 @@ try {
     build('Big', (w) => ['--title', 'Handbook', '--lang', 'en-US', '--doc', path.join(w, 'big.md')]);
     build('SlidesOnly', () => ['--lang', 'en-US']);
   }
-  // Each family preset, old --product or template and new material-only template.
+  // Each pigment look, paired with the old family preset it replaces in the reference tree.
   const productWorkOld = path.join(REF, 'work', 'product.en-US'), productWorkNew = path.join(NEW, 'work', 'product.en-US');
-  const presets = fs.readdirSync(path.join(ROOT, 'packages/deck/assets/templates')).filter((d) => d !== 'general').sort();
-  for (const key of presets) {
+  const pigmentPresets = {
+    cinnabar: 'fate', malachite: 'tally', verdigris: 'liquidity', 'tyrian-purple': 'aide',
+    'green-earth': 'stack', 'cobalt-violet': 'compactor', indigo: 'meridian', viridian: 'wish', ink: 'zz',
+  };
+  for (const [key, oldKey] of Object.entries(pigmentPresets)) {
     const oh = path.join(REF, 'out', `preset-${key}.html`), nh = path.join(NEW, 'out', `preset-${key}.html`);
-    if (refTemplated) oldBuild(['deck', 'build', path.join(productWorkOld, 'slides.html'), '--doc', path.join(productWorkOld, 'article.md'), '--lang', 'en-US', '--template', path.join(REF, 'packages/deck/payload/templates', key), '--out', oh]);
-    else oldBuild(['deck', 'build', path.join(productWorkOld, 'slides.html'), '--doc', path.join(productWorkOld, 'article.md'), '--lang', 'en-US', '--product', key, '--out', oh]);
+    const refKey = fs.existsSync(path.join(REF, 'packages/deck/payload/templates', oldKey)) ? oldKey : key;
+    if (refTemplated) oldBuild(['deck', 'build', path.join(productWorkOld, 'slides.html'), '--doc', path.join(productWorkOld, 'article.md'), '--lang', 'en-US', '--template', path.join(REF, 'packages/deck/payload/templates', refKey), '--out', oh]);
+    else oldBuild(['deck', 'build', path.join(productWorkOld, 'slides.html'), '--doc', path.join(productWorkOld, 'article.md'), '--lang', 'en-US', '--product', refKey, '--out', oh]);
     newBuild(['deck', 'build', path.join(productWorkNew, 'slides.html'), '--doc', path.join(productWorkNew, 'article.md'), '--lang', 'en-US', '--template', path.join(ROOT, 'packages/deck/payload/templates', key), '--out', nh]);
     decks.push({ name: `preset-${key}`, old: oh, new: nh, doc: true, noDoc: false, preset: true });
   }

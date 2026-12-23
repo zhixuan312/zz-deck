@@ -1,5 +1,5 @@
 // node family-snapshot.mjs <brand checkout>  Rewrites packages/deck/assets/family.json from a brand checkout's built client package.
-// The snapshot holds exactly what build.mjs takes from the family: pigments, signs, icons, light and base.
+// The snapshot holds exactly what build.mjs takes from the family: pigments, icons, light and base.
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -13,7 +13,7 @@ if (!arg) {
 }
 const client = join(resolve(arg), 'packages/client');
 const require = createRequire(join(client, 'package.json'));
-const { brand, pigments, Lockup, FamilyMark, Icon, Light } = require('@zz-system/client/brand');
+const { brand, pigments, Icon, Light } = require('@zz-system/client/brand');
 for (const [file, object] of [['brand', brand], ['data/pigments', pigments]]) {
   const source = JSON.parse(readFileSync(join(client, 'src/brand', file + '.json'), 'utf8'));
   if (!isDeepStrictEqual(source, object)) throw Error('The built brand is stale. Refresh the client before packaging.');
@@ -47,10 +47,7 @@ const steps = (pigment) => {
   const [C, H] = chromaAndHue(pigment), k = Math.min(1, C / 0.085), step = (L, c) => oklchHex(L, c * k, H);
   return { deep: step(0.43, 0.078), mid: step(0.655, 0.06), pale: step(0.855, 0.03) };
 };
-const keys = { general: 'azurite', zz: brand.family.pigment, ...Object.fromEntries(Object.entries(brand.apps).map(([id, a]) => [id, a.pigment])) };
-export const family = Object.fromEntries(Object.entries(keys).map(([k, v]) => [k, { ...pigments[v], ...steps(pigments[v].pigment) }]));
-export const signs = { zz: render(FamilyMark, { size: 56, label: 'ZZ' }) };
-for (const [app, a] of Object.entries(brand.apps)) signs[app] = render(Lockup, { app, size: 56, word: app === 'id' ? 'ID' : a.name, label: a.name });
+export const family = Object.fromEntries(Object.entries(pigments).map(([k, v]) => [k, { ...v, ...steps(v.pigment) }]));
 const back = render(Icon, { name: 'Back', size: 15 });
 // Every icon of the viewer is the family's own, or drawn as the family draws one: five pen widths tall, so a 15 px icon takes a 3 px pen.
 const own = (name) => render(Icon, { name, size: 15 });
@@ -68,5 +65,5 @@ export const base = { ink: brand.paper.ink.value, white: brand.paper.card.value,
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = join(here, '..', 'packages', 'deck', 'assets', 'family.json');
-writeFileSync(out, JSON.stringify({ family, signs, icons, light, base }, null, 2) + '\n');
+writeFileSync(out, JSON.stringify({ family, icons, light, base }, null, 2) + '\n');
 console.log('wrote', out);

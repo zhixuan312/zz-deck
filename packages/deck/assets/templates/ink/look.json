@@ -1,7 +1,7 @@
 {
   "frame": null,
   "house": [
-    "ours | * | Material-only family template: ours frame and faces, with the id pigment and mark."
+    "ours | * | Material-only family template: ours frame and faces, with the ink pigment."
   ],
   "material": {
     "colors": {
@@ -392,15 +392,13 @@
       "dark": {
         "from": "ours",
         "value": {
-          "file": "pictures/logo-light.svg",
-          "kind": "img"
+          "kind": "none"
         }
       },
       "light": {
         "from": "ours",
         "value": {
-          "file": "pictures/logo-light.svg",
-          "kind": "img"
+          "kind": "none"
         }
       }
     },
@@ -935,15 +933,13 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "bad76c72065841d6b5b8a1b879d9a2a83933f1a99e9ce7de33be585fd8f925d5",
-      "pictures/logo-dark.svg": "995f063839594860c2a85475f292fdb3539fce799330ac075b2aabcbe4187eea",
-      "pictures/logo-light.svg": "995f063839594860c2a85475f292fdb3539fce799330ac075b2aabcbe4187eea"
+      "look.json": "bbb38ba65dce9be21e8835fe4b60946dbb003f8b1e2c48989f3c3494d7cd0a65"
     },
     "frameHash": null,
-    "id": "id",
+    "id": "ink",
     "learnedFrom": null,
     "materialOnly": true,
-    "name": "id",
+    "name": "ink",
     "sealed": {
       "at": "2026-12-22T00:00:00.000Z",
       "by": "zz-deck"

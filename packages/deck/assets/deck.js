@@ -33,7 +33,7 @@ const title=s=>s.getAttribute('aria-label')||'',NS='http://www.w3.org/2000/svg';
 const TPL=JSON.parse($('#zz-template-pairs')?.textContent||'{}');
 const TPLX=JSON.parse($('#zz-template-theirs')?.textContent||'{}');
 const slideKind=s=>s.querySelector('.cover')?'cover':s.querySelector('.section')?'section':s.getAttribute('data-ground')==='night'?'dark':'content';
-const viewerIcons=/*ICONS*/{},signs=/*SIGNS*/{},LIGHT=/*LIGHT*/"";
+const viewerIcons=/*ICONS*/{},TEMPLATE_LOGO=/*TEMPLATE_LOGO*/"",LIGHT=/*LIGHT*/"";
 // The light is drawn once in each place it stands, each drawing with its own names.
 const light=k=>LIGHT.replace(/(id="|url\(#)/g,'$1'+k);
 const markup=man.guide?new Map(slides.map(s=>[s,s.outerHTML])):null;
@@ -49,10 +49,7 @@ const named=chapters.length>1&&chapters.every(c=>c.name);
 const chapterOf=i=>chapters.find(c=>i<c.from+c.n).name;
 slides.forEach((s,i)=>{
   const frame=document.createElement('div');frame.className='frame';frame.tabIndex=-1;s.before(frame);frame.append(s);
-  for(const host of $$('[data-sign]',s)){
-    const sign=signs[root.dataset.product];
-    if(sign){host.innerHTML=sign;host.classList.add('product-sign')}
-  }
+  if(TEMPLATE_LOGO)for(const host of $$('[data-sign]',s)){host.innerHTML=TEMPLATE_LOGO;host.classList.add('product-sign')}
   const foot=document.createElement('div'),src=s.querySelector(':scope>.source');foot.className='foot';
   if(src)foot.append(src);else{const c=document.createElement('p');c.className='source';c.setAttribute('data-foot-chapter','');c.textContent=closing&&i===last0?'':chapterOf(i);foot.append(c)}
   const n=document.createElement('p');n.className='no';n.textContent=String(i+1).padStart(2,'0');

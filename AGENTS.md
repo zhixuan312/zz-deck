@@ -4,7 +4,7 @@
 
 - `packages/deck/`: the `zz-deck` npm package.
   - `src/`: the TypeScript sources: the command line, the build, the document, draft, assemble, check and agree engines, the guide pages, the sample scene, the template schema, loader, renderer and checker, and Python-compatible helpers.
-  - `assets/`: the viewer files in JavaScript (`deck.js`, `door.js`, `figures.js`, `remarks.js`, `forms.js`, the CSS), `templates/` (our look `general` and the material-only family presets), `template/schema/`, `family.json`, `SKILL.md`, `article.md`, `figures.md`, `openai.yaml`, and `locales/`.
+  - `assets/`: the viewer files in JavaScript (`deck.js`, `door.js`, `figures.js`, `remarks.js`, `forms.js`, the CSS), `templates/` (our look `general` and the pigment looks), `template/schema/`, `family.json`, `SKILL.md`, `article.md`, `figures.md`, `openai.yaml`, and `locales/`.
   - `payload/`: the built payload (templates, chassis, guidebook, metadata, the skill's files, examples, agents settings), written by the package build and never committed.
   - `dist/`: the compiled bin, written by `tsc` and never committed.
   - `package.json`, `tsconfig.json`, `README.md`, `LICENSE`, `CHANGELOG.md`.
@@ -21,7 +21,7 @@ From the repository root:
 - `npm run typecheck` runs `tsc --noEmit` in strict mode on `packages/deck`.
 - `sh scripts/gen.sh` builds the package and every sample into `out/`.
 - `node checks/parity.mjs` builds the 2.5.1 reference from commit `a369df4` and compares the commands and files of the new `zz-deck` against it.
-- `node scripts/family-snapshot.mjs <brand checkout>` rewrites `packages/deck/assets/family.json` from a brand checkout; the path is required and has no default.
+- `node scripts/family-snapshot.mjs <brand checkout>` rewrites `packages/deck/assets/family.json` from a brand checkout, colours keyed by pigment with `icons`, `light` and `base`; the path is required and has no default.
 - `node scripts/sample-set.mjs --out <dir> [--pack <zz-deck tarball>]` installs zz-deck from the packed tarball (or builds and packs this tree), then builds, checks with shots and proves the agreed sample in `checks/samples/sample-set/` in our look and the six company looks in zh-CN and en-US (14 decks), writes `<dir>/manifest.json` with relative paths, origins and check results, and exits non-zero unless every deck passes; run it through `browser-slot.mjs`.
 
 The packaged commands (`node packages/deck/dist/cli.js <command>` or `npx zz-deck <command>` once installed):
@@ -56,7 +56,7 @@ The full statement, with R4 and the one list of capabilities, is in `docs/spec.m
 - `sh checks/verify.sh`: runs the commands of the built package as a person runs them: each example through `example`, `deck outline`, `deck draft`, `deck build` and `deck check`, then `template check` and `template seal` with every refusal sample and the dark test template, the colour-literal grep over the engine files, what `deck build` refuses and what it says when the document's numbers change. It calls `deck check`, which opens a browser.
 - `node checks/verify.mjs out <chromium|webkit>`: what a release must do, in one browser engine: every sample opens offline with no script error, every slide passes the file's own checks in that engine, every figure is drawn by every way in, the opening page, the slides and the document lead to each other, a remark is kept, the audience copy holds no notes, a phone gets its column, and paper gets its pages.
 - `node checks/parity.mjs`: builds the 2.5.1 reference from commit `a369df4` and runs the same sequence with the new `zz-deck`, comparing messages, exit codes and every file written; prints `same` or `DIFF <file or command>` per comparison and a total.
-- `node checks/baseline.mjs`: builds every sample at `28103d9` and with this tree (ours and each preset as templates) and compares in Chromium a picture of every slide, the opening page and the document page, pixel for pixel; prints `same` or `DIFF <deck> <view>` and a total. Run it through `browser-slot.mjs`.
+- `node checks/baseline.mjs`: builds every sample at `28103d9` and with this tree (ours and each pigment look as templates) and compares in Chromium a picture of every slide, the opening page and the document page, pixel for pixel; prints `same` or `DIFF <deck> <view>` and a total. Run it through `browser-slot.mjs`.
 - `node checks/template-read.mjs`: reads each company sample (PowerPoint, Word or PDF) twice, compares every file except `theirs/*.png` byte for byte, and matches the read values against each sample's `facts.md`.
 - `node checks/template-proof.mjs`: reads each company sample, runs the stand-in agent pass, seals and checks it, and writes `out/proofs/<id>/proof-en-US.html` and `proof-zh-CN.html` (opens the browser for screenshots; run through `browser-slot.mjs`).
 - `node checks/samples/inputs/make.mjs`: writes the fictional input fixtures under `checks/samples/inputs/` for the six companies in `zh-CN` and `en-US`: `brief.md`, `plain.pptx`, `long.docx`, `long.pdf`, `notes.txt`, and `empty.md` per language; two runs write the same bytes.

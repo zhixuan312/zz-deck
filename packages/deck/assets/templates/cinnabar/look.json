@@ -1,13 +1,13 @@
 {
   "frame": null,
   "house": [
-    "ours | * | Material-only family template: ours frame and faces, with the compactor pigment and mark."
+    "ours | * | Material-only family template: ours frame and faces, with the cinnabar pigment."
   ],
   "material": {
     "colors": {
       "accent": {
         "from": "ours",
-        "value": "#835782"
+        "value": "#94554d"
       },
       "backdrop": {
         "from": "ours",
@@ -15,7 +15,7 @@
       },
       "deep": {
         "from": "ours",
-        "value": "#664066"
+        "value": "#753e37"
       },
       "disabled": {
         "from": "ours",
@@ -23,7 +23,7 @@
       },
       "emphasis": {
         "from": "ours",
-        "value": "#664066"
+        "value": "#753e37"
       },
       "field-line": {
         "from": "ours",
@@ -31,7 +31,7 @@
       },
       "focus": {
         "from": "ours",
-        "value": "#80547f"
+        "value": "#90524a"
       },
       "hair": {
         "from": "ours",
@@ -43,11 +43,11 @@
       },
       "mid": {
         "from": "ours",
-        "value": "#a584a4"
+        "value": "#b3837c"
       },
       "mist": {
         "from": "ours",
-        "value": "#efe8ee"
+        "value": "#f2e8e6"
       },
       "on-deep": {
         "from": "ours",
@@ -91,7 +91,7 @@
       },
       "pale": {
         "from": "ours",
-        "value": "#dbc9da"
+        "value": "#e3c8c5"
       },
       "paper": {
         "from": "ours",
@@ -99,23 +99,23 @@
       },
       "part-1": {
         "from": "ours",
-        "value": "#cab6c9"
+        "value": "#d3b6b2"
       },
       "part-2": {
         "from": "ours",
-        "value": "#daccd9"
+        "value": "#e1cbc8"
       },
       "part-3": {
         "from": "ours",
-        "value": "#e6dce5"
+        "value": "#ebdcd9"
       },
       "part-4": {
         "from": "ours",
-        "value": "#f1ebf0"
+        "value": "#f3eae9"
       },
       "part-line": {
         "from": "ours",
-        "value": "#9b7999"
+        "value": "#a87871"
       },
       "presenting": {
         "from": "ours",
@@ -183,7 +183,7 @@
       },
       "whisper": {
         "from": "ours",
-        "value": "#f7f2f6"
+        "value": "#f9f2f0"
       },
       "white": {
         "from": "ours",
@@ -392,15 +392,13 @@
       "dark": {
         "from": "ours",
         "value": {
-          "file": "pictures/logo-light.svg",
-          "kind": "img"
+          "kind": "none"
         }
       },
       "light": {
         "from": "ours",
         "value": {
-          "file": "pictures/logo-light.svg",
-          "kind": "img"
+          "kind": "none"
         }
       }
     },
@@ -500,7 +498,7 @@
         },
         "activeInk": {
           "from": "ours",
-          "value": "#664066"
+          "value": "#753e37"
         },
         "activeShadow": {
           "from": "ours",
@@ -524,7 +522,7 @@
         },
         "focus": {
           "from": "ours",
-          "value": "#80547f"
+          "value": "#90524a"
         },
         "frameGround": {
           "from": "ours",
@@ -552,15 +550,15 @@
         },
         "mid": {
           "from": "ours",
-          "value": "#a584a4"
+          "value": "#b3837c"
         },
         "mist": {
           "from": "ours",
-          "value": "#efe8ee"
+          "value": "#f2e8e6"
         },
         "pale": {
           "from": "ours",
-          "value": "#dbc9da"
+          "value": "#e3c8c5"
         },
         "presenting": {
           "from": "ours",
@@ -576,11 +574,11 @@
         },
         "primaryGround": {
           "from": "ours",
-          "value": "#664066"
+          "value": "#753e37"
         },
         "primaryHover": {
           "from": "ours",
-          "value": "#835782"
+          "value": "#94554d"
         },
         "primaryInk": {
           "from": "ours",
@@ -594,7 +592,7 @@
       "doc": {
         "accent": {
           "from": "ours",
-          "value": "#835782"
+          "value": "#94554d"
         },
         "backdrop": {
           "from": "ours",
@@ -602,7 +600,7 @@
         },
         "deep": {
           "from": "ours",
-          "value": "#664066"
+          "value": "#753e37"
         },
         "fieldLine": {
           "from": "ours",
@@ -614,7 +612,7 @@
         },
         "focus": {
           "from": "ours",
-          "value": "#80547f"
+          "value": "#90524a"
         },
         "ground": {
           "from": "ours",
@@ -634,15 +632,15 @@
         },
         "mid": {
           "from": "ours",
-          "value": "#a584a4"
+          "value": "#b3837c"
         },
         "mist": {
           "from": "ours",
-          "value": "#efe8ee"
+          "value": "#f2e8e6"
         },
         "pale": {
           "from": "ours",
-          "value": "#dbc9da"
+          "value": "#e3c8c5"
         },
         "popShadow": {
           "from": "ours",
@@ -682,7 +680,7 @@
         },
         "tileGround": {
           "from": "ours",
-          "value": "#664066"
+          "value": "#753e37"
         },
         "tileHit": {
           "from": "ours",
@@ -706,7 +704,7 @@
         },
         "whisper": {
           "from": "ours",
-          "value": "#f7f2f6"
+          "value": "#f9f2f0"
         }
       },
       "door": {
@@ -720,7 +718,7 @@
         },
         "ground": {
           "from": "ours",
-          "value": "#664066"
+          "value": "#753e37"
         },
         "hover": {
           "from": "ours",
@@ -752,7 +750,7 @@
         },
         "plateInk": {
           "from": "ours",
-          "value": "#664066"
+          "value": "#753e37"
         },
         "wayGround": {
           "from": "ours",
@@ -760,11 +758,11 @@
         },
         "wayHover": {
           "from": "ours",
-          "value": "#efe8ee"
+          "value": "#f2e8e6"
         },
         "wayInk": {
           "from": "ours",
-          "value": "#664066"
+          "value": "#753e37"
         }
       }
     },
@@ -935,15 +933,13 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "5684c1a3f0ed24d920884a9656860102c55485f32a426ae7ad0e06a7cf9fc2e5",
-      "pictures/logo-dark.svg": "308c259afc672d152dbb85a185b3996a0084599893180e1011bebb336689f8fa",
-      "pictures/logo-light.svg": "308c259afc672d152dbb85a185b3996a0084599893180e1011bebb336689f8fa"
+      "look.json": "e5f74075902469dc336eb8836f9eae08b327d2389c43ca0608996f3dca9510df"
     },
     "frameHash": null,
-    "id": "compactor",
+    "id": "cinnabar",
     "learnedFrom": null,
     "materialOnly": true,
-    "name": "compactor",
+    "name": "cinnabar",
     "sealed": {
       "at": "2026-12-22T00:00:00.000Z",
       "by": "zz-deck"

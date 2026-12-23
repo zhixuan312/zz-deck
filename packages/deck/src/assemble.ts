@@ -63,7 +63,6 @@ export class Pages extends HTMLParser {
   private dataStart: number | null = null;
   private stage = 0;
   private depth = 0;
-  signs = 0;
   cites: [number, string][] = [];
   private starts: number[];
 
@@ -91,7 +90,6 @@ export class Pages extends HTMLParser {
       if (this.notes !== null) this.depth += 1;
     }
     if (this.notes !== null) return;
-    if (Object.hasOwn(a, 'data-sign') && this.slide) this.signs += 1;
     if (tag === 'section') {
       if (this.slide || !classes.includes('slide')) this.errors.push('Use one section.slide for each slide, never one inside another.');
       if (Object.hasOwn(a, 'data-todo')) {
@@ -325,21 +323,20 @@ export function build(args: BuildArgs): void {
     }
   }
   let base = fs.readFileSync(path.join(PAYLOAD, 'deck-chassis.html'), 'utf8');
-  const marker = '<!-- ZZ:CONTENT -->';
+  const marker = '<!-- deck:content -->';
   const count = (text: string, sub: string) => text.split(sub).length - 1;
   if (count(base, marker) !== 1) wrong.push('the chassis has been changed: its marker is missing');
-  if (count(base, '/*TEMPLATE*/') !== 1 || count(base, '<!--TEMPLATE_FONTS-->') !== 1 || count(base, '<!--TEMPLATE_META-->') !== 1 || count(base, '<!-- ZZ:DOC -->') !== 1) {
+  if (count(base, '/*TEMPLATE*/') !== 1 || count(base, '<!--TEMPLATE_FONTS-->') !== 1 || count(base, '<!--TEMPLATE_META-->') !== 1 || count(base, '<!-- deck:doc -->') !== 1) {
     wrong.push('Use deck-chassis.html from the same package as this command.');
   }
   if (wrong.length) fail('Not built.\n- ' + [...new Set(wrong)].join('\n- '));
-  const sign = signMarkup(rt);
-  const signsJson = pyJsonDumps(sign ? { [rt.source.id]: sign } : {}).replaceAll('<', '\\u003c');
-  base = base.replace('/*SIGNS*/{}', () => signsJson)
+  const templateLogo = signMarkup(rt);
+  base = base.replace('/*TEMPLATE_LOGO*/""', () => JSON.stringify(templateLogo).replaceAll('<', '\\u003c'))
     .replace('/*TEMPLATE*/', () => renderCss(rt))
     .replace('<!--TEMPLATE_FONTS-->', () => renderFonts(rt))
     .replace('<!--TEMPLATE_META-->', () => templateMetaTags(rt) + templateTheirsMeta(rt))
     .replace('/*TEMPLATE_FONTS*/', () => '');
-  base = base.replace('<!-- ZZ:DOC -->', () => (document ? injectDocument(document.article(args.docLang || args.lang), rt) : ''));
+  base = base.replace('<!-- deck:doc -->', () => (document ? injectDocument(document.article(args.docLang || args.lang), rt) : ''));
   const about: Record<string, unknown> = document ? { doc: { title: document.title, file: path.basename(document.path) } } : {};
   const [said, unmatched]: [string[], Finding[]] = document ? agree(pages, entries, parsed.cites, document) : [[], []];
   if (unmatched.length) about.numbers = unmatched.map((f) => ({ n: f.n, id: f.id, say: f.say }));
@@ -350,7 +347,7 @@ export function build(args: BuildArgs): void {
     const metaJson = pyJsonDumps(manifest, { ensureAscii: false }).replaceAll('<', '\\u003c');
     let deck = base.replace(marker, () => `${body}\n<script id="deck-manifest" type="application/json">${metaJson}</script>`);
     deck = deck.replace('<html lang="en" data-product="general">', () => `<html lang="${htmlEscape(args.lang)}" data-product="${htmlAttr(rt.source.id)}">`);
-    deck = deck.replace('<title>ZZ Deck</title>', () => `<title>${htmlEscape(args.title!)}</title>`);
+    deck = deck.replace('<title>zz-deck</title>', () => `<title>${htmlEscape(args.title!)}</title>`);
     fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
     fs.writeFileSync(outPath, deck, 'utf8');
     const notes = parsed.remove.length;

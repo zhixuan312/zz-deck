@@ -25,7 +25,7 @@ const chassisTemplate = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ZZ Deck</title>
+<title>zz-deck</title>
 <style>
 ${read('deck.css').replace('/*THEME*/', '')}
 ${read('viewer.css')}
@@ -37,9 +37,9 @@ ${read('doc.css')}
 </head>
 <body>
 <main id="stage">
-<!-- ZZ:CONTENT -->
+<!-- deck:content -->
 </main>
-<!-- ZZ:DOC -->
+<!-- deck:doc -->
 <script>
 ${read('figures.js')}</script>
 <script>
@@ -105,7 +105,7 @@ export function writePayload(): void {
   fs.writeFileSync(path.join(PAYLOAD, 'meta.json'), JSON.stringify({ version: VERSION, figures: figureTypes, figureLayout, layoutFigure, draftWords, stories }, null, 2) + '\n');
   const guide = guidePages;
   if (new Set(guide.map((g) => g.id)).size !== guide.length) throw new Error('duplicate id');
-  const html = assemble(guide, { name: 'ZZ Deck', guide: true, summary: 'Every layout at full size.' });
+  const html = assemble(guide, { name: 'zz-deck', guide: true, summary: 'Every layout at full size.' });
   fs.writeFileSync(path.join(PAYLOAD, 'deck-guidebook.html'), html);
 }
 
@@ -117,10 +117,10 @@ export function assemble(pages: (GuidePage & { layout?: string; use?: string; av
     .replace('/*TEMPLATE*/', () => renderCss(rt))
     .replace('<!--TEMPLATE_FONTS-->', () => renderFonts(rt))
     .replace('<!--TEMPLATE_META-->', () => templateMetaTags(rt))
-    .replace('<!-- ZZ:DOC -->\n', '')
-    .replace('<!-- ZZ:CONTENT -->', () => body)
+    .replace('<!-- deck:doc -->\n', '')
+    .replace('<!-- deck:content -->', () => body)
     .replace('<html lang="en" data-product="general">', `<html lang="${lang}" data-product="${htmlAttr(rt.source.id)}">`)
-    .replace('<title>ZZ Deck</title>', `<title>${esc(name)}</title>`);
+    .replace('<title>zz-deck</title>', `<title>${esc(name)}</title>`);
 }
 
 if (process.argv[1] === import.meta.filename) {
