@@ -1546,15 +1546,74 @@ async function closingProof() {
     await page.waitForTimeout(80);
     return await page.evaluate(() => {
       const s = document.querySelector('.slide[data-zz-kind="closing"]');
-      const sr = s.getBoundingClientRect();
-      const R = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); return { top: b.top - sr.top, bottom: b.bottom - sr.top, height: b.height, display: getComputedStyle(e).display, text: e.textContent.trim() }; };
-      const h1 = R(s.querySelector('.statement h1')), lede = R(s.querySelector('.statement .lede')), src = R(s.querySelector(':scope>.foot .source'));
-      return { h1, lede, src, slideH: sr.height, chapter: Boolean(s.querySelector(':scope>.foot .source[data-foot-chapter]')) };
+      const sr = s.getBoundingClientRect(), k = sr.width / 1440;
+      const R = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); return { left: (b.left - sr.left) / k, top: (b.top - sr.top) / k, right: (b.right - sr.left) / k, bottom: (b.bottom - sr.top) / k, width: b.width / k, height: b.height / k, display: getComputedStyle(e).display, text: e.textContent.trim() }; };
+      const linesOf = (el) => {
+        if (!el || getComputedStyle(el).display === 'none' || getComputedStyle(el).visibility === 'hidden') return [];
+        const out = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
+        while ((n = w.nextNode())) {
+          if (!n.textContent.trim()) continue;
+          const p = n.parentElement; if (!p || getComputedStyle(p).visibility === 'hidden') continue;
+          const r = document.createRange(); r.selectNodeContents(n);
+          for (const b of r.getClientRects()) if (b.width && b.height) out.push({ left: (b.left - sr.left) / k, top: (b.top - sr.top) / k, right: (b.right - sr.left) / k, bottom: (b.bottom - sr.top) / k, text: n.textContent.trim() });
+        }
+        return out;
+      };
+      // The look's closing card: the frame shape of the closing page whose box holds the closing body box.
+      const slots = JSON.parse(document.querySelector('#zz-template-slots')?.textContent || 'null');
+      const body = slots?.kinds?.closing?.body; let card = null;
+      if (body) {
+        const [bx, by, bw, bh] = body, tol = 2;
+        for (const sh of s.querySelectorAll(':scope>.tpl-shape')) {
+          const cs = getComputedStyle(sh), m = cs.backgroundColor.match(/[\d.]+/g) || [];
+          if (cs.display === 'none' || cs.opacity === '0' || !(Number(m[3] ?? 1) > 0)) continue;
+          const b = R(sh); if (!b.width || !b.height) continue;
+          if (b.left <= bx + tol && b.top <= by + tol && b.right >= bx + bw - tol && b.bottom >= by + bh - tol) card = b;
+        }
+      }
+      const logos = [...s.querySelectorAll(':scope>.tpl-logo')].map((lg) => {
+        const cs = getComputedStyle(lg); if (cs.display === 'none' || cs.position !== 'absolute') return null;
+        const inner = lg.querySelector(':scope>img,:scope>svg,:scope>span') || lg, b = R(inner);
+        return b.width && b.height ? b : null;
+      }).filter(Boolean);
+      const fw = [...s.querySelectorAll(':scope>.tpl-label,:scope>.tpl-fixed')].flatMap((el) => linesOf(el));
+      const h1Lines = linesOf(s.querySelector('.statement h1')), ledeLines = linesOf(s.querySelector('.statement .lede'));
+      const h1 = R(s.querySelector('.statement h1')), lede = R(s.querySelector('.statement .lede')), srcEl = s.querySelector(':scope>.foot .source'), src = R(srcEl);
+      const srcLines = srcEl && src && src.display !== 'none' ? linesOf(srcEl) : [];
+      return { h1, lede, src, srcChapter: Boolean(srcEl?.hasAttribute('data-foot-chapter')), h1Lines, ledeLines, srcLines, fw, logos, card, slideH: sr.height / k };
     });
   };
   const overlap = (a, b) => a && b && a.display !== 'none' && b.display !== 'none' ? Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)) : 0;
-  const overflowDecks = new Set();
+  const rectOver = (a, b) => { const w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top); return { w, h }; };
+  const distOf = (a, b) => Math.hypot(Math.max(0, a.left - b.right, b.left - a.right), Math.max(0, a.top - b.bottom, b.top - a.bottom));
+  // What a person sees, measured by the look's own boxes: the closing words against the card (24 px), the logo
+  // (12 px from the lede), the footer words and the slide itself (12 px at the bottom).
+  const fitOf = (d) => {
+    const bad = [], cardWords = [], logoWords = [];
+    const srcOn = !!(d.src && d.src.display !== 'none' && d.src.height > 0);
+    if (!(d.h1 && d.h1.display !== 'none' && d.h1.height > 0)) bad.push('title not drawn');
+    if (!(d.lede && d.lede.display !== 'none' && d.lede.height > 0)) bad.push('lede not drawn');
+    for (const w of d.h1Lines) for (const l of d.logos) { const o = rectOver(w, l); if (o.w > 2.5 && o.h > 2.5) bad.push('title overlaps logo'); }
+    for (const w of d.ledeLines) for (const l of d.logos) {
+      const o = rectOver(w, l);
+      if (o.w > 2.5 && o.h > 2.5) { bad.push('lede overlaps logo'); logoWords.push(w.text.slice(0, 20)); }
+      if (distOf(w, l) < 11.5) { bad.push('lede near logo'); logoWords.push(w.text.slice(0, 20)); }
+    }
+    if (srcOn) for (const l of d.logos) { const o = rectOver(d.src, l); if (o.w > 3 && o.h > 3 && o.w * o.h > 0.05 * Math.min(d.src.width * d.src.height, l.width * l.height)) bad.push('line overlaps logo'); }
+    for (const w of [...d.h1Lines, ...d.ledeLines]) for (const f of d.fw) { const o = rectOver(w, f); if (o.w > 2.5 && o.h > 2.5) bad.push('text overlaps footer words'); }
+    if (srcOn) for (const sl of d.srcLines) for (const f of d.fw) { const o = rectOver(sl, f); if (o.w > 3 && o.h > 3 && o.w * o.h > 0.1 * Math.min((sl.right - sl.left) * (sl.bottom - sl.top), (f.right - f.left) * (f.bottom - f.top))) bad.push('line overlaps footer words'); }
+    const words = [...d.h1Lines, ...d.ledeLines, ...(srcOn ? d.srcLines : [])];
+    if (words.some((w) => w.bottom > d.slideH - 12 + 0.5)) bad.push('words past slide bottom');
+    if (d.card) {
+      const lim = d.card.bottom - 24 + 0.5;
+      for (const w of [...d.h1Lines, ...d.ledeLines]) if (w.bottom > lim) { bad.push('words past card'); cardWords.push(w.text.slice(0, 20)); }
+      if (srcOn && d.src.bottom > lim) { bad.push('line past card'); cardWords.push(d.src.text.slice(0, 20)); }
+      if (!srcOn && d.src && d.src.display === 'none' && d.ledeLines.length && Math.max(...d.ledeLines.map((w) => w.bottom)) + 40 <= lim) bad.push('chapter line left out with room');
+    } else if (!srcOn && d.src && d.src.display === 'none' && d.ledeLines.length && Math.max(...d.ledeLines.map((w) => w.bottom)) + 40 <= d.slideH - 12 + 0.5) bad.push('chapter line left out with room');
+    return { bad, cardWords, logoWords };
+  };
   const moved = {};
+  const records = [];
   try {
     for (const info of lookInfos) {
       for (const lang of ['en-US', 'zh-CN']) {
@@ -1565,28 +1624,31 @@ async function closingProof() {
             fs.writeFileSync(slides, slideFor(text, src), 'utf8');
             const deck = path.join(tmp, `close-${info.id}-${lang}-${n}-${src}-deck.html`);
             must(['deck', 'build', slides, '--lang', lang, '--template', info.template, '--out', deck]);
+            const rec = { deck, name: path.basename(deck), bad: [], cardWords: [], logoWords: [] };
             for (const media of ['screen', 'print']) {
               const d = await measure(deck, media);
               const tag = `${info.id} ${lang} ${n}${src ? ' with source' : ' chapter line'} ${media}`;
               ok(d.h1?.display !== 'none' && d.h1?.height > 0 && d.lede?.display !== 'none' && d.lede?.height > 0, `${tag} title and lede are drawn`, JSON.stringify({ h1: d.h1, lede: d.lede }));
               ok(overlap(d.h1, d.lede) === 0, `${tag} title and lede do not overlap`, String(overlap(d.h1, d.lede)));
               const srcOn = d.src && d.src.display !== 'none' && d.src.height > 0;
+              const limit = d.card ? d.card.bottom - 24 : d.slideH - 12;
               if (src) ok(srcOn, `${tag} source line stays in the stack`);
               if (srcOn) {
                 ok(overlap(d.lede, d.src) === 0, `${tag} lede and line under it do not overlap`, String(overlap(d.lede, d.src)));
                 ok(d.src.top - d.lede.bottom >= 15.5, `${tag} line under the lede keeps its space`, `${(d.src.top - d.lede.bottom).toFixed(1)} px`);
               }
-              if (src && srcOn && d.src.bottom > d.slideH - 12 + 0.5) overflowDecks.add(deck);
-              if (d.lede.bottom > d.slideH - 12 + 0.5) overflowDecks.add(deck);
-              if (!src && d.chapter) {
-                // A chapter line is left out first; when it stays it is fully on the slide.
-                if (srcOn) ok(d.src.bottom <= d.slideH - 12 + 0.5, `${tag} chapter line that stays is on the slide`, JSON.stringify({ bottom: d.src.bottom, slideH: d.slideH }));
-                else ok(d.lede.bottom > d.slideH - 12 - 16 - 24, `${tag} chapter line is left out only when it has no room`, JSON.stringify({ ledeBottom: d.lede.bottom, slideH: d.slideH }));
+              if (!src && d.srcChapter) {
+                // A chapter line is left out first; when it stays it keeps the room (24 px above the card, else 12 px on the slide).
+                if (srcOn) ok(d.src.bottom <= limit + 0.5, `${tag} chapter line that stays keeps its room`, JSON.stringify({ bottom: d.src.bottom, limit, card: !!d.card }));
+                else ok(d.lede.bottom + 40 > limit - 0.5, `${tag} chapter line is left out only when it has no room`, JSON.stringify({ ledeBottom: d.lede.bottom, limit, card: !!d.card }));
               }
               if (info.id === 'eskerlune' && src && (lang === 'en-US' || lang === 'zh-CN')) {
                 moved[`${lang}-${media}-${n}`] = d.src.top;
               }
+              const fit = fitOf(d);
+              rec.bad.push(...fit.bad); rec.cardWords.push(...fit.cardWords); rec.logoWords.push(...fit.logoWords);
             }
+            records.push(rec);
           }
         }
       }
@@ -1595,10 +1657,23 @@ async function closingProof() {
     for (const lang of ['en-US', 'zh-CN']) for (const media of ['screen', 'print']) {
       ok(moved[`${lang}-${media}-180`] > moved[`${lang}-${media}-60`] + 10, `eskerlune ${lang} ${media} the line under a long lede moves down with the text`, JSON.stringify({ short: moved[`${lang}-${media}-60`], long: moved[`${lang}-${media}-180`] }));
     }
-    // Where the lede or the source line leaves the slide, the deck's own check flags it.
-    for (const deck of overflowDecks) {
-      const r = cli(['deck', 'check', deck]);
-      ok(/flagged/i.test(r.out) && !/All \d+ pass/i.test(r.out), `closing page with text past the slide is flagged: ${path.basename(deck)}`, r.out.trim().slice(0, 200));
+    // The picture and the check agree: a page that does not fit is flagged (Fit naming the words, or Overlap for the logo),
+    // and a page that fits passes. A page measured by the look's own boxes is never passed when it does not fit.
+    for (const rec of records) {
+      const r = cli(['deck', 'check', rec.deck]);
+      const c = countOf(r.out);
+      const flagged = !!c && c.flagged > 0;
+      const should = rec.bad.length > 0;
+      ok(c !== null && !/^Not run:/m.test(r.out), `closing page check ran: ${rec.name}`, r.out.trim().slice(0, 160));
+      ok(flagged === should, `closing page check agrees with the page: ${rec.name}`, `check ${flagged ? 'flagged' : 'passed'}, page ${should ? 'does not fit (' + [...new Set(rec.bad)].join(', ') + ')' : 'fits'}`);
+      if (rec.cardWords.length) {
+        ok(/Fit:.*closing words end less than 24 px/.test(r.out), `closing page past its card is flagged Fit by name: ${rec.name}`, r.out.trim().slice(0, 220));
+        ok(rec.cardWords.some((w) => r.out.includes(w)), `closing page flag names the words: ${rec.name}`, JSON.stringify(rec.cardWords));
+      }
+      if (rec.logoWords.length) {
+        ok(/Overlap:.*closer than 12 px/.test(r.out), `closing lede near their logo is flagged Overlap: ${rec.name}`, r.out.trim().slice(0, 220));
+        ok(rec.logoWords.some((w) => r.out.includes(w)), `closing logo flag names the words: ${rec.name}`, JSON.stringify(rec.logoWords));
+      }
     }
     // A section page without its chapter row: the chapter line keeps 12 px below a rule under the title.
     const longNames = ['A first chapter name that is far too long to share the chapter line at all', 'A second chapter name that is far too long to share the chapter line', 'A third chapter name that is far too long to share the chapter line too', 'A fourth chapter name that is far too long to share the chapter line here'];
@@ -1609,7 +1684,8 @@ async function closingProof() {
           + longNames.map((name, i) => `<section class="slide" data-slide-id="s${i}" data-chapter="${name}" data-ground="paper" aria-label="Section heading ${i + 1}"><div class="stage"><div class="section"><span class="no">0${i + 1}</span><h1>Section heading ${i + 1}</h1></div></div></section>`).join('\n') + '\n', 'utf8');
         const deck = path.join(tmp, `rule-${info.id}-${lang}-deck.html`);
         must(['deck', 'build', slides, '--lang', lang, '--template', info.template, '--out', deck]);
-        for (const media of ['screen', 'print']) {
+        for (const [vw, vh, media] of [[1440, 810, 'screen'], [1024, 576, 'screen'], [1440, 810, 'print']]) {
+          await page.setViewportSize({ width: vw, height: vh });
           await page.emulateMedia({ media });
           await page.goto('file://' + path.resolve(deck) + '?shot=2');
           await page.evaluate(() => window.deck?.ready);
@@ -1618,8 +1694,8 @@ async function closingProof() {
           await page.waitForTimeout(80);
           const d = await page.evaluate(() => {
             const s = document.querySelector('.slide[data-slide-id="s0"]');
-            const sr = s.getBoundingClientRect();
-            const R = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); return { top: b.top - sr.top, bottom: b.bottom - sr.top, width: b.width, height: b.height, display: getComputedStyle(e).display }; };
+            const sr = s.getBoundingClientRect(), k = sr.width / 1440;
+            const R = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); return { top: (b.top - sr.top) / k, bottom: (b.bottom - sr.top) / k, width: b.width / k, height: b.height / k, display: getComputedStyle(e).display }; };
             const h1 = R(s.querySelector('.section h1'));
             const line = s.querySelector(':scope>.foot .source.only-chapter');
             const lineR = R(line);
@@ -1628,15 +1704,17 @@ async function closingProof() {
             return { h1, line: lineR, talk: talk ? getComputedStyle(talk).display !== 'none' && talk.getBoundingClientRect().width > 0 : false, rules };
           });
           if (d.talk) continue;
-          ok(d.line && d.line.display !== 'none', `${info.id} ${lang} ${media} section chapter line is drawn without its row`);
+          const where = `${vw}x${vh} ${media}`;
+          ok(d.line && d.line.display !== 'none', `${info.id} ${lang} ${where} section chapter line is drawn without its row`);
           if (d.rules.length && d.line) {
             const gap = d.line.top - Math.max(...d.rules.map((r) => r.bottom));
-            ok(gap >= 11.5, `${info.id} ${lang} ${media} section rule keeps 12 px above the chapter line`, `${gap.toFixed(1)} px`);
+            ok(gap >= 11.5, `${info.id} ${lang} ${where} section rule keeps 12 px above the chapter line`, `${gap.toFixed(1)} px`);
           }
           if (info.id === 'eskerlune' || info.id === 'hadrevin') {
-            ok(d.rules.length > 0 && d.line && d.line.top - Math.max(...d.rules.map((r) => r.bottom)) >= 11.5, `${info.id} ${lang} ${media} section page has a rule 12 px above its chapter line`, JSON.stringify({ rules: d.rules, line: d.line }));
+            ok(d.rules.length > 0 && d.line && d.line.top - Math.max(...d.rules.map((r) => r.bottom)) >= 11.5, `${info.id} ${lang} ${where} section page has a rule 12 px above its chapter line`, JSON.stringify({ rules: d.rules, line: d.line }));
           }
         }
+        await page.setViewportSize({ width: 1440, height: 810 });
       }
     }
   } finally { await browser.close(); }

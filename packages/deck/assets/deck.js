@@ -179,6 +179,53 @@ function frameOverlap(root,prefix){
   }
   return out;
 }
+// A look's closing card: the frame shape of the closing kind that lies behind the closing words (its box holds the closing body box).
+function closingCard(slide){
+  if(slide.getAttribute('data-zz-kind')!=='closing'||root.classList.contains('reading'))return null;
+  const data=JSON.parse($('#zz-template-slots')?.textContent||'null');const slot=data?.kinds?.closing;if(!slot?.body)return null;
+  const sr=slide.getBoundingClientRect(),k=(sr.width||1440)/1440;
+  const [bx,by,bw,bh]=slot.body,tol=2*k,L=sr.left+bx*k,T=sr.top+by*k,R=L+bw*k,B=T+bh*k;
+  let card=null;
+  for(const sh of $$(':scope>.tpl-shape',slide)){
+    const cs=getComputedStyle(sh);if(cs.display==='none'||cs.opacity==='0'||rgb(cs.backgroundColor)[3]<=0)continue;
+    const b=sh.getBoundingClientRect();if(!b.width||!b.height)continue;
+    if(b.left<=L+tol&&b.top<=T+tol&&b.right>=R-tol&&b.bottom>=B-tol)card=b;
+  }
+  return card?{bottom:card.bottom,k}:null;
+}
+// Words on a closing page end at least 24 px above the bottom edge of the card they stand on (the look's own box).
+function closingCardFindings(root,prefix){
+  const slide=root.matches?.('.slide')?root:root.closest?.('.slide');if(!slide)return [];
+  const card=closingCard(slide);if(!card)return [];
+  const pre=prefix?prefix+', ':'',limit=card.bottom-24*card.k+0.5*card.k,cand=[];
+  const h1=$('.statement h1',slide);
+  if(h1&&getComputedStyle(h1).visibility!=='hidden')for(const [,b,tx] of textLines(h1))cand.push({b,tx});
+  const lede=$('.statement .lede',slide);
+  if(lede&&getComputedStyle(lede).visibility!=='hidden')for(const [,b,tx] of textLines(lede))cand.push({b,tx});
+  const src=$(':scope>.foot .source',slide);
+  if(src&&getComputedStyle(src).display!=='none'&&getComputedStyle(src).visibility!=='hidden'&&src.textContent.trim()){const b=src.getBoundingClientRect();if(b.width&&b.height)cand.push({b,tx:src.textContent.trim()})}
+  const hit=cand.find(({b})=>b.bottom>limit);
+  return hit?[['Fit',`${pre}the closing words end less than 24 px above the bottom of their card: "${hit.tx.slice(0,50)}".`]]:[];
+}
+// Lede words on a closing page keep 12 px clear of their logo, screen and print, in every look.
+function nearLogoFinding(root,prefix){
+  const slide=root.matches?.('.slide')?root:root.closest?.('.slide');if(!slide)return null;
+  if(slide.getAttribute('data-zz-kind')!=='closing'||root.classList.contains('reading'))return null;
+  const lede=$('.statement .lede',slide);if(!lede||getComputedStyle(lede).visibility==='hidden')return null;
+  const k=(slide.getBoundingClientRect().width||1440)/1440,pre=prefix?prefix+', ':'';
+  const lines=textLines(lede).filter(([p,b])=>b.width&&b.height&&getComputedStyle(p).visibility!=='hidden');if(!lines.length)return null;
+  for(const lg of $$(':scope>.tpl-logo',slide)){
+    const cs=getComputedStyle(lg);if(cs.display==='none'||cs.position!=='absolute')continue;
+    const inner=$(':scope>img,:scope>svg,:scope>span',lg)||lg,b=inner.getBoundingClientRect();if(!b.width||!b.height)continue;
+    let best=null;
+    for(const [,r,tx] of lines){
+      const dx=Math.max(0,r.left-b.right,b.left-r.right),dy=Math.max(0,r.top-b.bottom,b.top-r.bottom),d=Math.hypot(dx,dy)/k;
+      if(!best||d<best.d)best={d,tx};
+    }
+    if(best&&best.d<12-0.5)return ['Overlap',`${pre}the lede words stand ${best.d<=0?0:Math.round(best.d)} px from their logo, closer than 12 px: "${best.tx.slice(0,30)}".`];
+  }
+  return null;
+}
 function check(s){
   // A slide off screen inherits visibility:hidden from the stage; show it for measuring so only its own hidden parts stay hidden.
   const sVis=s.style.visibility,sTrans=s.style.transition;if(getComputedStyle(s).visibility!=='visible'){s.style.transition='none';s.style.visibility='visible';}
@@ -189,6 +236,8 @@ function check(s){
   const cov=$('.cover h1',s),cwords=cov?cov.textContent.trim().split(/\s+/).filter(Boolean).length:0;if(cov&&((!zh&&cwords>9)||cov.classList.contains('long')))bad.push(['Title',!zh&&cwords>9?`The cover title runs to ${cwords} words, and a cover holds nine. Shorten it.`:'The cover title runs past three lines. Shorten it.']);
   const om=overMark(s);if(om)bad.push(['Overlap',om]);
   for(const f of frameOverlap(s,''))bad.push(f);
+  {const nl=nearLogoFinding(s,'');if(nl&&!bad.some(x=>x[0]==='Overlap'&&/their logo|picture or figure/.test(x[1])))bad.push(nl)}
+  for(const f of closingCardFindings(s,''))if(!bad.some(x=>x[0]===f[0]&&x[1]===f[1]))bad.push(f);
   const tall=(e,n)=>{const c=getComputedStyle(e);return e.getBoundingClientRect().height/k>(parseFloat(c.lineHeight)||parseFloat(c.fontSize)*1.2)*n};
   const big=$$('.figure-no',s).find(e=>tall(e,1.5));if(big)bad.push(['Fit','A large number runs past one line: "'+big.textContent.trim().slice(0,30)+'". Shorten it, or set its unit in <small>.']);
   const say=$('.statement h1',s);if(say&&tall(say,4.4))bad.push(['Fit','The statement runs past four lines. Keep it to 14 words.']);
@@ -455,6 +504,8 @@ function surfaceBad(root,prefix,o){
   }
   if(!bad.some(x=>x[0]==='Overlap'))outer2:for(const [,a,ta] of lines)for(const el of $$('svg,img',root)){if(el.closest('.notes,details,.tpl-picture')||(o.kind==='slide'&&el.closest('.slide.full>.visual')))continue;const b=el.getBoundingClientRect();if(!b.width||!b.height||!hits(a,b,3))continue;say(['Overlap',`${prefix}, text overlaps a picture or figure: "${ta.slice(0,30)}".`]);break outer2}
   if(o.kind==='slide')for(const f of frameOverlap(root,prefix))if(!bad.some(x=>x[0]===f[0]&&x[1]===f[1]))bad.push(f);
+  if(o.kind==='slide'){const nl=nearLogoFinding(root,prefix);if(nl&&!bad.some(x=>x[0]==='Overlap'&&/their logo|picture or figure/.test(x[1])))bad.push(nl)}
+  if(o.kind==='slide')for(const f of closingCardFindings(root,prefix))if(!bad.some(x=>x[0]===f[0]&&x[1]===f[1]))bad.push(f);
   if(o.kind==='slide')for(const f of sourceFindings(root,prefix))if(!bad.some(x=>x[0]===f[0]&&x[1]===f[1]))bad.push(f);
   for(const g of $$('.fig,.doc-fig',root)){if(!$('svg',g))continue;const m=labels(g)[0];if(m){say(['Figure',`${prefix}, ${m.charAt(0).toLowerCase()+m.slice(1)}`]);break}}
   let figNote=false;for(const g of $$('.fig,.doc-fig',root)){const c=figContrast(g,o.surface);if(!c)continue;if(c.theirs){if(!figNote){say(['Contrast note',`Their pair: ${prefix.charAt(0).toLowerCase()+prefix.slice(1)}, words in the figure are ${hex(c.fg)} on ${hex(c.bg)}, ${c.r.toFixed(1)}:1, under ${c.need}:1: "${c.text.slice(0,30)}" (read from their file; a person decides).`]);figNote=true}continue}say(['Contrast',`${prefix}, words in the figure are ${hex(c.fg)} on ${hex(c.bg)}, ${c.r.toFixed(1)}:1, under ${c.need}:1: "${c.text.slice(0,30)}".`]);break}
@@ -1124,13 +1175,15 @@ function fitTpl(isPrint=false){
       if(t){for(const px of spec.titleFit.steps){t.style.fontSize=px+'px';const lh=parseFloat(getComputedStyle(t).lineHeight)||px*1.2;const h=t.offsetHeight;if(h<=spec.titleFit.maxH+1&&h<=lh*spec.titleFit.maxLines+1){titleSize=px;break}}if(titleSize===null){t.style.display='none';t.dataset.tplFit='smallest'}}
       const l=$('.statement .lede',s);
       if(l&&spec.ledeFit){const maxH=spec.ledeFit.maxH;const base=titleSize??18;const cap=Math.min(28,Math.max(18,Math.floor(base*0.6)));const steps=spec.ledeFit.steps.filter(v=>v>=18&&v<=cap);const list=steps.length?steps:[18];let done=false;for(const px of list){l.style.fontSize=px+'px';if(l.offsetHeight<=maxH+1){done=true;break}}if(!done)l.style.fontSize=list[list.length-1]+'px'}
-      // A closing page's chapter line (no source of its own) is left out first when the stack leaves the slide;
-      // a source line stays in the stack, and the check flags it where it cannot fit.
+      // A closing page's chapter line (no source of its own) is left out first when the stack leaves the room
+      // (24 px above the look's closing card, or the slide when the look has no card); a source line stays in the
+      // stack, and the check flags it where it cannot fit.
       const ch=$(':scope>.foot .source[data-foot-chapter]',s);
       if(ch){
         if(ch.dataset.tplOut){ch.style.display='';ch.removeAttribute('data-tpl-out')}
-        const sr=s.getBoundingClientRect(),k=(sr.width||1440)/1440,b=ch.getBoundingClientRect();
-        if(b.height>0&&b.bottom>sr.bottom-12*k+0.5){ch.style.display='none';ch.dataset.tplOut='1'}
+        const card=closingCard(s),sr=s.getBoundingClientRect(),k=card?card.k:(sr.width||1440)/1440,b=ch.getBoundingClientRect();
+        const limit=card?card.bottom-24*k+0.5*k:sr.bottom-12*k+0.5;
+        if(b.height>0&&b.bottom>limit){ch.style.display='none';ch.dataset.tplOut='1'}
       }
     }else if(kind==='cover'||kind==='dark'){
       const t=kind==='cover'?$('.cover>h1',s):$('.statement h1',s);
@@ -1164,7 +1217,7 @@ function fitTpl(isPrint=false){
             if(!(sh.className||'').includes('tpl-shape-section-'))continue;
             const cs=getComputedStyle(sh);if(cs.display==='none')continue;
             const b=sh.getBoundingClientRect(),bh=b.height/k,bw=b.width/k;
-            if(bh>0&&bh<=12*k&&bw>=8&&b.right>hr.left&&b.left<hr.right&&b.top>=hr.bottom-2*k)top=Math.max(top,(b.bottom-sr.top)/k+12);
+            if(bh>0&&bh<=12&&bw>=8&&b.right>hr.left&&b.left<hr.right&&b.top>=hr.bottom-2*k)top=Math.max(top,(b.bottom-sr.top)/k+12);
           }
           line.style.left=((hr.left-sr.left)/k).toFixed(2)+'px';
           line.style.top=top.toFixed(2)+'px';

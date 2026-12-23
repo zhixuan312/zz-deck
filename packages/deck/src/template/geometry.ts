@@ -807,7 +807,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
         rules.push(`${S} .statement h1{font-size:var(--t7);color:var(--fg);text-align:${al};width:100%}`);
         rules.push(`${S} .statement .lede{color:var(--body);text-align:${al};width:100%;max-width:820px}`);
         rules.push(`${S}>.foot{position:static!important;display:flex;flex:none;align-self:stretch;margin:0;padding:${cssPx(CLOSING_LINE_GAP)} 0 0;width:auto;height:auto;box-sizing:border-box}`);
-        rules.push(`${S}>.foot .source{position:static!important;left:auto!important;top:auto!important;display:block;width:100%!important;height:${cssPx(SOURCE_H)}px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;clip-path:inset(0);font-size:var(--t1);line-height:${cssPx(SOURCE_H)};text-align:${al}}`);
+        rules.push(`${S}>.foot .source{position:static!important;left:auto!important;top:auto!important;display:block;width:100%!important;height:${cssPx(SOURCE_H)};margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;clip-path:inset(0);font-size:var(--t1);line-height:${cssPx(SOURCE_H)};text-align:${al}}`);
         continue;
       }
       rules.push(`${S} .statement{display:grid;align-content:center;justify-items:${al === 'center' ? 'center' : 'start'};gap:24px;max-width:${cssPx(k.title.box[2])};height:100%;text-align:${al}}`);
@@ -1006,7 +1006,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     rules.push(`${S} .statement h1{position:absolute;left:${cssPx(kb[0])};top:${cssPx(titleTop)};width:${cssPx(kb[2])};max-width:none;margin:0;font-family:var(--title-face);font-size:${px}px;display:block;line-height:1.12;font-weight:var(--title-weight);color:var(--fg);text-align:${al};letter-spacing:0${titleShift}}`);
     rules.push(`${S} .statement .lede{position:static;display:block;width:100%;max-width:none;margin:0;color:var(--body);text-align:${al};font-size:${ledePx}px}`);
     rules.push(`${S}>.foot{position:static!important;display:flex;flex:none;align-self:stretch;margin:0;padding:${cssPx(CLOSING_LINE_GAP)} ${cssPx(padRight)} 0 ${cssPx(padLeft)};width:auto;height:auto;box-sizing:border-box}`);
-    rules.push(`${S}>.foot .source{position:static!important;left:auto!important;top:auto!important;display:block;width:100%!important;height:${cssPx(SOURCE_H)}px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;clip-path:inset(0);font-size:var(--t1);line-height:${cssPx(SOURCE_H)};text-align:${al}}`);
+    rules.push(`${S}>.foot .source{position:static!important;left:auto!important;top:auto!important;display:block;width:100%!important;height:${cssPx(SOURCE_H)};margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;clip-path:inset(0);font-size:var(--t1);line-height:${cssPx(SOURCE_H)};text-align:${al}}`);
   }
   // A verdict on a boxed content page: sentence in the title box, cards share the room it frees.
   if (f.kinds.content) {
