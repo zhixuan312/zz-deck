@@ -58,6 +58,8 @@ html.tpl-frame #door.on-dark .tpl-sign-dark{display:contents!important}
 #door .path em{left:1.5px;top:0;margin:-24px}
 #trail>b{left:0;bottom:1.5px;margin:0 0 -24px -24px}
 #door .path em svg,#trail svg{display:block;width:48px;height:48px;stroke:none}
+/* In a learned look the light wears their own lit colour, its core and its glow alike; our look keeps its light. */
+html.tpl-frame :is(#door .path em,#trail) svg stop{stop-color:var(--door-lit)}
 /* Only the pen and the light move, once: the line is drawn piece by piece, then the light comes on where the reader is. */
 #door .path em svg{animation:lit 240ms var(--ease) 1.2s backwards}
 @keyframes pen{from{transform:var(--from)}}
@@ -73,6 +75,7 @@ html.tpl-frame #door.on-dark .tpl-sign-dark{display:contents!important}
 @media screen and (max-width:743px){
  #door{padding:calc(24px + env(safe-area-inset-top)) 20px calc(32px + env(safe-area-inset-bottom));row-gap:20px}
  #door .top{display:grid;gap:20px}
+ #door .top .facts{margin-left:0}
  #door header{align-self:end;padding-bottom:8px}
  #door h1{font-size:var(--s6);line-height:44px;letter-spacing:-.02em}
  #door .ways{display:grid;width:100%;gap:10px}

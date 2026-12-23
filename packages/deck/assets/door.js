@@ -307,9 +307,25 @@ if(doc){
   }
   // A figure in the document is drawn for the width of its place, 1.6 times as wide, so its words reach the screen at 12, 15, 19 and 23:
   // the slide's form where there is room for it, and the form that runs down the page where there is not. Paper always has the room.
+  // A document figure keeps the mark colour its slide draws when that colour holds 3:1 on the figure's ground.
+  const figMark=(()=>{
+    const cs=getComputedStyle(document.documentElement);
+    let v=(cs.getPropertyValue('--fig-mark')||cs.getPropertyValue('--fig-main')||'').trim();
+    const m=/^var\((--[A-Za-z0-9_-]+)\)$/.exec(v);if(m)v=(cs.getPropertyValue(m[1])||'').trim();
+    const h=/^#([0-9a-f]{6})$/i.exec(v);
+    if(h)return '#'+h[1];
+    const r=/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i.exec(v);
+    return r?'#'+[r[1],r[2],r[3]].map(n=>(+n).toString(16).padStart(2,'0')).join(''):null;
+  })();
   function figures(paper){
     for(const g of $$('.doc-fig',doc)){
       const c=getComputedStyle(g),place=g.clientWidth-parseFloat(c.paddingLeft)-parseFloat(c.paddingRight);if(!(place>0))continue;
+      if(figMark){
+        const bg=/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i.exec(c.backgroundColor);
+        const sheet=bg?'#'+[bg[1],bg[2],bg[3]].map(n=>(+n).toString(16).padStart(2,'0')).join(''):'#ffffff';
+        const a=doorLuminance(figMark),b=doorLuminance(sheet);
+        if((Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=3)g.style.setProperty('--fig-main',figMark);
+      }
       const down=!paper&&place<560,w=paper?1024:Math.round(place*1.6),key=(down?'d':'s')+w;if(g._key===key)continue;g._key=key;
       Fig.draw(g,down?{down:true,w}:{screen:true,w,h:Math.round(w*.48)});
       if(down&&!g._bad&&labels(g).length)$('svg',g)?.remove();
@@ -357,9 +373,42 @@ ${path}`;
       const ground=doorGroundHex(door);if(ground){door.classList.toggle('on-dark',doorLuminance(ground)<.3);dressDoorLogo(sign,door,ground)}
     }
   }
+  // The opening title takes the cover title's own break when it does not fit on one line and each part then fits on one line.
+  const titleParts=(()=>{
+    const h=$('.cover>h1',slides[0]);if(!h)return null;
+    const parts=[],buf=[];let hasBr=false;
+    for(const n of h.childNodes){
+      if(n.nodeType===1&&n.tagName==='BR'){hasBr=true;parts.push(buf.join(''));buf.length=0}
+      else buf.push(n.textContent||'');
+    }
+    parts.push(buf.join(''));
+    const clean=parts.map(s=>s.replace(/\s+/g,' ').trim()).filter(Boolean);
+    return hasBr&&clean.length>1&&clean.join(' ')===man.name.replace(/\s+/g,' ').trim()?clean:null;
+  })();
+  const doorTitle=$('h1',door),lineTops=el=>{
+    const r=document.createRange();r.selectNodeContents(el);const tops=new Set();
+    for(const b of r.getClientRects())if(b.width>0&&b.height>0)tops.add(Math.round(b.top));
+    return tops;
+  };
+  const titleFit=()=>{
+    if(!doorTitle)return;
+    doorTitle.textContent=man.name;
+    if(!titleParts||lineTops(doorTitle).size<=1)return;
+    doorTitle.innerHTML=titleParts.map((p,i)=>esc(p)+(i<titleParts.length-1?' <br>':'')).join('');
+    const width=doorTitle.clientWidth;let ok=width>0;
+    for(const n of doorTitle.childNodes){
+      if(n.nodeType!==3||!n.textContent.trim())continue;
+      const r=document.createRange();r.selectNodeContents(n);
+      const rects=[...r.getClientRects()].filter(b=>b.width>0&&b.height>0);
+      if(!rects.length)continue;
+      if(new Set(rects.map(b=>Math.round(b.top))).size>1||rects.some(b=>b.width>width+0.5)){ok=false;break}
+    }
+    if(!ok)doorTitle.textContent=man.name;
+  };
   document.body.append(door);
   // Opening the slides goes on from the slide last shown, and the light stands at it on the line.
   door.place=()=>{
+    titleFit();
     $('.way--deck',door).href=slideHash();
     const lit=$('.path em',door);if(!lit)return;
     const down=matchMedia('(min-width:1000px)').matches;let k=0,share=0;
@@ -368,6 +417,7 @@ ${path}`;
     lit.style.transform=down?`translateY(${p.offsetTop+p.offsetHeight*share}px)`:`translateX(${p.offsetLeft+p.offsetWidth*share}px)`;
   };
   addEventListener('resize',()=>{if(view==='door')door.place()});
+  if(document.fonts?.ready)document.fonts.ready.then(()=>{if(view==='door')door.place()});
   copyLabel('doc','doc');control('home').title=W.home+' (Esc)';control('home').setAttribute('aria-label',W.home);
   control('home').insertAdjacentHTML('afterbegin',svg('prev'));
 }

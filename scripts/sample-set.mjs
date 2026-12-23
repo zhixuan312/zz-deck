@@ -420,13 +420,14 @@ try {
       if (built.status === 0 && fs.existsSync(talk)) {
         const phone = path.join(deckDir, 'phone.png');
         if (!browser) browser = await chromium.launch();
-        const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
+        const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+        const page = await context.newPage();
         await page.goto('about:blank');
         await page.goto(pathToFileURL(talk).href + '?shot=door');
         await page.evaluate(() => window.deck?.ready);
         await page.waitForTimeout(80);
         await page.screenshot({ path: phone, type: 'png' });
-        await page.close();
+        await context.close();
         entry.phone = rel(phone);
       }
       if (look.id !== 'ours') {

@@ -203,6 +203,43 @@ function subtleTint(groundHex: string, inkHex: string, checks: string[], start: 
   return { hex: groundHex, alpha: 0 };
 }
 
+// A panel, chip or code ground of a learned look stands at least 1.1:1 from the sheet and carries its words at 4.5:1.
+const PANEL_GAP = 1.1;
+function panelHolds(hex: string, checks: string[], sheet: string): boolean {
+  return contrastOf(hex, sheet) + 1e-9 >= PANEL_GAP && checks.every((fg) => contrastOf(fg, hex) + 1e-9 >= 4.5);
+}
+function panelSurface(swatches: Swatch[], checks: string[], prefer: string[], sheet: string, differentFrom?: string): Swatch | null {
+  const good = swatches.filter((s) => luminanceOf(s.hex) >= 0.32 && panelHolds(s.hex, checks, sheet));
+  if (!good.length) return null;
+  const order = new Map(prefer.map((name, i) => [name, i]));
+  const sorted = [...good].sort((a, b) => {
+    const pa = order.has(a.key) ? order.get(a.key)! : 999;
+    const pb = order.has(b.key) ? order.get(b.key)! : 999;
+    if (pa !== pb) return pa - pb;
+    return contrastOf(checks[0] ?? '#000000', b.hex) - contrastOf(checks[0] ?? '#000000', a.hex);
+  });
+  if (differentFrom) {
+    const hit = sorted.find((s) => s.hex !== hex6(differentFrom));
+    if (hit) return hit;
+  }
+  return sorted[0] ?? null;
+}
+function panelTintAt(sheet: string, ink: string): { hex: string; alpha: number } {
+  for (let i = 1; i <= 200; i++) {
+    const alpha = i / 200, h = mixHex(sheet, ink, alpha);
+    if (contrastOf(h, sheet) + 1e-9 >= PANEL_GAP) return { hex: h, alpha };
+  }
+  return { hex: mixHex(sheet, ink, 1), alpha: 1 };
+}
+function panelTint(sheet: string, ink: string, checks: string[]): { hex: string; alpha: number } | null {
+  const first = panelTintAt(sheet, ink);
+  for (let i = Math.round(first.alpha * 200); i <= 200; i++) {
+    const alpha = i / 200, h = mixHex(sheet, ink, alpha);
+    if (checks.every((fg) => contrastOf(fg, h) + 1e-9 >= 4.5)) return { hex: h, alpha };
+  }
+  return null;
+}
+
 function theirNamed(m: MaterialJson, names: string[]): Swatch | null {
   for (const name of names) {
     const v = m.colors[name];
@@ -366,25 +403,75 @@ function docPart(m: MaterialJson, f: FrameJson, swatches: Swatch[], opening: Ret
   }
   const quietHex = pickHex(swatches, groundHex, { min: 4.5, prefer: QUIET_ORDER, avoid: [inkHex] }, inkHex);
   const deepPrefer = ['deep', 'accent', 'emphasis', 'focus', 'quiet', 'mid', 'press', 'part-1', 'part-2', 'part-3', 'part-4', 'ink', 'pale', 'mist', 'whisper', 'paper', 'on-deep', 'white'];
-  const deepHex = pickHex(swatches, groundHex, { min: 4.5, prefer: deepPrefer }, quietHex);
+  let deepHex = pickHex(swatches, groundHex, { min: 4.5, prefer: deepPrefer }, quietHex);
+
+  // A surface for chips and inline code: light enough that the page ink and the link colour hold on it.
+  // The old choice stands where it already stands apart from the sheet; otherwise a panel stands at least 1.1:1 from the sheet.
+  const legacyPanels = (deep: string) => {
+    const a = pickSurface(swatches, [inkHex, deep], SURFACE_ORDER, groundHex) ?? pickSurface(swatches, [inkHex, deep], SURFACE_ORDER);
+    const ah = a?.hex ?? groundHex;
+    const b = pickSurface(swatches, [inkHex, deep, quietHex], ['paper', 'whisper', 'white', 'mist', 'pale'], ah)
+      ?? pickSurface(swatches, [inkHex, deep], SURFACE_ORDER, groundHex) ?? a;
+    const bh = b?.hex ?? groundHex;
+    const c = pickSurface(swatches, [inkHex, quietHex, deep], SURFACE_ORDER, bh)
+      ?? pickSurface(swatches, [inkHex, quietHex, deep], SURFACE_ORDER)
+      ?? pickSurface(swatches, [inkHex, deep], SURFACE_ORDER) ?? a;
+    return { mist: { hex: ah, sw: a }, whisper: { hex: bh, sw: b }, figure: { hex: c?.hex ?? groundHex, sw: c } };
+  };
+  const legacy = legacyPanels(deepHex);
+  interface PanelPick { hex: string; sw: Swatch | null; alpha: number | null; failed: boolean }
+  const choosePanel = (checks: string[], prefer: string[], old: { hex: string; sw: Swatch | null }, differentFrom?: string): PanelPick => {
+    if (panelHolds(old.hex, checks, groundHex)) return { hex: old.hex, sw: old.sw, alpha: null, failed: false };
+    const sw = panelSurface(swatches, checks, prefer, groundHex, differentFrom);
+    if (sw) return { hex: sw.hex, sw, alpha: null, failed: false };
+    const tint = panelTint(groundHex, inkHex, checks);
+    if (tint) return { hex: tint.hex, sw: null, alpha: tint.alpha, failed: false };
+    const at = panelTintAt(groundHex, inkHex);
+    return { hex: at.hex, sw: null, alpha: at.alpha, failed: true };
+  };
+  const planPanels = (deep: string) => {
+    const mist = choosePanel([inkHex, deep], SURFACE_ORDER, legacy.mist);
+    const whisper = choosePanel([inkHex, deep, quietHex], ['paper', 'whisper', 'white', 'mist', 'pale'], legacy.whisper, mist.hex);
+    // The figure panel keeps its ground when it carries its words; it is not held to the 1.1:1 panel gap.
+    const figChecks = [inkHex, quietHex, deep];
+    const figure: PanelPick = figChecks.every((fg) => contrastOf(fg, legacy.figure.hex) + 1e-9 >= 4.5)
+      ? { hex: legacy.figure.hex, sw: legacy.figure.sw, alpha: null, failed: false }
+      : (() => {
+        const sw = pickSurface(swatches, figChecks, SURFACE_ORDER, whisper.hex) ?? pickSurface(swatches, figChecks, SURFACE_ORDER);
+        return sw ? { hex: sw.hex, sw, alpha: null, failed: false } : { ...whisper };
+      })();
+    return { mist, whisper, figure };
+  };
+  const pickDeep = (panels: string[]): string => {
+    const good = swatches.filter((s) => [groundHex, ...panels].every((p) => contrastOf(s.hex, p) + 1e-9 >= 4.5));
+    if (!good.length) return deepHex;
+    const order = new Map(deepPrefer.map((name, i) => [name, i]));
+    const sorted = [...good].sort((a, b) => {
+      const pa = order.has(a.key) ? order.get(a.key)! : 999;
+      const pb = order.has(b.key) ? order.get(b.key)! : 999;
+      if (pa !== pb) return pa - pb;
+      return contrastOf(b.hex, groundHex) - contrastOf(a.hex, groundHex);
+    });
+    return sorted[0]!.hex;
+  };
+  let panels = planPanels(deepHex);
+  for (let pass = 0; pass < 3 && [panels.mist, panels.whisper, panels.figure].some((p) => p.failed); pass++) {
+    const next = pickDeep([panels.mist.hex, panels.whisper.hex, panels.figure.hex]);
+    if (next === deepHex && pass > 0) break;
+    deepHex = next;
+    panels = planPanels(deepHex);
+  }
   const accentHex = pickHex(swatches, groundHex, { min: 4.5, prefer: ['accent', 'emphasis', 'deep', 'focus', 'quiet', 'mid', 'press', 'part-1', 'part-2', 'part-3', 'part-4', 'ink'], avoid: [deepHex] }, deepHex);
   const focusHex = pickHex(swatches, groundHex, { min: 3, prefer: ['focus', 'emphasis', 'accent', 'deep', 'quiet', 'mid', 'mist', 'pale', 'on-deep', 'white', 'ink'] }, deepHex);
   const midHex = pickHex(swatches, groundHex, { min: 3, prefer: ['mid', 'pale', 'deep', 'accent', 'emphasis', 'quiet', 'focus', 'part-1', 'part-2', 'part-3', 'part-4'], avoid: [inkHex] }, quietHex);
   const paleHex = isTheirs(m.colors.pale) ? resolveHex(m, m.colors.pale!.value) : null;
   const pale = paleHex ?? mixHex(groundHex, inkHex, 0.18);
-
-  // A surface for chips and inline code: light enough that both the page ink and the link colour hold on it.
-  const mistPick = pickSurface(swatches, [inkHex, deepHex], SURFACE_ORDER, groundHex) ?? pickSurface(swatches, [inkHex, deepHex], SURFACE_ORDER);
-  const mistHex = mistPick?.hex ?? groundHex;
-  const whisperPick = pickSurface(swatches, [inkHex, deepHex, quietHex], ['paper', 'whisper', 'white', 'mist', 'pale'], mistHex)
-    ?? pickSurface(swatches, [inkHex, deepHex], SURFACE_ORDER, groundHex)
-    ?? mistPick;
-  const whisperHex = whisperPick?.hex ?? groundHex;
-  const figurePick = pickSurface(swatches, [inkHex, quietHex, deepHex], SURFACE_ORDER, whisperHex)
-    ?? pickSurface(swatches, [inkHex, quietHex, deepHex], SURFACE_ORDER)
-    ?? pickSurface(swatches, [inkHex, deepHex], SURFACE_ORDER)
-    ?? mistPick;
-  const figureHex = figurePick?.hex ?? groundHex;
+  const panelValue = (pick: PanelPick, what: string, words: string): Value<string> => {
+    if (pick.alpha !== null) {
+      return derivedValue(pick.hex, `${what}: sheet ${groundHex} mixed ${Math.round(pick.alpha * 100)}% towards ink ${inkHex} until it stands 1.1:1 from the sheet and carries ${words} at 4.5:1`);
+    }
+    return exactValue(pick.hex, `${what}: their surface standing 1.1:1 from the sheet and carrying ${words} at 4.5:1`, swatches);
+  };
 
   // The document's head wears the opening page's ground and words.
   const tileGround = opening.ground, tileInk = opening.ink, tileMuted = opening.muted, tileLede = opening.lede;
@@ -407,11 +494,11 @@ function docPart(m: MaterialJson, f: FrameJson, swatches: Swatch[], opening: Ret
     quiet: exactValue(quietHex, rule('document quiet words: their colour holding 4.5:1 on the document ground'), swatches),
     rule: derivedValue(withAlpha(inkHex, '2e'), `document rules: document ink ${inkHex} at 18%`),
     accent: exactValue(accentHex, rule('document counters: their colour holding 4.5:1 on the document ground'), swatches),
-    deep: exactValue(deepHex, rule('document links and slide marks: their colour holding 4.5:1 on the document ground and figure panel'), swatches),
+    deep: exactValue(deepHex, rule('document links and slide marks: their colour holding 4.5:1 on the document ground and panels'), swatches),
     mid: exactValue(midHex, rule('document marks: their colour holding 3:1 on the document ground'), swatches),
     pale: isTheirs(m.colors.pale) ? exactValue(pale, 'document soft marks: their pale colour', swatches) : derivedValue(pale, `document soft marks: ${groundHex} mixed 18% towards ink ${inkHex}`),
-    mist: exactValue(mistHex, rule('document marks panel: their surface carrying ink and links at 4.5:1'), swatches),
-    whisper: exactValue(whisperHex, rule('document inline code panel: their surface carrying ink and links at 4.5:1'), swatches),
+    mist: panelValue(panels.mist, 'document marks panel', 'ink and links'),
+    whisper: panelValue(panels.whisper, 'document inline code panel', 'ink, links and quiet words'),
     shell: derivedValue(mixHex(groundHex, inkHex, 0.04), `document frame: document ground ${groundHex} mixed 4% towards ink ${inkHex}`),
     press: derivedValue(withAlpha(inkHex, '0f'), `document press: document ink ${inkHex} at 6%`),
     focus: exactValue(focusHex, rule('document focus: their colour holding 3:1 on the document ground'), swatches),
@@ -422,7 +509,7 @@ function docPart(m: MaterialJson, f: FrameJson, swatches: Swatch[], opening: Ret
     tileHover: derivedValue(tileHover.hex, tileHoverRule),
     tileHit: derivedValue(tileHit.hex, tileHitRule),
     tileBorder: exactValue(tileInk, 'document head cursor: the opening page ink', swatches),
-    figureGround: exactValue(figureHex, rule('figure panel: their surface carrying ink, quiet words and links at 4.5:1'), swatches),
+    figureGround: exactValue(panels.figure.hex, rule('figure panel: their surface carrying ink, quiet words and links at 4.5:1'), swatches),
     fieldLine: derivedValue(withAlpha(inkHex, '3d'), `document field line: document ink ${inkHex} at 24%`),
     backdrop: derivedValue(withAlpha(inkHex, '47'), `document backdrop: document ink ${inkHex} at 28%`),
   };
