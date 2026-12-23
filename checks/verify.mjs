@@ -335,6 +335,23 @@ try {
       ok(f + ': phone: turned upright from one slide, it shows the column', await q.evaluate(() => document.documentElement.classList.contains('reading')));
     });
   }
+  // A template that is not learned (no reading twin markup) still draws its logos on the phone cards, as before the learned reading column.
+  await step('phone non-learned template logos', async () => {
+    await q.goto('about:blank'); await q.goto(url('Dark.html')); await q.evaluate(() => deck.ready); await q.waitForTimeout(250);
+    if (await q.evaluate(() => deck.view()) === 'door') { await q.locator('#door .way--deck').tap(); await q.waitForTimeout(500); }
+    const info = await q.evaluate(() => ({
+      reading: document.documentElement.classList.contains('reading'),
+      slides: [...document.querySelectorAll('#stage .slide')].map((s) => ({
+        id: s.dataset.slideId || '',
+        logos: [...s.querySelectorAll('.tpl-logo')].filter((el) => { const c = getComputedStyle(el), r = el.getBoundingClientRect(); return c.display !== 'none' && c.visibility !== 'hidden' && r.width > 0 && r.height > 0; })
+          .map((el) => { const i = el.querySelector('img'), r = i && i.getBoundingClientRect(); return Boolean(r && r.width > 0 && r.height > 0); }),
+      })),
+    }));
+    ok(info.reading, 'Dark.html: a template that is not learned opens the phone column');
+    const withLogo = info.slides.filter((s) => s.logos.length > 0);
+    ok(withLogo.length === 4 && withLogo.every((s) => s.logos.every(Boolean)),
+      'Dark.html: a template that is not learned keeps its image logos on the phone cards', JSON.stringify(info.slides));
+  });
   ok('phone: no script error', !perrs.length, perrs.join(' | '));
 
   // ==== Checks on every surface, draft and build messages ====

@@ -433,7 +433,7 @@ columns(d,W){
 bars(d,W){const items=[...d.items].sort((a,b)=>(b[1]??-Infinity)-(a[1]??-Infinity)),anyOn=items.some(i=>i[2]),mvar=on=>on?'--fig-mark':anyOn?'--fig-other':hasSeriesCss()?'--fig-series-1':'--mid';return rows(items,W,{max:axisMax(d,items.map(i=>i[1])),unit:d.unit,none:d.none,s1:true,mvar})},
 funnel(d,W){return rows(d.items.map((i,k)=>[i[0],i[1],k===d.focus]),W,{max:d.items[0][1],unit:d.unit,mvar:on=>on?'--fig-main':'--mid'})},
 grouped(d,W){
-  const max=axisMax(d,d.items.flatMap(i=>i[1])),fill=k=>(k===d.focus?'deep':['mid','pale'][(k-(k>d.focus?1:0))%2])+' s'+(k+1),radarFig=HOST&&HOST.dataset&&HOST.dataset.fig==='radar',radarLook=radarFig&&Boolean(varRgb('--fig-radar-focus')),mvar=j=>radarFig?(radarLook?(j===d.focus?'--fig-mark':'--fig-other'):`--fig-series-${j+1}`):hasSeriesCss()?`--fig-series-${j+1}`:(j===d.focus?'--fig-main':(['mid','pale'][(j-(j>d.focus?1:0))%2]==='mid'?'--mid':'--pale')),h=20;let s='',y=0;
+  const max=axisMax(d,d.items.flatMap(i=>i[1])),fill=k=>(k===d.focus?'deep':['mid','pale'][(k-(k>d.focus?1:0))%2])+' s'+(k+1),radarFig=HOST&&HOST.dataset&&HOST.dataset.fig==='radar',radarLook=radarFig&&d.focus>=0&&Boolean(varRgb('--fig-radar-focus')),mvar=j=>radarFig?(radarLook?(j===d.focus?'--fig-mark':'--fig-other'):`--fig-series-${j+1}`):hasSeriesCss()?`--fig-series-${j+1}`:(j===d.focus?'--fig-main':(['mid','pale'][(j-(j>d.focus?1:0))%2]==='mid'?'--mid':'--pale')),h=20;let s='',y=0;
   const vw=Math.max(...d.items.flatMap(i=>i[1]).map(v=>width(v==null?missing:num(v,d.unit),'v')))+14,track=W-vw;
   (d.series||[]).forEach((q,k)=>{s+=dot(9,y+12,fill(k),9)+text(28,y+19,q,k===d.focus?'l s':'l');y+=30});if(y)y+=14;
   d.items.forEach(i=>{const ls=wrap(i[0],W,'s');s+=lines(0,y+sizeOf('s'),ls,'s');y+=ls.length*lead('s')+6;
@@ -564,10 +564,9 @@ function draw(host,opt={}){
           if(idx===focusIdx)delete k.dataset.zzKeyDash;else k.dataset.zzKeyDash='1';
         });
       }else{
-        const radarLook=Boolean(varRgb('--fig-radar-focus'));
         chosen.forEach((k,i)=>{
           const line=k.querySelector('i');if(!line)return;
-          line.style.borderTopColor=radarLook?'var(--fig-radar-other)':`var(--fig-series-${i+1})`;
+          line.style.borderTopColor=`var(--fig-series-${i+1})`;
           if(d.series[i]&&d.series[i].focus)delete k.dataset.zzKeyDash;else k.dataset.zzKeyDash='1';
         });
       }

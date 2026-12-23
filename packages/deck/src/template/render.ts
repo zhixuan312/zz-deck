@@ -424,9 +424,11 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
   rules.push(`html.reading .slide .tpl-title-mark{position:static;order:-1;width:44px;height:6px;margin:0 0 4px}`);
   rules.push(`html.reading .slide .tpl-logo{position:static;order:-1;width:auto;height:calc(var(--logo-h,40px) * .8);max-width:60%;margin:0 0 4px}`);
   rules.push(`html.reading .slide .tpl-shape,html.reading .slide .tpl-picture{display:none}`);
-  rules.push(`html:not(.reading) .slide .tpl-logo-reading{display:none}`);
-  rules.push(`html.reading .slide .tpl-logo:not(.tpl-logo-reading){display:none}`);
-  rules.push(`html.reading .slide .tpl-logo-reading.tpl-logo-plate{box-sizing:content-box;height:calc(var(--logo-h,40px) * .8);padding:calc(var(--logo-h,40px) * .8 * .25);background:var(--door-plate-ground);border-radius:var(--corner-tile)}`);
+  if (learned) {
+    rules.push(`html:not(.reading) .slide .tpl-logo-reading{display:none}`);
+    rules.push(`html.reading .slide .tpl-logo:not(.tpl-logo-reading):not(.tpl-logo-shared){display:none}`);
+    rules.push(`html.reading .slide :is(.tpl-logo-reading.tpl-logo-plate,.tpl-logo-shared-plate){box-sizing:content-box;height:calc(var(--logo-h,40px) * .8);padding:calc(var(--logo-h,40px) * .8 * .25);background:var(--door-plate-ground);border-radius:var(--corner-tile)}`);
+  }
   rules.push(`.tpl-doc-frame{display:flex;align-items:center;gap:12px;margin-top:24px;font:var(--label-weight) 12px/16px var(--label-face);color:var(--doc-quiet)}`);
   rules.push(`.tpl-doc-frame .tpl-doc-logo img,.tpl-doc-frame .tpl-doc-logo svg{display:block;max-height:24px;width:auto}`);
   rules.push(`.tpl-doc-frame .tpl-doc-title-mark{display:block;width:44px;height:6px;background:var(--mark)}`);
@@ -517,7 +519,8 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
       if (!m.theme) {
         // A look read from a PDF has no theme: its radar takes its marked figure colour and the other colour its trend figure uses.
         rules.push(':root{--fig-radar-focus:var(--fig-mark);--fig-radar-other:var(--fig-other)}');
-        const radarSel = (cls: string) => [1, 2, 3, 4].map((i) => `html.tpl-frame .fig[data-fig="radar"] ${cls}.s${i}`).join(',');
+        // A radar with no marked series keeps the look's series colours; one with a marked series draws the marked line and dots in its chosen mark, the others in its other colour.
+        const radarSel = (cls: string) => [1, 2, 3, 4].map((i) => `html.tpl-frame .fig[data-fig="radar"]:has(.area) ${cls}.s${i}`).join(',');
         rules.push(`${radarSel(':is(.mid,.pale)')}{fill:var(--fig-radar-other)}`);
         rules.push(`${radarSel('.deep')}{fill:var(--fig-radar-focus)}`);
         rules.push(`${radarSel('.ln')}{stroke:var(--fig-radar-other)}`);
@@ -672,7 +675,7 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
         const q = Math.round(drawH / 4);
         const vOff = Math.round((slot.box[3] - drawH) / 2 - q);
         const side = flushRight ? `right:-${q}px` : `left:-${q}px`;
-        rules.push(`html:not(.reading) ${sel} .tpl-logo-${kindName}-${i}::before{content:"";position:absolute;${side};top:${vOff}px;width:${Math.round(drawW + 2 * q)}px;height:${Math.round(drawH + 2 * q)}px;background:${colour(pick.plateGround)};z-index:-1}`);
+        rules.push(`${learned ? 'html:not(.reading) ' : ''}${sel} .tpl-logo-${kindName}-${i}::before{content:"";position:absolute;${side};top:${vOff}px;width:${Math.round(drawW + 2 * q)}px;height:${Math.round(drawH + 2 * q)}px;background:${colour(pick.plateGround)};z-index:-1}`);
       }
       // A content logo read with the visible part of its picture sized to the slot: its transparent margins hang outside the box.
       const lm = slot.measure;
@@ -821,8 +824,13 @@ function frameElements(kind: KindName, k: FrameKind, rt: ResolvedTemplate, hasSi
     const readingPick = learned ? readingLogoChoice(rt, k) : null;
     if (!(kind === 'cover' && hasSign && !learned)) {
       k.logos.forEach((_slot, i) => {
-        out.push(`<span class="tpl-logo tpl-logo-${kind}-${i}${pick.plate ? ' tpl-logo-plate' : ''}" aria-hidden="true">${logoMarkup(rt, pick.logo)}</span>`);
-        if (readingPick) out.push(`<span class="tpl-logo tpl-logo-${kind}-${i} tpl-logo-reading${readingPick.plate ? ' tpl-logo-plate' : ''}" data-logo-variant="${readingPick.key}" aria-hidden="true">${logoMarkup(rt, readingPick.logo)}</span>`);
+        const shared = Boolean(readingPick && JSON.stringify(pick.logo) === JSON.stringify(readingPick.logo));
+        const cls = ['tpl-logo', `tpl-logo-${kind}-${i}`];
+        if (pick.plate) cls.push('tpl-logo-plate');
+        if (shared) { cls.push('tpl-logo-shared'); if (readingPick!.plate) cls.push('tpl-logo-shared-plate'); }
+        const variant = shared ? ` data-logo-variant="${readingPick!.key}"` : '';
+        out.push(`<span class="${cls.join(' ')}"${variant} aria-hidden="true">${logoMarkup(rt, pick.logo)}</span>`);
+        if (readingPick && !shared) out.push(`<span class="tpl-logo tpl-logo-${kind}-${i} tpl-logo-reading${readingPick.plate ? ' tpl-logo-plate' : ''}" data-logo-variant="${readingPick.key}" aria-hidden="true">${logoMarkup(rt, readingPick.logo)}</span>`);
       });
     }
   }

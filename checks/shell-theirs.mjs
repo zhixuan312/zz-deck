@@ -270,7 +270,14 @@ function shellChecks(id, look, templateDir) {
       readingLogos[kind] = { ground: groundK, variant, plate: true, plateGround: doorPlateGround };
     }
   }
-  return { ground, plateGround, onDark, expectedVariant, expectedPlate, expectedHeight, sameLogos, readingLogos };
+  // Whether the logo variant drawn on a phone card actually holds on the ground measured under it (or its plate ground).
+  const holdsDrawn = (variant, on) => {
+    if (!on) return false;
+    if (sameLogos) return directOnGround('light', on) || directOnGround('dark', on) || ((score(logos.light, on) ?? -1) >= 1.25);
+    if (variant === 'light' || variant === 'dark') return directOnGround(variant, on) || ((score(logos[variant], on) ?? -1) >= 1.25);
+    return false;
+  };
+  return { ground, plateGround, onDark, expectedVariant, expectedPlate, expectedHeight, sameLogos, readingLogos, holdsDrawn };
 }
 
 async function audit(page, selectors, opts) {
@@ -845,13 +852,15 @@ async function auditDeck(browser, id, lang, deck, info, shots) {
     const visible = [...s.querySelectorAll('.tpl-logo')].filter((el) => { const cs = getComputedStyle(el), b = el.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility !== 'hidden' && b.width > 0 && b.height > 0; });
     return {
       id: s.dataset.slideId || '', kind: s.getAttribute('data-zz-kind') || '', ground: getComputedStyle(s).backgroundColor,
-      hidden: [...s.querySelectorAll('.tpl-logo:not(.tpl-logo-reading)')].map((el) => getComputedStyle(el).display),
+      hidden: [...s.querySelectorAll('.tpl-logo:not(.tpl-logo-reading):not(.tpl-logo-shared)')].map((el) => getComputedStyle(el).display),
       logos: visible.map((el) => {
         const img = el.querySelector('img'), span = el.getBoundingClientRect(), ir = img ? img.getBoundingClientRect() : null, cs = getComputedStyle(el);
         const bg = cs.backgroundColor;
-        return { variant: el.dataset.logoVariant || '', plate: el.classList.contains('tpl-logo-plate'), bg, bgAlpha: bg.startsWith('rgba') ? Number(bg.split(',').pop().replace(')', '').trim()) : 1,
+        const plate = el.classList.contains('tpl-logo-reading') ? el.classList.contains('tpl-logo-plate') : el.classList.contains('tpl-logo-shared-plate');
+        return { variant: el.dataset.logoVariant || '', plate, bg, bgAlpha: bg.startsWith('rgba') ? Number(bg.split(',').pop().replace(')', '').trim()) : 1,
           img: img && ir && ir.width > 0 && ir.height > 0 ? { w: ir.width, h: ir.height, gaps: { left: ir.left - span.left, top: ir.top - span.top, right: span.right - ir.right, bottom: span.bottom - ir.bottom } } : null };
       }),
+      logoSrcs: visible.map((el) => { const img = el.querySelector('img'); return img ? img.getAttribute('src') || '' : ''; }).concat([...s.querySelectorAll('.tpl-logo svg')].map((x) => x.outerHTML.slice(0, 200))),
     };
   }));
   const expKinds = info.readingLogos || {};
@@ -874,7 +883,14 @@ async function auditDeck(browser, id, lang, deck, info, shots) {
       ok(lg.bgAlpha === 0, `${base} logo plate is transparent when not needed`, JSON.stringify({ id: card.id, bg: lg.bg }));
     }
     ok(card.hidden.every((d) => d === 'none'), `${base} hides the slide logo variant`, JSON.stringify({ id: card.id, display: card.hidden }));
+    const measuredGround = lg.plate ? hex6(lg.bg) : hex6(card.ground);
+    ok(info.holdsDrawn(lg.variant, measuredGround), `${base} drawn ${lg.variant} logo holds on what is under it`, JSON.stringify({ id: card.id, variant: lg.variant, ground: measuredGround, plate: lg.plate }));
   }
+  const dupLogos = cards.filter((c) => {
+    const srcs = c.logoSrcs.filter(Boolean);
+    return new Set(srcs).size !== srcs.length;
+  }).map((c) => c.id);
+  ok(dupLogos.length === 0, `${tag}: no phone card embeds the same logo twice`, dupLogos.slice(0, 6).join(', '));
   const presentKinds = new Set(cards.map((c) => c.kind));
   const missingKinds = Object.keys(expKinds).filter((k) => presentKinds.has(k) && !seenKinds.has(k));
   const requiredKinds = ['cover', 'section', 'content', 'closing'].filter((k) => expKinds[k] && !seenKinds.has(k));
