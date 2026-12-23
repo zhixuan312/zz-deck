@@ -218,6 +218,9 @@ for (const dir of dirs) {
         check(cc.label.text.value === cv.label.text.value && cc.label.text.value.trim().length > 0, 'derived closing keeps the cover footer words', JSON.stringify([cv.label.text.value, cc.label.text.value]));
         check(!cc.panel && !cc.labelAbove, 'derived closing leaves out the cover panel and label above the title');
         check(cc.shapes.some((sh) => sh.rect.measure?.kind === 'word-rule' || sh.rect.measure?.kind === 'edge'), 'derived closing keeps the cover rule or bar', JSON.stringify(cc.shapes.map((sh) => sh.rect.measure?.kind)));
+        const ruleC = cc.shapes.find((sh) => sh.rect.measure?.kind === 'word-rule'), edgeV = cv.shapes.find((sh) => sh.rect.measure?.kind === 'edge'), edgeC = cc.shapes.find((sh) => sh.rect.measure?.kind === 'edge'), logoC = cc.logos?.[0]?.box;
+        if (ruleC && logoC) check(ruleC.rect.box[1] >= logoC[1] + logoC[3] + 12, 'derived closing rule stands below the logo with clear space', JSON.stringify({ rule: ruleC.rect.box, logo: logoC }));
+        if (edgeV) check(Boolean(edgeC) && JSON.stringify(edgeC.rect.box) === JSON.stringify(edgeV.rect.box), 'derived closing keeps the cover edge bar unchanged', JSON.stringify({ cover: edgeV.rect.box, closing: edgeC?.rect.box }));
       }
     }
     // Words of a page's body never become frame: only a tagline beside their logo stays as a text shape.

@@ -11,6 +11,7 @@ import type { ReadResult } from './read.ts';
 import { softRole, type SoftName } from './soft.ts';
 import { pngIssue, visibleLogoSlot } from './media.ts';
 import { classFromWord } from './standins.ts';
+import { placeDerivedClosingRule } from './closing.ts';
 
 const SLOT_ROLE: Record<string, string> = {
   dk1: 'ink', lt1: 'white', dk2: 'quiet', lt2: 'paper', accent1: 'accent', accent2: 'deep',
@@ -586,6 +587,7 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   delete closingDoc.labelAbove;
   // The closing keeps the cover's rule, logo and footer words; its panel and label above the title are left out.
   closingDoc.shapes = closingDoc.shapes.filter((sh) => !(sh.rect.measure?.place === 'bottom of cover above footer' || (docPanelBox && sh.rect.box.every((v, i) => v === docPanelBox[i]))));
+  placeDerivedClosingRule(closingDoc);
   kinds.closing = closingDoc;
 
   // Styles and header/footer lines, for the summary.

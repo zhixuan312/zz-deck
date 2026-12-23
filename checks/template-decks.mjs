@@ -428,6 +428,8 @@ async function drawnProof() {
         return {
           label: rect(s.querySelector('.tpl-label-above')),
           h1: rect(s.querySelector('.cover>h1')),
+          lede: rect(s.querySelector('.cover>.lede')),
+          footLabel: rect(s.querySelector('.tpl-label')),
           meta: rect(s.querySelector('.cover>.meta')),
           metaSpans: [...s.querySelectorAll('.cover>.meta>span')].map(rect),
           shapes: [...s.querySelectorAll('[class*=tpl-shape-cover-]')].map((e) => ({ ...rect(e), cls: e.getAttribute('class') })),
@@ -476,9 +478,19 @@ async function drawnProof() {
       if (cover.panel) {
         const pn = cover.panel;
         const b = pn.box.box;
-        ok(got.meta && got.meta.x >= b[0] - 2 && got.meta.y >= b[1] - 2 && got.meta.x + got.meta.w <= b[0] + b[2] + 2 && got.meta.y + got.meta.h <= b[1] + b[3] + 2, `${id} cover facts stand inside the panel`);
+        // The chapter row takes the space between the line under the title and the panel; the panel keeps clear of the footer words.
+        const panelIdx = cover.shapes.findIndex((sh) => !sh.arc && sh.rect.measure?.kind !== 'word-rule' && sh.rect.box.every((v, i) => v === b[i]));
+        const drawnPanel = got.shapes.find((x) => x.cls && x.cls.split(/\s+/).includes(`tpl-shape-cover-${panelIdx}`));
+        const pb = drawnPanel && drawnPanel.w > 0 && drawnPanel.h > 0 ? drawnPanel : { x: b[0], y: b[1], w: b[2], h: b[3] };
+        ok(got.meta && got.meta.x >= pb.x - 2 && got.meta.y >= pb.y - 2 && got.meta.x + got.meta.w <= pb.x + pb.w + 2 && got.meta.y + got.meta.h <= pb.y + pb.h + 2, `${id} cover facts stand inside the panel`);
         ok(got.metaSpans.length >= 1 && got.metaSpans[0].color === rgbOf(hexOfLook(look, pn.label.value)), `${id} panel label words take the label colour`);
         if (got.metaSpans.length >= 2) ok(got.metaSpans[1].color === rgbOf(hexOfLook(look, pn.value.value)), `${id} panel value words take the value colour`);
+        if (got.coverTalk && got.lede && panelIdx >= 0) {
+          ok(drawnPanel && drawnPanel.display !== 'none' && drawnPanel.w > 0 && drawnPanel.h > 0, `${id} cover panel is drawn`);
+          ok(got.coverTalk.y >= got.lede.y + got.lede.h + 11.5, `${id} cover chapter row stands 12 px under the line below the title`, `${(got.coverTalk.y - (got.lede.y + got.lede.h)).toFixed(1)} px`);
+          ok(drawnPanel && got.coverTalk.y + got.coverTalk.h + 11.5 <= drawnPanel.y, `${id} cover panel stands 12 px under the chapter row`, drawnPanel ? `${(drawnPanel.y - (got.coverTalk.y + got.coverTalk.h)).toFixed(1)} px` : 'no panel');
+          ok(drawnPanel && got.footLabel && drawnPanel.y + drawnPanel.h + 11.5 <= got.footLabel.y, `${id} cover panel keeps 12 px above the footer words`, drawnPanel && got.footLabel ? `${(got.footLabel.y - (drawnPanel.y + drawnPanel.h)).toFixed(1)} px` : 'no panel');
+        }
       }
       // Given logos: choose by contrast on the cover ground, or plate in the content ground when none holds.
       if (look.material.logos?.light?.from === 'given') {
@@ -586,7 +598,25 @@ async function drawnProof() {
           ok(cg.shapes.length >= 1 && cg.shapes.every((sh) => sh.visible && sh.w > 0 && sh.h > 0), `${id} closing page draws the cover's rule or bar`);
           const panelBox = cover.panel?.box?.box;
           ok(!cg.shapes.some((sh) => panelBox && Math.abs(sh.x - panelBox[0]) < 2 && Math.abs(sh.y - panelBox[1]) < 2 && Math.abs(sh.w - panelBox[2]) < 2 && Math.abs(sh.h - panelBox[3]) < 2), `${id} closing page leaves out the cover's panel`);
-          if (id === 'wrenholt') ok(cg.shapes.some((sh) => sh.bg === rgbOf('#A67C3D')), `${id} closing page draws the bronze cover rule`, JSON.stringify(cg.shapes.map((x) => x.bg)));
+          if (id === 'wrenholt') {
+            const ruleSh = cg.shapes.find((sh) => sh.bg === rgbOf('#A67C3D'));
+            ok(Boolean(ruleSh), `${id} closing page draws the bronze cover rule`, JSON.stringify(cg.shapes.map((x) => x.bg)));
+            if (ruleSh && cg.logo) {
+              const closeGap = ruleSh.y - (cg.logo.y + cg.logo.h);
+              ok(closeGap >= 11.5, `${id} closing rule stands below the logo with clear space`, `${closeGap.toFixed(1)} px`);
+              ok(!cg.h || ruleSh.y + ruleSh.h <= cg.h.y, `${id} closing rule stands above the closing title`);
+              // The cover draws its rule under the logo; the closing keeps that order and space.
+              if (got.label && got.coverLogo) {
+                const coverGap = got.label.y - (got.coverLogo.y + got.coverLogo.h);
+                ok(Math.abs(closeGap - coverGap) <= 6, `${id} closing rule keeps the cover's space below the logo`, `${closeGap.toFixed(1)} px vs cover ${coverGap.toFixed(1)} px`);
+              }
+            }
+          }
+          if (id === 'lumaquill') {
+            const edgeV = cover.shapes.find((sh) => sh.rect.measure?.kind === 'edge');
+            const edgeC = cg.shapes[0];
+            ok(Boolean(edgeV) && Boolean(edgeC) && Math.abs(edgeC.x - edgeV.rect.box[0]) <= 1 && Math.abs(edgeC.y - edgeV.rect.box[1]) <= 1 && Math.abs(edgeC.w - edgeV.rect.box[2]) <= 1 && Math.abs(edgeC.h - edgeV.rect.box[3]) <= 1, `${id} closing page keeps the cover's edge bar unchanged`, JSON.stringify({ cover: edgeV?.rect.box, closing: edgeC ? [edgeC.x, edgeC.y, edgeC.w, edgeC.h] : null }));
+          }
         }
       }
       // (f) A Chinese title twice as short keeps the same cover size when both fit (Hadrevin 69 px in en-US and zh-CN).

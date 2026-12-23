@@ -8,6 +8,7 @@ import { isFamilyName, isWeightValue } from './writers.ts';
 import { isDarkColour } from './pptx.ts';
 import { contrast, softRole } from './soft.ts';
 import { STAND_INS } from './standins.ts';
+import { placeDerivedClosingRule } from './closing.ts';
 import type { Box, FaceClass, FrameJson, FrameKind, FrameShape, KindName, LookJson, MaterialJson, Value } from './types.ts';
 import { KIND_NAMES, TITLE_PX } from './types.ts';
 import type { ReadResult } from './read.ts';
@@ -736,6 +737,7 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
   delete closingPdf.panel;
   delete closingPdf.labelAbove;
   closingPdf.shapes = closingPdf.shapes.filter((sh) => !(sh.rect.measure?.place === 'bottom of cover above footer' || (pdfPanelBox && sh.rect.box.every((v, i) => v === pdfPanelBox[i]))));
+  placeDerivedClosingRule(closingPdf);
   kinds.closing = closingPdf;
   const not_drawn = [...new Set(notDrawn)].sort();
   const frame: FrameJson = { canvas: [CANVAS_W, CANVAS_H], kinds, not_drawn };

@@ -12,6 +12,7 @@ import { ZipRefusal } from './zip.ts';
 import { renderPdfPages } from './pages.ts';
 import { softRole, type SoftName } from './soft.ts';
 import { visibleLogoSlot } from './media.ts';
+import { placeDerivedClosingRule } from './closing.ts';
 import { learnDocx } from './docx.ts';
 import { learnPdf } from './pdf.ts';
 import { logoFileIssue } from './check.ts';
@@ -632,6 +633,7 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
     delete closing.kind.labelAbove;
     // The closing keeps the cover's rule or bar, logo and footer words; its panel and label above the title are left out.
     closing.kind.shapes = closing.kind.shapes.filter((sh) => !(sh.rect.measure?.place === 'bottom of cover above footer' || (coverPanelBox && sh.rect.box.every((v, i) => v === coverPanelBox[i]))));
+    placeDerivedClosingRule(closing.kind);
   }
 
   // Text pairs per kind: a pair is read only when the words' colour and the ground both came from their file.

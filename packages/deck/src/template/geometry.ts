@@ -664,12 +664,23 @@ export function learnedCss(rt: ResolvedTemplate): string {
     rules.push(`${P} .slide:has(.cover) .cover>.tpl-label-above>.tpl-fixed{position:static;display:inline;font:inherit;color:inherit;white-space:normal;overflow:visible;pointer-events:none}`);
   }
   const coverPanel = f.kinds.cover.panel;
+  const coverPanelBox = coverPanel?.box.box;
+  // A cover with a panel and our chapter row gives the row the space between the line under the title and the panel:
+  // the row stands 12 px under the lede, the panel 12 px under the row, and the panel keeps clear of the footer words.
+  const coverTalkWithPanel = Boolean(coverPanelBox && layout.kinds.cover?.talk);
+  const coverAnchoredTop = (offset: number, fallback: number): string => `calc(anchor(--zz-cover-lede bottom, ${cssPx(fallback)}) + ${cssPx(offset)})`;
+  if (coverTalkWithPanel) rules.push(`${NR} .slide:has(.cover) .cover>.lede{anchor-name:--zz-cover-lede}`);
   if (coverPanel) {
     const b = coverPanel.box.box;
     const ca = alignOf('cover');
     const items = ca === 'center' ? 'center' : 'flex-start';
-    rules.push(`${NR} .slide:has(.cover) .cover>.meta{grid-area:auto;position:absolute;left:${cssPx(b[0] + 24)};top:${cssPx(b[1] + 18)};width:${cssPx(Math.max(0, b[2] - 48))};height:${cssPx(Math.max(0, b[3] - 36))};margin:0;display:flex;flex-direction:column;justify-content:center;align-items:${items};gap:6px;color:${ink(coverPanel.value.value)};font-size:var(--t1);line-height:1.3;text-align:${ca}}`);
+    const metaTop = coverTalkWithPanel ? coverAnchoredTop(66, b[1] - 48) : cssPx(b[1] + 18);
+    rules.push(`${NR} .slide:has(.cover) .cover>.meta{grid-area:auto;position:absolute;left:${cssPx(b[0] + 24)};top:${metaTop};width:${cssPx(Math.max(0, b[2] - 48))};height:${cssPx(Math.max(0, b[3] - 36))};margin:0;display:flex;flex-direction:column;justify-content:center;align-items:${items};gap:6px;color:${ink(coverPanel.value.value)};font-size:var(--t1);line-height:1.3;text-align:${ca}}`);
     rules.push(`${NR} .slide:has(.cover) .cover>.meta>span:first-child{color:${ink(coverPanel.label.value)}}`);
+    if (coverTalkWithPanel) {
+      const pi = f.kinds.cover.shapes.findIndex((sh) => !sh.arc && sh.rect.box.every((v, i) => v === b[i]));
+      if (pi >= 0) rules.push(`${NR} .slide:has(.cover) .tpl-shape-cover-${pi}{top:${coverAnchoredTop(48, b[1] - 48)}}`);
+    }
   }
   // The cover's facts and supporting sentence share the title's alignment.
   rules.push(`${P} .slide:has(.cover) .cover>.lede{text-align:${alignOf('cover')}}`);
@@ -741,7 +752,8 @@ export function learnedCss(rt: ResolvedTemplate): string {
       if (sp.talk) {
         const K = nsel[kind];
         const tk = sp.talk;
-        rules.push(`${K}>.talk{position:absolute;grid-row:auto;left:${cssPx(tk.left)};top:${cssPx(tk.top)};width:${cssPx(tk.width)};height:auto;z-index:1;color:${tk.color};font-size:var(--t1);line-height:${kind === 'cover' ? 1 : 1.2}}`);
+        const talkTop = kind === 'cover' && coverTalkWithPanel ? coverAnchoredTop(12, tk.top - 12) : cssPx(tk.top);
+        rules.push(`${K}>.talk{position:absolute;grid-row:auto;left:${cssPx(tk.left)};top:${talkTop};width:${cssPx(tk.width)};height:auto;z-index:1;color:${tk.color};font-size:var(--t1);line-height:${kind === 'cover' ? 1 : 1.2}}`);
         rules.push(`${K}>.talk>span{gap:${kind === 'cover' ? 2 : 6}px}`);
       } else {
         rules.push(`${nsel[kind]}>.talk{display:none}`);
@@ -817,7 +829,8 @@ export function learnedCss(rt: ResolvedTemplate): string {
     }
     if (spec.talk) {
       const ts = spec.talk;
-      rules.push(`${S}>.talk{position:absolute;grid-row:auto;left:${cssPx(ts.left)};top:${cssPx(ts.top)};width:${cssPx(ts.width)};height:auto;z-index:1;color:${ts.color};font-size:var(--t1);line-height:1}`);
+      const talkTop = coverTalkWithPanel ? coverAnchoredTop(12, ts.top - 12) : cssPx(ts.top);
+      rules.push(`${S}>.talk{position:absolute;grid-row:auto;left:${cssPx(ts.left)};top:${talkTop};width:${cssPx(ts.width)};height:auto;z-index:1;color:${ts.color};font-size:var(--t1);line-height:1}`);
       rules.push(`${S}>.talk>span{gap:2px}`);
     } else {
       rules.push(`${S}>.talk{display:none}`);
