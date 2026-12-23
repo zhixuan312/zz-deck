@@ -520,7 +520,7 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
         // A look read from a PDF has no theme: its radar takes its marked figure colour and the other colour its trend figure uses.
         rules.push(':root{--fig-radar-focus:var(--fig-mark);--fig-radar-other:var(--fig-other)}');
         // A radar with no marked series keeps the look's series colours; one with a marked series draws the marked line and dots in its chosen mark, the others in its other colour.
-        const radarSel = (cls: string) => [1, 2, 3, 4].map((i) => `html.tpl-frame .fig[data-fig="radar"]:has(.area) ${cls}.s${i}`).join(',');
+        const radarSel = (cls: string) => [1, 2, 3, 4].map((i) => `html.tpl-frame .fig[data-fig="radar"]:has(.area,.deep) ${cls}.s${i}`).join(',');
         rules.push(`${radarSel(':is(.mid,.pale)')}{fill:var(--fig-radar-other)}`);
         rules.push(`${radarSel('.deep')}{fill:var(--fig-radar-focus)}`);
         rules.push(`${radarSel('.ln')}{stroke:var(--fig-radar-other)}`);
