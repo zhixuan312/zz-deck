@@ -12,6 +12,7 @@ import { softRole, type SoftName } from './soft.ts';
 import { pngIssue, visibleLogoSlot } from './media.ts';
 import { classFromWord } from './standins.ts';
 import { placeDerivedClosingRule } from './closing.ts';
+import { deriveShell } from './shell.ts';
 
 const SLOT_ROLE: Record<string, string> = {
   dk1: 'ink', lt1: 'white', dk2: 'quiet', lt2: 'paper', accent1: 'accent', accent2: 'deep',
@@ -462,7 +463,6 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
     sectionMark: { value: '' as 'bar', from: 'chosen' },
   };
   material.corners = JSON.parse(JSON.stringify(general.material.corners)) as MaterialJson['corners'];
-  material.shell = JSON.parse(JSON.stringify(general.material.shell)) as MaterialJson['shell'];
 
   // Grounds and text pairs. A Word page has no slide background; its ground is the theme's Paper (lt1) colour, read from theme1.xml.
   const whiteGround: Value<string> = { value: 'white', from: 'read', measure: { slot: 'lt1', hex: doc.theme.slots['lt1'] ?? '#FFFFFF' } };
@@ -597,6 +597,7 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   if (doc.names.some((n) => /^word\/fonts\//.test(n))) notDrawn.push('an embedded font file is not extracted');
   const not_drawn = [...new Set(notDrawn)].sort();
   const frame: FrameJson = { canvas: [CANVAS_W, CANVAS_H], kinds, not_drawn };
+  material.shell = deriveShell(material, frame);
   const id = slugName(file);
   const look: LookJson = {
     source: {

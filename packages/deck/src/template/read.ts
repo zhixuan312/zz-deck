@@ -13,6 +13,7 @@ import { renderPdfPages } from './pages.ts';
 import { softRole, type SoftName } from './soft.ts';
 import { visibleLogoSlot } from './media.ts';
 import { placeDerivedClosingRule } from './closing.ts';
+import { deriveShell } from './shell.ts';
 import { learnDocx } from './docx.ts';
 import { learnPdf } from './pdf.ts';
 import { logoFileIssue } from './check.ts';
@@ -722,9 +723,8 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
     numbers: { value: '' as 'rules', from: 'chosen' },
     sectionMark: { value: '' as 'bar', from: 'chosen' },
   };
-  // Corners and shell start from our own look; nothing in the file states them.
+  // Corners start from our own look; the shell comes from their colours once the frame is built.
   material.corners = JSON.parse(JSON.stringify(general.material.corners)) as MaterialJson['corners'];
-  material.shell = JSON.parse(JSON.stringify(general.material.shell)) as MaterialJson['shell'];
 
   // Logos: choose the part used on light grounds and the part used on dark grounds.
   const logoParts = [...ctx.logos.entries()].sort(([a], [b]) => a.localeCompare(b));
@@ -759,6 +759,7 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
     kinds: { content: content.kind, cover: cover.kind, dark: darkKind, section: section.kind, closing: closing.kind },
     not_drawn,
   };
+  material.shell = deriveShell(material, frame);
   const id = slugName(file);
   const look: LookJson = {
     source: {

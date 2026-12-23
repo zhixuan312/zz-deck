@@ -6,6 +6,73 @@ let view='deck',docY=0,entered=false,door=null,D=null,fitTables=()=>{};
 const pref={doc:null};
 function remember(){if(view==='doc'&&root.clientWidth>=1000)pref.doc={open:!side.hidden,tab}}
 const slideHash=()=>'#'+encodeURIComponent(slides[at].dataset.slideId);
+function doorLuminance(hex){
+  const m=/^#([0-9a-f]{6})/i.exec(hex||'');
+  if(!m)return 0;
+  const c=[0,2,4].map(i=>parseInt(m[1].slice(i,i+2),16)/255).map(v=>v<=.03928?v/12.92:((v+.055)/1.055)**2.4);
+  return .2126*c[0]+.7152*c[1]+.0722*c[2];
+}
+function doorGroundHex(el){
+  const raw=(getComputedStyle(document.documentElement).getPropertyValue('--door-ground')||'').trim();
+  const m=/^#([0-9a-f]{6})/i.exec(raw);
+  if(m)return '#'+m[1];
+  const bg=getComputedStyle(el).backgroundColor;
+  const r=/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/.exec(bg);
+  return r?'#'+[r[1],r[2],r[3]].map(n=>(+n).toString(16).padStart(2,'0')).join(''):null;
+}
+function doorLogoSrc(img){
+  return new Promise(res=>{
+    const src=img.currentSrc||img.src;
+    if(!src)return res(null);
+    if(img.complete&&img.naturalWidth)return res(img);
+    const im=new Image();
+    im.onload=()=>res(im);im.onerror=()=>res(null);im.src=src;
+  });
+}
+function doorLogoScore(img,ground){
+  if(!img||!ground)return Promise.resolve(null);
+  return doorLogoSrc(img).then(loaded=>{
+    if(!loaded)return null;
+    try{
+      let w=loaded.naturalWidth||300,h=loaded.naturalHeight||150;
+      const max=4000000, scale=Math.min(1,Math.sqrt(max/(w*h)));
+      w=Math.max(1,Math.round(w*scale));h=Math.max(1,Math.round(h*scale));
+      const cv=document.createElement('canvas');cv.width=w;cv.height=h;
+      const cx=cv.getContext('2d',{willReadFrequently:true});if(!cx)return null;
+      cx.drawImage(loaded,0,0,w,h);
+      const px=cx.getImageData(0,0,w,h).data,gl=doorLuminance(ground);
+      const solid=(x,y)=>x>=0&&y>=0&&x<w&&y<h&&px[(y*w+x)*4+3]>=128;
+      const f=v=>v<=.03928?v/12.92:((v+.055)/1.055)**2.4;
+      let min=Infinity,count=0;
+      for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+        if(!solid(x,y))continue;
+        if(x>0&&y>0&&x<w-1&&y<h-1&&solid(x-1,y)&&solid(x+1,y)&&solid(x,y-1)&&solid(x,y+1))continue;
+        const i=(y*w+x)*4;
+        const l=.2126*f(px[i]/255)+.7152*f(px[i+1]/255)+.0722*f(px[i+2]/255);
+        const c=(Math.max(l,gl)+.05)/(Math.min(l,gl)+.05);
+        if(c<min)min=c;count++;
+      }
+      return count?min:null;
+    }catch{return null}
+  });
+}
+function dressDoorLogo(sign,door,ground){
+  const lw=$('.tpl-sign-light',sign),dw=$('.tpl-sign-dark',sign);
+  const li=lw?$('img',lw):null,di=dw?$('img',dw):null,single=(!lw&&!dw)?$('img',sign):null;
+  if(single){
+    doorLogoScore(single,ground).then(score=>{if(score===null||score<1.25)sign.classList.add('plate')});
+    return;
+  }
+  if(!li&&!di)return;
+  Promise.all([doorLogoScore(li,ground),doorLogoScore(di,ground)]).then(([ls,ds])=>{
+    let dark=doorLuminance(ground)<.3;
+    if(dark){if(!(ds!==null&&ds>=1.25)&&ls!==null&&ls>=1.25)dark=false}
+    else{if(!(ls!==null&&ls>=1.25)&&ds!==null&&ds>=1.25)dark=true}
+    door.classList.toggle('on-dark',dark);
+    const score=dark?ds:ls;
+    if(score===null||score<1.25)sign.classList.add('plate');
+  });
+}
 const sheet=document.createElement('style');document.head.append(sheet);
 if(doc){
   root.classList.add('has-doc');
@@ -260,7 +327,12 @@ if(doc){
 <header><h1>${esc(man.name)}</h1><p class="lede">${point?esc(point):W.two}</p>
 <p class="ways"><a class="way" href="#/doc">${W.openDoc}<kbd>D</kbd></a><a class="way way--deck" href="#${encodeURIComponent(slides[0].dataset.slideId)}">${W.openDeck}${arrow}<kbd>Enter</kbd></a></p></header>
 ${path}`;
-  if(TEMPLATE_LOGO){$('.eyebrow',door).innerHTML=TEMPLATE_LOGO;$('.eyebrow',door).classList.add('product-sign')}
+  if(TEMPLATE_LOGO){
+    const sign=$('.eyebrow',door);sign.innerHTML=TEMPLATE_LOGO;sign.classList.add('product-sign');
+    if(document.documentElement.classList.contains('tpl-frame')){
+      const ground=doorGroundHex(door);if(ground){door.classList.toggle('on-dark',doorLuminance(ground)<.3);dressDoorLogo(sign,door,ground)}
+    }
+  }
   document.body.append(door);
   // Opening the slides goes on from the slide last shown, and the light stands at it on the line.
   door.place=()=>{

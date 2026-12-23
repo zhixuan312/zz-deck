@@ -1,0 +1,457 @@
+// The viewer shell a learned look wears: the opening page, the document view and the blue parts of the bar
+// are derived from the colours of their own file, never copied from our look. Every derived value says why in measure.
+import type { FrameJson, FrameKind, From, MaterialJson, Value } from './types.ts';
+
+type Shell = MaterialJson['shell'];
+type Part = keyof Shell;
+type Swatch = { key: string; hex: string; value: Value<string> };
+
+const HEX = /^#([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$/;
+
+function hex6(value: string): string | null {
+  const m = HEX.exec(value.trim());
+  return m ? '#' + m[1]!.toUpperCase() : null;
+}
+
+function alphaOf(value: string): number {
+  const m = /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})$/.exec(value.trim());
+  return m ? parseInt(m[1]!, 16) / 255 : 1;
+}
+
+function rgb(hex: string): [number, number, number] | null {
+  const m = /^#([0-9a-fA-F]{6})/.exec(hex);
+  if (!m) return null;
+  return [0, 2, 4].map((i) => parseInt(m[1]!.slice(i, i + 2), 16)) as [number, number, number];
+}
+
+export function luminanceOf(hex: string): number {
+  const c = rgb(hex);
+  if (!c) return 0;
+  const v = c.map((x) => {
+    const s = x / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * v[0]! + 0.7152 * v[1]! + 0.0722 * v[2]!;
+}
+
+export function contrastOf(a: string, b: string): number {
+  const x = luminanceOf(a), y = luminanceOf(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+function isDark(hex: string): boolean {
+  return luminanceOf(hex) < 0.3;
+}
+
+function mixHex(a: string, b: string, t: number): string {
+  const ca = rgb(a), cb = rgb(b);
+  if (!ca || !cb) return a;
+  const k = Math.max(0, Math.min(1, t));
+  return '#' + ca.map((x, i) => Math.round(x + (cb[i]! - x) * k).toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+
+function withAlpha(hex: string, alpha: string): string {
+  const h = hex6(hex);
+  return h ? h + alpha.toLowerCase() : hex;
+}
+
+function resolveHex(m: MaterialJson, name: string): string | null {
+  const direct = hex6(name);
+  if (direct) return direct;
+  const c = m.colors[name];
+  return c ? hex6(c.value) : null;
+}
+
+function isTheirs(v: Value<unknown> | undefined): boolean {
+  return Boolean(v && (v.from === 'read' || v.from === 'measured'));
+}
+
+function groundOf(m: MaterialJson, k: FrameKind | undefined): { hex: string; value: Value<string> } | null {
+  if (!k) return null;
+  const hex = resolveHex(m, k.ground.value);
+  return hex ? { hex, value: k.ground } : null;
+}
+
+function coverIsPhoto(k: FrameKind | undefined): boolean {
+  if (!k) return false;
+  return k.pictures.some((p) => p.box.box[2] >= 1440 * 0.95 && p.box.box[3] >= 810 * 0.95);
+}
+
+function collectSwatches(m: MaterialJson, f: FrameJson): Swatch[] {
+  const out: Swatch[] = [];
+  const seen = new Set<string>();
+  const add = (key: string, value: Value<string> | undefined): void => {
+    if (!value || !isTheirs(value) || typeof value.value !== 'string') return;
+    const hex = resolveHex(m, value.value);
+    if (!hex || alphaOf(value.value) < 0.5) return;
+    const id = `${key}|${hex}`;
+    if (seen.has(id)) return;
+    seen.add(id);
+    out.push({ key, hex, value });
+  };
+  for (const [name, value] of Object.entries(m.colors)) add(name, value);
+  for (const [kind, k] of Object.entries(f.kinds)) {
+    add(`frame.${kind}.ground`, k.ground);
+    if (k.labelAbove) add(`frame.${kind}.labelAbove`, k.labelAbove.color);
+    if (k.number) add(`frame.${kind}.number`, k.number.color);
+    if (k.panel) {
+      add(`frame.${kind}.panel.fill`, k.panel.fill);
+      add(`frame.${kind}.panel.label`, k.panel.label);
+      add(`frame.${kind}.panel.value`, k.panel.value);
+    }
+    for (const shape of k.shapes) add(`frame.${kind}.shape`, shape.fill);
+    for (const fixed of k.fixed ?? []) if (fixed.color) add(`frame.${kind}.fixed`, fixed.color);
+    const pairs = m.textPairs[kind as keyof typeof m.textPairs];
+    if (pairs) for (const role of ['title', 'body', 'footer'] as const) {
+      add(`textPairs.${kind}.${role}.color`, pairs[role].color);
+      add(`textPairs.${kind}.${role}.ground`, pairs[role].ground);
+    }
+  }
+  return out;
+}
+
+function origin(hex: string, swatches: Swatch[]): Swatch | null {
+  const h = hex6(hex);
+  if (!h) return null;
+  return swatches.find((s) => s.hex === h) ?? null;
+}
+
+// A value as it stands in their file keeps read/measured; a value we make or fall back to is ours. Both record the rule.
+function exactValue(hex: string, rule: string, swatches: Swatch[]): Value<string> {
+  const h = hex6(hex) ?? hex;
+  const sw = origin(h, swatches);
+  if (sw) {
+    const from: From = sw.value.from === 'read' || sw.value.from === 'measured' ? sw.value.from : 'ours';
+    return {
+      value: typeof sw.value.value === 'string' && hex6(sw.value.value) === h ? sw.value.value : h,
+      from,
+      measure: { ...(sw.value.measure ?? {}), rule },
+    };
+  }
+  return { value: h, from: 'ours', measure: { rule } };
+}
+
+function derivedValue(hex: string, rule: string, extra: Record<string, number | string> = {}): Value<string> {
+  return { value: hex, from: 'ours', measure: { rule, ...extra } };
+}
+
+interface PickOptions {
+  min?: number;
+  prefer?: string[];
+  avoid?: string[];
+}
+
+function pickSwatch(swatches: Swatch[], onHex: string, opts: PickOptions): Swatch | null {
+  const min = opts.min ?? 4.5;
+  let list = swatches.filter((s) => contrastOf(s.hex, onHex) + 1e-9 >= min);
+  if (opts.avoid?.length) {
+    const avoid = new Set(opts.avoid.map((v) => hex6(v) ?? v));
+    const kept = list.filter((s) => !avoid.has(s.hex));
+    if (kept.length) list = kept;
+  }
+  if (!list.length) return null;
+  const order = new Map((opts.prefer ?? []).map((name, i) => [name, i]));
+  list = [...list].sort((a, b) => {
+    const pa = order.has(a.key) ? order.get(a.key)! : 999;
+    const pb = order.has(b.key) ? order.get(b.key)! : 999;
+    if (pa !== pb) return pa - pb;
+    return contrastOf(b.hex, onHex) - contrastOf(a.hex, onHex);
+  });
+  return list[0] ?? null;
+}
+
+function pickHex(swatches: Swatch[], onHex: string, opts: PickOptions, fallback: string): string {
+  const sw = pickSwatch(swatches, onHex, opts);
+  return sw ? sw.hex : fallback;
+}
+
+function bestTextOn(swatches: Swatch[], onHex: string, prefer?: string[], avoid?: string[]): string {
+  const picked = pickSwatch(swatches, onHex, { min: 4.5, prefer, avoid });
+  if (picked) return picked.hex;
+  // A palette with no colour holding 4.5 on this ground still gets the best contrast black or white.
+  const light = contrastOf('#FFFFFF', onHex), dark = contrastOf('#000000', onHex);
+  return light >= dark ? '#FFFFFF' : '#000000';
+}
+
+// The lightest first surface of theirs that holds the given words, preferring one other than the page ground.
+function pickSurface(swatches: Swatch[], checks: string[], prefer: string[], differentFrom?: string): Swatch | null {
+  const good = swatches.filter((s) => {
+    if (luminanceOf(s.hex) < 0.32) return false;
+    return checks.every((fg) => contrastOf(fg, s.hex) + 1e-9 >= 4.5);
+  });
+  if (!good.length) return null;
+  const order = new Map(prefer.map((name, i) => [name, i]));
+  const sorted = [...good].sort((a, b) => {
+    const pa = order.has(a.key) ? order.get(a.key)! : 999;
+    const pb = order.has(b.key) ? order.get(b.key)! : 999;
+    if (pa !== pb) return pa - pb;
+    return contrastOf(checks[0] ?? '#000000', b.hex) - contrastOf(checks[0] ?? '#000000', a.hex);
+  });
+  if (differentFrom) {
+    const hit = sorted.find((s) => s.hex !== hex6(differentFrom));
+    if (hit) return hit;
+  }
+  return sorted[0] ?? null;
+}
+
+function subtleTint(groundHex: string, inkHex: string, checks: string[], start: number): { hex: string; alpha: number } {
+  for (const alpha of [start, 0.12, 0.1, 0.08, 0.06, 0.04, 0.02, 0]) {
+    if (alpha > start) continue;
+    const h = mixHex(groundHex, inkHex, alpha);
+    if (checks.every((fg) => contrastOf(fg, h) + 1e-9 >= 4.5)) return { hex: h, alpha };
+  }
+  return { hex: groundHex, alpha: 0 };
+}
+
+function theirNamed(m: MaterialJson, names: string[]): Swatch | null {
+  for (const name of names) {
+    const v = m.colors[name];
+    if (!v || !isTheirs(v)) continue;
+    const hex = resolveHex(m, v.value);
+    if (hex) return { key: name, hex, value: v };
+  }
+  return null;
+}
+
+const INK_ORDER = ['ink', 'on-deep', 'paper', 'white', 'quiet', 'deep', 'accent', 'emphasis', 'mid', 'pale', 'mist', 'whisper', 'press', 'focus', 'part-1', 'part-2', 'part-3', 'part-4'];
+const QUIET_ORDER = ['quiet', 'mid', 'mist', 'whisper', 'pale', 'deep', 'accent', 'emphasis', 'paper', 'on-deep', 'white', 'ink', 'press', 'focus', 'part-1', 'part-2', 'part-3', 'part-4'];
+const LINE_ORDER = ['quiet', 'mid', 'mist', 'deep', 'pale', 'whisper', 'accent', 'emphasis', 'press', 'focus', 'part-1', 'part-2', 'part-3', 'part-4', 'on-deep', 'ink', 'paper', 'white'];
+const SURFACE_ORDER = ['white', 'paper', 'whisper', 'mist', 'pale'];
+
+function openingGround(m: MaterialJson, f: FrameJson, swatches: Swatch[]): { hex: string; value: Value<string>; rule: string } {
+  const cover = groundOf(m, f.kinds.cover);
+  const section = groundOf(m, f.kinds.section);
+  const ink = resolveHex(m, 'ink');
+  const content = groundOf(m, f.kinds.content);
+  const row: { name: string; hex: string; value: Value<string> }[] = [];
+  if (cover && !coverIsPhoto(f.kinds.cover)) row.push({ name: 'cover ground', hex: cover.hex, value: cover.value });
+  if (section) row.push({ name: 'section ground', hex: section.hex, value: section.value });
+  if (ink && isTheirs(m.colors.ink)) row.push({ name: 'their ink', hex: ink, value: m.colors.ink! });
+  if (content) row.push({ name: 'content ground', hex: content.hex, value: content.value });
+  const holdsTwo = (g: string): boolean => {
+    const others = swatches.filter((s) => s.hex !== g);
+    const small = others.filter((s) => contrastOf(s.hex, g) + 1e-9 >= 4.5);
+    const title = others.filter((s) => contrastOf(s.hex, g) + 1e-9 >= 3);
+    return small.length > 0 && title.some((t) => !small.some((s) => s.hex === t.hex));
+  };
+  const picked = row.find((c) => holdsTwo(c.hex)) ?? row.find((c) => swatches.some((s) => s.hex !== c.hex && contrastOf(s.hex, c.hex) + 1e-9 >= 4.5)) ?? row[0];
+  const hex = picked?.hex ?? '#FFFFFF';
+  const rule = picked
+    ? `opening ground: first of the cover ground, section ground, their ink and content ground on which two other colours of theirs hold (4.5:1 small words and buttons, 3:1 title)${picked.name === 'cover ground' ? ', without a photographic cover ground' : ''}`
+    : 'opening ground: white, because their file names no ground';
+  return { hex, value: exactValue(hex, rule, swatches), rule };
+}
+
+function openingPart(m: MaterialJson, f: FrameJson, swatches: Swatch[]): { door: Record<string, Value<string>>; ground: string; ink: string; muted: string; lede: string; hoverHex: string } {
+  const g = openingGround(m, f, swatches);
+  const ground = g.hex;
+  const ink = bestTextOn(swatches, ground, INK_ORDER);
+  const lede = pickHex(swatches, ground, { min: 4.5, prefer: QUIET_ORDER, avoid: [ink] }, ink);
+  const muted = pickHex(swatches, ground, { min: 4.5, prefer: QUIET_ORDER, avoid: [ink, lede] }, lede);
+  const line = pickHex(swatches, ground, { min: 3, prefer: LINE_ORDER }, ink);
+  const piece = pickHex(swatches, ground, { min: 3, prefer: LINE_ORDER }, line);
+  const border = pickHex(swatches, ground, { min: 3, prefer: LINE_ORDER }, line);
+  const focusRule = pickHex(swatches, ground, { min: 3, prefer: ['focus', 'emphasis', 'accent', 'deep', 'quiet', 'mid', 'mist', 'pale', 'whisper', 'on-deep', 'white', 'ink'] }, ink);
+  const lit = pickHex(swatches, ground, { min: 3, prefer: ['emphasis', 'accent', 'focus', 'deep', 'mid', 'mist', 'quiet', 'on-deep', 'white', 'ink'] }, ink);
+  const hover = subtleTint(ground, ink, [ink, lede, muted], 0.12);
+  const hoverRule = hover.alpha
+    ? `hover: opening ground ${ground} mixed ${Math.round(hover.alpha * 100)}% towards opening ink ${ink}`
+    : 'hover: opening ground, because no tint keeps the opening words at 4.5:1';
+
+  // The primary way in is a button of their palette that holds its words at 4.5:1 and differs from the ground.
+  const textPrefer = ['on-deep', 'paper', 'white', 'ink', 'quiet', 'deep', 'accent', 'emphasis', 'mid', 'mist', 'whisper', 'pale', 'press', 'focus'];
+  const wayCandidates: Swatch[] = [];
+  for (const names of [['emphasis', 'accent'], ['ink'], ['paper', 'on-deep', 'white']]) {
+    const hit = theirNamed(m, names);
+    if (hit) wayCandidates.push(hit);
+  }
+  for (const s of swatches) wayCandidates.push(s);
+  let wayGround = ground, wayInk = ink;
+  let wayFound = false;
+  for (const cand of wayCandidates) {
+    if (cand.hex === ground) continue;
+    if (contrastOf(cand.hex, ground) + 1e-9 < 1.25) continue;
+    const text = pickSwatch(swatches, cand.hex, { min: 4.5, prefer: textPrefer });
+    if (!text) continue;
+    wayGround = cand.hex;
+    wayInk = text.hex;
+    wayFound = true;
+    break;
+  }
+  if (!wayFound) {
+    const text = bestTextOn(swatches, ground, textPrefer);
+    wayGround = ground;
+    wayInk = text;
+  }
+  const wayHover = subtleTint(wayGround, wayInk, [wayInk], 0.12);
+  const wayHoverRule = wayHover.alpha
+    ? `primary button hover: its ground ${wayGround} mixed ${Math.round(wayHover.alpha * 100)}% towards its words ${wayInk}`
+    : 'primary button hover: its ground, because no tint keeps its words at 4.5:1';
+
+  // A plate, only if a logo ever needs one, stands in their content ground with words that hold on it.
+  const content = groundOf(m, f.kinds.content)?.hex;
+  let plateGround = content && !isDark(content) ? content : '#FFFFFF';
+  if (isDark(plateGround)) plateGround = '#FFFFFF';
+  const plateInk = bestTextOn(swatches, plateGround, INK_ORDER);
+
+  const rule = (what: string, hex: string): string => `${what} on the opening ground ${ground} (${hex})`;
+  const door: Record<string, Value<string>> = {
+    ground: g.value,
+    ink: exactValue(ink, rule('opening ink: their colour holding 4.5:1 for small words and buttons', ink), swatches),
+    lede: exactValue(lede, rule('opening supporting words: their colour holding 4.5:1', lede), swatches),
+    muted: exactValue(muted, rule('opening quiet words: their colour holding 4.5:1', muted), swatches),
+    piece: exactValue(piece, rule('opening path line: their colour holding 3:1', piece), swatches),
+    border: exactValue(border, rule('opening button line: their colour holding 3:1', border), swatches),
+    hover: derivedValue(hover.hex, hoverRule),
+    plateGround: exactValue(plateGround, 'logo plate ground: their content ground when light, otherwise white', swatches),
+    plateInk: exactValue(plateInk, `logo plate ink: their colour holding 4.5:1 on the plate ground ${plateGround}`, swatches),
+    wayGround: exactValue(wayGround, `primary button ground: their colour differing from the opening ground and carrying words at 4.5:1`, swatches),
+    wayInk: exactValue(wayInk, `primary button words: their colour holding 4.5:1 on the button ground ${wayGround}`, swatches),
+    wayHover: derivedValue(wayHover.hex, wayHoverRule),
+    focus: exactValue(focusRule, rule('opening focus: their colour holding 3:1', focusRule), swatches),
+    lit: exactValue(lit, rule('opening path light: their colour holding 3:1', lit), swatches),
+  };
+  return { door, ground, ink, muted, lede, hoverHex: hover.hex };
+}
+
+function docPart(m: MaterialJson, f: FrameJson, swatches: Swatch[], opening: ReturnType<typeof openingPart>): Record<string, Value<string>> {
+  const content = groundOf(m, f.kinds.content);
+  const contentLight = content && !isDark(content.hex);
+  let groundHex: string;
+  let groundRule: string;
+  if (content && contentLight) {
+    groundHex = content.hex;
+    groundRule = 'document ground: their content ground, which is light';
+  } else {
+    // Their slides are dark. Use a light ground of theirs, the paper of their own pages when there is one.
+    const light = pickSurface(swatches, ['#000000'], ['paper', 'white', 'whisper', 'mist'], content?.hex);
+    if (light) {
+      groundHex = light.hex;
+      groundRule = 'document ground: their own light page ground, because their slides are dark';
+    } else {
+      groundHex = '#FFFFFF';
+      groundRule = 'document ground: white, because their slides are dark and their file has no light page ground';
+    }
+  }
+  const inkHex = bestTextOn(swatches, groundHex, INK_ORDER);
+  const quietHex = pickHex(swatches, groundHex, { min: 4.5, prefer: QUIET_ORDER, avoid: [inkHex] }, inkHex);
+  const deepPrefer = ['deep', 'accent', 'emphasis', 'focus', 'quiet', 'mid', 'press', 'part-1', 'part-2', 'part-3', 'part-4', 'ink', 'pale', 'mist', 'whisper', 'paper', 'on-deep', 'white'];
+  const deepHex = pickHex(swatches, groundHex, { min: 4.5, prefer: deepPrefer }, quietHex);
+  const accentHex = pickHex(swatches, groundHex, { min: 4.5, prefer: ['accent', 'emphasis', 'deep', 'focus', 'quiet', 'mid', 'press', 'part-1', 'part-2', 'part-3', 'part-4', 'ink'], avoid: [deepHex] }, deepHex);
+  const focusHex = pickHex(swatches, groundHex, { min: 3, prefer: ['focus', 'emphasis', 'accent', 'deep', 'quiet', 'mid', 'mist', 'pale', 'on-deep', 'white', 'ink'] }, deepHex);
+  const midHex = pickHex(swatches, groundHex, { min: 3, prefer: ['mid', 'pale', 'deep', 'accent', 'emphasis', 'quiet', 'focus', 'part-1', 'part-2', 'part-3', 'part-4'], avoid: [inkHex] }, quietHex);
+  const paleHex = isTheirs(m.colors.pale) ? resolveHex(m, m.colors.pale!.value) : null;
+  const pale = paleHex ?? mixHex(groundHex, inkHex, 0.18);
+
+  // A surface for chips and inline code: light enough that both the page ink and the link colour hold on it.
+  const mistPick = pickSurface(swatches, [inkHex, deepHex], SURFACE_ORDER, groundHex) ?? pickSurface(swatches, [inkHex, deepHex], SURFACE_ORDER);
+  const mistHex = mistPick?.hex ?? groundHex;
+  const whisperPick = pickSurface(swatches, [inkHex, deepHex, quietHex], ['paper', 'whisper', 'white', 'mist', 'pale'], mistHex)
+    ?? pickSurface(swatches, [inkHex, deepHex], SURFACE_ORDER, groundHex)
+    ?? mistPick;
+  const whisperHex = whisperPick?.hex ?? groundHex;
+  const figurePick = pickSurface(swatches, [inkHex, quietHex, deepHex], SURFACE_ORDER, whisperHex)
+    ?? pickSurface(swatches, [inkHex, quietHex, deepHex], SURFACE_ORDER)
+    ?? pickSurface(swatches, [inkHex, deepHex], SURFACE_ORDER)
+    ?? mistPick;
+  const figureHex = figurePick?.hex ?? groundHex;
+
+  // The document's head wears the opening page's ground and words.
+  const tileGround = opening.ground, tileInk = opening.ink, tileMuted = opening.muted, tileLede = opening.lede;
+  const tileHover = subtleTint(tileGround, tileInk, [tileInk, tileMuted, tileLede], 0.12);
+  const tileHoverRule = tileHover.alpha
+    ? `document head hover: opening ground ${tileGround} mixed ${Math.round(tileHover.alpha * 100)}% towards opening ink ${tileInk}`
+    : 'document head hover: opening ground, because no tint keeps the head words at 4.5:1';
+  const tileHit = subtleTint(tileGround, tileInk, [tileInk], 0.16);
+  const tileHitRule = tileHit.alpha
+    ? `document head mark: opening ground ${tileGround} mixed ${Math.round(tileHit.alpha * 100)}% towards opening ink ${tileInk}`
+    : 'document head mark: opening ground, because no tint keeps the head words at 4.5:1';
+
+  const rule = (what: string): string => `${what}; document ground ${groundHex}, ink ${inkHex}`;
+  const shadows: Record<string, string> = {
+    shadow1: '0f', shadow2: '05', keysShadowEdge: '14', keysShadow: '33', remarkShadow: '2e', popShadow: '24',
+  };
+  const doc: Record<string, Value<string>> = {
+    ground: exactValue(groundHex, groundRule, swatches),
+    ink: exactValue(inkHex, rule('document ink: their colour holding 4.5:1 on the document ground'), swatches),
+    quiet: exactValue(quietHex, rule('document quiet words: their colour holding 4.5:1 on the document ground'), swatches),
+    rule: derivedValue(withAlpha(inkHex, '2e'), `document rules: document ink ${inkHex} at 18%`),
+    accent: exactValue(accentHex, rule('document counters: their colour holding 4.5:1 on the document ground'), swatches),
+    deep: exactValue(deepHex, rule('document links and slide marks: their colour holding 4.5:1 on the document ground and figure panel'), swatches),
+    mid: exactValue(midHex, rule('document marks: their colour holding 3:1 on the document ground'), swatches),
+    pale: isTheirs(m.colors.pale) ? exactValue(pale, 'document soft marks: their pale colour', swatches) : derivedValue(pale, `document soft marks: ${groundHex} mixed 18% towards ink ${inkHex}`),
+    mist: exactValue(mistHex, rule('document marks panel: their surface carrying ink and links at 4.5:1'), swatches),
+    whisper: exactValue(whisperHex, rule('document inline code panel: their surface carrying ink and links at 4.5:1'), swatches),
+    shell: derivedValue(mixHex(groundHex, inkHex, 0.04), `document frame: document ground ${groundHex} mixed 4% towards ink ${inkHex}`),
+    press: derivedValue(withAlpha(inkHex, '0f'), `document press: document ink ${inkHex} at 6%`),
+    focus: exactValue(focusHex, rule('document focus: their colour holding 3:1 on the document ground'), swatches),
+    tileGround: exactValue(tileGround, 'document head ground: the opening page ground', swatches),
+    tileInk: exactValue(tileInk, 'document head ink: the opening page ink', swatches),
+    tileMuted: exactValue(tileMuted, 'document head quiet words: the opening page quiet words', swatches),
+    tileLede: exactValue(tileLede, 'document head lede: the opening page lede', swatches),
+    tileHover: derivedValue(tileHover.hex, tileHoverRule),
+    tileHit: derivedValue(tileHit.hex, tileHitRule),
+    tileBorder: exactValue(tileInk, 'document head cursor: the opening page ink', swatches),
+    figureGround: exactValue(figureHex, rule('figure panel: their surface carrying ink, quiet words and links at 4.5:1'), swatches),
+    fieldLine: derivedValue(withAlpha(inkHex, '3d'), `document field line: document ink ${inkHex} at 24%`),
+    backdrop: derivedValue(withAlpha(inkHex, '47'), `document backdrop: document ink ${inkHex} at 28%`),
+  };
+  for (const [name, alpha] of Object.entries(shadows)) {
+    const pct = Math.round((parseInt(alpha, 16) / 255) * 100);
+    doc[name] = derivedValue(withAlpha(inkHex, alpha), `document shadow: document ink ${inkHex} at ${pct}%`);
+  }
+  // Keep the shell order stable and complete for the schema checker.
+  const order: (keyof typeof doc)[] = [
+    'ground', 'ink', 'quiet', 'rule', 'accent', 'deep', 'mid', 'pale', 'mist', 'whisper', 'shell', 'press', 'focus',
+    'tileGround', 'tileInk', 'tileMuted', 'tileLede', 'tileHover', 'tileHit', 'tileBorder', 'figureGround',
+    'shadow1', 'shadow2', 'keysShadowEdge', 'keysShadow', 'remarkShadow', 'popShadow', 'fieldLine', 'backdrop',
+  ];
+  const out: Record<string, Value<string>> = {};
+  for (const key of order) out[key] = doc[key]!;
+  return out;
+}
+
+function barPart(m: MaterialJson, base: Record<string, Value<string>>, swatches: Swatch[]): Record<string, Value<string>> {
+  const out: Record<string, Value<string>> = {};
+  for (const [key, value] of Object.entries(base)) out[key] = JSON.parse(JSON.stringify(value)) as Value<string>;
+  const barGround = hex6(base.ground?.value ?? '#F1F2F4') ?? '#F1F2F4';
+  const inkHex = theirNamed(m, ['ink'])?.hex ?? bestTextOn(swatches, barGround, INK_ORDER);
+  const emphasis = theirNamed(m, ['emphasis', 'accent']);
+  const activeGround = hex6(base.activeGround?.value ?? '#FFFFFF') ?? '#FFFFFF';
+  const primaryInk = hex6(base.primaryInk?.value ?? '#FFFFFF') ?? '#FFFFFF';
+  const holds = Boolean(emphasis && contrastOf(emphasis.hex, activeGround) + 1e-9 >= 4.5 && contrastOf(emphasis.hex, primaryInk) + 1e-9 >= 4.5);
+  const accentHex = holds && emphasis ? emphasis.hex : inkHex;
+  const accentRule = holds
+    ? `bar blue: their emphasis ${accentHex} holds 4.5:1 on the chosen button and the primary button`
+    : `bar blue: their emphasis does not hold 4.5:1, so their ink ${accentHex}`;
+  const value = (hex: string, rule: string): Value<string> => exactValue(hex, rule, swatches);
+
+  out.activeInk = value(accentHex, accentRule);
+  out.primaryGround = value(accentHex, accentRule);
+  const hoverPick = subtleTint(accentHex, primaryInk, [primaryInk], 0.12);
+  out.primaryHover = hoverPick.alpha
+    ? derivedValue(hoverPick.hex, `bar primary hover: ${accentHex} mixed ${Math.round(hoverPick.alpha * 100)}% towards its words ${primaryInk}`)
+    : value(accentHex, accentRule);
+  const focusHex = pickHex(swatches, barGround, { min: 3, prefer: ['focus', 'emphasis', 'accent', 'deep', 'quiet', 'mid', 'ink'] }, accentHex);
+  out.focus = value(focusHex, `bar focus: their colour holding 3:1 on the bar ground ${barGround}`);
+  const soft = (alpha: number, name: string, pct: number): Value<string> =>
+    derivedValue(mixHex(barGround, accentHex, alpha), `bar ${name}: bar ground ${barGround} mixed ${pct}% towards ${accentHex}`);
+  out.mist = soft(0.1, 'soft mark', 10);
+  out.pale = soft(0.25, 'soft line', 25);
+  out.mid = soft(0.55, 'soft dot', 55);
+  return out;
+}
+
+export function deriveShell(material: MaterialJson, frame: FrameJson): MaterialJson['shell'] {
+  const current = material.shell;
+  const own = current && (Object.keys(current) as Part[]).some((part) =>
+    Object.values(current[part] ?? {}).some((v) => v && v.from !== 'ours'));
+  if (own) return JSON.parse(JSON.stringify(current)) as Shell;
+  const swatches = collectSwatches(material, frame);
+  const opening = openingPart(material, frame, swatches);
+  const doc = docPart(material, frame, swatches, opening);
+  const baseBar = current?.bar ?? {};
+  const bar = barPart(material, baseBar, swatches);
+  return { bar, door: opening.door, doc } as Shell;
+}
+

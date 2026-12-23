@@ -16,6 +16,14 @@ html.door #bar{visibility:hidden}
 #door .product-sign>span{color:var(--door-plate-ink)}
 #door .product-sign>:is(svg,img){height:32px;width:auto}
 #door .product-sign>span{font-size:var(--s3);line-height:28px}
+/* A learned look's sign takes the variant for the opening ground; it stands on a plate only when neither variant holds. */
+html.tpl-frame #door .product-sign{padding:0;border-radius:var(--corner-tile);background:none}
+html.tpl-frame #door .product-sign.plate{padding:8px 0;background:var(--door-plate-ground)}
+html.tpl-frame #door .product-sign>span{color:var(--door-ink);font-size:var(--s3);line-height:28px}
+html.tpl-frame #door .product-sign.plate>span{color:var(--door-plate-ink)}
+html.tpl-frame #door .product-sign>:is(svg,img),html.tpl-frame #door .product-sign>span>img{display:block;height:min(var(--logo-h,32px),72px);width:auto;max-width:min(100%,var(--logo-w,100%));object-fit:contain;object-position:left center}
+html.tpl-frame #door.on-dark .tpl-sign-light{display:none!important}
+html.tpl-frame #door.on-dark .tpl-sign-dark{display:contents!important}
 #door .eyebrow:empty{display:none}
 .facts{display:flex;flex-wrap:wrap;gap:8px 40px;margin:0}
 .facts dt{font-size:var(--s1);line-height:16px;color:var(--door-muted)}
@@ -213,6 +221,7 @@ html:lang(zh) #doc .callout[data-kind=caution]:before{content:"注意"}
 #doc .doc-fig script,#doc .doc-fig .bad{display:none}
 #doc .doc-fig .bad:only-of-type{display:block}
 .slide a[href^="#/doc"]{color:inherit;text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:4px;text-decoration-color:var(--doc-mid)}
+html.tpl-frame .slide a[href^="#/doc"]{text-decoration-color:currentColor}
 .slide a[href^="#/doc"]:hover{color:var(--em)}
 @container doc (max-width:880px){
  #doc .sec{display:block}
