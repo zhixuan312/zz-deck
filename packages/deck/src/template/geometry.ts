@@ -521,11 +521,11 @@ export function learnedCss(rt: ResolvedTemplate): string {
     section: `${NR} :is(.slide[data-zz-kind="section"],.slide[data-zz-kind="statement-section"])`,
     closing: `${NR} .slide[data-zz-kind="closing"]`,
   };
-  // A look whose file states square corners draws every card, panel, table mark, code block and picture square on the slides;
-  // the viewer's bar and buttons are ours and a circle stays a circle.
+  // A look whose file states square corners draws every card, panel, table mark, code block and picture square on the slides
+  // and in the phone's column; the viewer's bar and buttons are ours and a circle stays a circle.
   if (m.parts.cornerFactor?.value === 0) {
     const zero = Object.keys(m.corners).filter((k) => k !== 'circle' && k !== 'ctl');
-    rules.push(`${NR} .slide{${zero.map((k) => `--corner-${cssCustomName(k)}:0px`).join(';')};--r1:0px;--r2:0px;--r3:0px}`);
+    rules.push(`${P} .slide,${P} .frame{${zero.map((k) => `--corner-${cssCustomName(k)}:0px`).join(';')};--r1:0px;--r2:0px;--r3:0px}`);
   }
   const frameOf = (kind: KindName): FrameKind => f.kinds[kind] ?? f.kinds.cover;
   const pairOfKind = (kind: KindName) => m.textPairs[kind] ?? m.textPairs.cover;

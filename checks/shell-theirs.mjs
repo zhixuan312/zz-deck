@@ -235,7 +235,42 @@ function shellChecks(id, look, templateDir) {
   const expectedPlate = !(lightHolds || darkHolds);
   const coverH = Number(look.frame.kinds.cover.logos?.[0]?.box?.[3] ?? 32);
   const expectedHeight = Math.min(coverH, 72);
-  return { ground, plateGround, onDark, expectedVariant, expectedPlate, expectedHeight, sameLogos: JSON.stringify(logos.light.value) === JSON.stringify(logos.dark.value) };
+  const sameLogos = JSON.stringify(logos.light.value) === JSON.stringify(logos.dark.value);
+  // Expected phone reading-card logo per kind: the card's ground is the kind's ground, and the opening page's rule chooses
+  // the variant that holds there, or a plate on the opening page's plate ground when neither holds.
+  const doorPlateGround = colourOf(look.material, look.material.shell?.door?.plateGround?.value) ?? plateGround;
+  const readingLogos = {};
+  for (const [kind, k] of Object.entries(look.frame?.kinds || {})) {
+    if (!k?.logos?.length) continue;
+    const groundK = colourOf(look.material, k.ground?.value);
+    if (!groundK) continue;
+    const ls = score(logos.light, groundK), ds = score(logos.dark, groundK);
+    if (sameLogos) {
+      const holds = directOnGround('light', groundK) || directOnGround('dark', groundK) || (ls !== null && ls >= 1.25);
+      readingLogos[kind] = { ground: groundK, variant: 'single', plate: !holds, plateGround: doorPlateGround };
+      continue;
+    }
+    const lHolds = directOnGround('light', groundK) || (ls !== null && ls >= 1.25);
+    const dHolds = directOnGround('dark', groundK) || (ds !== null && ds >= 1.25);
+    if (lHolds || dHolds) {
+      const onDarkK = lum(groundK) < 0.3;
+      let variant = onDarkK ? 'dark' : 'light';
+      if (onDarkK) { if (!dHolds && lHolds) variant = 'light'; }
+      else if (!lHolds && dHolds) variant = 'dark';
+      readingLogos[kind] = { ground: groundK, variant, plate: false, plateGround: doorPlateGround };
+    } else {
+      const lps = score(logos.light, doorPlateGround), dps = score(logos.dark, doorPlateGround);
+      const lPH = directOnGround('light', doorPlateGround) || (lps !== null && lps >= 1.25);
+      const dPH = directOnGround('dark', doorPlateGround) || (dps !== null && dps >= 1.25);
+      let variant;
+      if (lPH && !dPH) variant = 'light';
+      else if (dPH && !lPH) variant = 'dark';
+      else if (lPH && dPH) variant = (dps ?? 0) > (lps ?? 0) ? 'dark' : 'light';
+      else variant = (dps ?? -1) > (lps ?? -1) ? 'dark' : 'light';
+      readingLogos[kind] = { ground: groundK, variant, plate: true, plateGround: doorPlateGround };
+    }
+  }
+  return { ground, plateGround, onDark, expectedVariant, expectedPlate, expectedHeight, sameLogos, readingLogos };
 }
 
 async function audit(page, selectors, opts) {
@@ -413,7 +448,7 @@ async function prepareDecks() {
     const checked = must(['template', 'check', template]);
     if (!/passes check/.test(checked)) throw new Error(`${id}: template check did not pass\n${checked}`);
     const look = JSON.parse(fs.readFileSync(path.join(template, 'look.json'), 'utf8'));
-    looks[id] = { dir, template, look, shell: shellChecks(id, look, template) };
+    looks[id] = { dir, template, sampleHtml: path.join(template, 'sample.html'), look, shell: shellChecks(id, look, template) };
     for (const lang of LANGS) {
       const deck = path.join(OUT, id, 'decks', `${lang}.html`);
       must(['deck', 'build', path.join(ROOT, 'checks/samples/sample-set', lang, 'slides.html'),
@@ -803,12 +838,93 @@ async function auditDeck(browser, id, lang, deck, info, shots) {
   ok(!colAudit.badColors.length, `${tag}: phone column draws no blue of our look`, colAudit.badColors.join('; '));
   ok(!colAudit.low.length, `${tag}: phone column words hold contrast`, colAudit.low.join('; '));
   ok(colAudit.words > 0, `${tag}: phone column words were measured`, '0');
+  // 9. Each phone card takes the logo variant that holds on its own ground, with a plate when neither holds.
+  await phone.evaluate(() => Promise.all([...document.querySelectorAll('#stage .slide .tpl-logo img')].map((im) => im.decode ? im.decode().catch(() => {}) : Promise.resolve())));
+  await phone.waitForTimeout(120);
+  const cards = await phone.evaluate(() => [...document.querySelectorAll('#stage .slide')].map((s) => {
+    const visible = [...s.querySelectorAll('.tpl-logo')].filter((el) => { const cs = getComputedStyle(el), b = el.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility !== 'hidden' && b.width > 0 && b.height > 0; });
+    return {
+      id: s.dataset.slideId || '', kind: s.getAttribute('data-zz-kind') || '', ground: getComputedStyle(s).backgroundColor,
+      hidden: [...s.querySelectorAll('.tpl-logo:not(.tpl-logo-reading)')].map((el) => getComputedStyle(el).display),
+      logos: visible.map((el) => {
+        const img = el.querySelector('img'), span = el.getBoundingClientRect(), ir = img ? img.getBoundingClientRect() : null, cs = getComputedStyle(el);
+        const bg = cs.backgroundColor;
+        return { variant: el.dataset.logoVariant || '', plate: el.classList.contains('tpl-logo-plate'), bg, bgAlpha: bg.startsWith('rgba') ? Number(bg.split(',').pop().replace(')', '').trim()) : 1,
+          img: img && ir && ir.width > 0 && ir.height > 0 ? { w: ir.width, h: ir.height, gaps: { left: ir.left - span.left, top: ir.top - span.top, right: span.right - ir.right, bottom: span.bottom - ir.bottom } } : null };
+      }),
+    };
+  }));
+  const expKinds = info.readingLogos || {};
+  const seenKinds = new Set();
+  for (const card of cards) {
+    const exp = expKinds[card.kind];
+    if (!exp) continue;
+    seenKinds.add(card.kind);
+    const lg = card.logos[0];
+    const base = `${tag}: phone ${card.kind} card`;
+    if (card.logos.length !== 1 || !lg || !lg.img) { ok(false, `${base} draws one logo`, JSON.stringify({ id: card.id, logos: card.logos.length })); continue; }
+    ok(hex6(card.ground) === exp.ground, `${base} is its own ground`, JSON.stringify({ id: card.id, got: card.ground, want: exp.ground }));
+    if (!info.sameLogos) ok(lg.variant === exp.variant, `${base} shows the ${exp.variant} logo variant for its ground`, JSON.stringify({ id: card.id, got: lg.variant, want: exp.variant }));
+    ok(lg.plate === exp.plate, `${base} ${exp.plate ? 'shows a plate when neither variant holds' : 'stands directly when a variant holds'}`, JSON.stringify({ id: card.id, got: lg.plate, want: exp.plate }));
+    if (exp.plate) {
+      ok(hex6(lg.bg) === exp.plateGround && lg.bgAlpha > 0.9, `${base} plate has its ground`, JSON.stringify({ id: card.id, got: lg.bg, want: exp.plateGround }));
+      const pad = lg.img.h / 4;
+      ok(Object.values(lg.img.gaps).every((g) => g + 0.75 >= pad), `${base} plate keeps a quarter of the logo height on every side`, JSON.stringify({ id: card.id, h: lg.img.h, gaps: lg.img.gaps }));
+    } else {
+      ok(lg.bgAlpha === 0, `${base} logo plate is transparent when not needed`, JSON.stringify({ id: card.id, bg: lg.bg }));
+    }
+    ok(card.hidden.every((d) => d === 'none'), `${base} hides the slide logo variant`, JSON.stringify({ id: card.id, display: card.hidden }));
+  }
+  const presentKinds = new Set(cards.map((c) => c.kind));
+  const missingKinds = Object.keys(expKinds).filter((k) => presentKinds.has(k) && !seenKinds.has(k));
+  const requiredKinds = ['cover', 'section', 'content', 'closing'].filter((k) => expKinds[k] && !seenKinds.has(k));
+  ok(missingKinds.length === 0 && requiredKinds.length === 0, `${tag}: every phone card kind with a logo was measured (cover, section and closing included)`, [...missingKinds, ...requiredKinds].join(', '));
+  if (shots && lang === 'en-US') {
+    for (const [kind, file] of [['cover', shots.phoneCover], ['content', shots.phoneContent], ['section', shots.phoneSection]]) {
+      await phone.locator(`#stage .slide[data-zz-kind="${kind}"]`).first().screenshot({ path: file }).catch(() => {});
+    }
+  }
   await phone.evaluate(() => window.deck.open('#/doc'));
   await phone.waitForTimeout(350);
   const pDoc = await audit(phone, ['#doc', '#bar'], { skipTheirs: false });
   ok(!pDoc.badColors.length, `${tag}: phone document page draws no blue of our look`, pDoc.badColors.join('; '));
   ok(!pDoc.low.length, `${tag}: phone document page words hold contrast`, pDoc.low.join('; '));
   ok(!perrors.length, `${tag}: no phone script error`, perrors.join('; '));
+  await context.close();
+}
+
+async function auditPhoneCorners(browser, id, look, sampleHtml) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('file://' + path.resolve(sampleHtml) + '?shot=1');
+  await page.evaluate(() => window.deck && window.deck.ready);
+  await page.evaluate(() => window.deck?.setMode('reading'));
+  await page.waitForFunction(() => document.documentElement.classList.contains('reading')).catch(() => {});
+  await page.waitForTimeout(350);
+  const radii = await page.evaluate(() => {
+    const rad = (el) => { if (!el) return null; const cs = getComputedStyle(el); return { tl: cs.borderTopLeftRadius, tr: cs.borderTopRightRadius, br: cs.borderBottomRightRadius, bl: cs.borderBottomLeftRadius }; };
+    const find = (sel) => document.querySelector('#stage ' + sel);
+    return {
+      frame: rad(find('.frame')),
+      tag: rad(find('.slide .tag')),
+      chips: rad(find('.slide .chips span')),
+      quad: rad(find('.slide .quad>.cell.on')),
+      visual: rad(find('.slide>.visual')),
+      panel: rad(find('.slide .shot .panel')),
+    };
+  });
+  const factor = Number(look.material.parts?.cornerFactor?.value ?? 1);
+  const zero = (r) => r && ['tl', 'tr', 'br', 'bl'].every((k) => parseFloat(r[k]) === 0);
+  const round = (r) => r && ['tl', 'tr', 'br', 'bl'].every((k) => parseFloat(r[k]) > 0);
+  const want = factor === 0 ? zero : round;
+  const label = factor === 0 ? 'square' : 'rounded';
+  for (const [name, r] of Object.entries(radii)) {
+    if (!r) continue;
+    ok(want(r), `${id}: the phone column's ${name} takes the look's ${label} corners`, JSON.stringify(r));
+  }
+  ok(errors.length === 0, `${id}: the sealed sample opens in the phone column with no script error`, errors.join('; '));
   await context.close();
 }
 
@@ -820,9 +936,11 @@ async function makeSheet(shots) {
       const doc = path.join(shots.dir, `${id}-document.png`);
       const phone = path.join(shots.dir, `${id}-phone.png`);
       const img = (f) => `data:image/png;base64,${fs.readFileSync(f).toString('base64')}`;
-      return `<section class="row"><figure><img src="${img(open)}"><figcaption>${id} · opening page · computer</figcaption></figure><figure><img src="${img(doc)}"><figcaption>${id} · document page · computer</figcaption></figure><figure class="phone"><img src="${img(phone)}"><figcaption>${id} · opening page · phone</figcaption></figure></section>`;
+      const card = (kind, label) => `<figure><img src="${img(path.join(shots.dir, `${id}-phone-${kind}.png`))}"><figcaption>${id} · ${label} · phone card</figcaption></figure>`;
+      return `<section class="row"><figure><img src="${img(open)}"><figcaption>${id} · opening page · computer</figcaption></figure><figure><img src="${img(doc)}"><figcaption>${id} · document page · computer</figcaption></figure><figure class="phone"><img src="${img(phone)}"><figcaption>${id} · opening page · phone</figcaption></figure></section>`
+        + `<section class="row row--cards">${card('cover', 'cover')}${card('content', 'content')}${card('section', 'section')}</section>`;
     }).join('');
-    await sheetPage.p.setContent(`<style>body{margin:0;background:#6f7177;color:#fff;font:500 20px/1.3 system-ui,sans-serif;padding:16px}.row{display:grid;grid-template-columns:1.55fr 1.55fr .7fr;gap:14px;margin:0 0 18px}figure{margin:0}img{width:100%;display:block;border-radius:12px}figcaption{padding:7px 2px 0}</style>${rows}`, { waitUntil: 'load' });
+    await sheetPage.p.setContent(`<style>body{margin:0;background:#6f7177;color:#fff;font:500 20px/1.3 system-ui,sans-serif;padding:16px}.row{display:grid;grid-template-columns:1.55fr 1.55fr .7fr;gap:14px;margin:0 0 18px}.row--cards{grid-template-columns:repeat(3,minmax(0,360px));margin:-6px 0 26px}figure{margin:0}img{width:100%;display:block;border-radius:12px}figcaption{padding:7px 2px 0}</style>${rows}`, { waitUntil: 'load' });
     await sheetPage.p.screenshot({ path: path.join(shots.dir, 'sheet.png'), fullPage: true });
   } finally { await sheetPage.b.close(); }
 }
@@ -842,9 +960,13 @@ try {
         desktopOpen: path.join(shotsDir, `${id}-opening.png`),
         desktopDoc: path.join(shotsDir, `${id}-document.png`),
         phoneOpen: path.join(shotsDir, `${id}-phone.png`),
+        phoneContent: path.join(shotsDir, `${id}-phone-content.png`),
+        phoneCover: path.join(shotsDir, `${id}-phone-cover.png`),
+        phoneSection: path.join(shotsDir, `${id}-phone-section.png`),
       } : null;
       await auditDeck(browser, id, lang, deck, info, shots);
     }
+    await auditPhoneCorners(browser, id, looks[id].look, looks[id].sampleHtml);
   }
   for (const probe of probeLogos) await auditOpeningLogo(browser, probe);
   // The same opening logo plate and variant for Brimmel whatever slides the deck holds (here: none of its four part-* chapters).

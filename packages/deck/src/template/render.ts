@@ -201,6 +201,58 @@ function logoChoice(rt: ResolvedTemplate, k: FrameKind): { logo: LogoValue; plat
   return { logo: best.c.logo, plate: true, plateGround: best.ground };
 }
 
+// In the phone's column each card shows the logo variant that holds on that card's own ground, by the rule the
+// opening page uses: a variant their file places straight on the ground holds; otherwise a variant whose every
+// exposed part holds 1.25:1; when neither holds, the best is placed on the opening page's plate ground.
+function logoScoreOf(rt: ResolvedTemplate, logo: LogoValue, ground: string): number | null {
+  if (logo.kind === 'text') return 21;
+  if (logo.kind !== 'img') return null;
+  return logoScore(rt, logo.file, path.extname(logo.file).toLowerCase(), ground);
+}
+function logoDirectOnGround(rt: ResolvedTemplate, key: 'light' | 'dark', ground: string): boolean {
+  const m = rt.material;
+  if (m.logos[key]?.from !== 'read') return false;
+  const goal = ground.toLowerCase();
+  for (const k of Object.values(rt.frame.kinds)) {
+    if (!k?.logos?.length) continue;
+    const kg = colourHexOf(m, k.ground.value);
+    if (!kg || kg.toLowerCase() !== goal) continue;
+    const lg = logoDirectGround(m, k);
+    if (lg && lg.toLowerCase() === goal && (isDarkColour(lg) ? 'dark' : 'light') === key) return true;
+  }
+  return false;
+}
+function readingLogoChoice(rt: ResolvedTemplate, k: FrameKind): { logo: LogoValue; key: 'light' | 'dark' | 'single'; plate: boolean; plateGround: string } {
+  const m = rt.material, light = m.logos.light.value, dark = m.logos.dark.value;
+  const contentGround = colourHexOf(m, rt.frame.kinds.content.ground.value) ?? '#FFFFFF';
+  const plateGround = colourHexOf(m, m.shell.door.plateGround.value) ?? contentGround;
+  if (light.kind === 'none' && dark.kind === 'none') return { logo: light, key: 'light', plate: false, plateGround };
+  const ground = colourHexOf(m, k.ground.value) ?? '#FFFFFF';
+  const holds = (score: number | null): boolean => score !== null && score >= 1.25 - 1e-9;
+  if (JSON.stringify(light) === JSON.stringify(dark)) {
+    const ok = logoDirectOnGround(rt, 'light', ground) || logoDirectOnGround(rt, 'dark', ground) || holds(logoScoreOf(rt, light, ground));
+    return { logo: light, key: 'single', plate: !ok, plateGround };
+  }
+  const ls = logoScoreOf(rt, light, ground), ds = logoScoreOf(rt, dark, ground);
+  const lHolds = logoDirectOnGround(rt, 'light', ground) || holds(ls);
+  const dHolds = logoDirectOnGround(rt, 'dark', ground) || holds(ds);
+  if (lHolds || dHolds) {
+    let darkPick = isDarkColour(ground);
+    if (darkPick) { if (!dHolds && lHolds) darkPick = false; }
+    else if (!lHolds && dHolds) darkPick = true;
+    return { logo: darkPick ? dark : light, key: darkPick ? 'dark' : 'light', plate: false, plateGround };
+  }
+  const lps = logoScoreOf(rt, light, plateGround), dps = logoScoreOf(rt, dark, plateGround);
+  const lPlateHolds = logoDirectOnGround(rt, 'light', plateGround) || holds(lps);
+  const dPlateHolds = logoDirectOnGround(rt, 'dark', plateGround) || holds(dps);
+  let darkPick: boolean;
+  if (lPlateHolds && !dPlateHolds) darkPick = false;
+  else if (dPlateHolds && !lPlateHolds) darkPick = true;
+  else if (lPlateHolds && dPlateHolds) darkPick = (dps ?? 0) > (lps ?? 0);
+  else darkPick = (dps ?? -1) > (lps ?? -1);
+  return { logo: darkPick ? dark : light, key: darkPick ? 'dark' : 'light', plate: true, plateGround };
+}
+
 export function stackValue(m: MaterialJson, id: string): string {
   const s = m.stacks[id];
   if (!s) throw new Error(`The template names no stack "${id}".`);
@@ -372,6 +424,9 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
   rules.push(`html.reading .slide .tpl-title-mark{position:static;order:-1;width:44px;height:6px;margin:0 0 4px}`);
   rules.push(`html.reading .slide .tpl-logo{position:static;order:-1;width:auto;height:calc(var(--logo-h,40px) * .8);max-width:60%;margin:0 0 4px}`);
   rules.push(`html.reading .slide .tpl-shape,html.reading .slide .tpl-picture{display:none}`);
+  rules.push(`html:not(.reading) .slide .tpl-logo-reading{display:none}`);
+  rules.push(`html.reading .slide .tpl-logo:not(.tpl-logo-reading){display:none}`);
+  rules.push(`html.reading .slide .tpl-logo-reading.tpl-logo-plate{box-sizing:content-box;height:calc(var(--logo-h,40px) * .8);padding:calc(var(--logo-h,40px) * .8 * .25);background:var(--door-plate-ground);border-radius:var(--corner-tile)}`);
   rules.push(`.tpl-doc-frame{display:flex;align-items:center;gap:12px;margin-top:24px;font:var(--label-weight) 12px/16px var(--label-face);color:var(--doc-quiet)}`);
   rules.push(`.tpl-doc-frame .tpl-doc-logo img,.tpl-doc-frame .tpl-doc-logo svg{display:block;max-height:24px;width:auto}`);
   rules.push(`.tpl-doc-frame .tpl-doc-title-mark{display:block;width:44px;height:6px;background:var(--mark)}`);
@@ -617,7 +672,7 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
         const q = Math.round(drawH / 4);
         const vOff = Math.round((slot.box[3] - drawH) / 2 - q);
         const side = flushRight ? `right:-${q}px` : `left:-${q}px`;
-        rules.push(`${sel} .tpl-logo-${kindName}-${i}::before{content:"";position:absolute;${side};top:${vOff}px;width:${Math.round(drawW + 2 * q)}px;height:${Math.round(drawH + 2 * q)}px;background:${colour(pick.plateGround)};z-index:-1}`);
+        rules.push(`html:not(.reading) ${sel} .tpl-logo-${kindName}-${i}::before{content:"";position:absolute;${side};top:${vOff}px;width:${Math.round(drawW + 2 * q)}px;height:${Math.round(drawH + 2 * q)}px;background:${colour(pick.plateGround)};z-index:-1}`);
       }
       // A content logo read with the visible part of its picture sized to the slot: its transparent margins hang outside the box.
       const lm = slot.measure;
@@ -763,8 +818,12 @@ function frameElements(kind: KindName, k: FrameKind, rt: ResolvedTemplate, hasSi
   const logos = rt.material.logos;
   if (logos.light.value.kind !== 'none' || logos.dark.value.kind !== 'none') {
     const pick = logoChoice(rt, k);
+    const readingPick = learned ? readingLogoChoice(rt, k) : null;
     if (!(kind === 'cover' && hasSign && !learned)) {
-      k.logos.forEach((_slot, i) => out.push(`<span class="tpl-logo tpl-logo-${kind}-${i}${pick.plate ? ' tpl-logo-plate' : ''}" aria-hidden="true">${logoMarkup(rt, pick.logo)}</span>`));
+      k.logos.forEach((_slot, i) => {
+        out.push(`<span class="tpl-logo tpl-logo-${kind}-${i}${pick.plate ? ' tpl-logo-plate' : ''}" aria-hidden="true">${logoMarkup(rt, pick.logo)}</span>`);
+        if (readingPick) out.push(`<span class="tpl-logo tpl-logo-${kind}-${i} tpl-logo-reading${readingPick.plate ? ' tpl-logo-plate' : ''}" data-logo-variant="${readingPick.key}" aria-hidden="true">${logoMarkup(rt, readingPick.logo)}</span>`);
+      });
     }
   }
   // A picture of theirs is usually a background; their panels and bands stand over it.
