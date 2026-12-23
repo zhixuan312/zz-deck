@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { PAYLOAD } from './config.ts';
+import { fail } from './fail.ts';
 import { fontPath } from './template/load.ts';
 import type { ResolvedTemplate } from './template/types.ts';
 
@@ -85,9 +86,15 @@ const WOFF2_TAGS = ['cmap', 'head', 'hhea', 'hmtx', 'maxp', 'name', 'OS/2', 'pos
   'GSUB', 'EBSC', 'JSTF', 'MATH', 'CBDT', 'CBLC', 'COLR', 'CPAL', 'SVG ', 'sbix', 'acnt', 'avar', 'bdat', 'bloc', 'bsln',
   'cvar', 'fdsc', 'feat', 'fmtx', 'fvar', 'gvar', 'hsty', 'just', 'lcar', 'mort', 'morx', 'opbd', 'prop', 'trak', 'Zapf',
   'Silf', 'Glat', 'Gloc', 'Feat', 'Sill'];
+export const MAX_FONT_TABLES_BYTES = 32 * 1024 * 1024;
+const MAX_CMAP_CODE_POINTS = 0x110000;
+/** A font file whose declared sizes or cmap ranges run past their bounds is refused, never expanded. */
+export class FontRefusal extends Error {}
+
 function sfntTables(data: Buffer): Map<string, Buffer> {
   const out = new Map<string, Buffer>();
-  const num = data.readUInt16BE(4);
+  if (data.length < 12) return out;
+  const num = Math.min(data.readUInt16BE(4), Math.floor((data.length - 12) / 16));
   for (let i = 0; i < num; i++) {
     const r = 12 + i * 16;
     const tag = data.toString('latin1', r, r + 4);
@@ -96,56 +103,104 @@ function sfntTables(data: Buffer): Map<string, Buffer> {
   }
   return out;
 }
-function fontTables(data: Buffer): Map<string, Buffer> {
-  const out = new Map<string, Buffer>();
-  const sig = data.toString('latin1', 0, 4);
-  if (sig === 'wOFF') {
-    const num = data.readUInt16BE(12);
-    for (let i = 0; i < num; i++) {
-      const r = 44 + i * 20;
-      const tag = data.toString('latin1', r, r + 4);
-      const off = data.readUInt32BE(r + 4), comp = data.readUInt32BE(r + 8), orig = data.readUInt32BE(r + 12);
-      const raw = data.subarray(off, off + comp);
-      try { out.set(tag, comp < orig ? zlib.inflateSync(raw) : raw); } catch { /* leave out an unreadable table */ }
+
+/** Read the tables of an sfnt, WOFF or WOFF2 font, bounding every declared length before decompressing or looping. */
+export function readFontTables(data: Buffer): Map<string, Buffer> {
+  try {
+    const out = new Map<string, Buffer>();
+    const sig = data.length >= 4 ? data.toString('latin1', 0, 4) : '';
+    if (sig === 'wOFF') {
+      if (data.length < 44) throw new FontRefusal('the WOFF header is short');
+      const num = data.readUInt16BE(12);
+      if (44 + num * 20 > data.length) throw new FontRefusal('the WOFF table directory runs past the file');
+      const entries: { tag: string; off: number; comp: number; orig: number }[] = [];
+      let total = 0;
+      for (let i = 0; i < num; i++) {
+        const r = 44 + i * 20;
+        const tag = data.toString('latin1', r, r + 4);
+        const off = data.readUInt32BE(r + 4), comp = data.readUInt32BE(r + 8), orig = data.readUInt32BE(r + 12);
+        if (off + comp > data.length) throw new FontRefusal('a WOFF table runs past the file');
+        if (comp > orig) throw new FontRefusal('the WOFF table lengths are invalid');
+        if (orig > MAX_FONT_TABLES_BYTES) throw new FontRefusal(`the WOFF tables declare ${formatBytes(orig)} for one table (limit ${formatBytes(MAX_FONT_TABLES_BYTES)})`);
+        total += orig;
+        if (!Number.isSafeInteger(total) || total > MAX_FONT_TABLES_BYTES) throw new FontRefusal(`the WOFF tables declare ${formatBytes(total)} (limit ${formatBytes(MAX_FONT_TABLES_BYTES)})`);
+        entries.push({ tag, off, comp, orig });
+      }
+      for (const e of entries) {
+        let raw: Buffer;
+        if (e.comp === e.orig) raw = data.subarray(e.off, e.off + e.comp);
+        else {
+          try { raw = zlib.inflateSync(data.subarray(e.off, e.off + e.comp), { maxOutputLength: e.orig }); }
+          catch { throw new FontRefusal('a WOFF table cannot be decompressed within its declared length'); }
+          if (raw.length !== e.orig) throw new FontRefusal('a WOFF table expands past its declared length');
+        }
+        out.set(e.tag, raw);
+      }
+      return out;
     }
-    return out;
+    if (sig === 'wOF2') {
+      if (data.length < 48) throw new FontRefusal('the WOFF2 header is short');
+      const num = data.readUInt16BE(12), totalCompressedSize = data.readUInt32BE(20);
+      let dir = 48;
+      const readBase = (): number => {
+        let v = 0;
+        for (let i = 0; i < 5; i++) {
+          if (dir >= data.length) throw new FontRefusal('the WOFF2 table directory is short');
+          const b = data[dir++]!;
+          v = v * 128 + (b & 0x7f);
+          if (!Number.isSafeInteger(v)) throw new FontRefusal('a WOFF2 table length is too large');
+          if (!(b & 0x80)) return v;
+        }
+        throw new FontRefusal('a WOFF2 base-128 number is malformed');
+      };
+      const entries: { tag: string; len: number }[] = [];
+      let total = 0;
+      for (let i = 0; i < num; i++) {
+        if (dir >= data.length) throw new FontRefusal('the WOFF2 table directory is short');
+        const flags = data[dir++]!, tagIdx = flags & 0x3f, tv = (flags >> 6) & 3;
+        let tag: string;
+        if (tagIdx === 63) {
+          if (dir + 4 > data.length) throw new FontRefusal('the WOFF2 table directory is short');
+          tag = data.toString('latin1', dir, dir + 4); dir += 4;
+        } else tag = WOFF2_TAGS[tagIdx]!;
+        if (!tag) throw new FontRefusal('the WOFF2 names an unknown table');
+        const origLen = readBase();
+        const transformed = tag === 'glyf' || tag === 'loca' ? tv === 0 : tv !== 0;
+        const len = transformed ? readBase() : origLen;
+        if (!Number.isSafeInteger(len) || len < 0) throw new FontRefusal('the WOFF2 declares an invalid table length');
+        total += len;
+        if (!Number.isSafeInteger(total) || total > MAX_FONT_TABLES_BYTES) throw new FontRefusal(`the WOFF2 tables declare ${formatBytes(total)} (limit ${formatBytes(MAX_FONT_TABLES_BYTES)})`);
+        entries.push({ tag, len });
+      }
+      if (!entries.length) return out;
+      if (totalCompressedSize <= 0 || dir + totalCompressedSize > data.length) throw new FontRefusal('the WOFF2 compressed data runs past the file');
+      let raw: Buffer;
+      try { raw = zlib.brotliDecompressSync(data.subarray(dir, dir + totalCompressedSize), { maxOutputLength: total }); }
+      catch { throw new FontRefusal('the WOFF2 data cannot be decompressed within its declared size'); }
+      if (raw.length !== total) throw new FontRefusal('the WOFF2 data does not match its declared table lengths');
+      let pos = 0;
+      for (const t of entries) {
+        if (pos + t.len > raw.length) throw new FontRefusal('a WOFF2 table runs past the decompressed data');
+        out.set(t.tag, raw.subarray(pos, pos + t.len));
+        pos += t.len;
+      }
+      return out;
+    }
+    return sfntTables(data);
+  } catch (e) {
+    if (e instanceof FontRefusal) throw e;
+    throw new FontRefusal('the font tables cannot be read');
   }
-  if (sig === 'wOF2') {
-    const num = data.readUInt16BE(12), totalCompressedSize = data.readUInt32BE(20);
-    let dir = 48;
-    const readBase = (): number => {
-      let v = 0;
-      for (let i = 0; i < 5; i++) { const b = data[dir++]!; v = (v << 7) | (b & 0x7f); if (!(b & 0x80)) return v; }
-      throw new Error('bad WOFF2 base-128 number');
-    };
-    const tables: { tag: string; len: number }[] = [];
-    for (let i = 0; i < num; i++) {
-      const flags = data[dir++]!, tagIdx = flags & 0x3f, tv = (flags >> 6) & 3;
-      let tag: string;
-      if (tagIdx === 63) { tag = data.toString('latin1', dir, dir + 4); dir += 4; } else tag = WOFF2_TAGS[tagIdx]!;
-      const origLen = readBase();
-      const transformed = tag === 'glyf' || tag === 'loca' ? tv === 0 : tv !== 0;
-      tables.push({ tag, len: transformed ? readBase() : origLen });
-    }
-    const raw = zlib.brotliDecompressSync(data.subarray(dir, dir + totalCompressedSize));
-    let pos = 0;
-    for (const t of tables) {
-      if (pos + t.len > raw.length) break;
-      out.set(t.tag, raw.subarray(pos, pos + t.len));
-      pos += t.len;
-    }
-    return out;
-  }
-  return sfntTables(data);
 }
+
 function parseCmap(table: Buffer): Set<number> {
   const out = new Set<number>();
   if (!table || table.length < 4) return out;
   const num = table.readUInt16BE(2);
+  const records = Math.min(num, Math.floor((table.length - 4) / 8));
   let fmt12 = -1, fmt4 = -1;
-  for (let i = 0; i < num; i++) {
+  for (let i = 0; i < records; i++) {
     const rec = 4 + i * 8;
-    if (rec + 8 > table.length) break;
     const platform = table.readUInt16BE(rec), enc = table.readUInt16BE(rec + 2), off = table.readUInt32BE(rec + 4);
     if (off + 2 > table.length) continue;
     const format = table.readUInt16BE(off);
@@ -154,9 +209,18 @@ function parseCmap(table: Buffer): Set<number> {
   }
   if (fmt12 >= 0 && fmt12 + 16 <= table.length) {
     const groups = table.readUInt32BE(fmt12 + 12);
+    if (groups > Math.floor((table.length - fmt12 - 16) / 12)) throw new FontRefusal('the cmap format 12 claims more groups than the font holds');
+    let claimed = 0;
     for (let i = 0; i < groups; i++) {
       const g = fmt12 + 16 + i * 12;
-      if (g + 12 > table.length) break;
+      const start = table.readUInt32BE(g), end = table.readUInt32BE(g + 4), glyph = table.readUInt32BE(g + 8);
+      if (start > end || end > 0x10ffff) throw new FontRefusal('the cmap format 12 has a range past U+10FFFF');
+      if (!glyph) continue;
+      claimed += end - start + 1;
+      if (claimed > MAX_CMAP_CODE_POINTS) throw new FontRefusal(`the cmap format 12 declares more than ${MAX_CMAP_CODE_POINTS} code points`);
+    }
+    for (let i = 0; i < groups; i++) {
+      const g = fmt12 + 16 + i * 12;
       const start = table.readUInt32BE(g), end = table.readUInt32BE(g + 4), glyph = table.readUInt32BE(g + 8);
       if (!glyph) continue;
       for (let cp = start; cp <= end; cp++) out.add(cp);
@@ -164,9 +228,20 @@ function parseCmap(table: Buffer): Set<number> {
     return out;
   }
   if (fmt4 >= 0 && fmt4 + 14 <= table.length) {
-    const segCount = table.readUInt16BE(fmt4 + 6) / 2;
+    const segCountX2 = table.readUInt16BE(fmt4 + 6);
+    if (segCountX2 % 2) throw new FontRefusal('the cmap format 4 has a bad segment count');
+    const segCount = segCountX2 / 2;
     const endBase = fmt4 + 14, startBase = endBase + segCount * 2 + 2;
     const deltaBase = startBase + segCount * 2, rangeBase = deltaBase + segCount * 2;
+    if (rangeBase + segCount * 2 > table.length) throw new FontRefusal('the cmap format 4 runs past the font');
+    let claimed = 0;
+    for (let i = 0; i < segCount; i++) {
+      const end = table.readUInt16BE(endBase + i * 2), start = table.readUInt16BE(startBase + i * 2);
+      if (end >= start && !(start === 0xffff && end === 0xffff)) {
+        claimed += end - start + 1;
+        if (claimed > MAX_CMAP_CODE_POINTS) throw new FontRefusal(`the cmap format 4 declares more than ${MAX_CMAP_CODE_POINTS} code points`);
+      }
+    }
     for (let i = 0; i < segCount; i++) {
       const end = table.readUInt16BE(endBase + i * 2), start = table.readUInt16BE(startBase + i * 2);
       const delta = table.readUInt16BE(deltaBase + i * 2), range = table.readUInt16BE(rangeBase + i * 2);
@@ -345,7 +420,7 @@ function woffFromSfnt(sfnt: Buffer, edit?: (tables: Map<string, Buffer>) => void
   const tables = sfntTables(sfnt);
   if (edit) edit(tables);
   const flavor = sfnt.readUInt32BE(0);
-  const list = [...tables.entries()].map(([tag, data]) => ({ tag, data })).sort((a, b) => a.tag.localeCompare(b.tag));
+  const list = [...tables.entries()].map(([tag, data]) => ({ tag, data })).sort((a, b) => a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0);
   const totalSfntSize = 12 + list.length * 16 + list.reduce((n, t) => n + ((t.data.length + 3) & ~3), 0);
   const blocks = list.map((t) => {
     const comp = zlib.deflateSync(t.data);
@@ -497,12 +572,15 @@ export function prepareLearnedFonts(rt: ResolvedTemplate, opts: LearnedFontOptio
   const cmapOf = (rel: string): Set<number> => {
     if (cmaps.has(rel)) return cmaps.get(rel)!;
     let set = new Set<number>();
+    let data: Buffer | null = null;
     try {
-      const file = fontPath(rt, rel);
-      const tables = fontTables(fs.readFileSync(file));
+      data = fs.readFileSync(fontPath(rt, rel));
+      const tables = readFontTables(data);
       const cm = tables.get('cmap');
       if (cm) set = parseCmap(cm);
-    } catch { /* no coverage */ }
+    } catch (e) {
+      if (e instanceof FontRefusal) fail(`Font ${rel} (${formatBytes(data?.length ?? 0)}) refused: ${e.message}.`);
+    }
     cmaps.set(rel, set);
     return set;
   };

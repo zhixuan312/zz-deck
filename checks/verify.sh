@@ -606,6 +606,42 @@ node -e 'const fs=require("fs"),f=process.argv[1]; const l=JSON.parse(fs.readFil
 zz-deck template seal "$V/look-learned-big" --by verify --at 2026-12-22T00:00:00.000Z > /dev/null 2>&1
 out="$(zz-deck deck build "$S/checks/samples/plain.html" --doc "$S/checks/samples/memo.md" --lang en-US --template "$V/look-learned-big" --out "$V/learned-big.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Largest part: the embedded font Outfit (' && printf '%s' "$out" | grep -q 'Size: [0-9][0-9.]* MB'; then echo "ok    a deck over 8 MB names its largest part in one plain line"; else echo "FAIL  over 8 MB largest part: exit $rc, got: $(printf '%s' "$out" | grep -E 'Largest|Size' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+# Hostile fonts: declared WOFF/WOFF2 table lengths and cmap ranges are bounded and refused by name in one line.
+cat > "$V/make-hostile-font.mjs" <<'EOF'
+import fs from 'node:fs';
+const [file, kind] = process.argv.slice(2);
+const b128 = (n) => { const out = []; do { out.push(n & 0x7f); n = Math.floor(n / 128); } while (n); out.reverse(); return out.map((b, i) => i < out.length - 1 ? b | 0x80 : b); };
+let b;
+if (kind === 'woff2') {
+  b = Buffer.alloc(195 * 1024);
+  b.write('wOF2', 0, 'latin1'); b.writeUInt32BE(0x00010000, 4); b.writeUInt32BE(b.length, 8);
+  b.writeUInt16BE(1, 12); b.writeUInt16BE(0, 14); b.writeUInt32BE(0, 16); b.writeUInt32BE(0, 20);
+  Buffer.from([0, ...b128(0x40000000)]).copy(b, 48);
+} else if (kind === 'woff') {
+  b = Buffer.alloc(4_700_000);
+  b.write('wOFF', 0, 'latin1'); b.writeUInt32BE(0x00010000, 4); b.writeUInt32BE(b.length, 8);
+  b.writeUInt16BE(1, 12); b.writeUInt16BE(0, 14); b.writeUInt32BE(0, 16);
+  b.write('cmap', 44, 'latin1'); b.writeUInt32BE(64, 48); b.writeUInt32BE(16, 52); b.writeUInt32BE(0x40000000, 56); b.writeUInt32BE(0, 60);
+} else {
+  const groups = 100000, cmapLen = 12 + 16 + groups * 12;
+  b = Buffer.alloc(28 + cmapLen);
+  b.writeUInt32BE(0x00010000, 0); b.writeUInt16BE(1, 4);
+  b.write('cmap', 12, 'latin1'); b.writeUInt32BE(0, 16); b.writeUInt32BE(28, 20); b.writeUInt32BE(cmapLen, 24);
+  b.writeUInt16BE(0, 28); b.writeUInt16BE(1, 30);
+  b.writeUInt16BE(3, 32); b.writeUInt16BE(10, 34); b.writeUInt32BE(12, 36);
+  b.writeUInt16BE(12, 40); b.writeUInt16BE(0, 42); b.writeUInt32BE(16 + groups * 12, 44); b.writeUInt32BE(0, 48); b.writeUInt32BE(groups, 52);
+  for (let i = 0; i < groups; i++) { const g = 56 + i * 12; b.writeUInt32BE(0, g); b.writeUInt32BE(0x10ffff, g + 4); b.writeUInt32BE(1, g + 8); }
+}
+fs.writeFileSync(file, b);
+EOF
+for k in woff2 woff ttf; do
+  d="$V/look-hostile-$k"; rm -rf "$d"; mkdir -p "$d/theirs" "$d/fonts"; cp -R "$T/dark/." "$d/"; cp "$V/r-pdf/theirs/page-1.png" "$d/theirs/page-1.png"
+  rm -f "$d/fonts/sora-variable.woff2"
+  node "$V/make-hostile-font.mjs" "$d/fonts/hostile.$k" "$k"
+  node -e 'const fs=require("fs"),f=process.argv[1],kind=process.argv[2]; const l=JSON.parse(fs.readFileSync(f,"utf8")); l.source.learnedFrom={name:"their-file.pptx",sha256:"a".repeat(64)}; l.source.fingerprint={}; l.source.sealed={by:"",at:""}; for(const w of l.material.faces[0].weights) w.file={value:`fonts/hostile.${kind}`,from:"ours"}; fs.writeFileSync(f,JSON.stringify(l,null,2)+"\n");' "$d/look.json" "$k"
+  out="$(zz-deck deck build "$S/checks/samples/plain.html" --doc "$S/checks/samples/memo.md" --lang en-US --template "$d" --out "$V/hostile-$k.html" 2>&1)"; rc=$?; keep "$out"
+  if [ "$rc" -ne 0 ] && [ ! -e "$V/hostile-$k.html" ] && printf '%s' "$out" | grep -qF "Font fonts/hostile.$k (" && printf '%s' "$out" | grep -q 'refused:' && [ "$(printf '%s\n' "$out" | grep -c .)" -eq 1 ]; then echo "ok    a hostile $k font is refused by name in one line"; else echo "FAIL  hostile $k font: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+done
 # Seal: writes fingerprints and a seal; refuses what check refuses.
 cp -R "$S/checks/samples/tessimer" "$V/seal-me"
 out="$(zz-deck template seal "$V/seal-me" --by verify --at 2026-12-22T00:00:00.000Z 2>&1)"; keep "$out"

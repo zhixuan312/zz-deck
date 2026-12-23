@@ -5,7 +5,7 @@
 - `packages/deck/`: the `zz-deck` npm package.
   - `src/`: the TypeScript sources: the command line, the build, the document, draft, assemble, check and agree engines, the guide pages, the sample scene, the template schema, loader, renderer, checker, the learned-look font subsetter (`subset.ts`), and Python-compatible helpers.
   - `assets/`: the viewer files in JavaScript (`deck.js`, `door.js`, `figures.js`, `remarks.js`, `forms.js`, the CSS), `templates/` (our look `general` and the pigment looks), `standins/` (the package stand-in serif and mono fonts with their licences), `template/schema/`, `family.json`, `SKILL.md`, `article.md`, `figures.md`, `openai.yaml`, and `locales/`.
-  - `payload/`: the built payload (templates, chassis, guidebook, metadata, pdf.js, the HarfBuzz subsetter and its licence, the skill's files, examples, agents settings), written by the package build and never committed.
+  - `payload/`: the built payload (templates, chassis, guidebook, metadata, pdf.js, the HarfBuzz subsetter with the harfbuzzjs licence and HarfBuzz's COPYING, the skill's files, examples, agents settings), written by the package build and never committed.
   - `dist/`: the compiled bin, written by `tsc` and never committed.
   - `package.json`, `tsconfig.json`, `README.md`, `LICENSE`, `NOTICE`, `CHANGELOG.md`.
 - `checks/`: the check scripts and their samples in `checks/samples/`.

@@ -2,7 +2,6 @@
 // Every look string reaches HTML or CSS through a named writer in writers.ts.
 import fs from 'node:fs';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import { fontPath, templateLogoPath } from './load.ts';
 import { CORNER_NAMES } from './schema.ts';
 import { learnedCss, learnedLayout, sourceBoxOf, stageBoxOf } from './geometry.ts';
@@ -13,7 +12,7 @@ import {
 import type { FrameJson, FrameKind, KindName, LogoValue, MaterialJson, ResolvedTemplate } from './types.ts';
 import { KIND_NAMES } from './types.ts';
 import { isDarkColour } from './pptx.ts';
-import { prepareLearnedFonts } from '../subset.ts';
+import { prepareLearnedFonts, readFontTables } from '../subset.ts';
 
 export const htmlEsc = htmlAttr;
 const kebab = (s: string): string => s.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
@@ -98,80 +97,16 @@ function boxCss(b: [number, number, number, number]): string {
   return `left:${cssPx(b[0])};top:${cssPx(b[1])};width:${cssPx(b[2])};height:${cssPx(b[3])}`;
 }
 
-// The weight range a variable font holds (its fvar 'wght' axis), read from an sfnt, WOFF or WOFF2 file; null when it holds one weight.
+// The weight range a variable font holds (its fvar 'wght' axis), read through the shared bounded font reader.
 function variableRange(data: Buffer): [number, number] | null {
-  const fvarAxis = (t: Buffer): [number, number] | null => {
-    if (t.length < 16 || t.toString('ascii', 0, 4) !== '\x00\x01\x00\x00') return null;
+  try {
+    const t = readFontTables(data).get('fvar');
+    if (!t || t.length < 16 || t.toString('ascii', 0, 4) !== '\x00\x01\x00\x00') return null;
     const axes = t.readUInt16BE(4), count = t.readUInt16BE(8), size = t.readUInt16BE(10);
     for (let i = 0; i < count; i++) {
       const q = axes + i * size;
       if (q + 16 > t.length) break;
       if (t.toString('ascii', q, q + 4) === 'wght') return [Math.round(t.readInt32BE(q + 4) / 65536), Math.round(t.readInt32BE(q + 12) / 65536)];
-    }
-    return null;
-  };
-  try {
-    if (data.length >= 44 && data.toString('ascii', 0, 4) === 'wOFF') {
-      const num = data.readUInt16BE(12);
-      for (let i = 0; i < num; i++) {
-        const r = 44 + i * 20;
-        if (r + 20 > data.length) break;
-        if (data.toString('latin1', r, r + 4) === 'fvar') {
-          const off = data.readUInt32BE(r + 4), comp = data.readUInt32BE(r + 8), orig = data.readUInt32BE(r + 12);
-          if (off + comp > data.length) return null;
-          const raw = data.subarray(off, off + comp);
-          return fvarAxis(comp < orig ? zlib.inflateSync(raw) : raw);
-        }
-      }
-      return null;
-    }
-    if (data.length >= 48 && data.toString('ascii', 0, 4) === 'wOF2') {
-      const known = ['cmap', 'head', 'hhea', 'hmtx', 'maxp', 'name', 'OS/2', 'post', 'cvt ', 'fpgm', 'glyf', 'loca', 'prep', 'CFF ', 'VORG', 'EBDT', 'EBLC', 'gasp', 'hdmx', 'kern', 'LTSH', 'PCLT', 'VDMX', 'vhea', 'vmtx', 'BASE', 'GDEF', 'GPOS', 'GSUB', 'EBSC', 'JSTF', 'MATH', 'CBDT', 'CBLC', 'COLR', 'CPAL', 'SVG ', 'sbix', 'acnt', 'avar', 'bdat', 'bloc', 'bsln', 'cvar', 'fdsc', 'feat', 'fmtx', 'fvar', 'gvar', 'hsty', 'just', 'lcar', 'mort', 'morx', 'opbd', 'prop', 'trak', 'Zapf', 'Silf', 'Glat', 'Gloc', 'Feat', 'Sill'];
-      const MAX_WOFF2_RAW = 32 * 1024 * 1024;
-      const u128 = (o: { p: number }): number => {
-        let v = 0;
-        for (let i = 0; i < 5; i++) {
-          const c = data[o.p++];
-          if (c === undefined) throw new Error('bad u128');
-          v = v * 128 + (c & 0x7f);
-          if (!(c & 0x80)) return v;
-        }
-        throw new Error('bad u128');
-      };
-      const num = data.readUInt16BE(12), entries: { tag: string; tl: number }[] = [];
-      let pos = 48, total = 0;
-      for (let i = 0; i < num; i++) {
-        if (pos >= data.length) throw new Error('short WOFF2 directory');
-        const flags = data[pos++]!, ti = flags & 0x3f, tr = (flags >> 6) & 3;
-        let tag: string;
-        if (ti === 63) { if (pos + 4 > data.length) throw new Error('short WOFF2 directory'); tag = data.toString('ascii', pos, pos + 4); pos += 4; }
-        else tag = known[ti]!;
-        if (!tag) throw new Error('unknown WOFF2 table');
-        const o = { p: pos }; const orig = u128(o); pos = o.p; let tl = orig;
-        if ((tag === 'glyf' || tag === 'loca') ? tr !== 3 : tr !== 0) { const o2 = { p: pos }; tl = u128(o2); pos = o2.p; }
-        if (!Number.isSafeInteger(tl) || tl < 0) throw new Error('bad WOFF2 table length');
-        total += tl;
-        if (!Number.isSafeInteger(total) || total > MAX_WOFF2_RAW) throw new Error('WOFF2 table data is too large');
-        entries.push({ tag, tl });
-      }
-      const compressed = data.readUInt32BE(20);
-      if (compressed <= 0 || pos + compressed > data.length) throw new Error('short WOFF2 data');
-      // Brotli output is capped at the bytes the table directory says it holds; a short result is not a font we can read.
-      const raw = zlib.brotliDecompressSync(data.subarray(pos, pos + compressed), { maxOutputLength: total });
-      if (raw.length !== total) return null;
-      let at = 0;
-      for (const e of entries) { if (e.tag === 'fvar') return fvarAxis(raw.subarray(at, at + e.tl)); at += e.tl; }
-      return null;
-    }
-    const num = data.readUInt16BE(4);
-    for (let i = 0; i < num; i++) {
-      const p = 12 + i * 16;
-      if (p + 16 > data.length) break;
-      if (data.toString('ascii', p, p + 4) === 'fvar') {
-        const off = data.readUInt32BE(p + 8), len = data.readUInt32BE(p + 12);
-        if (off + len > data.length) return null;
-        return fvarAxis(data.subarray(off, off + len));
-      }
     }
   } catch { /* not a variable font we can read */ }
   return null;
