@@ -268,6 +268,55 @@ done
 sed 's~</head>~<style>.slide>.foot{visibility:hidden!important}</style></head>~' "$V/source-check/clear-deck.html" > "$V/source-check/hidden-deck.html"
 out="$(zz-deck deck check "$V/source-check/hidden-deck.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF 'the source line is not shown' && printf '%s' "$out" | grep -qF 'Source: Library desk rota'; then echo "ok    a source line hidden by a style is flagged as not shown"; else echo "FAIL  hidden source line: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+# Printed handout overlap: a tight two-line Chinese title (line height 1.06, different faces per line) is one block;
+# overlapping 28 px lines 18 px apart still flag, whatever faces they use.
+mkdir -p "$V/print-overlap"
+cat > "$V/print-overlap/article-zh.md" <<'EOF'
+# 让 AI agent 先接一线工单
+
+A short document.
+EOF
+cat > "$V/print-overlap/article-en.md" <<'EOF'
+# Overlap test
+
+A short document.
+EOF
+cat > "$V/print-overlap/zh-title.html" <<'EOF'
+<section class="slide" data-slide-id="cover" data-chapter="Test" data-ground="paper" aria-label="Overlap test">
+<div class="stage"><div class="cover">
+<h1 style="font-family:'PingFang SC','Noto Sans SC',sans-serif;font-size:60px;line-height:1.06;margin:0;font-weight:400"><span style="font-weight:700">让 AI agent</span><br>先接一线工单</h1>
+</div></div>
+</section>
+EOF
+cat > "$V/print-overlap/arial-bold.html" <<'EOF'
+<section class="slide" data-slide-id="cover" data-chapter="Test" data-ground="paper" aria-label="Overlap test">
+<div class="stage"><div class="cover">
+<h1 style="font-family:Arial;font-size:28px;line-height:18px;margin:0;font-weight:400"><span style="font-weight:400">First line</span><br><span style="font-weight:700">Second line</span></h1>
+</div></div>
+</section>
+EOF
+cat > "$V/print-overlap/arial-verdana.html" <<'EOF'
+<section class="slide" data-slide-id="cover" data-chapter="Test" data-ground="paper" aria-label="Overlap test">
+<div class="stage"><div class="cover">
+<h1 style="font-family:Arial;font-size:28px;line-height:18px;margin:0;font-weight:400"><span style="font-family:Arial">First line</span><br><span style="font-family:Verdana">Second line</span></h1>
+</div></div>
+</section>
+EOF
+cat > "$V/print-overlap/pingfang-bold.html" <<'EOF'
+<section class="slide" data-slide-id="cover" data-chapter="Test" data-ground="paper" aria-label="Overlap test">
+<div class="stage"><div class="cover">
+<h1 style="font-family:'PingFang SC','Noto Sans SC',sans-serif;font-size:28px;line-height:18px;margin:0;font-weight:400"><span style="font-weight:400">客服支持</span><br><span style="font-weight:700">试点计划</span></h1>
+</div></div>
+</section>
+EOF
+out="$(zz-deck deck build "$V/print-overlap/zh-title.html" --doc "$V/print-overlap/article-zh.md" --lang zh-CN --out "$V/print-overlap/zh-title-deck.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ]; then out="$(zz-deck deck check "$V/print-overlap/zh-title-deck.html" 2>&1)"; rc=$?; keep "$out"; fi
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'All 1 pass' && ! printf '%s' "$out" | grep -q 'two pieces of text overlap'; then echo "ok    a tight two-line Chinese title is not flagged as overlapping itself in the printed handout"; else echo "FAIL  zh title printed overlap: exit $rc, got: $(printf '%s' "$out" | grep -iE 'overlap|flagged|All |Not run' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+for name in arial-bold arial-verdana pingfang-bold; do
+  out="$(zz-deck deck build "$V/print-overlap/$name.html" --doc "$V/print-overlap/article-en.md" --lang en-US --out "$V/print-overlap/$name-deck.html" 2>&1)"; rc=$?; keep "$out"
+  if [ "$rc" -eq 0 ]; then out="$(zz-deck deck check "$V/print-overlap/$name-deck.html" 2>&1)"; rc=$?; keep "$out"; fi
+  if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'In the printed handout, two pieces of text overlap'; then echo "ok    printed handout flags overlapping 28 px lines 18 px apart: $name"; else echo "FAIL  printed overlap $name: exit $rc, got: $(printf '%s' "$out" | grep -iE 'overlap|flagged|All |Not run' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+done
 # Repetition is flagged by composition, both over a third of the content slides and on three in a row; a short varied deck passes.
 mkdir -p "$V/variety"
 node -e '

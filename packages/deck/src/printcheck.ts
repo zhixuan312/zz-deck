@@ -109,7 +109,9 @@ export async function printedOverlaps(pdfFile: string, htmlFile: string, slides:
       for (const prev of lines) {
         if (prev === ln || prev.block < 0 || prev.y <= ln.y) continue;
         const dy = prev.y - ln.y;
-        if (prev.font !== ln.font || Math.abs(prev.h - ln.h) > 0.08 * Math.max(prev.h, ln.h)) continue;
+        if (Math.abs(prev.h - ln.h) > 0.08 * Math.max(prev.h, ln.h)) continue;
+        // Chrome prints CJK as unnamed Type3 fonts that differ from line to line, so a normal line advance joins lines whatever face they name.
+        if (prev.font !== ln.font && dy < 0.95 * ln.h) continue;
         if (Math.abs(prev.x - ln.x) > 2.5 || dy < 0.5 * ln.h || dy > 1.8 * ln.h) continue;
         if (!above || dy < above.y - ln.y) above = prev;
       }

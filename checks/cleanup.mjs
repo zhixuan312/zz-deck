@@ -56,15 +56,18 @@ function scenario(name) {
   return { dir, tmp };
 }
 
-function runCli(args, env = {}, timeout = 120000) {
+function runCliAt(cli, args, env = {}, timeout = 120000) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [CLI, ...args], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [cli, ...args], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '', stderr = '';
     const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } }, timeout);
     child.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
     child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
     child.on('close', (code, signal) => { clearTimeout(timer); resolve({ code, signal, stdout, stderr }); });
   });
+}
+function runCli(args, env = {}, timeout = 120000) {
+  return runCliAt(CLI, args, env, timeout);
 }
 
 function pidAlive(pid) {
@@ -255,7 +258,7 @@ exit 0
     ok(!left.length, 'no profile folder is left when the leader closed by itself', `left ${left.join(', ')}`);
   }
 
-  // 5. template read --pages: normal, SIGTERM during the draw, and the launch limit.
+  // 5. template read --pages: normal, SIGTERM during the draw, the launch limit, and a draw that never finishes.
   {
     const { dir, tmp } = scenario('pages-normal');
     const w = makeWrapper(dir, real, 'normal');
@@ -295,6 +298,32 @@ exit 0
     ok(r.code !== 0 && /passed its limit/.test(r.stderr + r.stdout), 'template read --pages ends at the launch limit', `exit ${r.code} ${(r.stderr + r.stdout).slice(0, 160)}`);
     ok(pids.length >= 1 && !alive.length, 'the page launch limit leaves no browser process behind', `alive ${alive.join(',')}`);
     ok(!left.length, 'the page launch limit leaves no profile folder behind', `left ${left.join(', ')}`);
+  }
+  {
+    // A draw whose window.__result never settles stops at the idle limit, names the page draw, and leaves nothing behind.
+    const { dir, tmp } = scenario('pages-never-finishes');
+    const pkg = path.join(dir, 'pkg');
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.cpSync(path.join(ROOT, 'packages/deck/dist'), path.join(pkg, 'dist'), { recursive: true });
+    fs.symlinkSync(path.join(ROOT, 'packages/deck/payload'), path.join(pkg, 'payload'));
+    fs.symlinkSync(path.join(ROOT, 'packages/deck/package.json'), path.join(pkg, 'package.json'));
+    const pagesJs = path.join(pkg, 'dist/template/pages.js');
+    const source = fs.readFileSync(pagesJs, 'utf8');
+    const patched = source.replace('window.__result = (async () => {', 'window.__result = new Promise(() => {}); void (async () => {');
+    if (patched === source) throw new Error('cleanup: could not find window.__result in dist/template/pages.js');
+    fs.writeFileSync(pagesJs, patched, 'utf8');
+    const w = makeWrapper(dir, real, 'normal');
+    const out = path.join(dir, 'look');
+    const started = Date.now();
+    const r = await runCliAt(path.join(pkg, 'dist/cli.js'), ['template', 'read', pptx, '--pages', pdf, '--out', out], { TMPDIR: tmp, DECK_BROWSER: w.script, DECK_CHECK_LIMIT_MS: '5000' }, 40000);
+    const seconds = (Date.now() - started) / 1000;
+    const pids = [...readPids(w.log), ...readPids(w.helpers)];
+    const alive = await waitDead(pids);
+    const left = readTmp(tmp);
+    const text = r.stderr + r.stdout;
+    ok(r.code !== 0 && /the browser did not draw the pages: the page draw passed its limit/.test(text) && !fs.existsSync(path.join(out, 'theirs/page-1.png')), 'template read --pages ends at the idle limit when the draw never finishes', `exit ${r.code} ${text.slice(0, 200)} seconds ${seconds}`);
+    ok(pids.length >= 1 && !alive.length, 'a draw that never finishes leaves no browser process behind', `alive ${alive.join(',')}`);
+    ok(!left.length, 'a draw that never finishes leaves no profile folder behind', `left ${left.join(', ')}`);
   }
 
   // 6. trials.mjs ends an agent that passes its time limit with everything it started.

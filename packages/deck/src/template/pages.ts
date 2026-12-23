@@ -189,17 +189,39 @@ async function evaluateInChrome(exe: string, url: string, timeoutMs = 120000): P
     // The launch limit bounds starting the browser and opening the page, not the time a long PDF takes to draw.
     if (limitTimer) clearTimeout(limitTimer);
     launchResolve();
-    for (let i = 0; i < 200; i++) {
-      const r = await send('Runtime.evaluate', { expression: 'typeof window.__result', returnByValue: true });
-      if ((r.result as { value?: string } | undefined)?.value === 'object') break;
-      await new Promise((res) => setTimeout(res, 100));
+    // A draw keeps running while the page reports progress (each stage and page); one that stops making progress ends at the limit.
+    const idleLimit = launchLimitMs();
+    let lastProgress = -1;
+    let idleSince = Date.now();
+    for (;;) {
+      if (closed) throw new Error('the browser exited while it drew the pages');
+      const remaining = Math.max(1, idleLimit - (Date.now() - idleSince));
+      const stateExpr = 'window.__done===true ? {done:true, value: window.__value} : {done:false, progress: Number(window.__progress)||0}';
+      let r: Record<string, unknown>;
+      let pollTimer: NodeJS.Timeout | undefined;
+      try {
+        r = await Promise.race([
+          send('Runtime.evaluate', { expression: stateExpr, returnByValue: true }),
+          new Promise<never>((_, reject) => {
+            pollTimer = setTimeout(() => reject(new Error('the page draw passed its limit without making progress')), remaining);
+            pollTimer.unref?.();
+          }),
+        ]);
+      } finally {
+        if (pollTimer) clearTimeout(pollTimer);
+      }
+      const st = (r.result as { value?: { done?: boolean; value?: unknown; progress?: number } } | undefined)?.value;
+      if (st?.done) {
+        if (st.value === undefined) throw new Error('the browser returned no result');
+        socket.close();
+        link.sock = null;
+        return st.value;
+      }
+      const progress = Number(st?.progress ?? 0);
+      if (progress !== lastProgress) { lastProgress = progress; idleSince = Date.now(); }
+      else if (Date.now() - idleSince >= idleLimit) throw new Error('the page draw passed its limit without making progress');
+      await sleep(100);
     }
-    const done = await send('Runtime.evaluate', { expression: 'window.__result', awaitPromise: true, returnByValue: true });
-    const result = done.result as { value?: unknown; description?: string } | undefined;
-    if (result?.value === undefined) throw new Error(result?.description ?? 'the browser returned no result');
-    socket.close();
-    link.sock = null;
-    return result.value;
   })();
   try {
     const limit = new Promise<never>((_, reject) => {
@@ -234,19 +256,25 @@ export async function renderPdfPages(pdfFile: string, expectedPages?: number): P
 <script type="module">
 const main = ${JSON.stringify(main)};
 const worker = ${JSON.stringify(worker)};
+window.__progress = 0;
+const tick = () => { window.__progress = (Number(window.__progress) || 0) + 1; };
 window.__result = (async () => {
   try {
+    tick();
     const pdfjs = await import(URL.createObjectURL(new Blob([main], {type: 'text/javascript'})));
+    tick();
     pdfjs.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([worker], {type: 'text/javascript'}));
     const raw = atob(${JSON.stringify(pdf)});
     const bytes = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
     const doc = await pdfjs.getDocument({data: bytes, isEvalSupported: false, enableScripting: false}).promise;
+    tick();
     const expected = ${JSON.stringify(expectedPages ?? null)};
     if (expected !== null && doc.numPages !== expected) return {ok: true, count: doc.numPages, pages: {}};
     const pages = {};
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n);
+      tick();
       const base = page.getViewport({scale: 1});
       const scale = ${PAGE_WIDTH} / base.width;
       const viewport = page.getViewport({scale});
@@ -254,6 +282,7 @@ window.__result = (async () => {
       canvas.width = Math.round(viewport.width); canvas.height = Math.round(viewport.height);
       const ctx = canvas.getContext('2d');
       await page.render({canvasContext: ctx, viewport}).promise;
+      tick();
       pages[n] = canvas.toDataURL('image/png').split(',')[1];
     }
     return {ok: true, count: doc.numPages, pages};
@@ -261,6 +290,10 @@ window.__result = (async () => {
     return {ok: false, error: e && e.message ? e.message : String(e)};
   }
 })();
+window.__result.then((value) => { window.__value = value; window.__done = true; }, (e) => {
+  window.__value = {ok: false, error: e && e.message ? e.message : String(e)};
+  window.__done = true;
+});
 </script>`;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-deck-pages-'));
   trackDir(tmp);
