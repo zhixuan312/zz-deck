@@ -175,6 +175,22 @@ function lookFacts(look) {
   return { ground, ink, light, body, darkGround, stageGround, stageAvailableBottom, readParts, paletteNames, palette, figMain, figureMark, mainFromFile, keepFromFile, partOurs, theirFour, groundDark, firstSeries: palette[0] ?? figMain }
 }
 
+function unmarkedSlidesHtml() {
+  const head = (title) => `<header class="head"><h2>${title}</h2></header>`;
+  const source = '<p class="source">Source: fictional test.</p>';
+  const grouped = (focus) => `${head(focus === 'none' ? 'Grouped with focus left out' : 'Grouped with focus minus one')}<div class="stage"><figure class="fig" data-fig="grouped" aria-label="Two series: A 4 and 7, B 5 and 3."><script type="application/json">${JSON.stringify({ series: ['One', 'Two'], ...(focus === 'none' ? {} : { focus: -1 }), items: [['A', [4, 7]], ['B', [5, 3]]] })}</script></figure></div>${source}`;
+  const radar = (focus) => `${head('Radar with no marked series')}<div class="stage"><div class="split"><div class="copy"><h3>Two profiles</h3><p>Two profiles.</p><p class="key"><i></i>First</p><p class="key key--dash"><i></i>Second</p></div><figure class="fig" data-fig="radar" aria-label="Scores from 1 to 5, first then second: A 5 and 2, B 4 and 4, C 5 and 1, D 2 and 5, E 2 and 4."><script type="application/json">${JSON.stringify({ max: 5, axes: ['A', 'B', 'C', 'D', 'E'], ...(focus === 'none' ? {} : { focus: -1 }), series: [{ values: [5, 4, 5, 2, 2] }, { values: [2, 4, 1, 5, 4] }] })}</script></figure></div></div>${source}`;
+  return [[
+    'nomark-grouped-none', grouped('none'),
+  ], [
+    'nomark-grouped-neg', grouped('-1'),
+  ], [
+    'nomark-radar-none', radar('none'),
+  ], [
+    'nomark-radar-neg', radar('-1'),
+  ]].map(([id, inner]) => `<section class="slide" data-slide-id="${id}" data-chapter="Test" aria-label="${id}">${inner}</section>`).join('\n') + '\n';
+}
+
 async function prepare() {
   fs.rmSync(OUT, { recursive: true, force: true });
   fs.mkdirSync(OUT, { recursive: true });
@@ -213,8 +229,20 @@ async function prepare() {
 `);
     const radarAlt = path.join(OUT, id, 'radar-alt.html');
     must(['deck', 'build', altSlides, '--lang', 'en-US', '--template', template, '--out', radarAlt]);
-    looks[id] = { dir, template, sample: path.join(template, 'sample.html'), look, nomarkDeck, radarAlt };
+    // Unmarked series: a radar and a grouped with no marked series (focus left out and focus -1).
+    const unmarkedSlides = path.join(OUT, id, 'unmarked.slides.html');
+    fs.writeFileSync(unmarkedSlides, unmarkedSlidesHtml());
+    const unmarkedDeck = path.join(OUT, id, 'unmarked.html');
+    must(['deck', 'build', unmarkedSlides, '--lang', 'en-US', '--template', template, '--out', unmarkedDeck]);
+    looks[id] = { dir, template, sample: path.join(template, 'sample.html'), look, nomarkDeck, radarAlt, unmarkedDeck };
   }
+  const oursDir = path.join(OUT, 'ours');
+  fs.mkdirSync(oursDir, { recursive: true });
+  const oursSlides = path.join(oursDir, 'unmarked.slides.html');
+  fs.writeFileSync(oursSlides, unmarkedSlidesHtml());
+  const oursDeck = path.join(oursDir, 'unmarked.html');
+  must(['deck', 'build', oursSlides, '--lang', 'en-US', '--out', oursDeck]);
+  looks.ours = { dir: oursDir, look: GENERAL, unmarkedDeck: oursDeck, ours: true };
   return looks;
 }
 
@@ -440,8 +468,17 @@ async function measure(page, file) {
       };
       return { colour: read(find('colour')), grounds: read(find('grounds')) };
     })();
+    const titleMarks = ['cover-picture', 'quote', 'answer'].map((sid) => {
+      const s = find(sid);
+      if (!s) return { sid, missing: true };
+      const shown = (e) => getComputedStyle(e).display !== 'none';
+      const shapes = [...s.querySelectorAll(':scope>.tpl-shape,:scope>.tpl-title-mark')].map((e) => ({
+        cls: e.className, arc: e.classList.contains('tpl-arc'), mark: e.classList.contains('tpl-title-mark'), shown: shown(e),
+      }));
+      return { sid, hasTitle: Boolean(s.querySelector('.head h2,.cover>h1,.section h1,.statement h1')), shapes };
+    });
     return {
-      figs, timeline, tags, slideGround, tableHead, layers, stepLine, dotsNo, quad, rings, beforeAfter, picFull, profiles, kit,
+      figs, timeline, tags, slideGround, tableHead, layers, stepLine, dotsNo, quad, rings, beforeAfter, picFull, profiles, kit, titleMarks,
       css: { mark: cssVar('--fig-mark'), other: cssVar('--fig-other'), ground: cssVar('--fig-ground'), series: [1, 2, 3, 4].map((i) => cssVar('--fig-series-' + i)), heat: [0, 1, 2, 3, 4, 5].map((i) => cssVar('--fig-heat-' + i)), share: [1, 2, 3, 4].map((i) => cssVar('--fig-share-' + i)) },
     };
   });
@@ -494,6 +531,26 @@ function evaluateLook(id, info, m, facts) {
   const otherCss = hexOf(m.css.other);
   const errors = m.errors;
   ok(errors.length === 0, `${id}: the sample opens with no script error`, errors.slice(0, 2).join(' | '));
+
+  // 11c. A title mark or smile arc belongs to a title: no title on the slide, no mark; bars their page places by itself stay.
+  {
+    const tm = Object.fromEntries((m.titleMarks || []).map((x) => [x.sid, x]));
+    const titleless = ['cover-picture', 'quote'].map((sid) => tm[sid]).filter((x) => x && !x.missing);
+    if (titleless.length === 2) {
+      const marks = titleless.flatMap((x) => x.shapes.filter((sh) => (sh.arc || sh.mark) && sh.shown).map((sh) => `${x.sid}:${sh.cls.trim()}`));
+      ok(marks.length === 0, `${id}: pages without a title draw no title mark or smile arc`, marks.join(' | '));
+      const contentKind = info.look.frame.kinds.content;
+      const wantBars = (contentKind?.shapes || []).filter((sh) => !sh.arc).length;
+      const barBad = titleless.flatMap((x) => {
+        const visible = x.shapes.filter((sh) => !sh.arc && !sh.mark && sh.shown).length;
+        return visible === wantBars ? [] : [`${x.sid}: ${visible}/${wantBars}`];
+      });
+      ok(barBad.length === 0, `${id}: bars and shapes their page places by itself stay on pages without a title`, barBad.join(' | '));
+      if ((contentKind?.shapes || []).some((sh) => sh.arc) || contentKind?.titleMark) {
+        ok(Boolean(tm.answer?.shapes?.some((sh) => (sh.arc || sh.mark) && sh.shown)), `${id}: a slide with a title keeps its title mark`);
+      }
+    }
+  }
 
   // 1. Columns and bars with one chosen mark.
   const cb = m.figs.filter((f) => f.type === 'columns' || f.type === 'bars');
@@ -1079,11 +1136,35 @@ async function measurePhone(page) {
       const keys = [...pr.querySelectorAll('.key')].map((k) => { const i = k.querySelector('i'), cs = getComputedStyle(i); return { cls: k.getAttribute('class') || '', text: k.textContent.trim(), color: cs.borderTopColor, style: cs.borderTopStyle }; });
       profiles = { hasSvg: Boolean(svg), bars, keys, ground: getComputedStyle(pr).backgroundColor };
     }
-    return { picFull, profiles };
+    const secSlide = slides.find((s) => (s.getAttribute('data-zz-kind') || '') === 'section' && s.querySelector('.section .no'));
+    let sectionNo = null;
+    if (secSlide) {
+      const no = secSlide.querySelector('.section .no'), cs = getComputedStyle(no), b = no.getBoundingClientRect();
+      sectionNo = { sid: secSlide.dataset.slideId || '', text: no.textContent.trim(), shown: cs.display !== 'none' && cs.visibility !== 'hidden' && b.width > 0 && b.height > 0 };
+    }
+    const titlelessMarks = ['cover-picture', 'quote'].map((sid) => {
+      const s = find(sid);
+      if (!s) return null;
+      const shown = [...s.querySelectorAll('.tpl-title-mark,.tpl-arc')].filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.className.trim());
+      return { sid, shown };
+    }).filter(Boolean);
+    return { picFull, profiles, sectionNo, titlelessMarks };
   });
 }
 
 function evaluatePhone(id, info, facts, m) {
+  // 11b. The phone section card follows the slide: no number where the slide draws none.
+  if (m.sectionNo) {
+    const f = info.look.frame;
+    const sectionPageTheirs = f?.kinds?.section?.title?.from === 'read' || (f?.slides?.panels ?? []).some((p) => p.kind === 'section');
+    const want = Boolean(f?.kinds?.section?.number) || !sectionPageTheirs;
+    ok(m.sectionNo.shown === want, `${id}: the phone section card ${want ? 'draws' : 'does not draw'} the section number as the slide does`, `shown=${m.sectionNo.shown} want=${want}`);
+  }
+  // 11c on the phone: no title mark or smile arc stands on a phone card without a title.
+  if (m.titlelessMarks?.length) {
+    const shown = m.titlelessMarks.flatMap((x) => x.shown.map((c) => `${x.sid}:${c}`));
+    ok(shown.length === 0, `${id}: pages without a title draw no title mark or smile arc in the phone column`, shown.join(' | '));
+  }
   if (m.picFull) {
     const pf = m.picFull;
     ok(pf.reading, `${id}: the phone column is the view for picture-full`);
@@ -1117,6 +1198,112 @@ function evaluatePhone(id, info, facts, m) {
       ok(bad.length === 0, `${id}: in the phone column each radar key line matches the grouped bar it names`, bad.slice(0, 4).join(' | '));
     }
   }
+}
+
+async function measureUnmarked(page, file) {
+  await page.goto('file://' + path.resolve(file) + '?shot=1');
+  await page.evaluate(() => window.deck?.ready);
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(100);
+  return page.evaluate(() => {
+    const ids = ['nomark-grouped-none', 'nomark-grouped-neg', 'nomark-radar-none', 'nomark-radar-neg'];
+    const slides = [...document.querySelectorAll('.slide')];
+    const out = {};
+    for (const sid of ids) {
+      const s = slides.find((x) => x.dataset.slideId === sid);
+      if (!s) { out[sid] = null; continue; }
+      const svg = s.querySelector('.fig svg');
+      const badClass = [...s.querySelectorAll('.fig svg *')].filter((e) => /\bundefined\b/.test(e.getAttribute('class') || '')).map((e) => e.getAttribute('class'));
+      if (!svg) { out[sid] = { missing: true, badClass }; continue; }
+      if (sid.includes('grouped')) {
+        const bars = [...svg.querySelectorAll('path')].filter((p) => /\bs[12]\b/.test(p.getAttribute('class') || '')).map((p) => ({ cls: p.getAttribute('class') || '', fill: getComputedStyle(p).fill }));
+        out[sid] = { badClass, bars, ground: getComputedStyle(s).backgroundColor };
+      } else {
+        const lines = [...svg.querySelectorAll('polygon.ln')].map((p) => { const cs = getComputedStyle(p); return { cls: p.getAttribute('class') || '', stroke: cs.stroke, dash: cs.strokeDasharray }; });
+        const keys = [...s.querySelectorAll('.key')].map((k) => { const i = k.querySelector('i'), cs = getComputedStyle(i); return { cls: k.getAttribute('class') || '', color: cs.borderTopColor, style: cs.borderTopStyle }; });
+        out[sid] = { badClass, lines, keys, ground: getComputedStyle(s).backgroundColor };
+      }
+    }
+    return out;
+  });
+}
+
+async function measureUnmarkedPhone(page, file) {
+  await page.goto('file://' + path.resolve(file) + '?shot=1');
+  await page.evaluate(() => window.deck?.ready);
+  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(() => window.deck?.setMode('reading'));
+  await page.waitForFunction(() => document.documentElement.classList.contains('reading')).catch(() => {});
+  await page.waitForTimeout(500);
+  return page.evaluate(() => {
+    const ids = ['nomark-grouped-none', 'nomark-grouped-neg', 'nomark-radar-none', 'nomark-radar-neg'];
+    const slides = [...document.querySelectorAll('.slide')];
+    const out = {};
+    for (const sid of ids) {
+      const s = slides.find((x) => x.dataset.slideId === sid);
+      if (!s) { out[sid] = null; continue; }
+      const svg = s.querySelector('.fig svg');
+      const badClass = [...s.querySelectorAll('.fig svg *')].filter((e) => /\bundefined\b/.test(e.getAttribute('class') || '')).map((e) => e.getAttribute('class'));
+      if (!svg) { out[sid] = { missing: true, badClass }; continue; }
+      const bars = [...svg.querySelectorAll('path')].filter((p) => /\bs[12]\b/.test(p.getAttribute('class') || '')).map((p) => ({ cls: p.getAttribute('class') || '', fill: getComputedStyle(p).fill }));
+      out[sid] = { badClass, bars, ground: getComputedStyle(s).backgroundColor };
+    }
+    return out;
+  });
+}
+
+function evaluateUnmarked(id, info, facts, desktop, phone) {
+  const learned = Boolean(info.look?.source?.learnedFrom), theme = Boolean(info.look?.material?.theme);
+  const mid = cssHex(info.look, 'mid'), pale = cssHex(info.look, 'pale');
+  const pal = facts?.palette || [];
+  const seriesFor = (radar) => !learned ? [mid, pale] : (radar || theme ? [pal[0] ?? mid, pal[1] ?? pale] : [mid, pale]);
+  const lineSeries = learned ? [pal[0] ?? mid, pal[1] ?? pale] : [mid, mid];
+  const classBad = [], fillBad = [], solidBad = [], keyBad = [];
+  const ids = ['nomark-grouped-none', 'nomark-grouped-neg', 'nomark-radar-none', 'nomark-radar-neg'];
+  for (const [where, data] of [['slide', desktop], ['phone', phone]]) {
+    for (const sid of ids) {
+      const d = data?.[sid];
+      if (!d) { classBad.push(`${where} ${sid}: missing`); continue; }
+      for (const c of d.badClass || []) classBad.push(`${where} ${sid}: ${c}`);
+      if (d.missing) continue;
+      if (sid.includes('grouped') || where === 'phone') {
+        const exp = seriesFor(sid.includes('radar'));
+        for (const n of [1, 2]) {
+          const bars = (d.bars || []).filter((b) => new RegExp(`\\bs${n}\\b`).test(b.cls));
+          const fills = [...new Set(bars.map((b) => hexOf(b.fill)).filter(Boolean))];
+          if (!bars.length || fills.length !== 1 || fills[0] !== exp[n - 1]) {
+            fillBad.push(`${where} ${sid} series ${n}: ${fills.join(',') || 'none'} vs ${exp[n - 1]}`);
+          }
+          if (where === 'phone' && fills[0] && exp[n - 1]) {
+            const g = hexOf(d.ground);
+            if (g) {
+              const ca = contrast(fills[0], g), ce = contrast(exp[n - 1], g);
+              if (Math.abs(ca - ce) > 1e-6) fillBad.push(`${where} ${sid} series ${n} contrast ${ca.toFixed(2)} vs ${ce.toFixed(2)}`);
+            }
+          }
+        }
+        if (sid.includes('radar') || where === 'phone') continue;
+      }
+      if (!sid.includes('radar')) continue;
+      const lines = d.lines || [], keys = d.keys || [];
+      const solid = (l) => !/\bdash\b/.test(l.cls) && (String(l.dash || 'none').trim() === 'none' || String(l.dash || '').trim() === '');
+      const solidCount = lines.filter(solid).length;
+      if (lines.length !== 2 || solidCount !== 1 || !solid(lines[0] || {})) solidBad.push(`${sid}: ${lines.length} lines, ${solidCount} solid`);
+      lines.forEach((l, i) => { const want = lineSeries[i]; if (hexOf(l.stroke) !== want) fillBad.push(`${sid} line ${i + 1}: ${hexOf(l.stroke)} vs ${want}`); });
+      if (keys.length < lines.length) keyBad.push(`${sid}: ${keys.length} keys for ${lines.length} lines`);
+      for (let i = 0; i < lines.length; i++) {
+        const k = keys[i]; if (!k) continue;
+        const wantStyle = solid(lines[i]) ? 'solid' : 'dotted';
+        if (hexOf(k.color) !== hexOf(lines[i].stroke) || k.style !== wantStyle) {
+          keyBad.push(`${sid} key ${i + 1}: ${hexOf(k.color)} ${k.style} vs ${hexOf(lines[i].stroke)} ${wantStyle}`);
+        }
+      }
+    }
+  }
+  ok(classBad.length === 0, `${id}: no drawn shape with no marked series has an undefined class`, classBad.slice(0, 4).join(' | '));
+  ok(fillBad.length === 0, `${id}: every unmarked series bar and radar line draws its own series colour on the slide and phone`, fillBad.slice(0, 4).join(' | '));
+  ok(solidBad.length === 0, `${id}: an unmarked radar draws exactly one solid line`, solidBad.slice(0, 4).join(' | '));
+  ok(keyBad.length === 0, `${id}: every unmarked radar key line matches the line it names`, keyBad.slice(0, 4).join(' | '));
 }
 
 async function captureSlides(page, sample, shotsDir, id, slides, tag) {
@@ -1237,6 +1424,10 @@ try {
     await makeSheet(sheetPage, markShots, path.join(shotsDir, `${id}-marks.png`), `${id} marked layouts`);
     const pageShots = await captureSlides(page, info.sample, shotsDir, id, PAGE_SLIDES, 'pages');
     await makeSheet(sheetPage, pageShots, path.join(shotsDir, `${id}-pages.png`), `${id} pages`);
+    if (id === 'brimmel') {
+      const titleShots = await captureSlides(page, info.sample, shotsDir, id, ['cover-picture', 'quote'], 'title');
+      await makeSheet(sheetPage, titleShots, path.join(shotsDir, `${id}-titlemarks.png`), `${id} pages without a title`);
+    }
     // The phone's column: picture-full and the radar, with their checks.
     const phone = await phoneCtx.newPage();
     await phone.goto('file://' + path.resolve(info.sample) + '?shot=1');
@@ -1262,6 +1453,38 @@ try {
     const pma = await measurePhoneRadar(phoneAlt, 'profiles-keyfirst');
     evaluatePhoneAlt(id, info, facts, pma);
     await phoneAlt.close();
+    // Unmarked series: radar and grouped with no marked series (focus left out and focus -1), slide and phone.
+    const unmarkedDesktop = await measureUnmarked(page, info.unmarkedDeck);
+    const phoneUn = await phoneCtx.newPage();
+    const unmarkedPhone = await measureUnmarkedPhone(phoneUn, info.unmarkedDeck);
+    evaluateUnmarked(id, info, facts, unmarkedDesktop, unmarkedPhone);
+    if (id === 'lumaquill') {
+      await page.evaluate(() => { const list = window.deck?.slides || []; const i = list.findIndex((s) => s.dataset.slideId === 'nomark-radar-none'); if (i >= 0) window.deck.show(i, false); });
+      await page.waitForTimeout(120);
+      await page.screenshot({ path: path.join(shotsDir, `${id}-unmarked-radar.png`) });
+      await phoneUn.locator('.slide[data-slide-id="nomark-radar-none"]').screenshot({ path: path.join(shotsDir, `${id}-unmarked-radar-phone.png`) }).catch(() => {});
+    }
+    await phoneUn.close();
+  }
+  {
+    // Our own look: the same unmarked radar and grouped, on the slide and on the phone.
+    const info = looks.ours;
+    const facts = lookFacts(info.look);
+    const desktop = await measureUnmarked(page, info.unmarkedDeck);
+    const phoneUn = await phoneCtx.newPage();
+    const phone = await measureUnmarkedPhone(phoneUn, info.unmarkedDeck);
+    evaluateUnmarked('ours', info, facts, desktop, phone);
+    await page.evaluate(() => { const list = window.deck?.slides || []; const i = list.findIndex((s) => s.dataset.slideId === 'nomark-radar-none'); if (i >= 0) window.deck.show(i, false); });
+    await page.waitForTimeout(120);
+    await page.screenshot({ path: path.join(shotsDir, 'ours-unmarked-radar.png') });
+    await phoneUn.locator('.slide[data-slide-id="nomark-radar-none"]').screenshot({ path: path.join(shotsDir, 'ours-unmarked-radar-phone.png') }).catch(() => {});
+    await phoneUn.close();
+    await makeSheet(sheetPage, [
+      { sid: 'Lumaquill · slide', file: path.join(shotsDir, 'lumaquill-unmarked-radar.png') },
+      { sid: 'Lumaquill · phone', file: path.join(shotsDir, 'lumaquill-unmarked-radar-phone.png') },
+      { sid: 'ours · slide', file: path.join(shotsDir, 'ours-unmarked-radar.png') },
+      { sid: 'ours · phone', file: path.join(shotsDir, 'ours-unmarked-radar-phone.png') },
+    ], path.join(shotsDir, 'unmarked-radar.png'), 'unmarked radar');
   }
   await phoneCtx.close();
 } finally {

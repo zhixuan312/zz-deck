@@ -533,6 +533,8 @@ export function learnedCss(rt: ResolvedTemplate): string {
   const ink = (name: string): string => name.startsWith('#') ? cssColor(name) : colourCss(name);
   // Their title face draws every title: the slides, the opening page, the document, the phone column and the chapter number.
   rules.push(`${P} :is(#door h1,#doc h1,#doc h2,#doc h3,.slide .head h2,.slide .cover>h1,.slide .section h1,.slide .statement h1,.slide .section .no,.slide .quote blockquote){font-family:var(--title-face)}`);
+  // A title mark belongs to a title: a slide with no title of its own draws neither their mark nor their smile arc.
+  rules.push(`${P} .slide:not(:has(.head h2,.cover>h1,.section h1,.statement h1)) :is(.tpl-title-mark,.tpl-arc){display:none!important}`);
   // Their figure face draws the big numbers as well as the figures.
   rules.push(`${P} .figure-no{font-family:var(--fig-font)}`);
   const titleAlign = m.parts.title.align?.value === 'center' ? 'center' : 'left';
@@ -586,20 +588,15 @@ export function learnedCss(rt: ResolvedTemplate): string {
   for (const kind of cssKinds) {
     const k = frameOf(kind);
     const g = hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF';
-    const pc = pairColour(m, kind, g), col = pc.css;
+    const col = pairColour(m, kind, g).css;
     rules.push(`${rsel[kind]}{--bg:${ink(k.ground.value)};--fg:${col};--body:${col};--sub:${col}}`);
-    // Fixed words on a phone card keep their read colour when it holds 4.5:1 on the card's ground; otherwise they take its lede colour,
-    // and when that too is below 4.5:1 the look's ink or paper, then black or white, whichever holds.
+    // Fixed words on a phone card: a pair that already stands on their page on the card's own ground is theirs and stays.
+    // Only words standing on another ground on the slide (a circle or card the card does not draw) take the card's lede colour.
     (k.fixed ?? []).forEach((item, i) => {
-      if (!item.color) return;
-      const ch = hex6(resolveColour(m, item.color.value));
-      if (ch && contrastHex(ch, g) + 1e-9 >= TEXT_MIN) return;
-      let fg = pc.css;
-      if (contrastHex(pc.hex, g) + 1e-9 < TEXT_MIN) {
-        const cands = [hex6(resolveColour(m, 'ink')), hex6(resolveColour(m, 'paper')), '#000000', '#FFFFFF'].filter((h): h is string => Boolean(h));
-        fg = cands.find((h) => contrastHex(h, g) + 1e-9 >= TEXT_MIN) ?? (contrastHex('#FFFFFF', g) >= contrastHex('#000000', g) ? '#FFFFFF' : '#000000');
-      }
-      rules.push(`${rsel[kind]} .tpl-fixed-${kind}-${i}{color:${fg}!important}`);
+      if (!item.color || !item.text.value.trim()) return;
+      const slideG = slotGround(m, k, item.box.box);
+      if (slideG.toUpperCase() === g.toUpperCase()) return;
+      rules.push(`${rsel[kind]} .tpl-fixed-${kind}-${i}{color:${col}!important}`);
     });
   }
   // Our body words take the body pair; only the title slots take the title pair.
@@ -743,20 +740,6 @@ export function learnedCss(rt: ResolvedTemplate): string {
     rules.push(`${P} .slide:has(.cover) .cover>:is(.eyebrow,[data-sign]){display:none}`);
     rules.push(`${P} .slide:has(.cover) .cover>.tpl-label-above{${bits.join(';')}}`);
     rules.push(`${P} .slide:has(.cover) .cover>.tpl-label-above>.tpl-fixed{position:static;display:inline;font:inherit;color:inherit;white-space:normal;overflow:visible;pointer-events:none}`);
-    // Fixed words above the cover title on a phone card keep their read colour when it holds 4.5:1 on the card, else take its lede colour.
-    if (coverLabel) {
-      const g = hex6(resolveColour(m, f.kinds.cover.ground.value)) ?? '#FFFFFF';
-      const ch = hex6(resolveColour(m, coverLabel.color.value));
-      if (!ch || contrastHex(ch, g) + 1e-9 < TEXT_MIN) {
-        const pc = pairColour(m, 'cover', g);
-        let fg = pc.css;
-        if (contrastHex(pc.hex, g) + 1e-9 < TEXT_MIN) {
-          const cands = [hex6(resolveColour(m, 'ink')), hex6(resolveColour(m, 'paper')), '#000000', '#FFFFFF'].filter((h): h is string => Boolean(h));
-          fg = cands.find((h) => contrastHex(h, g) + 1e-9 >= TEXT_MIN) ?? (contrastHex('#FFFFFF', g) >= contrastHex('#000000', g) ? '#FFFFFF' : '#000000');
-        }
-        rules.push(`${R} .slide[data-zz-kind="cover"] .cover>.tpl-label-above,${R} .slide[data-zz-kind="cover"] .cover>.tpl-label-above>.tpl-fixed{color:${fg}!important}`);
-      }
-    }
   }
   const coverPanel = f.kinds.cover.panel;
   const coverPanelBox = coverPanel?.box.box;
@@ -1039,7 +1022,11 @@ export function learnedCss(rt: ResolvedTemplate): string {
       else rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(z.top)};width:${cssPx(z.width)};height:${cssPx(z.height)};max-width:none;display:grid;align-content:start;gap:32px}`);
       if (alignOf('section') === 'center') rules.push(`${S} .section .no{text-align:center}`);
       // A section page of theirs with no number of its own does not draw ours; one arranged by us keeps it.
-      if (!sectionNumberDrawn(f)) rules.push(`${S} .section .no{display:none}`);
+      // The phone card follows the slide: no number where the slide draws none.
+      if (!sectionNumberDrawn(f)) {
+        rules.push(`${S} .section .no{display:none}`);
+        rules.push(`${rsel.section} .section .no{display:none!important}`);
+      }
     }
     if (spec.talk) {
       const ts = spec.talk;

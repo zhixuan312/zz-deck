@@ -192,12 +192,13 @@ grouped(d,W,H){
   const m=d.series.length,band=W/d.items.length,g=6,w=Math.min((band*.74-g*(m-1))/m,96),max=axisMax(d,d.items.flatMap(i=>i[1]));
   const c=fit(d.items.map(i=>i[0]),band-14),lab=d.items.map(i=>wrap(i[0],band-14,c)),foot=18+lead(c)*Math.max(...lab.map(l=>l.length)),top=92,ph=H-foot-top;
   const vc=fit(d.items.flatMap(i=>i[1]).filter(v=>v!=null).map(v=>num(v,d.unit)),w+g-4,'v',1);
-  const fill=k=>(k===d.focus?'deep':['mid','pale'][(k-(k>d.focus?1:0))%2])+' s'+(k+1);
-  const mvar=j=>hasSeriesCss()?`--fig-series-${j+1}`:(j===d.focus?'--fig-main':(['mid','pale'][(j-(j>d.focus?1:0))%2]==='mid'?'--mid':'--pale'));
-  let s='',lx=0;d.series.forEach((q,k)=>{s+=dot(lx+9,11,fill(k),9)+text(lx+28,17,q,k===d.focus?'l s':'l');lx+=width(q,'l s')+64});
+  const focus=Number.isInteger(d.focus)&&d.focus>=0?d.focus:-1,midPale=k=>focus<0?k:k-(k>focus?1:0);
+  const fill=k=>(focus>=0&&k===focus?'deep':['mid','pale'][midPale(k)%2])+' s'+(k+1);
+  const mvar=j=>hasSeriesCss()?`--fig-series-${j+1}`:(focus>=0&&j===focus?'--fig-main':(['mid','pale'][midPale(j)%2]==='mid'?'--mid':'--pale'));
+  let s='',lx=0;d.series.forEach((q,k)=>{s+=dot(lx+9,11,fill(k),9)+text(lx+28,17,q,k===focus?'l s':'l');lx+=width(q,'l s')+64});
   d.items.forEach((i,k)=>{const x0=band*k+(band-(w*m+g*(m-1)))/2;
     i[1].forEach((v,j)=>{const h=v==null?0:ph*v/max,x=x0+j*(w+g);if(v<0)throw Error('Use bars for signed values.');
-      s+=(v==null?'':v===0?dot(x+w/2,top+ph,fill(j)):col(x,top+ph-h,w,h,fill(j)))+markText(x+w/2,top+ph-h-14,v==null?'—':num(v,d.unit),j===d.focus?vc+' e':has(vc,'l')?'l':'q','middle',mvar(j))});
+      s+=(v==null?'':v===0?dot(x+w/2,top+ph,fill(j)):col(x,top+ph-h,w,h,fill(j)))+markText(x+w/2,top+ph-h-14,v==null?'—':num(v,d.unit),j===focus?vc+' e':has(vc,'l')?'l':'q','middle',mvar(j))});
     s+=lines(band*(k+.5),top+ph+sizeOf(c)+12,lab[k],tone(c),'middle')});
   return s+line(0,top+ph,W,top+ph,'axis');
 },
@@ -289,7 +290,8 @@ radar(d,W,H,o={}){
   if(R<60)throw Error('Shorten the axis names or use a full-width chart.');
   [.25,.5,.75,1].forEach(k=>s+=`<polygon class="grid" fill="none" points="${poly(d.axes.map(()=>k))}"/>`);
   d.axes.forEach((a,i)=>{const[x,y]=pt(i,1),u=cx+(R+22)*Math.sin(i*2*Math.PI/n),v=cy-(R+22)*Math.cos(i*2*Math.PI/n);s+=line(cx,cy,x,y,'grid')+mid(u,v,a,c,Math.abs(u-cx)<20?'middle':u>cx?'start':'end')});
-  [...d.series].sort((a,b)=>(a.focus?1:0)-(b.focus?1:0)).forEach(q=>{const si=d.series.indexOf(q)+1,v=q.values.map(k=>k/d.max);s+=q.focus?`<polygon class="area s${si}" points="${poly(v)}"/>`:`<polygon class="ln dash s${si}" points="${poly(v)}"/>`;if(q.focus)v.forEach((k,i)=>{const p=pt(i,k);s+=dot(p[0],p[1],'deep s'+si,8)})});
+  const anyFocus=d.series.some(q=>q&&q.focus);
+  [...d.series].sort((a,b)=>(a.focus?1:0)-(b.focus?1:0)).forEach(q=>{const orig=d.series.indexOf(q),si=orig+1,v=q.values.map(k=>k/d.max),dash=!q.focus&&(anyFocus||orig!==0);s+=q.focus?`<polygon class="area s${si}" points="${poly(v)}"/>`:`<polygon class="ln${dash?' dash':''} s${si}" points="${poly(v)}"/>`;if(q.focus)v.forEach((k,i)=>{const p=pt(i,k);s+=dot(p[0],p[1],'deep s'+si,8)})});
   return s;
 },
 heat(d,W,H,o={}){
@@ -433,12 +435,12 @@ columns(d,W){
 bars(d,W){const items=[...d.items].sort((a,b)=>(b[1]??-Infinity)-(a[1]??-Infinity)),anyOn=items.some(i=>i[2]),mvar=on=>on?'--fig-mark':anyOn?'--fig-other':hasSeriesCss()?'--fig-series-1':'--mid';return rows(items,W,{max:axisMax(d,items.map(i=>i[1])),unit:d.unit,none:d.none,s1:true,mvar})},
 funnel(d,W){return rows(d.items.map((i,k)=>[i[0],i[1],k===d.focus]),W,{max:d.items[0][1],unit:d.unit,mvar:on=>on?'--fig-main':'--mid'})},
 grouped(d,W){
-  const max=axisMax(d,d.items.flatMap(i=>i[1])),fill=k=>(k===d.focus?'deep':['mid','pale'][(k-(k>d.focus?1:0))%2])+' s'+(k+1),radarFig=HOST&&HOST.dataset&&HOST.dataset.fig==='radar',radarLook=radarFig&&d.focus>=0&&Boolean(varRgb('--fig-radar-focus')),mvar=j=>radarFig?(radarLook?(j===d.focus?'--fig-mark':'--fig-other'):`--fig-series-${j+1}`):hasSeriesCss()?`--fig-series-${j+1}`:(j===d.focus?'--fig-main':(['mid','pale'][(j-(j>d.focus?1:0))%2]==='mid'?'--mid':'--pale')),h=20;let s='',y=0;
+  const max=axisMax(d,d.items.flatMap(i=>i[1])),focus=Number.isInteger(d.focus)&&d.focus>=0?d.focus:-1,midPale=k=>focus<0?k:k-(k>focus?1:0),fill=k=>(focus>=0&&k===focus?'deep':['mid','pale'][midPale(k)%2])+' s'+(k+1),radarFig=HOST&&HOST.dataset&&HOST.dataset.fig==='radar',radarLook=radarFig&&focus>=0&&Boolean(varRgb('--fig-radar-focus')),mvar=j=>radarFig?(radarLook?(j===focus?'--fig-mark':'--fig-other'):inTpl()?`--fig-series-${j+1}`:(['mid','pale'][midPale(j)%2]==='mid'?'--mid':'--pale')):hasSeriesCss()?`--fig-series-${j+1}`:(focus>=0&&j===focus?'--fig-main':(['mid','pale'][midPale(j)%2]==='mid'?'--mid':'--pale')),h=20;let s='',y=0;
   const vw=Math.max(...d.items.flatMap(i=>i[1]).map(v=>width(v==null?missing:num(v,d.unit),'v')))+14,track=W-vw;
-  (d.series||[]).forEach((q,k)=>{s+=dot(9,y+12,fill(k),9)+text(28,y+19,q,k===d.focus?'l s':'l');y+=30});if(y)y+=14;
+  (d.series||[]).forEach((q,k)=>{s+=dot(9,y+12,fill(k),9)+text(28,y+19,q,k===focus?'l s':'l');y+=30});if(y)y+=14;
   d.items.forEach(i=>{const ls=wrap(i[0],W,'s');s+=lines(0,y+sizeOf('s'),ls,'s');y+=ls.length*lead('s')+6;
     i[1].forEach((v,j)=>{const cy=y+h/2,w=v==null?0:track*v/max;if(v<0)throw Error('Use bars for signed values.');
-      s+=v==null?mid(0,cy,d.none||missing,'l'):(v===0?dot(7,cy,fill(j)):bar(0,y,w,h,fill(j)))+markMid((v?w:14)+12,cy,num(v,d.unit),j===d.focus?'v e':'q','start',mvar(j));y+=h+8});
+      s+=v==null?mid(0,cy,d.none||missing,'l'):(v===0?dot(7,cy,fill(j)):bar(0,y,w,h,fill(j)))+markMid((v?w:14)+12,cy,num(v,d.unit),j===focus?'v e':'q','start',mvar(j));y+=h+8});
     y+=18});
   return [s,y-(inTpl()?14:26)];
 },
@@ -548,26 +550,32 @@ function draw(host,opt={}){
   try{const d=JSON.parse(src.textContent),type=host.dataset.fig;
     if(opt.down)[body,H]=D[type](d,W,o);
     else{if(!W||!H)throw new Error('the figure has no size to draw in');body=T[type](d,W,H,o)}
-    // In a learned look each key line beside a radar takes the colour and stroke of the line it names.
-    if(type==='radar'&&inTpl()&&Array.isArray(d.series)){
+    // Each key line beside a radar takes the colour and stroke of the line it names, in a learned look and in ours.
+    // With no marked series the first line is solid and the others stay dotted; each key follows its own line.
+    if(type==='radar'&&Array.isArray(d.series)){
       const scope=host.closest('.split')||host.closest('.slide')||host.closest('#doc')||host.parentElement;
       const keys=scope?[...scope.querySelectorAll('.key')].filter(k=>!k.closest('.fig')||k.closest('.fig')===host):[];
       const chosen=keys.slice(0,d.series.length),focusIdx=d.series.findIndex(q=>q&&q.focus);
+      const setLine=(k,color,dotted)=>{
+        const line=k.querySelector('i');if(!line)return;
+        line.style.borderTopColor=color;
+        if(inTpl()){if(dotted)k.dataset.zzKeyDash='1';else delete k.dataset.zzKeyDash;}
+        else{line.style.borderTopStyle=dotted?'dotted':'solid';line.style.borderRadius=dotted?'0':'';}
+      };
       if(focusIdx>=0){
         // A key without key--dash names the marked line; key--dash keys take the unmarked lines in order.
         const rest=d.series.map((_,i)=>i).filter(i=>i!==focusIdx);let j=0;
         chosen.forEach(k=>{
-          const line=k.querySelector('i');if(!line)return;
           const idx=k.classList.contains('key--dash')?(rest.length?rest[j++%rest.length]:focusIdx):focusIdx;
-          const slot=idx===focusIdx?'focus':'other';
-          line.style.borderTopColor=`var(--fig-radar-${slot},var(--fig-series-${idx+1}))`;
-          if(idx===focusIdx)delete k.dataset.zzKeyDash;else k.dataset.zzKeyDash='1';
+          if(inTpl()){
+            const slot=idx===focusIdx?'focus':'other';
+            setLine(k,`var(--fig-radar-${slot},var(--fig-series-${idx+1}))`,idx!==focusIdx);
+          }else setLine(k,idx===focusIdx?'var(--deep)':'var(--mid)',idx!==focusIdx);
         });
       }else{
         chosen.forEach((k,i)=>{
-          const line=k.querySelector('i');if(!line)return;
-          line.style.borderTopColor=`var(--fig-series-${i+1})`;
-          if(d.series[i]&&d.series[i].focus)delete k.dataset.zzKeyDash;else k.dataset.zzKeyDash='1';
+          if(inTpl()) setLine(k,`var(--fig-series-${i+1})`,i>0);
+          else setLine(k,'var(--mid)',i>0);
         });
       }
     }

@@ -70,6 +70,8 @@ import { spawnSync, execFileSync } from 'node:child_process';
 //      guidebook output). No other text is normalised.
 // 19. Handout coverage line: deck check now prints a line saying when no printed handout was checked (a deck without
 //    a document, or one that could not be made or read); removed in output comparisons only.
+// 20. Guidebook swatch attributes: the guide's colour and ground swatches carry data-swatch and data-ground-swatch;
+//    those two attributes alone are removed from built-page comparisons.
 const ROOT = path.resolve(import.meta.dirname, '..');
 const REF_COMMIT = 'a369df4';
 const REF_VERSION = '2.5.1';
@@ -232,8 +234,13 @@ function withoutOfflineFonts(text) {
     .replace(/<script[^>]*id="zz-font-licenses"[^>]*>[\s\S]*?<\/script>\n?/g, '');
 }
 
+// Normalisation 20, for built pages: the guidebook's swatch attributes only.
+function withoutSwatchAttributes(text) {
+  return text.replace(/ data-swatch="[^"]*"/g, '').replace(/ data-ground-swatch="[^"]*"/g, '');
+}
+
 function builtPage(text) {
-  return brandStripMap(productRename(guideWording(withoutTemplateMarkup(versionStamps(withoutViewerFiles(withoutOfflineFonts(text)))))));
+  return withoutSwatchAttributes(brandStripMap(productRename(guideWording(withoutTemplateMarkup(versionStamps(withoutViewerFiles(withoutOfflineFonts(text))))))));
 }
 
 function compareBuiltPage(name, a, b) {

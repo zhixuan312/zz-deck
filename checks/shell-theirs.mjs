@@ -277,7 +277,58 @@ function shellChecks(id, look, templateDir) {
     if (variant === 'light' || variant === 'dark') return directOnGround(variant, on) || ((score(logos[variant], on) ?? -1) >= 1.25);
     return false;
   };
-  return { ground, plateGround, onDark, expectedVariant, expectedPlate, expectedHeight, sameLogos, readingLogos, holdsDrawn };
+  // Fixed words on a phone card: a pair that already stands on their page on the card's own ground keeps its read colour;
+  // words standing on another ground on the slide take exactly the card's lede colour.
+  const slotGround = (k, box) => {
+    const base = colourOf(look.material, k.ground?.value) ?? '#FFFFFF';
+    let groundHex = base;
+    if (!Array.isArray(box) || box.length < 4) return groundHex;
+    const cx = box[0] + box[2] / 2, cy = box[1] + box[3] / 2;
+    for (const sh of k.shapes || []) {
+      if (sh.arc) continue;
+      const b = sh.rect?.box;
+      if (!Array.isArray(b) || b.length < 4) continue;
+      if (cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3] && sh.fill?.value !== 'transparent') {
+        const f = colourOf(look.material, sh.fill?.value);
+        if (f) groundHex = f;
+      }
+    }
+    return groundHex;
+  };
+  const pairColourHex = (kind, groundHex) => {
+    const pair = look.material.textPairs?.[kind] ?? look.material.textPairs?.cover;
+    const rows = ['footer', 'body', 'title'].map((role) => {
+      const p = pair?.[role];
+      return p ? { c: colourOf(look.material, p.color?.value), g: colourOf(look.material, p.ground?.value) } : null;
+    }).filter(Boolean);
+    const exact = rows.filter((x) => x.g && x.g.toUpperCase() === groundHex.toUpperCase());
+    const pool = exact.length ? exact : rows;
+    let best = pool[0], bestC = -1;
+    for (const x of pool) {
+      const c = x.c ? contrast(x.c, groundHex) : 0;
+      if (c > bestC) { bestC = c; best = x; }
+    }
+    return best?.c ?? null;
+  };
+  const fixedExpected = (cls, above) => {
+    if (above) {
+      const c = look.frame?.kinds?.cover?.labelAbove?.color?.value;
+      return c ? colourOf(look.material, c) : null;
+    }
+    const cm = /(?:^|\s)tpl-fixed-([a-z]+)-(\d+)(?:\s|$)/.exec(cls || '');
+    if (!cm) return null;
+    const fkName = cm[1], idx = Number(cm[2]);
+    const k = look.frame?.kinds?.[fkName], item = k?.fixed?.[idx];
+    if (!item || !item.color) return null;
+    const g = colourOf(look.material, k.ground?.value);
+    if (!g) return null;
+    const slideG = slotGround(k, item.box?.box);
+    if (slideG.toUpperCase() === g.toUpperCase()) return colourOf(look.material, item.color.value);
+    return pairColourHex(fkName, g);
+  };
+  const sectionPageTheirs = look.frame?.kinds?.section?.title?.from === 'read' || (look.frame?.slides?.panels ?? []).some((p) => p.kind === 'section');
+  const sectionNumberExpected = Boolean(look.frame?.kinds?.section?.number) || !sectionPageTheirs;
+  return { ground, plateGround, onDark, expectedVariant, expectedPlate, expectedHeight, sameLogos, readingLogos, holdsDrawn, fixedExpected, sectionNumberExpected };
 }
 
 async function audit(page, selectors, opts) {
@@ -869,6 +920,7 @@ async function auditDeck(browser, id, lang, deck, info, shots) {
       return {
         id: s.dataset.slideId || '', kind: s.getAttribute('data-zz-kind') || '', ground: getComputedStyle(s).backgroundColor,
         hidden: [...s.querySelectorAll('.tpl-logo:not(.tpl-logo-reading):not(.tpl-logo-shared)')].map((el) => getComputedStyle(el).display),
+        sectionNo: (() => { const no = s.querySelector('.section .no'); return no ? { text: no.textContent.trim(), shown: texted(no), display: getComputedStyle(no).display } : null; })(),
         logos: visible.map((el) => {
           const img = el.querySelector('img'), span = el.getBoundingClientRect(), ir = img ? img.getBoundingClientRect() : null, cs = getComputedStyle(el);
           const bg = cs.backgroundColor;
@@ -876,14 +928,14 @@ async function auditDeck(browser, id, lang, deck, info, shots) {
           return { variant: el.dataset.logoVariant || '', plate, bg, bgAlpha: bg.startsWith('rgba') ? Number(bg.split(',').pop().replace(')', '').trim()) : 1,
             img: img && ir && ir.width > 0 && ir.height > 0 ? { w: ir.width, h: ir.height, gaps: { left: ir.left - span.left, top: ir.top - span.top, right: span.right - ir.right, bottom: span.bottom - ir.bottom } } : null };
         }).concat(),
-        logoSrcs: visible.map((el) => { const img = el.querySelector('img'); return img ? img.getAttribute('src') || '' : ''; }).concat([...s.querySelectorAll('.tpl-logo svg')].map((x) => x.outerHTML.slice(0, 200))),
+        logoSrcs: [...s.querySelectorAll('.tpl-logo')].map((el) => { const img = el.querySelector('img'); return img ? img.getAttribute('src') || '' : (el.querySelector('svg')?.outerHTML.slice(0, 200) || ''); }),
         oneEdge: {
           edge,
           logo: logoEdge,
           labels: labelEls.map((el) => ({ cls: el.classList.contains('tpl-label-above') ? 'label-above' : 'label', x: rangeLeft(el),
             ruleX: el.classList.contains('tpl-label-above') && parseFloat(getComputedStyle(el).borderTopWidth) > 0 ? Math.round((el.getBoundingClientRect().left - sr.left) * 100) / 100 : null })),
           title: texted(titleEl) ? rangeLeft(titleEl) : null,
-          fixed: [...s.querySelectorAll('.tpl-fixed')].filter(texted).map((el) => ({ text: el.textContent.trim().slice(0, 40), x: rangeLeft(el), color: getComputedStyle(el).color })),
+          fixed: [...s.querySelectorAll('.tpl-fixed')].filter(texted).map((el) => ({ text: el.textContent.trim().slice(0, 40), x: rangeLeft(el), color: getComputedStyle(el).color, cls: el.className, above: Boolean(el.closest('.tpl-label-above')) })),
           foot: texted(srcEl) ? rangeLeft(srcEl) : null,
         },
       };
@@ -921,9 +973,26 @@ async function auditDeck(browser, id, lang, deck, info, shots) {
   const missingKinds = Object.keys(expKinds).filter((k) => presentKinds.has(k) && !seenKinds.has(k));
   const requiredKinds = ['cover', 'section', 'content', 'closing'].filter((k) => expKinds[k] && !seenKinds.has(k));
   ok(missingKinds.length === 0 && requiredKinds.length === 0, `${tag}: every phone card kind with a logo was measured (cover, section and closing included)`, [...missingKinds, ...requiredKinds].join(', '));
-  // 10. One reading column: the logo or plate, label, rule, title, fixed words and footer words start at the left text edge,
-  // and fixed words hold 4.5:1 on the card's ground.
-  const edgeBad = [], fixedBad = [], counts = { logo: 0, label: 0, rule: 0, title: 0, fixed: 0, foot: 0 };
+  // 11a. Fixed words on a phone card keep their slide pair on their own ground, or take the card's lede colour on another ground.
+  const fixedBad = [];
+  let fixedChecked = 0;
+  for (const card of cards) {
+    for (const f of card.oneEdge.fixed) {
+      const expCol = info.fixedExpected(f.cls, f.above);
+      if (!expCol) continue;
+      fixedChecked++;
+      const got = hex6(f.color);
+      if (got !== expCol) fixedBad.push(`${card.id} "${f.text}" ${got} vs ${expCol}`);
+    }
+  }
+  // 11b. A phone section card draws the section number only where the slide does.
+  const secCards = cards.filter((c) => c.kind === 'section' && c.sectionNo);
+  const secBad = secCards.filter((c) => c.sectionNo.shown !== info.sectionNumberExpected)
+    .map((c) => `${c.id} shown=${c.sectionNo.shown} want=${info.sectionNumberExpected}`);
+  ok(secCards.length > 0 && secBad.length === 0,
+    `${tag}: phone section card ${info.sectionNumberExpected ? 'draws' : 'does not draw'} the section number as the slide does`, secBad.slice(0, 6).join('; '));
+  // 10. One reading column: the logo or plate, label, rule, title, fixed words and footer words start at the left text edge.
+  const edgeBad = [], counts = { logo: 0, label: 0, rule: 0, title: 0, fixed: 0, foot: 0 };
   for (const card of cards) {
     if (!['cover', 'section', 'content'].includes(card.kind)) continue;
     const d = card.oneEdge;
@@ -936,16 +1005,14 @@ async function auditDeck(browser, id, lang, deck, info, shots) {
     if (d.title !== null) { counts.title++; if (!close(d.title)) edgeBad.push(`${card.id} title: ${d.title}`); }
     for (const f of d.fixed) {
       counts.fixed++; if (!close(f.x)) edgeBad.push(`${card.id} fixed "${f.text}": ${f.x}`);
-      const ch = hex6(f.color), gh = hex6(card.ground);
-      if (ch && gh && contrast(ch, gh) + 1e-9 < 4.5) fixedBad.push(`${card.id} "${f.text}" ${contrast(ch, gh).toFixed(2)}:1`);
     }
     if (d.foot !== null) { counts.foot++; if (!close(d.foot)) edgeBad.push(`${card.id} footer words: ${d.foot}`); }
   }
   ok(edgeBad.length === 0, `${tag}: phone cover, section and content cards start logo or plate, label, rule, title, fixed words and footer words at one left edge`, edgeBad.slice(0, 8).join('; '));
-  ok(fixedBad.length === 0, `${tag}: phone fixed words hold 4.5:1 on the card`, fixedBad.join('; '));
+  ok(fixedBad.length === 0, `${tag}: phone fixed words keep their slide pair on their own ground or take the card's lede colour`, fixedBad.join('; '));
   ok(counts.logo > 0 && counts.label > 0 && counts.title > 0 && counts.foot > 0, `${tag}: phone one-edge elements were measured`, JSON.stringify(counts));
   const anyFixed = await phone.evaluate(() => [...document.querySelectorAll('#stage .slide .tpl-fixed')].some((el) => el.textContent.trim() && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0));
-  if (anyFixed) ok(counts.fixed > 0, `${tag}: phone fixed words were measured`, JSON.stringify(counts));
+  if (anyFixed) ok(counts.fixed > 0 && fixedChecked > 0, `${tag}: phone fixed words were measured`, JSON.stringify({ ...counts, fixedChecked }));
   if (shots && lang === 'en-US') {
     for (const [kind, file] of [['cover', shots.phoneCover], ['content', shots.phoneContent], ['section', shots.phoneSection]]) {
       await phone.locator(`#stage .slide[data-zz-kind="${kind}"]`).first().screenshot({ path: file }).catch(() => {});
