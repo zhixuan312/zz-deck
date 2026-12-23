@@ -19,7 +19,7 @@ npx zz-deck layouts finding
 npx zz-deck deck build $W/slides.html --doc $W/article.md --lang en-US --out $W/talk.html
 npx zz-deck deck check $W/talk.html --shots $W/shots
 npx zz-deck example product --lang en-US --out $W/example
-npx zz-deck skill [--global]
+npx zz-deck skill
 npx zz-deck template read $W/their.pptx --pages $W/their.pdf --out $W/look
 npx zz-deck template read $W/their.docx --pages $W/their.pdf --out $W/look
 npx zz-deck template read $W/their.pdf --out $W/look

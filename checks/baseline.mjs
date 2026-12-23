@@ -1,12 +1,15 @@
-// node checks/baseline.mjs [--ref <commit>]  Builds every sample at <commit> (git archive, as parity does) and with
-// this tree (ours, the product template and every pigment look as a template), and compares in Chromium a picture of every
-// slide, the opening page and the document page, pixel for pixel. Prints `same` or `DIFF <deck> <view>` for each
-// comparison and a total line.
+// node checks/baseline.mjs [--ref <commit>]  Builds every sample at <commit> (git archive, as parity does; default the
+// merge base of HEAD with origin/master) and with this tree (ours, the product template and every pigment look in the
+// package's own templates folder), and compares in Chromium a picture of every slide, the opening page and the document
+// page, pixel for pixel. Prints `same`, `DIFF <deck> <view>` or `not compared: <look>, the reference has no such look`
+// for each comparison and a total line.
 //
 // The reference is the commit given with --ref, or by default the merge base of HEAD with origin/master, so a run says
-// what this change does to pixels against master; a handoff lists each DIFF it causes. A reference before the template
-// folder is built with its old --product/--brand commands; a later reference uses its own templates. A requested view
-// must open as asked or the run fails; an unknown view never falls back to slide 1.
+// what this change does to pixels against master; a handoff lists each DIFF it causes. Each pigment look is compared
+// with the look of the same name in the reference; one the reference does not have is printed as not compared and
+// counted apart. A reference before the template folder is built is built with its old --brand command for the product
+// sample; a later reference uses its own templates. A requested view must open as asked or the run fails; an unknown
+// view never falls back to slide 1.
 //
 // Named normalisation — logo boxes: the pixels inside each drawn logo's own box (its element's bounding rectangle
 // in the page, measured in each build) are left out of the comparison. Every other pixel of every slide and view
@@ -55,7 +58,7 @@ console.log(`reference ${REF_COMMIT}`);
 const TMP = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zz-deck-baseline-')));
 const REF = path.join(TMP, 'ref');
 const NEW = path.join(TMP, 'new');
-let total = 0, diffs = 0;
+let total = 0, diffs = 0, missing = 0;
 
 function run(cmd, args, cwd) {
   const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -219,19 +222,22 @@ try {
     build('Big', (w) => ['--title', 'Handbook', '--lang', 'en-US', '--doc', path.join(w, 'big.md')]);
     build('SlidesOnly', () => ['--lang', 'en-US']);
   }
-  // Each pigment look, paired with the old family preset it replaces in the reference tree.
+  // Each pigment look our package ships, compared with the look of the same name in the reference tree.
   const productWorkOld = path.join(REF, 'work', 'product.en-US'), productWorkNew = path.join(NEW, 'work', 'product.en-US');
-  const pigmentPresets = {
-    cinnabar: 'fate', malachite: 'tally', verdigris: 'liquidity', 'tyrian-purple': 'aide',
-    'green-earth': 'stack', 'cobalt-violet': 'compactor', indigo: 'meridian', viridian: 'wish', ink: 'zz',
-  };
-  for (const [key, oldKey] of Object.entries(pigmentPresets)) {
+  const templatesDir = path.join(ROOT, 'packages/deck/payload/templates');
+  const pigmentLooks = fs.readdirSync(templatesDir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && e.name !== 'general').map((e) => e.name).sort();
+  for (const key of pigmentLooks) {
+    const refTemplate = path.join(REF, 'packages/deck/payload/templates', key);
+    if (!fs.existsSync(refTemplate)) {
+      missing++;
+      console.log(`not compared: ${key}, the reference has no such look`);
+      continue;
+    }
     const oh = path.join(REF, 'out', `preset-${key}.html`), nh = path.join(NEW, 'out', `preset-${key}.html`);
-    const refKey = fs.existsSync(path.join(REF, 'packages/deck/payload/templates', oldKey)) ? oldKey : key;
-    if (refTemplated) oldBuild(['deck', 'build', path.join(productWorkOld, 'slides.html'), '--doc', path.join(productWorkOld, 'article.md'), '--lang', 'en-US', '--template', path.join(REF, 'packages/deck/payload/templates', refKey), '--out', oh]);
-    else oldBuild(['deck', 'build', path.join(productWorkOld, 'slides.html'), '--doc', path.join(productWorkOld, 'article.md'), '--lang', 'en-US', '--product', refKey, '--out', oh]);
-    newBuild(['deck', 'build', path.join(productWorkNew, 'slides.html'), '--doc', path.join(productWorkNew, 'article.md'), '--lang', 'en-US', '--template', path.join(ROOT, 'packages/deck/payload/templates', key), '--out', nh]);
-    decks.push({ name: `preset-${key}`, old: oh, new: nh, doc: true, noDoc: false, preset: true });
+    oldBuild(['deck', 'build', path.join(productWorkOld, 'slides.html'), '--doc', path.join(productWorkOld, 'article.md'), '--lang', 'en-US', '--template', refTemplate, '--out', oh]);
+    newBuild(['deck', 'build', path.join(productWorkNew, 'slides.html'), '--doc', path.join(productWorkNew, 'article.md'), '--lang', 'en-US', '--template', path.join(templatesDir, key), '--out', nh]);
+    decks.push({ name: `preset-${key}`, old: oh, new: nh, doc: true });
   }
   // The guidebook: every layout at full size.
   decks.push({ name: 'Guidebook', old: path.join(REF, 'packages/deck/payload/deck-guidebook.html'), new: path.join(ROOT, 'packages/deck/payload/deck-guidebook.html'), doc: false });
@@ -252,7 +258,7 @@ try {
     }
   }
   if (process.env.ZZ_BASELINE_LIST) for (const x of logoOnly) console.log(`logo-box only: ${x}`);
-  console.log(`total: ${total} comparisons, ${total - diffs} same, ${diffs} DIFF`);
+  console.log(`total: ${total} comparisons, ${total - diffs} same, ${diffs} DIFF${missing ? `, ${missing} not compared` : ''}`);
 } finally {
   await browser?.close().catch(() => {});
   fs.rmSync(TMP, { recursive: true, force: true });
