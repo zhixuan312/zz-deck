@@ -128,10 +128,12 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
       styleRows.push({ name: st.name, id: st.id, info });
     }
   }
+  const eaMajor = isFamilyName(doc.theme.eaMajor) ? doc.theme.eaMajor : '';
+  const eaMinor = isFamilyName(doc.theme.eaMinor) ? doc.theme.eaMinor : '';
   if (isFamilyName(doc.theme.major)) addFace(doc.theme.major, 400, false);
   if (isFamilyName(doc.theme.minor)) addFace(doc.theme.minor, 400, false);
-  if (isFamilyName(doc.theme.eaMajor)) addFace(doc.theme.eaMajor, 400, false);
-  if (isFamilyName(doc.theme.eaMinor)) addFace(doc.theme.eaMinor, 400, false);
+  if (eaMajor) addFace(eaMajor, 400, false);
+  if (eaMinor) addFace(eaMinor, 400, false);
   const families = [...faceWeights.keys()];
   material.faces = families.map((family) => {
     const ws = [...faceWeights.get(family)!].sort((a, b) => Number(a.weight) - Number(b.weight) || a.style.localeCompare(b.style));
@@ -147,13 +149,16 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   });
   const majorName = isFamilyName(doc.theme.major) ? doc.theme.major : (isFamilyName(doc.theme.minor) ? doc.theme.minor : 'sans-serif');
   const minorName = isFamilyName(doc.theme.minor) ? doc.theme.minor : majorName;
-  const tail = ',"Noto Sans SC","PingFang SC",system-ui,sans-serif';
+  // The stacks name their Chinese face: the heading face for display and figures, the text face for body and prose.
+  const hanTail = (face: string): string => `,${quoteFamily(face)},"PingFang SC",system-ui,sans-serif`;
+  const majorHan = eaMajor || eaMinor || 'Noto Sans SC';
+  const minorHan = eaMinor || eaMajor || 'Noto Sans SC';
   const monoFamily = [...directFonts].find((f) => /mono/i.test(f)) ?? null;
   material.stacks = {
-    sans: { value: quoteFamily(minorName) + tail, from: 'read' },
-    display: { value: quoteFamily(majorName) + tail, from: 'read' },
-    figure: { value: quoteFamily(majorName) + tail, from: 'read' },
-    doc: { value: quoteFamily(minorName) + tail, from: 'read' },
+    sans: { value: quoteFamily(minorName) + hanTail(minorHan), from: 'read' },
+    display: { value: quoteFamily(majorName) + hanTail(majorHan), from: 'read' },
+    figure: { value: quoteFamily(majorName) + hanTail(majorHan), from: 'read' },
+    doc: { value: quoteFamily(minorName) + hanTail(minorHan), from: 'read' },
     mono: monoFamily ? { value: quoteFamily(monoFamily) + ',ui-monospace,monospace', from: 'read' } : JSON.parse(JSON.stringify(general.material.stacks.mono)) as Value<string>,
   };
 

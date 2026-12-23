@@ -384,6 +384,10 @@ export function learnedCss(rt: ResolvedTemplate): string {
     section: `${NR} .slide:has(.section):not(:has(.cover))`,
   };
   const ink = (name: string): string => name.startsWith('#') ? cssColor(name) : colourCss(name);
+  // Their title face draws every title: the slides, the opening page, the document, the phone column and the chapter number.
+  rules.push(`${P} :is(#door h1,#doc h1,#doc h2,#doc h3,.slide .head h2,.slide .cover>h1,.slide .section h1,.slide .statement h1,.slide .section .no,.slide .quote blockquote){font-family:var(--title-face)}`);
+  // Their figure face draws the big numbers as well as the figures.
+  rules.push(`${P} .figure-no{font-family:var(--fig-font)}`);
   const titleAlign = m.parts.title.align?.value === 'center' ? 'center' : 'left';
   const anchorOf = (k: FrameKind): TitleAnchor => {
     const a = k.title.anchor?.value;
@@ -626,9 +630,9 @@ export function learnedCss(rt: ResolvedTemplate): string {
     const anchor = anchorOf(f.kinds.section);
     const kb = f.kinds.section.title.box;
     rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
-    if (anchor === 'bottom') rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:auto;bottom:${cssPx(810 - (kb[1] + kb[3]))};width:${cssPx(z.width)};height:auto;max-width:none;display:grid;align-content:start;gap:20px}`);
-    else if (anchor === 'middle') rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(kb[1] + kb[3] / 2)};transform:translateY(-50%);width:${cssPx(z.width)};height:auto;max-width:none;display:grid;align-content:start;gap:20px}`);
-    else rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(z.top)};width:${cssPx(z.width)};height:${cssPx(z.height)};max-width:none;display:grid;align-content:start;gap:20px}`);
+    if (anchor === 'bottom') rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:auto;bottom:${cssPx(810 - (kb[1] + kb[3]))};width:${cssPx(z.width)};height:auto;max-width:none;display:grid;align-content:start;gap:32px}`);
+    else if (anchor === 'middle') rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(kb[1] + kb[3] / 2)};transform:translateY(-50%);width:${cssPx(z.width)};height:auto;max-width:none;display:grid;align-content:start;gap:32px}`);
+    else rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(z.top)};width:${cssPx(z.width)};height:${cssPx(z.height)};max-width:none;display:grid;align-content:start;gap:32px}`);
     if (titleAlign === 'center') rules.push(`${S} .section .no{text-align:center}`);
     if (spec.talk) {
       const ts = spec.talk;

@@ -87,10 +87,22 @@ export function applyAgentPass(dir, options = {}) {
       return base.startsWith(fn) || fn.startsWith(base.replace(/[-_](regular|bold|semibold|italic|medium|light)$/i, ''));
     }).sort((a, b) => a.name.localeCompare(b.name)) : [];
     if (matches.length) {
+      const weightOfFile = (name) => {
+        const base = name.replace(/\.[^.]+$/, '');
+        if (/italic|oblique|(?:^|[-_ ])it(?:[-_ .]|$)/i.test(base)) return null;
+        if (/thin|hairline|extralight|ultralight/i.test(base)) return '200';
+        if (/(?:^|[-_ ])light/i.test(base)) return '300';
+        if (/semibold|demibold/i.test(base)) return '600';
+        if (/extrabold|ultrabold|black|heavy/i.test(base)) return '800';
+        if (/bold/i.test(base)) return '700';
+        if (/medium/i.test(base)) return '500';
+        return '400';
+      };
       const pick = (weight) => {
         const w = String(weight);
-        const tag = w === '700' ? /bold|black|heavy|semibold|600/i : /regular|normal|400|500|book/i;
-        return matches.find((f) => tag.test(f.name)) ?? matches.find((f) => f.name === matches[0].name);
+        return matches.find((f) => weightOfFile(f.name) === w)
+          ?? (w === '700' ? matches.find((f) => /bold|black|heavy/i.test(f.name)) : undefined)
+          ?? matches.find((f) => /regular|normal|400|500|book/i.test(f.name));
       };
       const lic = licences.find((l) => normName(l.name).includes(fn) || fn.includes(normName(l.name).replace(/^(ofl|license|licence)/, '').replace(/\.[^.]+$/, '')));
       const licTarget = lic ? `fonts/${lic.name}` : '';
@@ -103,6 +115,24 @@ export function applyAgentPass(dir, options = {}) {
         if (f) w.file = chosen(`fonts/${f.name}`);
         if (licTarget) w.licence = chosen(licTarget);
       }
+      // When the company's fonts folder holds another weight of this face, the pass supplies it too: the text face's
+      // semibold and bold keep headings and strong words from an artificial bold.
+      const found = new Map();
+      for (const f of matches) {
+        const w = weightOfFile(f.name);
+        if (!w || found.has(w)) continue;
+        found.set(w, f);
+      }
+      const have = new Set(face.weights.map((w) => `${w.weight.value}|${w.style.value}`));
+      for (const [w, f] of [...found.entries()].sort((a, b) => Number(a[0]) - Number(b[0]))) {
+        if (have.has(`${w}|normal`)) continue;
+        if (!fs.existsSync(path.join(fontsDir, f.name))) fs.copyFileSync(f.file, path.join(fontsDir, f.name));
+        face.weights.push({
+          weight: { value: w, from: 'read' }, style: { value: 'normal', from: 'read' },
+          file: chosen(`fonts/${f.name}`), ...(licTarget ? { licence: chosen(licTarget) } : {}),
+        });
+      }
+      face.weights.sort((a, b) => Number(a.weight.value) - Number(b.weight.value) || a.style.value.localeCompare(b.style.value));
     } else {
       ensureSora();
       face.standIn = { value: true, from: 'ours' };
@@ -112,6 +142,32 @@ export function applyAgentPass(dir, options = {}) {
         w.licence = { value: 'fonts/OFL.txt', from: 'ours' };
       }
     }
+  }
+
+  // A Chinese face named in a stack is supplied from the shared fonts when the look's faces do not hold it yet (a PDF has no theme).
+  const stackNames = new Set();
+  for (const st of Object.values(m.stacks ?? {})) for (const raw of String(st?.value ?? '').split(',')) {
+    const name = raw.trim().replace(/^["']|["']$/g, '');
+    if (!name || /^(system-ui|sans-serif|serif|ui-monospace|monospace)$/i.test(name)) continue;
+    stackNames.add(name);
+  }
+  const haveFam = new Set((m.faces ?? []).map((f) => normName(f.family.value)));
+  for (const name of [...stackNames].sort()) {
+    const fn = normName(name);
+    if (haveFam.has(fn)) continue;
+    const matches = actual ? fonts.filter((f) => normName(f.name.replace(/\.[^.]+$/, '')).startsWith(fn)) : [];
+    if (!matches.length) continue;
+    const lic = licences.find((l) => normName(l.name).includes(fn) || fn.includes(normName(l.name).replace(/^(ofl|license|licence)/, '').replace(/\.[^.]+$/, '')));
+    const licTarget = lic ? `fonts/${lic.name}` : '';
+    if (lic && !fs.existsSync(path.join(fontsDir, lic.name))) fs.copyFileSync(lic.file, path.join(fontsDir, lic.name));
+    const f = matches[0];
+    if (f && !fs.existsSync(path.join(fontsDir, f.name))) fs.copyFileSync(f.file, path.join(fontsDir, f.name));
+    m.faces = m.faces ?? [];
+    m.faces.push({
+      family: { value: name, from: 'read' }, standIn: { value: false, from: 'read' },
+      weights: [{ weight: { value: '400', from: 'read' }, style: { value: 'normal', from: 'read' }, file: chosen(`fonts/${f.name}`), ...(licTarget ? { licence: chosen(licTarget) } : {}) }],
+    });
+    haveFam.add(fn);
   }
 
   // Their palette: the named colours read or measured from their file.

@@ -417,12 +417,15 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   });
   const majorStack = quoteFamily(majorName || minorName || 'sans-serif');
   const minorStack = quoteFamily(minorName || majorName || 'sans-serif');
-  const tail = ',"Noto Sans SC","PingFang SC",system-ui,sans-serif';
+  // The stacks name their Chinese face: the heading face for display and figures, the text face for body and prose.
+  const hanTail = (face: string): string => `,${quoteFamily(face)},"PingFang SC",system-ui,sans-serif`;
+  const majorHan = eaMajor || eaMinor || 'Noto Sans SC';
+  const minorHan = eaMinor || eaMajor || 'Noto Sans SC';
   material.stacks = {
-    sans: { value: minorStack + tail, from: 'read' },
-    display: { value: majorStack + tail, from: 'read' },
-    figure: { value: majorStack + tail, from: 'read' },
-    doc: { value: minorStack + tail, from: 'read' },
+    sans: { value: minorStack + hanTail(minorHan), from: 'read' },
+    display: { value: majorStack + hanTail(majorHan), from: 'read' },
+    figure: { value: majorStack + hanTail(majorHan), from: 'read' },
+    doc: { value: minorStack + hanTail(minorHan), from: 'read' },
     mono: { ...general.material.stacks.mono! },
   };
   if (general.material.stacks.mono) material.stacks.mono = JSON.parse(JSON.stringify(general.material.stacks.mono)) as Value<string>;
