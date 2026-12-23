@@ -14,7 +14,7 @@ const page = (id: string, chapter: string, layout: string, title: string, o: Omi
 
 /* Open and turn */
 page('cover', 'Open', 'Cover, type only', 'Keep the desk open until 8 PM', { ground: 'paper', head: false,
-  use: 'A talk opens on its claim and has no picture that proves it.', avoid: 'You have a real photo, product or object: use cover-picture.', limits: 'Title up to 9 words. One line under it. Two or three facts in the meta line.',
+  use: 'A talk opens on its claim and has no picture that proves it.', avoid: 'You have a real photo, product or object: use cover-picture.', limits: "Title up to 9 words. One line under it. Two or three facts in the meta line. In a company's look the logo takes the label's place and the cover may have no place for the facts, so neither the label nor the facts may carry something the room must know.",
   stage: `<div class="cover"><p class="eyebrow" data-sign>Central Library</p><h1>Keep the desk<br>open until 8 PM</h1><p class="lede">Four Thursdays of after-hours book pickup</p><p class="meta"><span>Reader Services</span><span>Board meeting, 12 March</span></p></div>` });
 page('cover-picture', 'Open', 'Cover with a picture', 'One arch stays lit', { cls: 'bleed', ground: 'paper', head: false,
   use: 'The subject can be seen: a product, a place, a person, a document.', avoid: 'The picture only decorates.', limits: 'One picture, cropped to its subject, filling the right side.',

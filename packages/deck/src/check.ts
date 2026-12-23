@@ -9,6 +9,8 @@ import { htmlUnescape, isFile, pyResolve } from './py.ts';
 import { killGroup, killTrackedGroups, removeDir, trackDir, trackGroup, untrackDir, untrackGroup } from './cleanup.ts';
 import { printedOverlaps } from './printcheck.ts';
 import { CdpSocket, findBrowser, isRoot, launchLimitMs, sleep } from './browser.ts';
+import { resolveTemplate } from './template/load.ts';
+import { boxedFrame, learnedLayout } from './template/geometry.ts';
 
 interface HeadlessRun extends FailureFields { error?: string }
 // Chrome prints the debugging address it was asked to open on stderr; that line is not a fault to show the person.
@@ -278,6 +280,47 @@ function articleNotes(file: string): string[] {
   return notes;
 }
 
+/** Words of the author that a learned look hides on a cover when a deck is built: the label its logo replaces and facts its cover has no place for. */
+export function hiddenInTemplate(file: string, templateDir: string): { n: number; id: string; message: string }[] {
+  const rt = resolveTemplate(templateDir);
+  if (rt.source.learnedFrom === null) return [];
+  let html: string;
+  try { html = fs.readFileSync(file, 'utf8'); } catch { return []; }
+  const k = rt.frame.kinds.cover;
+  const hasRule = (k.shapes ?? []).some((sh) => sh.rect.measure?.kind === 'word-rule');
+  const boxed = boxedFrame(rt.frame);
+  const metaPlace = learnedLayout(rt).kinds.cover.meta !== null;
+  const sections = [...html.matchAll(/<section\b([^>]*)>([\s\S]*?)<\/section>/g)];
+  const attr = (attrs: string, name: string): string => new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`).exec(attrs)?.[1] ?? '';
+  const plain = (s: string): string => htmlUnescape(s.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+  const out: { n: number; id: string; message: string }[] = [];
+  for (const [i, m] of sections.entries()) {
+    const attrs = m[1]!, inner = m[2]!;
+    if (!/class="[^"]*\bcover\b/.test(inner)) continue;
+    const id = attr(attrs, 'data-slide-id') || `slide-${i + 1}`;
+    const notes: string[] = [];
+    const labelHidden = (k.logos?.length ?? 0) > 0 && !(k.labelAbove || hasRule);
+    if (labelHidden) {
+      const sign = /<([a-z0-9]+)\b[^>]*\bdata-sign\b[^>]*>([\s\S]*?)<\/\1>/i.exec(inner)
+        ?? /<p\b[^>]*class="[^"]*\beyebrow\b[^"]*"[^>]*>([\s\S]*?)<\/p>/i.exec(inner);
+      const words = sign ? plain(sign.length > 2 ? sign[2]! : sign[1]!) : '';
+      if (words) notes.push(`Not drawn in this look: "${words}" (the logo stands in its place).`);
+    }
+    if (boxed && !metaPlace) {
+      const meta = /<p\b[^>]*class="[^"]*\bmeta\b[^"]*"[^>]*>([\s\S]*?)<\/p>/i.exec(inner);
+      if (meta) {
+        const words = [...meta[1]!.matchAll(/<span\b[^>]*>([\s\S]*?)<\/span>/gi)].map((x) => plain(x[1]!)).filter(Boolean);
+        const list = words.length ? words : [plain(meta[1]!)].filter(Boolean);
+        const other = plain(inner.replace(meta[0], ' '));
+        const missing = list.filter((w) => !other.includes(w));
+        if (missing.length) notes.push(`Not drawn in this look: ${missing.map((w) => `"${w}"`).join(', ')} (this cover has no place for them). Put what the room must know in the title or the line under it.`);
+      }
+    }
+    if (notes.length) out.push({ n: i + 1, id, message: notes.join(' ') });
+  }
+  return out;
+}
+
 interface BadItem extends Array<string> { 0: string; 1: string }
 interface SlideReport { n: number; id: string; title: string; bad: BadItem[] }
 interface SectionReport { name: string; anchor: string | null; bad: BadItem[] }
@@ -352,7 +395,7 @@ export async function check(args: { file: string; shots?: string }): Promise<voi
     } else {
       handoutLine = 'Handout: this deck has no document, so no printed handout was checked.';
     }
-    const notes = ['Fill', 'Mark', 'Number', 'Label', 'Contrast note', 'Fit note'];
+    const notes = ['Fill', 'Mark', 'Number', 'Label', 'Contrast note', 'Fit note', 'Not drawn'];
     const slides = report.slides;
     const flagged = slides.filter((s) => s.bad.some(([name]) => !notes.includes(name)));
     const sections = (report.sections ?? []).map((s) => ({ ...s, bad: s.bad.filter(([name]) => !notes.includes(name)) })).filter((s) => s.bad.length);

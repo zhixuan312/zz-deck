@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { build, guide } from './assemble.ts';
-import { check } from './check.ts';
+import { check, hiddenInTemplate } from './check.ts';
 import { draft, BRIEF_FILE } from './draft.ts';
 import { CliExit, fail } from './fail.ts';
 import { Document } from './markdown.ts';
@@ -322,6 +322,9 @@ async function deckCommand(rest: string[]): Promise<void> {
       template: a.values['--template'] as string | undefined, doc: a.values['--doc'] as string | undefined,
       docLang: a.values['--doc-lang'] as string | undefined,
     });
+    if (typeof a.values['--template'] === 'string') {
+      for (const h of hiddenInTemplate(a.values['--out'] as string, a.values['--template'] as string)) cliLog(`${String(h.n).padStart(2, '0')}  ${h.id}  ${h.message}`);
+    }
     return;
   }
   if (step === 'check') {

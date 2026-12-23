@@ -49,7 +49,7 @@ const named=chapters.length>1&&chapters.every(c=>c.name);
 const chapterOf=i=>chapters.find(c=>i<c.from+c.n).name;
 slides.forEach((s,i)=>{
   const frame=document.createElement('div');frame.className='frame';frame.tabIndex=-1;s.before(frame);frame.append(s);
-  if(TEMPLATE_LOGO)for(const host of $$('[data-sign]',s)){host.innerHTML=TEMPLATE_LOGO;host.classList.add('product-sign')}
+  if(TEMPLATE_LOGO)for(const host of $$('[data-sign]',s)){const words=(host.textContent||'').replace(/\s+/g,' ').trim();if(words)host.dataset.signWords=words;host.innerHTML=TEMPLATE_LOGO;host.classList.add('product-sign')}
   const foot=document.createElement('div'),src=s.querySelector(':scope>.source');foot.className='foot';
   if(src)foot.append(src);else{const c=document.createElement('p');c.className='source';c.setAttribute('data-foot-chapter','');c.textContent=closing&&i===last0?'':chapterOf(i);foot.append(c)}
   const n=document.createElement('p');n.className='no';n.textContent=String(i+1).padStart(2,'0');
@@ -226,6 +226,36 @@ function nearLogoFinding(root,prefix){
   }
   return null;
 }
+// Words the author wrote on a slide that the look hides at the slide's size: a cover label the logo replaces, facts the cover has no place for, or any other hidden author words.
+function notDrawn(s){
+  const clean=t=>String(t||'').replace(/\s+/g,' ').trim();
+  const skipped=el=>!!el.closest('.notes,details,script,style,template,.talk,.no,figcaption,[data-foot-chapter],.kicker,.tpl-label,.tpl-fixed,.tpl-logo,.tpl-shape,.tpl-title-mark,.tpl-picture,.tpl-label-above,.tpl-sign-light,.tpl-sign-dark');
+  const hidden=el=>{const cs=getComputedStyle(el);return cs.display==='none'||cs.visibility==='hidden'||cs.opacity==='0'};
+  const wordsOf=el=>{
+    if(el.matches('.meta'))return [...el.children].map(c=>clean(c.textContent)).filter(Boolean);
+    if(el.matches('[data-sign],.eyebrow')){const w=clean(el.dataset.signWords||el.textContent);return w?[w]:[]}
+    const out=[];const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;
+    while((n=w.nextNode())){const p=n.parentElement;if(!p||skipped(p))continue;const t=clean(n.textContent);if(t)out.push(t)}
+    return out;
+  };
+  const visible=[];const w=document.createTreeWalker(s,NodeFilter.SHOW_TEXT);let n;
+  while((n=w.nextNode())){const t=clean(n.textContent);if(!t)continue;const p=n.parentElement;if(!p||p.closest('script,style,.notes,details,figcaption,.talk,.no'))continue;const cs=getComputedStyle(p);if(cs.display==='none'||cs.visibility!=='visible')continue;const r=document.createRange();r.selectNodeContents(n);const b=r.getBoundingClientRect();if(!b.width&&!b.height)continue;visible.push(t)}
+  const drawn=visible.join(' ');
+  const out=[];
+  const emit=(el,words,reason)=>{const missing=words.filter(x=>!drawn.includes(x));if(!missing.length)return;const q=missing.map(x=>`"${x}"`).join(', ');out.push(`Not drawn in this look: ${q} (${reason}).${el.matches('.cover>.meta')?` Put what the room must know in the title or the line under it.`:''}`)};
+  for(const el of s.querySelectorAll('.cover :is(.eyebrow,[data-sign]),.cover>.meta')){
+    if(!hidden(el))continue;
+    if(el.matches('.meta'))emit(el,wordsOf(el),'this cover has no place for them');
+    else emit(el,wordsOf(el),el.classList.contains('product-sign')||el.querySelector('img')||$('.cover img',s)?'the logo stands in its place':'this look does not draw it');
+  }
+  for(const el of s.querySelectorAll('*')){
+    if(el.closest('.cover')&&(el.matches('.eyebrow,[data-sign],.meta')||el.closest('.meta,.eyebrow,[data-sign]')))continue;
+    if(skipped(el)||!hidden(el))continue;
+    const parent=el.parentElement;if(parent&&!skipped(parent)&&hidden(parent)&&wordsOf(parent).length)continue;
+    const words=wordsOf(el);if(words.length)emit(el,words,'this look does not draw it');
+  }
+  return out;
+}
 function check(s){
   // A slide off screen inherits visibility:hidden from the stage; show it for measuring so only its own hidden parts stay hidden.
   const sVis=s.style.visibility,sTrans=s.style.transition;if(getComputedStyle(s).visibility!=='visible'){s.style.transition='none';s.style.visibility='visible';}
@@ -281,6 +311,7 @@ function check(s){
   // What the build found when it looked for this slide's numbers in the sections it cites.
   for(const f of man.numbers||[])if(f.id===s.dataset.slideId)bad.push(['Number',f.say]);
   for(const f of man.labels||[])if(f.id===s.dataset.slideId)bad.push(['Label',f.say]);
+  for(const m of notDrawn(s))bad.push(['Not drawn',m]);
   if(sVis)s.style.visibility=sVis;else s.style.removeProperty('visibility');
   if(sTrans)s.style.transition=sTrans;else s.style.removeProperty('transition');
   return bad;

@@ -148,7 +148,7 @@ function firstStackFamily(value) {
 }
 function chooseFace(look, templateDir, role, cache, heading) {
   const m = look.material;
-  const stackName = role === 'heading' ? m.parts?.title?.face?.value : m.parts?.label?.face?.value;
+  const stackName = role === 'heading' ? m.parts?.title?.face?.value : 'sans';
   const first = firstStackFamily(m.stacks?.[stackName]?.value ?? m.stacks?.sans?.value);
   const weight = String(role === 'heading' ? m.parts?.title?.weight?.value : m.parts?.label?.weight?.value);
   let candidates = (m.faces ?? []).filter((f) => f.family?.value === first || faceFamily(f, templateDir, cache) === first);
@@ -265,8 +265,7 @@ try {
   const versionOut = zzMust(['--version']).out.trim();
   const version = versionOut.split(/\s+/).pop();
   const readHelp = zz(['template', 'read', '--help']).out;
-  const logoSupported = /--logo\b/.test(readHelp);
-  const logoRepeatable = /--logo\s+<[^>]*>\]?\.\.\./.test(readHelp) || /--logo\b[^\n]*--logo\b/.test(readHelp);
+  const slidesOption = /--slides\b/.test(readHelp);
 
   fs.mkdirSync(OUT, { recursive: true });
   fs.rmSync(path.join(OUT, 'article'), { recursive: true, force: true });
@@ -311,7 +310,7 @@ try {
     const flags = [];
     const notRunLine = lines.find((l) => /^Not run:/.test(l.trim()));
     if (notRunLine) flags.push(clean(notRunLine.trim()));
-    const noteKinds = new Set(['Fill', 'Mark', 'Number', 'Label', 'Contrast note', 'Fit note']);
+    const noteKinds = new Set(['Fill', 'Mark', 'Number', 'Label', 'Contrast note', 'Fit note', 'Not drawn']);
     let inNotes = false;
     for (const raw of lines) {
       const line = raw.trimEnd();
@@ -359,10 +358,12 @@ try {
     const readArgs = ['template', 'read', path.join(dir, sample.file), '--out', template];
     const pages = path.join(dir, 'pages.pdf');
     if (sample.kind !== 'pdf' && fs.existsSync(pages)) readArgs.push('--pages', pages);
-    if (id === 'lumaquill' && logoSupported) {
+    if (id === 'lumaquill') {
       const pick = (base) => ['svg', 'png'].map((ext) => path.join(dir, `${base}.${ext}`)).find((f) => fs.existsSync(f));
       const logos = [pick('logo'), pick('logo-light')].filter(Boolean);
-      for (const logo of (logoRepeatable ? logos : logos.slice(0, 1))) readArgs.push('--logo', logo);
+      for (const logo of logos) readArgs.push('--logo', logo);
+      // Lumaquill's brand guide shows their slides on page 6; the guide's own pages are not the slides.
+      if (slidesOption) readArgs.push('--slides', '6');
     }
     zzMust(readArgs);
     applyAgentPass(template, { companyDir: dir, actualFonts: true });

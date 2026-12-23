@@ -68,9 +68,16 @@ const num=(v,u='')=>{
   if(v==null)return '—';
   if(!Number.isFinite(v))throw Error('Expected a number or null.');
   const unit=u.trim();
-  const currency=/^(?:[$€£¥￥]|S\$|US\$)/.test(unit);
-  const value=Math.abs(v).toLocaleString('en-US',{maximumFractionDigits:15,minimumFractionDigits:currency&&v%1!==0?2:0});
-  if(currency)return (v<0?'−':'')+unit+value;
+  const sign=/^(?:S\$|US\$|[$€£¥￥])/.exec(unit)?.[0]||'';
+  const rest=sign?unit.slice(sign.length):'';
+  const value=Math.abs(v).toLocaleString('en-US',{maximumFractionDigits:15,minimumFractionDigits:sign&&!rest.trim()&&v%1!==0?2:0});
+  if(sign){
+    const prefix=(v<0?'−':'')+sign;
+    const tail=rest.trim();
+    if(!tail)return prefix+value;
+    const tight=/^\s/.test(rest)?false:/^(?:[kKmMbB]|bn|tn|mn|万|亿|千|百|兆)$/.test(tail);
+    return prefix+value+(tight?'':' ')+tail;
+  }
   if(!unit)return (v<0?'−':'')+value;
   // A word unit takes one space; signs, percents, degrees, a rate written with a slash and scale marks stay against the number.
   const tight=/^[%‰°×/／]|^(?:x|k|K|M|B|bn|tn)$/.test(unit);

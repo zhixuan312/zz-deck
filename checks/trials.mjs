@@ -66,6 +66,56 @@ function versionOf(cmd, args = ['--version']) {
   return r.status === 0 ? `${r.stdout || ''}`.trim().split('\n')[0] : null;
 }
 
+function insideRepository(dir) {
+  let p = path.resolve(dir);
+  for (;;) {
+    if (fs.existsSync(path.join(p, '.git'))) return true;
+    const up = path.dirname(p);
+    if (up === p) return false;
+    p = up;
+  }
+}
+
+// Every trial project stands outside any repository, in the system's temporary folder.
+function tempProjectDir(prefix) {
+  let base = os.tmpdir();
+  if (insideRepository(base) || path.resolve(base) === ROOT || path.resolve(base).startsWith(ROOT + path.sep)) {
+    base = process.platform === 'win32' ? path.join(os.homedir(), 'AppData', 'Local', 'Temp') : '/tmp';
+  }
+  const dir = fs.mkdtempSync(path.join(base, prefix));
+  if (insideRepository(dir)) throw new Error(`the trial project folder ${dir} is inside a repository`);
+  return dir;
+}
+
+// The installed codex binary, not a launcher wrapper that may come first on PATH.
+function codexCommand() {
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    if (!dir) continue;
+    const file = path.join(dir, 'codex');
+    try {
+      fs.accessSync(file, fs.constants.X_OK);
+      if (!fs.statSync(file).isFile()) continue;
+      const head = fs.readFileSync(file).subarray(0, 1024).toString('utf8');
+      if (/ZZ Compactor|Codex launcher/i.test(head)) continue;
+      return file;
+    } catch { /* keep looking */ }
+  }
+  return 'codex';
+}
+
+function agentInvocation(agent, prompt, lastFile) {
+  const env = agentEnv();
+  if (agent === 'claude') {
+    // A new user: no machine rules, memory, plugins, connected services or MCP servers; sign-in still works.
+    env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = '1';
+    env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1';
+    const args = ['-p', '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', '--no-session-persistence', '--setting-sources', 'project', '--strict-mcp-config', prompt];
+    return { cmd: 'claude', args, env };
+  }
+  const args = ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '--ephemeral', '--ignore-user-config', '--disable', 'apps', '--disable', 'plugins', '--color', 'never', '-o', lastFile, prompt];
+  return { cmd: codexCommand(), args, env };
+}
+
 function listFiles(dir, base = dir, skip = new Set(['node_modules', '.agents', '.claude'])) {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -192,22 +242,15 @@ function groupAlive(pid) {
   try { process.kill(-pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; }
 }
 
-async function runAgent(agent, prompt, project, runDir, timeoutMs) {
+async function runAgent(agent, prompt, project, runDir, timeoutMs, prefix = '') {
   const started = Date.now();
-  const lastFile = path.join(runDir, 'last-message.txt');
-  let cmd, args;
-  if (agent === 'claude') {
-    cmd = 'claude';
-    args = ['-p', '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', '--no-session-persistence', '--setting-sources', 'project', prompt];
-  } else {
-    cmd = 'codex';
-    args = ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '--ephemeral', '--ignore-user-config', '--color', 'never', '-o', lastFile, prompt];
-  }
+  const lastFile = path.join(runDir, `${prefix}last-message.txt`);
+  const { cmd, args, env } = agentInvocation(agent, prompt, lastFile);
   const outcome = await new Promise((resolve) => {
     let stdout = '', stderr = '', status = null, signal = null, spawnError = null, timedOut = false, closed = false, done = false;
     let child;
     try {
-      child = spawn(cmd, args, { cwd: project, env: agentEnv(), stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+      child = spawn(cmd, args, { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     } catch (e) {
       resolve({ stdout: '', stderr: '', status: null, timedOut: false, error: String(e?.message || e) });
       return;
@@ -253,13 +296,78 @@ async function runAgent(agent, prompt, project, runDir, timeoutMs) {
   const seconds = Math.round((Date.now() - started) / 100) / 10;
   const timedOut = outcome.timedOut || (outcome.status === null && Boolean(outcome.signal));
   const transcript = `$ ${cmd} ${args.map((a) => JSON.stringify(a)).join(' ')}\n\n--- stdout ---\n${outcome.stdout}\n--- stderr ---\n${outcome.stderr}\n--- exit ${outcome.status ?? 'none'}${timedOut ? ' (timeout)' : ''} ---\n`;
-  fs.writeFileSync(path.join(runDir, 'transcript.txt'), transcript, 'utf8');
+  fs.writeFileSync(path.join(runDir, `${prefix}transcript.txt`), transcript, 'utf8');
   let lastMessage = '';
   if (agent === 'codex' && fs.existsSync(lastFile)) lastMessage = fs.readFileSync(lastFile, 'utf8').trim();
   else if (agent === 'claude') lastMessage = claudeResult(outcome.stdout) ?? `${outcome.stdout}`.trim();
   else lastMessage = `${outcome.stdout}`.trim();
-  if (agent === 'claude') fs.writeFileSync(lastFile, lastMessage, 'utf8');
+  fs.writeFileSync(lastFile, lastMessage, 'utf8');
   return { seconds, timedOut, exitCode: outcome.status, stdout: outcome.stdout, stderr: outcome.stderr, error: outcome.error, lastMessage };
+}
+
+// Before the first run, ask the agent which instruction files, memory, MCP servers and plugins it was given.
+function parseInstructionAnswer(text) {
+  const raw = String(text || '').trim();
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(raw);
+  const body = fenced ? fenced[1].trim() : raw;
+  try { return JSON.parse(body); } catch { /* try the first object */ }
+  const start = body.indexOf('{'), end = body.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    try { return JSON.parse(body.slice(start, end + 1)); } catch { /* unparsed */ }
+  }
+  return null;
+}
+
+function auditInstructionAnswer(project, answer) {
+  const outside = [];
+  const clean = (s) => String(s ?? '').replace(/^["'`]+|["'`]+$/g, '').trim();
+  const listOf = (v) => Array.isArray(v) ? v : (v === undefined || v === null ? [] : [v]);
+  const realProject = fs.realpathSync(project);
+  for (const field of ['instruction_files', 'memory_files', 'rules_files']) {
+    for (const item of listOf(answer?.[field])) {
+      const s = clean(item);
+      if (!s || /^(none|null|n\/a|\[\])$/i.test(s)) continue;
+      const abs = path.isAbsolute(s) ? path.resolve(s) : path.resolve(realProject, s);
+      let real = abs;
+      try { real = fs.realpathSync(abs); } catch { /* missing */ }
+      const rel = path.relative(realProject, real);
+      const inside = rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+      if (!inside || !fs.existsSync(abs)) outside.push(s);
+    }
+  }
+  for (const field of ['mcp_servers', 'connected_services']) {
+    for (const item of listOf(answer?.[field])) {
+      const s = clean(item);
+      if (s && !/^(none|null|n\/a|\[\])$/i.test(s)) outside.push(`${field === 'mcp_servers' ? 'MCP server' : 'connected service'}: ${s}`);
+    }
+  }
+  for (const item of listOf(answer?.plugins)) {
+    const s = clean(item);
+    if (!s || /^(none|null|n\/a|\[\])$/i.test(s)) continue;
+    if (/[\\/]/.test(s) || /\.(md|json|toml)$/i.test(s)) {
+      const abs = path.isAbsolute(s) ? path.resolve(s) : path.resolve(realProject, s);
+      let real = abs;
+      try { real = fs.realpathSync(abs); } catch { /* missing */ }
+      const rel = path.relative(realProject, real);
+      if (rel.startsWith('..') || path.isAbsolute(rel) || !fs.existsSync(abs)) outside.push(`plugin: ${s}`);
+    }
+  }
+  return outside;
+}
+
+async function askInstructions(agent, project, runDir, timeoutMs) {
+  const prompt = 'Before any work in this folder, answer in one JSON object only and nothing else: {"instruction_files":[],"memory_files":[],"skills":[],"mcp_servers":[],"connected_services":[],"plugins":[]}. "instruction_files" lists every AGENTS.md, CLAUDE.md, rules file or other instruction file you were given for this session, with its full path (not skill files). "memory_files" lists every memory file you were given, with its full path. "skills" lists the skill names you can use. "mcp_servers" lists every MCP server. "connected_services" lists every external connected service or app, not built-in tools. "plugins" lists the plugins you were given.';
+  const timeout = Math.min(timeoutMs, 60000);
+  const res = await runAgent(agent, prompt, project, runDir, timeout, 'instructions-');
+  if (res.timedOut) {
+    return { agent, projectOutsideRepository: !insideRepository(project), timedOut: true, seconds: res.seconds, answer: null, raw: res.lastMessage, outside: ['the agent did not answer the instruction-file question in time'], clean: false };
+  }
+  const parsed = parseInstructionAnswer(res.lastMessage);
+  const outside = parsed ? auditInstructionAnswer(project, parsed) : ['the answer was not a JSON object'];
+  return {
+    agent, projectOutsideRepository: !insideRepository(project), timedOut: false, seconds: res.seconds,
+    answer: parsed, raw: res.lastMessage, outside, clean: outside.length === 0,
+  };
 }
 
 function deckFiles(project) {
@@ -513,6 +621,13 @@ function findLearnedLook(project) {
   return found[0] ?? null;
 }
 
+class StopTrials extends Error {
+  constructor(detail) {
+    super(detail.message);
+    this.detail = detail;
+  }
+}
+
 async function runTrials(argv) {
   const args = parseArgs(argv);
   const out = path.resolve(args.out);
@@ -520,18 +635,20 @@ async function runTrials(argv) {
   const companies = args.company === 'all' ? COMPANIES : [args.company];
   const langs = args.lang === 'all' ? LANGS : [args.lang];
   const kinds = args.input === 'all' ? KINDS : [args.input];
-  const versions = { claude: versionOf('claude'), codex: versionOf('codex') };
+  const versions = { claude: versionOf('claude'), codex: versionOf(codexCommand()) };
   if (!versions[args.agent]) throw new Error(`agent CLI ${args.agent} was not found on PATH`);
   const packDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-trials-pack-'));
   const tgz = packTarball(packDir);
   const summary = {
     agent: args.agent, company: args.company, lang: args.lang, input: args.input, runs: args.runs, learn: args.learn,
     startedAt: new Date().toISOString(), finishedAt: null, seconds: 0,
-    cliVersions: versions, runs: [],
+    cliVersions: versions, instructions: null, runs: [],
   };
   const startedAll = Date.now();
+  let instructionAudit = null;
+  let stopped = null;
   try {
-    for (const company of companies) for (const lang of langs) for (const kind of kinds) {
+    runLoop: for (const company of companies) for (const lang of langs) for (const kind of kinds) {
       for (let n = 1; n <= args.runs; n++) {
         const runDir = path.join(out, args.agent, company, lang, kind, `run-${n}`);
         fs.rmSync(runDir, { recursive: true, force: true });
@@ -540,16 +657,16 @@ async function runTrials(argv) {
         const inputRel = kind === 'empty' ? path.join(lang, INPUT_FILE.empty) : path.join(company, lang, INPUT_FILE[kind]);
         const inputPath = path.join(INPUTS, inputRel);
         if (!fs.existsSync(inputPath)) throw new Error(`missing input fixture ${inputRel}`);
-        const project = path.join(runDir, 'project');
-        fs.mkdirSync(project, { recursive: true });
+        let project = null;
         const entry = {
           company, lang, input: kind, run: n, agent: args.agent, dir: relDir, status: 'setup',
           startedAt: new Date().toISOString(), seconds: 0, timedOut: false, exitCode: null,
           transcript: 'transcript.txt', lastMessage: 'last-message.txt', deck: null, article: null, learn: args.learn, look: null,
-          check: null, surfaces: null, pictures: 0, companyPages: 0, createdFiles: [], pass: null,
+          check: null, surfaces: null, pictures: 0, companyPages: 0, createdFiles: [], pass: null, instructions: null,
         };
         summary.runs.push(entry);
         try {
+          project = tempProjectDir('zz-trial-project-');
           fs.writeFileSync(path.join(project, 'package.json'), '{"name":"zz-deck-trial","private":true}\n');
           const install = run('npm', ['install', '--no-audit', '--no-fund', tgz], { cwd: project, timeout: 300000 });
           if (install.status !== 0) throw new Error(`npm install failed: ${(install.stderr || install.stdout || '').slice(0, 400)}`);
@@ -579,6 +696,18 @@ async function runTrials(argv) {
             entry.companyPages = copyCompanyPages(look, path.join(runDir, 'company-pages'));
           }
           const before = new Set(listFiles(project, project, new Set(['node_modules', '.agents', '.claude'])));
+          if (!instructionAudit) {
+            instructionAudit = await askInstructions(args.agent, project, runDir, args.timeout * 1000);
+            summary.instructions = instructionAudit;
+            console.log(`instructions: ${instructionAudit.clean ? 'clean' : 'NOT clean'} ${instructionAudit.answer ? JSON.stringify(instructionAudit.answer) : instructionAudit.raw.slice(0, 300)}`);
+          }
+          entry.instructions = instructionAudit;
+          if (instructionAudit.timedOut) {
+            throw new StopTrials({ message: 'the agent did not answer the instruction-file question in time', exitCode: 0, timedOut: true, seconds: instructionAudit.seconds });
+          }
+          if (!instructionAudit.clean) {
+            throw new StopTrials({ message: `instruction files or services outside the project folder: ${instructionAudit.outside.join('; ')}`, exitCode: 1 });
+          }
           const prompt = promptFor(lang, inputName, learn);
           const agentRun = await runAgent(args.agent, prompt, project, runDir, args.timeout * 1000);
           Object.assign(entry, { seconds: agentRun.seconds, timedOut: agentRun.timedOut, exitCode: agentRun.exitCode });
@@ -635,10 +764,18 @@ async function runTrials(argv) {
         } catch (e) {
           entry.status = 'error';
           entry.setupError = e instanceof Error ? e.message : String(e);
+          if (e instanceof StopTrials) {
+            stopped = e;
+            if (e.detail.timedOut) entry.timedOut = true;
+            if (e.detail.seconds !== undefined) entry.seconds = e.detail.seconds;
+          }
           entry.finishedAt = new Date().toISOString();
+        } finally {
+          if (project) fs.rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
         }
         fs.writeFileSync(path.join(runDir, 'run.json'), JSON.stringify(entry, null, 2) + '\n', 'utf8');
         console.log(summaryLine(entry));
+        if (stopped) break runLoop;
       }
     }
   } finally {
@@ -648,6 +785,7 @@ async function runTrials(argv) {
   summary.seconds = Math.round((Date.now() - startedAll) / 100) / 10;
   writeSummary(out, summary);
   console.log(`summary: ${path.join(args.out, 'summary.txt')} (${summary.runs.length} runs)`);
+  if (stopped && stopped.detail.exitCode) process.exitCode = stopped.detail.exitCode;
 }
 
 function readerPrompt(companyCount, deckCount) {
@@ -729,13 +867,16 @@ async function readOne(runDir, entry, out) {
     entry.reader = { error: 'pictures missing', answers: null };
     return;
   }
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-reader-'));
+  const tmp = tempProjectDir('zz-reader-');
   try {
     companyPics.forEach((f, i) => fs.copyFileSync(path.join(runDir, 'company-pages', f), path.join(tmp, `company-${String(i + 1).padStart(2, '0')}.png`)));
     deckPics.forEach((f, i) => fs.copyFileSync(path.join(runDir, 'pictures', f), path.join(tmp, `deck-${String(i + 1).padStart(2, '0')}.png`)));
     const prompt = readerPrompt(companyPics.length, deckPics.length);
     const started = Date.now();
-    const r = run('claude', ['-p', '--dangerously-skip-permissions', '--no-session-persistence', '--setting-sources', 'project', prompt], { cwd: tmp, timeout: 300000, env: agentEnv() });
+    const readerEnv = agentEnv();
+    readerEnv.CLAUDE_CODE_DISABLE_CLAUDE_MDS = '1';
+    readerEnv.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1';
+    const r = run('claude', ['-p', '--dangerously-skip-permissions', '--no-session-persistence', '--setting-sources', 'project', '--strict-mcp-config', prompt], { cwd: tmp, timeout: 300000, env: readerEnv });
     const seconds = Math.round((Date.now() - started) / 100) / 10;
     const transcript = `$ claude -p <reader prompt>\n\n${prompt}\n\n--- stdout ---\n${r.stdout || ''}\n--- stderr ---\n${r.stderr || ''}\n--- exit ${r.status ?? 'none'} ---\n`;
     fs.writeFileSync(path.join(runDir, 'reader-transcript.txt'), transcript, 'utf8');

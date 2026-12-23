@@ -851,6 +851,34 @@ if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -qF 'note Chinese face Noto Se
 (cd "$S" && node --input-type=module -e 'import { applyAgentPass } from "'"$S"'/checks/agent-pass.mjs"; applyAgentPass(process.argv[1], { companyDir: process.argv[2], actualFonts: false });' "$V/r-cn" "$S/checks/samples/companies/eskerlune")
 out="$(zz-deck template check "$V/r-cn" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check'; then echo "ok    the bare read passes template check after the Latin stand-in step, with Chinese on the system face"; else echo "FAIL  bare Chinese look check: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+# A learned look hides a cover label (the logo takes its place) and facts the cover has no place for; our look hides neither.
+# deck build and deck check name the hidden words; the check passes.
+mkdir -p "$V/cover-words"
+cat > "$V/cover-words/slides.html" <<'EOF'
+<section class="slide" data-slide-id="cover" data-chapter="Open" data-ground="paper" aria-label="Let an AI agent answer first">
+<div class="stage"><div class="cover"><p class="eyebrow" data-sign>Customer Support</p><h1>Let an AI agent answer first</h1><p class="lede">A six-week pilot on three types of support ticket.</p><p class="meta"><span>Support team</span><span>Decision proposal</span><span>Fictional sample</span></p></div></div>
+</section>
+EOF
+zz-deck template seal "$V/r-cn" --by verify --at 2026-12-22T00:00:00.000Z > /dev/null 2>&1
+out="$(zz-deck deck build "$V/cover-words/slides.html" --lang en-US --template "$V/r-cn" --out "$V/cover-words/look.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'Not drawn in this look: "Customer Support" (the logo stands in its place).' && printf '%s' "$out" | grep -qF '(this cover has no place for them). Put what the room must know in the title or the line under it.'; then echo "ok    deck build names a cover label and facts a learned look does not draw"; else echo "FAIL  build hidden words: exit $rc, got: $(printf '%s' "$out" | grep -E 'Not drawn|Not built|refused' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(zz-deck deck check "$V/cover-words/look.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'All 1 pass' && printf '%s' "$out" | grep -qF '01  cover  Not drawn in this look: "Customer Support" (the logo stands in its place).' && printf '%s' "$out" | grep -qF '01  cover  Not drawn in this look: "Support team", "Decision proposal", "Fictional sample" (this cover has no place for them).'; then echo "ok    deck check notes the hidden cover label and facts and still passes"; else echo "FAIL  check hidden words: exit $rc, got: $(printf '%s' "$out" | grep -E 'Not drawn|flagged|All |Not run' | head -4 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(zz-deck deck build "$V/cover-words/slides.html" --lang en-US --out "$V/cover-words/ours.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -q 'Not drawn'; then echo "ok    deck build in our look names no hidden words"; else echo "FAIL  build hidden words ours: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(zz-deck deck check "$V/cover-words/ours.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'All 1 pass' && ! printf '%s' "$out" | grep -q 'Not drawn'; then echo "ok    deck check in our look notes no hidden words"; else echo "FAIL  check hidden words ours: exit $rc, got: $(printf '%s' "$out" | grep -E 'Not drawn|flagged|All |Not run' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+# A currency sign with a scale: the sign goes before the number and the rest after it; a minus stays before the sign; a plain sign is unchanged.
+out="$(node -e '
+const fs=require("fs");
+let src=fs.readFileSync(process.argv[1],"utf8");
+src=src.replace("return{draw,types:Object.keys(T)};","return{draw,types:Object.keys(T),num};");
+if(!src.includes("Object.keys(T),num")){console.error("num not reachable");process.exit(2)}
+const Fig=new Function("document",src+";return Fig;")({documentElement:{lang:"en",classList:{contains:()=>false}},createElement:()=>({getContext:()=>({measureText:()=>({width:0})})})});
+const want=[["£168.9m",Fig.num(168.9,"£m")],["£168.9 million",Fig.num(168.9,"£ million")],["¥168.9万",Fig.num(168.9,"¥万")],["−£168.9m",Fig.num(-168.9,"£m")],["£168.90",Fig.num(168.9,"£")]];
+for(const [a,b] of want) if(a!==b){console.error(JSON.stringify(a)+" !== "+JSON.stringify(b));process.exit(1)}
+' "$S/packages/deck/assets/figures.js" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ]; then echo "ok    a money unit keeps its currency sign before the number and its scale after it, and a plain sign is unchanged"; else echo "FAIL  money unit: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 # Forced browser failures: check retries only on "No usable sandbox"; page draw never retries.
 cat > "$V/fake-sandbox-chrome" <<'EOF'
 #!/bin/sh
