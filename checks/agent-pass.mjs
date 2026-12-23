@@ -234,6 +234,12 @@ export function applyAgentPass(dir, options = {}) {
     if (g) grounds.push(g);
   }
   const allKindGrounds = Object.values(look.frame?.kinds ?? {}).map((k) => resolve(m, k.ground.value)).filter(Boolean);
+  const contentGround = resolve(m, look.frame?.kinds?.content?.ground?.value) ?? '#FFFFFF';
+  const groundInkName = (() => {
+    const inkH = roles.ink, lightH = roles['on-deep'];
+    if (inkH && lightH) return contrast(inkH, contentGround) >= contrast(lightH, contentGround) ? 'ink' : 'on-deep';
+    return inkH ? 'ink' : (lightH ? 'on-deep' : null);
+  })();
 
   const p = m.parts;
   if (p.emphasis.color.from === 'chosen') {
@@ -245,7 +251,14 @@ export function applyAgentPass(dir, options = {}) {
   if (p.figureMain.color.from === 'chosen') {
     const onDeep = resolve(m, 'on-deep') || '#FFFFFF';
     const cand = available(['accent', 'emphasis', 'deep', 'ink', 'quiet', 'mid', 'pale', 'mist', 'white', 'on-deep', 'focus', 'press', 'whisper']);
-    const pick = cand.find((r) => contrast(roles[r], onDeep) >= 4.5);
+    // Today's colour stays when it stands at least 3:1 from the content ground; else accent, then the ground's ink.
+    let pick = cand.find((r) => contrast(roles[r], onDeep) >= 4.5) ?? cand[0];
+    if (!pick || contrast(roles[pick], contentGround) < 3 - 1e-9) {
+      const alt = ['accent', 'emphasis'].find((r) => r in roles && contrast(roles[r], contentGround) >= 3 - 1e-9);
+      if (alt) pick = alt;
+      else if (groundInkName && roles[groundInkName] && contrast(roles[groundInkName], contentGround) >= 3 - 1e-9) pick = groundInkName;
+      else pick = Object.keys(roles).sort((a, b) => contrast(roles[b], contentGround) - contrast(roles[a], contentGround))[0] ?? pick;
+    }
     if (pick) p.figureMain.color = chosen(pick);
   }
   if (p.mark.color.from === 'chosen') {
@@ -256,26 +269,33 @@ export function applyAgentPass(dir, options = {}) {
     if (pick) p.mark.color = chosen(pick);
   }
   if (p.keyCard.ground.from === 'chosen' || p.keyCard.ink.from === 'chosen' || p.keyCard.em.from === 'chosen') {
-    const inkPref = available(['white', 'on-deep', 'paper', 'pale', 'mid', 'deep', 'accent', 'quiet', 'ink', 'focus', 'press', 'whisper', 'mist']);
+    const inkPref = available(['white', 'on-deep', 'paper', 'pale', 'mid', 'deep', 'accent', 'quiet', 'ink', 'focus', 'press', 'whisper']);
     const emPref = available(['accent', 'emphasis', 'deep', 'mid', 'pale', 'mist', 'quiet', 'ink', 'white', 'on-deep', 'focus', 'press', 'whisper']);
     const fillNames = Object.keys(roles).filter((r) => fillHexes.has(roles[r]));
     const groundPref = [...new Set([...fillAvailable(['ink', 'deep', 'quiet', 'accent', 'emphasis', 'mid', 'mist', 'pale', 'white', 'on-deep', 'focus', 'press', 'whisper', 'paper']), ...fillNames])];
+    // The chosen card's ink is the title's ink when it holds 4.5:1 on that ground, else their colour with the highest ratio.
+    const titleInk = p.title?.color?.value;
+    const cardInk = (g) => {
+      if (titleInk && titleInk in roles && contrast(roles[titleInk], roles[g]) >= 4.5 - 1e-9) return titleInk;
+      const hold = Object.keys(roles).filter((r) => contrast(roles[r], roles[g]) >= 4.5 - 1e-9).sort((a, b) => contrast(roles[b], roles[g]) - contrast(roles[a], roles[g]));
+      return hold[0] ?? null;
+    };
     let groundName = p.keyCard.ground.value in roles ? p.keyCard.ground.value : null;
     if (groundName && p.keyCard.ground.from === 'chosen' && !fillHexes.has(roles[groundName])) groundName = null;
     let pickInk = null, pickEm = null;
     if (groundName) {
-      pickInk = pickFirst(roles[groundName], inkPref);
+      pickInk = cardInk(groundName);
       pickEm = pickFirst(roles[groundName], emPref);
     }
     if (!groundName || !pickInk || !pickEm) {
       for (const g of groundPref) {
-        const i = pickFirst(roles[g], inkPref), e = pickFirst(roles[g], emPref);
+        const i = cardInk(g), e = pickFirst(roles[g], emPref);
         if (i && e) { groundName = g; pickInk = i; pickEm = e; break; }
       }
     }
     if (groundName) {
       if (p.keyCard.ground.from === 'chosen') p.keyCard.ground = chosen(groundName);
-      if (p.keyCard.ink.from === 'chosen') p.keyCard.ink = chosen(pickInk);
+      if (p.keyCard.ink.from === 'chosen' && pickInk) p.keyCard.ink = chosen(pickInk);
       if (p.keyCard.em.from === 'chosen') p.keyCard.em = chosen(pickEm);
       if (p.keyCard.rule.from === 'chosen') {
         const rule = available(['quiet', 'mid', 'mist', 'pale', 'deep', 'ink', 'white', 'on-deep', 'accent', 'emphasis', 'focus', 'press', 'whisper'])[0];

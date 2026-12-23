@@ -661,7 +661,7 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
       const item = `${P}.${kindName}.labelAbove`;
       if (!lab || typeof lab !== 'object' || Array.isArray(lab)) issues.push({ file: F, item, message: 'the label above title must be an object' });
       else {
-        for (const key of Object.keys(lab)) if (!['color', 'caps', 'tracking'].includes(key)) issues.push({ file: F, item: `${item}.${key}`, message: `the name "${key}" is not in the schema` });
+        for (const key of Object.keys(lab)) if (!['color', 'caps', 'tracking', 'face'].includes(key)) issues.push({ file: F, item: `${item}.${key}`, message: `the name "${key}" is not in the schema` });
         const col = lab.color as { value?: unknown; from?: unknown } | undefined;
         if (!checkValueFrom(`${item}.color`, col, issues, VALUE_KEYS)) { /* reported */ }
         else {
@@ -673,6 +673,14 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
         else {
           if (typeof caps.value !== 'boolean') issues.push({ file: F, item: `${item}.caps`, message: 'the capitals must be true or false' });
           if (!FRAME_FROM.includes(String(caps.from))) issues.push({ file: F, item: `${item}.caps`, message: 'the capitals must say where they came from' });
+        }
+        const lface = lab.face as { value?: unknown; from?: unknown } | undefined;
+        if (lface !== undefined) {
+          if (!checkValueFrom(`${item}.face`, lface, issues, VALUE_KEYS)) { /* reported */ }
+          else {
+            if (!['sans', 'display', 'mono', 'figure', 'doc'].includes(String(lface.value))) issues.push({ file: F, item: `${item}.face`, message: 'the label face must be a stack name' });
+            if (!FRAME_FROM.includes(String(lface.from))) issues.push({ file: F, item: `${item}.face`, message: 'the label face must say where it came from' });
+          }
         }
         const trk = lab.tracking as { value?: unknown; from?: unknown } | undefined;
         if (!checkValueFrom(`${item}.tracking`, trk, issues, VALUE_KEYS)) { /* reported */ }
@@ -703,12 +711,17 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
       const ps = k.pageStyle as unknown as Record<string, { value?: unknown } | undefined>;
       if (!ps || typeof ps !== 'object') issues.push({ file: F, item: `${P}.${kindName}.pageStyle`, message: 'pageStyle must be an object' });
       else {
-        for (const key of Object.keys(ps)) if (!['color', 'align', 'weight'].includes(key)) issues.push({ file: F, item: `${P}.${kindName}.pageStyle.${key}`, message: `the name "${key}" is not in the schema` });
+        for (const key of Object.keys(ps)) if (!['color', 'align', 'weight', 'face'].includes(key)) issues.push({ file: F, item: `${P}.${kindName}.pageStyle.${key}`, message: `the name "${key}" is not in the schema` });
         const col = ps.color?.value;
         if (typeof col !== 'string' || (!(col in colors) && !isHexColour(col))) issues.push({ file: F, item: `${P}.${kindName}.pageStyle.color`, message: 'the colour is not a hex colour or a name in material' });
         if (!['left', 'center', 'right'].includes(String(ps.align?.value))) issues.push({ file: F, item: `${P}.${kindName}.pageStyle.align`, message: 'the page number alignment must be left, center or right' });
         const w = ps.weight?.value;
         if (ps.weight !== undefined && (typeof w !== 'number' || !Number.isFinite(w) || w < 100 || w > 900 || w % 100 !== 0)) issues.push({ file: F, item: `${P}.${kindName}.pageStyle.weight`, message: 'the page number weight must be 100 to 900 in steps of 100' });
+        const pf = ps.face as { value?: unknown; from?: unknown } | undefined;
+        if (pf !== undefined) {
+          if (!['sans', 'display', 'mono', 'figure', 'doc'].includes(String(pf.value))) issues.push({ file: F, item: `${P}.${kindName}.pageStyle.face`, message: 'the page number face must be a stack name' });
+          if (!FRAME_FROM.includes(String(pf.from))) issues.push({ file: F, item: `${P}.${kindName}.pageStyle.face`, message: 'the page number face must say where it came from' });
+        }
       }
     }
     (k.logos ?? []).forEach((b, i) => checkBox(`${P}.${kindName}.logos.${i}`, b.box, issues));
@@ -764,7 +777,7 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
     (k.fixed ?? []).forEach((item, i) => {
       const fi = `${P}.${kindName}.fixed.${i}`;
       if (!item || typeof item !== 'object') { issues.push({ file: F, item: fi, message: 'a fixed item must be an object' }); return; }
-      for (const key of Object.keys(item)) if (!['box', 'text', 'color'].includes(key)) issues.push({ file: F, item: `${fi}.${key}`, message: `the name "${key}" is not in the schema` });
+      for (const key of Object.keys(item)) if (!['box', 'text', 'color', 'align'].includes(key)) issues.push({ file: F, item: `${fi}.${key}`, message: `the name "${key}" is not in the schema` });
       checkBox(fi, item.box?.box, issues);
       if (!(item.box as { from?: unknown } | undefined) || !FRAME_FROM.includes(String((item.box as { from?: unknown }).from))) issues.push({ file: F, item: `${fi}.box`, message: 'the fixed box must say where it came from' });
       if (!item.text || typeof item.text !== 'object' || typeof (item.text as { value?: unknown }).value !== 'string') issues.push({ file: F, item: `${fi}.text`, message: 'the fixed text must be a value with a string' });
@@ -772,6 +785,14 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
       const fc = item.color?.value;
       if (item.color !== undefined && (typeof fc !== 'string' || (!(fc in colors) && !isHexColour(fc)))) issues.push({ file: F, item: `${fi}.color`, message: 'the colour is not a hex colour or a name in material' });
       else if (item.color !== undefined && !FRAME_FROM.includes(String((item.color as { from?: unknown }).from))) issues.push({ file: F, item: `${fi}.color`, message: 'the colour must say where it came from' });
+      const fa = item.align as { value?: unknown; from?: unknown } | undefined;
+      if (fa !== undefined) {
+        if (!checkValueFrom(`${fi}.align`, fa, issues, VALUE_KEYS)) { /* reported */ }
+        else {
+          if (!['left', 'center', 'right'].includes(String(fa.value))) issues.push({ file: F, item: `${fi}.align`, message: 'the alignment must be left, center or right' });
+          if (!FRAME_FROM.includes(String(fa.from))) issues.push({ file: F, item: `${fi}.align`, message: 'the alignment must say where it came from' });
+        }
+      }
     });
     (k.pictures ?? []).forEach((p, i) => {
       const pi = `${P}.${kindName}.pictures.${i}`;
@@ -808,7 +829,14 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
         if (!['', 'slides', 'none'].includes(String(o.answer))) issues.push({ file: F, item: `${P}.slides.answer`, message: 'slides.answer must be "", slides or none' });
         if (o.pages !== undefined && (!Array.isArray(o.pages) || o.pages.some((x) => !Number.isInteger(x) || (x as number) < 1))) issues.push({ file: F, item: `${P}.slides.pages`, message: 'slides.pages must be a list of page numbers' });
         if (o.questions !== undefined && (!Array.isArray(o.questions) || o.questions.some((q) => !q || typeof q !== 'object' || !Number.isInteger((q as { page?: unknown }).page) || !Number.isInteger((q as { count?: unknown }).count) || ((q as { count?: number }).count ?? 0) < 2))) issues.push({ file: F, item: `${P}.slides.questions`, message: 'slides.questions must be a list of { page, count } with count at least 2' });
-        if (o.panels !== undefined && (!Array.isArray(o.panels) || o.panels.some((q) => !q || typeof q !== 'object' || !Number.isInteger((q as { page?: unknown }).page) || !Array.isArray((q as { box?: unknown }).box) || ((q as { box?: unknown[] }).box ?? []).length !== 4 || !['content', 'cover', 'dark', 'section', 'closing'].includes(String((q as { kind?: unknown }).kind))))) issues.push({ file: F, item: `${P}.slides.panels`, message: 'slides.panels must be a list of { page, box, kind }' });
+        if (o.panels !== undefined && (!Array.isArray(o.panels) || o.panels.some((q) => {
+          if (!q || typeof q !== 'object') return true;
+          const p = q as { page?: unknown; box?: unknown; kind?: unknown; page_pt?: unknown };
+          const nums = (v: unknown): boolean => Array.isArray(v) && v.every((x) => typeof x === 'number' && Number.isFinite(x));
+          if (!Number.isInteger(p.page) || !nums(p.box) || (p.box as unknown[]).length !== 4) return true;
+          if (!nums(p.page_pt) || (p.page_pt as unknown[]).length !== 2 || (p.page_pt as number[]).some((x) => x <= 0)) return true;
+          return !['content', 'cover', 'dark', 'section', 'closing'].includes(String(p.kind));
+        }))) issues.push({ file: F, item: `${P}.slides.panels`, message: 'slides.panels must be a list of { page, box, page_pt, kind } with page_pt two positive numbers' });
       }
     }
   }
@@ -862,8 +890,10 @@ export function templateReport(dir: string): { issues: Issue[]; notes: string[] 
       try { notes.push(...learnedFitNotes(resolveTemplate(raw.dir))); } catch { /* the frame issues are already reported */ }
     }
     const slMeta = look.frame?.slides;
-    if (slMeta && slMeta.answer === '' && slMeta.questions?.length) {
-      for (const q of slMeta.questions) notes.push(`note ${questionLine(q.page, q.count)}`);
+    if (slMeta && slMeta.answer === '' && Array.isArray(slMeta.questions)) {
+      for (const q of slMeta.questions) {
+        if (q && typeof q === 'object' && Number.isInteger(q.page) && Number.isInteger(q.count) && q.count >= 2) notes.push(`note ${questionLine(q.page, q.count)}`);
+      }
     }
     if (look.source?.learnedFrom) {
       const dirTheirs = path.join(raw.dir, 'theirs');

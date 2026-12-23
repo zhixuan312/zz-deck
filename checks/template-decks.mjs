@@ -315,7 +315,7 @@ async function fontProof() {
           return null;
         };
         const title = pick('.head h2');
-        const body = pick('.stage p', '.figure-no,.label');
+        const body = pick('.stage p', '.figure-no,.label,.tpl-label-above,.kicker,.eyebrow');
         const big = pick('.figure-no');
         const label = pick('.tpl-label');
         const faces = [...document.fonts].map((f) => ({ family: f.family.replace(/^["']|["']$/g, ''), weight: f.weight, status: f.status }));
@@ -1331,7 +1331,6 @@ function maskedDiff(a, b, rects) {
   const edgesOf = (g) => {
     const e = new Uint8Array(W * H);
     for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
-      if (mask[y * W + x]) continue;
       const k = y * W + x;
       if (Math.abs(g[k + 1] - g[k - 1]) + Math.abs(g[k + W] - g[k - W]) > 16) e[k] = 1;
     }
@@ -1349,6 +1348,7 @@ function maskedDiff(a, b, rects) {
   let na = 0, nb = 0, mis = 0;
   for (let y = 2; y < H - 2; y += 2) for (let x = 2; x < W - 2; x += 2) {
     const k = y * W + x;
+    if (mask[k]) continue;
     if (ea[k]) { na++; if (!db[k]) mis++; }
     if (eb[k]) { nb++; if (!da[k]) mis++; }
   }
@@ -1731,6 +1731,219 @@ async function closingProof() {
   console.log(`closing flow proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}`);
   if (fail.length) failures.push('closing flow proof');
 }
+// The look draws what their file states: title weight, square corners, table form and header, label face/colour/capitals,
+// page number face, the chosen figure mark at least 3:1 from its ground, no blended hue, an emphasis on a dark ground
+// in the title's own colour, Brimmel's centred tagline, free cover facts and card inset, and the cover page number.
+async function faithProof() {
+  if (!lookInfos.length) return;
+  const tmp = path.join(OUT, 'faith'); fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
+  const browser = await pw.chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 810 } });
+  const fail = [];
+  let checks = 0;
+  const ok = (cond, label, extra) => { checks++; if (!cond) fail.push(label + (extra !== undefined ? ` (${extra})` : '')); };
+  const hexOf = (h) => { const m = /^#([0-9a-fA-F]{6})/.exec(String(h || '')); return m ? '#' + m[1].toUpperCase() : null; };
+  const lumOf = (h) => { const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const conOf = (a, b) => { const x = lumOf(a), y = lumOf(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const firstFam = (stack) => String(stack ?? '').split(',')[0].replace(/^["']|["']$/g, '').trim().toLowerCase();
+  const resolveHex = (look, v) => { const s = String(v ?? ''); if (s.startsWith('#')) return hexOf(s); const c = look.material.colors?.[s]?.value; return hexOf(c); };
+  try {
+    for (const info of lookInfos) {
+      const look = JSON.parse(fs.readFileSync(path.join(info.template, 'look.json'), 'utf8'));
+      const m = look.material, f = look.frame.kinds;
+      const sample = path.join(info.template, 'sample.html');
+      if (!fs.existsSync(sample)) { ok(false, `${info.id} sealed sample deck exists`); continue; }
+      await page.goto('file://' + path.resolve(sample));
+      await page.evaluate(() => window.deck?.ready);
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(120);
+      const d = await page.evaluate(() => {
+        const hex = (s) => { const m = String(s || '').match(/[\d.]+/g); if (!m) return null; const a = m[3] === undefined ? 1 : Number(m[3]); if (a === 0) return null; return '#' + [0, 1, 2].map((i) => Math.round(Number(m[i])).toString(16).padStart(2, '0')).join('').toUpperCase(); };
+        const slides = [...document.querySelectorAll('.slide')];
+        const kindOf = (s) => { const k = s.getAttribute('data-zz-kind'); if (k === 'statement-section') return 'section'; if (k === 'verdict') return 'content'; if (['closing', 'cover', 'section', 'dark', 'content'].includes(k)) return k; return s.querySelector('.cover') ? 'cover' : s.querySelector('.section') ? 'section' : s.getAttribute('data-ground') === 'night' ? 'dark' : 'content'; };
+        const titleSel = '.head h2,.cover>h1,.section h1,.statement h1';
+        const weights = [...new Set(slides.flatMap((s) => [...s.querySelectorAll(titleSel)].map((e) => getComputedStyle(e).fontWeight)))];
+        const radii = [...slides.flatMap((s) => [...s.querySelectorAll('.panel,.option,.quad>.cell,.layer,.ring,.app,.tag,.chips span,.step,.swatches>div,.table thead .on,.table tfoot .on,.app .line,.app .go,.choices button')])].map((e) => getComputedStyle(e).borderRadius);
+        const circles = [...slides.flatMap((s) => [...s.querySelectorAll('.pin')].map((e) => getComputedStyle(e).borderRadius).concat([...s.querySelectorAll('.timeline>div')].map((e) => getComputedStyle(e, '::after').borderRadius).filter((r) => r && r !== 'auto')))].filter(Boolean);
+        const barBtn = document.querySelector('.bar button');
+        const t = slides.map((s) => s.querySelector('table')).find(Boolean);
+        let table = null;
+        if (t) {
+          const th = t.querySelector('thead th'), td = t.querySelector('tbody td');
+          const cs = th ? getComputedStyle(th) : null, ds = td ? getComputedStyle(td) : null;
+          table = {
+            thBg: cs ? hex(cs.backgroundColor) : null, thColor: cs ? hex(cs.color) : null,
+            thBorderBottom: cs ? parseFloat(cs.borderBottomWidth) : 0, thBorderColor: cs ? hex(cs.borderBottomColor) : null,
+            tdL: ds ? parseFloat(ds.borderLeftWidth) : 0, tdR: ds ? parseFloat(ds.borderRightWidth) : 0, tdB: ds ? parseFloat(ds.borderBottomWidth) : 0,
+            tL: parseFloat(getComputedStyle(t).borderLeftWidth), tR: parseFloat(getComputedStyle(t).borderRightWidth), tT: parseFloat(getComputedStyle(t).borderTopWidth),
+            zebra: t.querySelectorAll('tbody tr:nth-child(odd)>:not(.on)').length ? hex(getComputedStyle(t.querySelector('tbody tr:nth-child(odd)>:not(.on)')).backgroundColor) : null,
+            even: t.querySelectorAll('tbody tr:nth-child(even)>:not(.on)').length ? hex(getComputedStyle(t.querySelector('tbody tr:nth-child(even)>:not(.on)')).backgroundColor) : null,
+          };
+        }
+        const probe = document.createElement('span'); probe.style.color = 'var(--fig-main)'; slides[0].append(probe); const figMain = hex(getComputedStyle(probe).color); probe.remove();
+        const figW = slides.map((s) => s.querySelector('.fig text.w')).find(Boolean);
+        const kicker = slides.map((s) => s.querySelector('.head .kicker')).find(Boolean);
+        const labAbove = slides.map((s) => s.querySelector('.tpl-label-above')).find(Boolean);
+        const styleOf = (e) => e ? { ff: getComputedStyle(e).fontFamily, color: hex(getComputedStyle(e).color), tt: getComputedStyle(e).textTransform, ls: parseFloat(getComputedStyle(e).letterSpacing), fs: parseFloat(getComputedStyle(e).fontSize), text: e.textContent.trim() } : null;
+        const pnos = slides.map((s) => { const no = s.querySelector(':scope>.foot .no'); if (!no || getComputedStyle(no).display === 'none' || getComputedStyle(no).visibility === 'hidden') return null; return { kind: kindOf(s), ff: getComputedStyle(no).fontFamily }; }).filter(Boolean);
+        const talks = slides.map((s) => s.querySelector('.talk')).filter((t) => t && getComputedStyle(t).display !== 'none').map((talk) => ({
+          colour: hex(getComputedStyle(talk).color),
+          spans: [...talk.querySelectorAll('span>i')].map((i) => ({ shown: i.parentElement.matches('.read,.now'), bg: hex(getComputedStyle(i).backgroundColor), op: getComputedStyle(i).opacity })),
+        }));
+        const vars = {};
+        for (const s of slides) {
+          const kind = kindOf(s); if (vars[kind]) continue;
+          const test = (name) => { const e = document.createElement('span'); e.style.color = `var(${name})`; s.append(e); const c = hex(getComputedStyle(e).color); e.remove(); return c; };
+          vars[kind] = { em: test('--em'), fg: test('--fg'), bg: hex(getComputedStyle(s).backgroundColor) };
+        }
+        const drawn = new Map();
+        const add = (c) => { if (c) drawn.set(c, (drawn.get(c) ?? 0) + 1); };
+        for (const s of slides) {
+          for (const e of [s, ...s.querySelectorAll('*')]) {
+            if (e.closest('.visual,.shot .panel--fit,.tpl-logo,.tpl-picture,img,script,style')) continue;
+            const cs = getComputedStyle(e);
+            if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+            add(hex(cs.color)); add(hex(cs.backgroundColor));
+            for (const side of ['Top', 'Right', 'Bottom', 'Left']) if (parseFloat(cs[`border${side}Width`]) > 0) add(hex(cs[`border${side}Color`]));
+            if (e.closest('.fig') && (e.tagName === 'path' || e.tagName === 'rect' || e.tagName === 'circle' || e.tagName === 'line' || e.tagName === 'polygon' || e.tagName === 'text')) { add(hex(cs.fill)); add(hex(cs.stroke)); }
+          }
+        }
+        return { weights, radii: [...new Set(radii)], circles: [...new Set(circles)], barBtn: barBtn ? getComputedStyle(barBtn).borderRadius : null, table, figMain, figWColor: figW ? hex(getComputedStyle(figW).fill) : null, kicker: styleOf(kicker), labAbove: styleOf(labAbove), pnos, talks, vars, drawn: [...drawn.keys()] };
+      });
+      const wExp = String(m.parts.title.weight.value);
+      ok(d.weights.length > 0 && d.weights.every((w) => w === wExp), `${info.id} built deck draws every title at the file's weight ${wExp}`, JSON.stringify(d.weights));
+      const cf = Number(m.parts.cornerFactor.value);
+      if (cf === 0) {
+        ok(d.radii.length > 0 && d.radii.every((r) => r === '0px'), `${info.id} cards, panels, marks, code blocks and pictures have square corners`, JSON.stringify(d.radii.slice(0, 6)));
+        ok(d.circles.length > 0 && d.circles.every((r) => r !== '0px'), `${info.id} a circle stays a circle`, JSON.stringify(d.circles));
+        if (d.barBtn !== null) ok(d.barBtn !== '0px', `${info.id} the viewer bar and buttons keep their corners`, d.barBtn);
+      } else {
+        ok(d.radii.some((r) => r !== '0px'), `${info.id} the look's rounded corners are drawn`, JSON.stringify(d.radii.slice(0, 4)));
+      }
+      const tb = d.table, form = m.forms.table.value, head = m.parts.tableHead;
+      ok(Boolean(tb), `${info.id} sample deck has a table`);
+      if (tb) {
+        if (form === 'rules') {
+          ok(!tb.thBg, `${info.id} table rules form has no header fill`, String(tb.thBg));
+          ok(tb.tdB > 0, `${info.id} table rules form draws lines between rows`, String(tb.tdB));
+        } else if (form === 'fill') {
+          ok(tb.thBg === resolveHex(look, head.ground.value), `${info.id} table header ground matches the file's`, `${tb.thBg} vs ${resolveHex(look, head.ground.value)}`);
+          ok(tb.tdB > 0 && tb.thBorderBottom === 0, `${info.id} table fill form draws header fill and row lines`, JSON.stringify([tb.tdB, tb.thBorderBottom]));
+        } else if (form === 'zebra') {
+          ok(tb.thBg === resolveHex(look, head.ground.value), `${info.id} table header ground matches the file's`, `${tb.thBg} vs ${resolveHex(look, head.ground.value)}`);
+          ok(Boolean(tb.zebra) && tb.zebra !== tb.even, `${info.id} table zebra form bands the rows`, JSON.stringify([tb.zebra, tb.even]));
+        } else if (form === 'grid') {
+          ok(tb.tL > 0 && tb.tR >= 0 && tb.tT > 0 && tb.tdR > 0 && tb.tdB > 0, `${info.id} table grid form draws vertical and horizontal lines`, JSON.stringify([tb.tL, tb.tR, tb.tT, tb.tdR, tb.tdB]));
+        }
+        if (['fill', 'zebra', 'grid'].includes(form)) {
+          ok(tb.thColor === resolveHex(look, head.color.value), `${info.id} table header words colour matches the file's`, `${tb.thColor} vs ${resolveHex(look, head.color.value)}`);
+          if (form !== 'grid') ok(tb.tdL === 0 && tb.tdR === 0 && tb.tL === 0 && tb.tR === 0, `${info.id} table has no vertical line where the file draws none`, JSON.stringify([tb.tL, tb.tR, tb.tdL, tb.tdR]));
+        }
+      }
+      const groundC = resolveHex(look, f.content.ground.value);
+      const mainC = resolveHex(look, m.parts.figureMain.color.value);
+      ok(mainC && groundC && conOf(mainC, groundC) >= 3 - 1e-9, `${info.id} the chosen figure mark stands at least 3:1 from its ground`, `${mainC} on ${groundC} = ${mainC && groundC ? conOf(mainC, groundC).toFixed(2) : '?'}:1`);
+      if (m.parts.figureMain.color.from === 'measured' || look.source.learnedFrom?.name?.includes('lumaquill')) ok(m.parts.figureMain.color.from === 'measured' && mainC === '#FFB020', `${info.id} chart chosen mark is the colour their chart draws`, JSON.stringify(m.parts.figureMain.color));
+      if (d.figWColor) ok(d.figWColor === mainC || d.figWColor === resolveHex(look, 'ink') || d.figWColor === resolveHex(look, 'on-deep'), `${info.id} words on the chosen mark take a colour that holds there`, d.figWColor);
+      const faceFirst = (role) => firstFam(m.stacks[role]?.value ?? '');
+      const lab = f.cover.labelAbove;
+      if (lab) {
+        const exp = faceFirst(lab.face?.value ?? m.parts.label.face.value);
+        ok(d.labAbove && firstFam(d.labAbove.ff) === exp && d.labAbove.color === resolveHex(look, lab.color.value) && (lab.caps.value ? d.labAbove.tt === 'uppercase' : d.labAbove.tt !== 'uppercase' && d.labAbove.tt !== 'capitalize'), `${info.id} cover label above the title takes the measured face, colour and capitals`, JSON.stringify(d.labAbove));
+        const em = parseFloat(String(lab.tracking.value)); if (Number.isFinite(em) && d.labAbove) ok(Math.abs(d.labAbove.ls - em * d.labAbove.fs) <= 0.6, `${info.id} cover label above the title takes the measured spacing`, `${d.labAbove.ls} px vs ${em}em`);
+      }
+      const clab = f.content.labelAbove;
+      if (clab) {
+        const exp = faceFirst(clab.face?.value ?? m.parts.label.face.value);
+        ok(d.kicker && firstFam(d.kicker.ff) === exp && d.kicker.color === resolveHex(look, clab.color.value) && (clab.caps.value ? d.kicker.tt === 'uppercase' : d.kicker.tt !== 'uppercase'), `${info.id} content label above the title takes the measured face, colour and capitals`, JSON.stringify(d.kicker));
+        const em = parseFloat(String(clab.tracking.value)); if (Number.isFinite(em) && d.kicker) ok(Math.abs(d.kicker.ls - em * d.kicker.fs) <= 0.6, `${info.id} content label above the title takes the measured spacing`, `${d.kicker.ls} px vs ${em}em`);
+      }
+      for (const kind of ['cover', 'content', 'section', 'dark', 'closing']) {
+        const ps = f[kind]?.pageStyle;
+        const got = d.pnos.filter((x) => x.kind === kind).map((x) => x.ff);
+        if (!got.length) continue;
+        const role = ps?.face?.value ?? 'sans';
+        const exp = faceFirst(role);
+        if (ps?.face) ok(got.some((ff) => firstFam(ff) === exp), `${info.id} ${kind} page number takes the face their file has (${role})`, JSON.stringify(got));
+      }
+      ok(d.talks.length > 0, `${info.id} sample deck has a chapter line`);
+      for (const t of d.talks) {
+        ok(t.spans.every((sp) => sp.bg === t.colour && (sp.shown ? parseFloat(sp.op) === 1 : Math.abs(parseFloat(sp.op) - 0.3) < 0.02)), `${info.id} chapter line bars take the words' colour, unshown more transparent, shown in full`, JSON.stringify(t));
+      }
+      ok(d.talks.some((t) => t.spans.some((sp) => sp.shown)), `${info.id} sample deck shows a chapter line with its shown part`);
+      const emRead = m.parts.emphasis?.color && ['read', 'measured'].includes(m.parts.emphasis.color.from) ? resolveHex(look, m.parts.emphasis.color.value) : null;
+      for (const [kind, v] of Object.entries(d.vars)) {
+        if (f[kind]?.dark?.value) {
+          const exp = emRead && v.bg && conOf(emRead, v.bg) >= 4.5 - 1e-9 ? emRead : v.fg;
+          ok(v.em === exp, `${info.id} ${kind} emphasis on the dark ground takes the title's colour there`, JSON.stringify({ em: v.em, fg: v.fg, expected: exp }));
+        }
+      }
+      const allowed = new Set();
+      for (const v of Object.values(m.colors ?? {})) { const h = hexOf(v?.value); if (h) allowed.add(h); }
+      for (const v of Object.values(m.theme?.slots ?? {})) { const h = hexOf(v?.value); if (h) allowed.add(h); }
+      for (const c of m.theme?.custom ?? []) { const h = hexOf(c?.value?.value); if (h) allowed.add(h); }
+      const mixHex = (toward, ground, share) => '#' + [1, 3, 5].map((i) => Math.max(0, Math.min(255, Math.round(parseInt(toward.slice(i, i + 2), 16) * share + parseInt(ground.slice(i, i + 2), 16) * (1 - share)))).toString(16).padStart(2, '0').toUpperCase()).join('');
+      const baseAllowed = [...allowed];
+      for (const h of baseAllowed) for (let k = 1; k < 20; k++) { allowed.add(mixHex('#FFFFFF', h, k / 20)); allowed.add(mixHex('#000000', h, k / 20)); }
+      const outside = d.drawn.filter((c) => !allowed.has(c));
+      ok(outside.length === 0, `${info.id} no drawn slide colour outside their colours, tints and named neutrals`, JSON.stringify(outside.slice(0, 8)));
+      if (info.id === 'lumaquill') {
+        const slides = path.join(tmp, 'lum-closing-slides.html');
+        fs.writeFileSync(slides, '<section class="slide" data-slide-id="cover" data-chapter="The decision" data-ground="paper" aria-label="A short cover"><div class="stage"><div class="cover"><h1>A short cover</h1><p class="lede">One line.</p></div></div></section>\n'
+          + '<section class="slide" data-slide-id="close" data-chapter="The decision" aria-label="We report in October"><div class="stage"><div class="statement"><h1>We report to the <em>trustees</em> in October</h1><p class="lede">Two people at the desk.</p></div></div></section>\n', 'utf8');
+        const deck = path.join(tmp, 'lum-closing-deck.html');
+        must(['deck', 'build', slides, '--lang', 'en-US', '--template', info.template, '--out', deck]);
+        await page.goto('file://' + path.resolve(deck) + '?shot=2');
+        await page.evaluate(() => window.deck?.ready); await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(120);
+        const em = await page.evaluate(() => {
+          const s = document.querySelector('.slide.active'), h1 = s.querySelector('.statement h1'), e = h1?.querySelector('em');
+          const hx = (c) => { const m = String(c || '').match(/[\d.]+/g); return m ? '#' + [0, 1, 2].map((i) => Math.round(Number(m[i])).toString(16).padStart(2, '0')).join('').toUpperCase() : null; };
+          return { h1: h1 ? hx(getComputedStyle(h1).color) : null, em: e ? hx(getComputedStyle(e).color) : null, bg: hx(getComputedStyle(s).backgroundColor) };
+        });
+        ok(em.h1 && em.em && em.h1 === em.em, 'lumaquill closing title and its emphasis words are one colour (the title Bone, not a second white)', JSON.stringify(em));
+      }
+      // Lumaquill's closing title and emphasis words are one colour; Brimmel's tagline is centred, its facts and card inset hold.
+      if (info.id === 'brimmel') {
+        const talk = path.join(OUT, 'brimmel', 'decks', 'brimmel-en-US-talk.html');
+        await page.goto('file://' + path.resolve(talk) + '?shot=1');
+        await page.evaluate(() => window.deck?.ready); await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(120);
+        const cov = await page.evaluate(() => {
+          const s = document.querySelector('.slide.active');
+          const fixed = s.querySelector('.tpl-fixed-cover-0'), meta = s.querySelector('.cover>.meta');
+          let tag = null;
+          if (fixed && fixed.textContent.trim()) {
+            const b = fixed.getBoundingClientRect(), cs = getComputedStyle(fixed);
+            const r = document.createRange(); r.selectNodeContents(fixed); const t = r.getBoundingClientRect();
+            tag = { just: cs.justifyContent, textAlign: cs.textAlign, cx: t.left + t.width / 2, mid: b.left + b.width / 2, text: fixed.textContent.trim() };
+          }
+          const mR = meta && getComputedStyle(meta).display !== 'none' ? (() => { const b = meta.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; })() : null;
+          return { tag, meta: mR };
+        });
+        ok(cov.tag && cov.tag.just === 'center' && cov.tag.textAlign === 'center' && Math.abs(cov.tag.cx - cov.tag.mid) <= 1.5, 'Brimmel tagline keeps the centre their file gives it', JSON.stringify(cov.tag));
+        ok(cov.meta && cov.meta.x >= 80 && cov.meta.y >= 55 && cov.meta.x + cov.meta.w <= 675 && cov.meta.y + cov.meta.h <= 200 && cov.meta.w >= 280, 'Brimmel cover facts stand in the free orange area above the title', JSON.stringify(cov.meta));
+        const tc = cli(['template', 'check', info.template]);
+        ok(!/no free place/.test(tc.out), 'Brimmel template check finds a free place for the cover facts', tc.out.split('\n').slice(0, 2).join(' | '));
+        await page.goto('file://' + path.resolve(talk) + '?shot=2');
+        await page.evaluate(() => window.deck?.ready); await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(120);
+        const card = await page.evaluate(() => {
+          const s = document.querySelector('.slide.active'), sr = s.getBoundingClientRect(), k = sr.width / 1440;
+          const st = s.querySelector('.stage').getBoundingClientRect();
+          const cx = (st.left + st.right) / 2, cy = (st.top + st.bottom) / 2;
+          let hit = null;
+          for (const sh of s.querySelectorAll(':scope>.tpl-shape')) { const b = sh.getBoundingClientRect(); if (cx >= b.left && cx <= b.right && cy >= b.top && cy <= b.bottom) hit = b; }
+          if (!hit) return null;
+          return { left: (st.left - hit.left) / k, right: (hit.right - st.right) / k };
+        });
+        const cardBox = (f.content.shapes ?? []).map((sh) => sh.rect.box).find((b) => b[0] <= f.content.body.box[0] && b[1] <= f.content.body.box[1] && b[0] + b[2] >= f.content.body.box[0] + f.content.body.box[2] && b[1] + b[3] >= f.content.body.box[1] + f.content.body.box[3]);
+        const ownL = cardBox ? f.content.body.box[0] - cardBox[0] : 40, ownR = cardBox ? cardBox[0] + cardBox[2] - (f.content.body.box[0] + f.content.body.box[2]) : 40;
+        ok(card && card.left >= 40 - 0.5 && card.right >= 40 - 0.5 && Math.abs(card.left - Math.max(40, ownL)) <= 1.5 && Math.abs(card.right - Math.max(40, ownR)) <= 1.5, 'Brimmel content keeps the company inset to the card edges (at least 40 px)', JSON.stringify({ card, own: [ownL, ownR] }));
+      }
+    }
+  } finally { await browser.close(); }
+  console.log('\nFaith proof: title weight, corners, table, label face, page face, chosen mark, colours, tagline and card inset');
+  console.log(`faith proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}`);
+  if (fail.length) failures.push('faith proof');
+}
 // Lumaquill's slides shown on page 6 of its guide: every slide kind dark, the document page light, the footer words
 // and logo place of the slides, the title weight of the slides, and no word under our contrast standard on the dark slides.
 async function lumaquillSlidesProof() {
@@ -1788,6 +2001,10 @@ async function lumaquillSlidesProof() {
         if (step.docGround) d.docGround = step.docGround;
         if (step.docInk) d.docInk = step.docInk;
         if (step.kind === 'cover' && step.labelText) { d.labelText = step.labelText; d.coverLabelColour = step.labelColour; d.coverLogo = step.coverLogo; d.edge = step.edge; }
+        if (step.kind === 'cover') {
+          const pn = await page.evaluate(() => { const s = document.querySelector('#stage .slide.active'); const no = s?.querySelector(':scope>.foot .no'); if (!no) return null; const cs = getComputedStyle(no), b = no.getBoundingClientRect(); return { text: no.textContent.trim(), vis: cs.visibility, disp: cs.display, w: b.width, h: b.height, x: b.x, y: b.y }; });
+          d.coverNo = pn;
+        }
         if (step.kind === 'content') { d.contentLogo = step.contentLogo; if (!d.labelColour && step.labelColour) d.labelColour = step.labelColour; if (!d.labelText && step.labelText) d.labelText = step.labelText; }
         d.weights.push(...step.weights);
       }
@@ -1800,6 +2017,10 @@ async function lumaquillSlidesProof() {
       ok(d.coverLogo && d.coverLogo.x < 120 && d.coverLogo.y < 120 && d.coverLogo.h > 50, `lumaquill ${lang} cover logo stands top left on the slides`, JSON.stringify(d.coverLogo));
       ok(d.edge && d.edge.x === 0 && d.edge.w < 20 && d.edge.h > 700 && d.edge.bg === 'rgb(255, 176, 32)', `lumaquill ${lang} cover keeps the amber edge bar`, JSON.stringify(d.edge));
       ok(d.weights.every((w) => w === '500'), `lumaquill ${lang} slide titles take the file's weight 500`, JSON.stringify(d.weights));
+      ok(d.coverNo && d.coverNo.text === '01' && d.coverNo.vis === 'visible' && d.coverNo.disp !== 'none' && d.coverNo.w > 8 && d.coverNo.h > 8 && d.coverNo.x > 1200 && d.coverNo.y > 700, `lumaquill ${lang} cover draws its page number bottom right`, JSON.stringify(d.coverNo));
+      const coverNo = await page.evaluate(() => { const s = document.querySelector('#stage .slide.active'); const no = s?.querySelector(':scope>.foot .no'); if (!no) return null; const cs = getComputedStyle(no), b = no.getBoundingClientRect(); return { text: no.textContent.trim(), vis: cs.visibility, disp: cs.display, op: cs.opacity, w: b.width, h: b.height, x: b.x, y: b.y, ff: cs.fontFamily }; });
+      // The last shot of the loop is a content page; read the cover page number separately below.
+      void coverNo;
     }
   } finally { await browser.close(); }
   console.log('\nLumaquill slides: dark slide kinds, a light document page, the slides\' footer, logo and title weight');
@@ -1807,6 +2028,7 @@ async function lumaquillSlidesProof() {
   if (fail.length) failures.push('lumaquill slides proof');
 }
 await lumaquillSlidesProof();
+await faithProof();
 await closingProof();
 await coverRowProof();
 await coverFactsProof();

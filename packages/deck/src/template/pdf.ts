@@ -57,8 +57,20 @@ function median(values: number[]): number {
 const COLOUR_AREA_SHARE = 0.001;
 function shareText(share: number): string { return `${Number((share * 100).toPrecision(2))}%`; }
 
-export interface PdfFillRect { hex: string; alpha: number; area: number; box: [number, number, number, number] }
+export interface PdfFillRect { hex: string; alpha: number; area: number; box: [number, number, number, number]; curved?: boolean }
 export interface PdfImageRect { page: number; box: [number, number, number, number] }
+function pathHasCurve(data: ArrayLike<number>): boolean {
+  let i = 0;
+  while (i < data.length) {
+    const op = data[i++]!;
+    if (op === 0 || op === 1) i += 2;
+    else if (op === 2) return true;
+    else if (op === 3) return true;
+    else break;
+  }
+  return false;
+}
+
 
 export async function learnPdf(file: string, bytes: Buffer, slidePages?: number[] | null): Promise<ReadResult> {
   const mod = await pdfjs();
@@ -137,7 +149,7 @@ export async function learnPdf(file: string, bytes: Buffer, slidePages?: number[
             allFills.push({ hex: key, alpha: state.alpha, area: ar, pages: [n], transform: [...state.ctm] as Mat });
             const b = pathBounds(a[1][0] as ArrayLike<number>, state.ctm);
             if (b) {
-              const rect: PdfFillRect = { hex: key, alpha: state.alpha, area: ar, box: [b.minx, b.miny, b.maxx, b.maxy] };
+              const rect: PdfFillRect = { hex: key, alpha: state.alpha, area: ar, box: [b.minx, b.miny, b.maxx, b.maxy], curved: pathHasCurve(a[1][0] as ArrayLike<number>) };
               const list = pageFillRects.get(n) ?? []; list.push(rect); pageFillRects.set(n, list);
               if (n === 1 && state.alpha >= 0.9) shapeCandidates.push({ hex: key, alpha: state.alpha, box: [b.minx, b.miny, b.maxx, b.maxy], area: ar });
             }
@@ -365,7 +377,8 @@ export async function learnPdf(file: string, bytes: Buffer, slidePages?: number[
   const tierLetters = tier.map((r) => r.words!.replace(/[^\p{L}]/gu, '')).join('');
   const titleCaps = tierLetters.length > 0 && tierLetters === tierLetters.toUpperCase() && tierLetters !== tierLetters.toLowerCase();
   const tierFace = tier.find((r) => r.face)?.face ?? null;
-  const titleWeight = tierFace && isWeightValue(tierFace.weight) ? Number(tierFace.weight) : 700;
+  const titleHasWeight = Boolean(tierFace && isWeightValue(tierFace.weight));
+  const titleWeight = titleHasWeight ? Number(tierFace!.weight) : 400;
   const titleColourHex = tier.find((r) => r.colour)?.colour ?? null;
 
   // Fills: aggregate by colour, palette roles, and the cover and content grounds.
@@ -445,6 +458,18 @@ export async function learnPdf(file: string, bytes: Buffer, slidePages?: number[
     const midHex = material.colors.mid?.value ?? material.colors.ink?.value ?? '#000000';
     const accentHex = material.colors.accent?.value ?? midHex;
     const inkHex = material.colors.ink?.value ?? '#000000';
+    // The colour of the words actually drawn on the content ground: on a dark slide ground that is their light text colour.
+    const wordsOnGroundHex = (() => {
+      if (!slideGround || !slidePages?.length) return inkHex;
+      const counts = new Map<string, number>();
+      const panels = slidePages.flatMap((n) => panelsByPage.get(n) ?? []);
+      for (const r of runs) {
+        if (r.mark || !r.words || !r.colour || r.colour.toUpperCase() === slideGround.toUpperCase()) continue;
+        if (!panels.some((p) => p.page === r.page && r.x >= p.box[0] - 1 && r.x <= p.box[2] + 1 && r.y >= p.box[1] - 1 && r.y <= p.box[3] + 1)) continue;
+        counts.set(r.colour, (counts.get(r.colour) ?? 0) + r.words.trim().length);
+      }
+      return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? inkHex;
+    })();
     for (const role of roleOrder) {
       if (role === 'pale' || role === 'mist' || role === 'whisper') {
         const rec = queue.shift();
@@ -464,13 +489,14 @@ export async function learnPdf(file: string, bytes: Buffer, slidePages?: number[
     // Every measured colour of theirs keeps a role; a colour that declined a soft name goes on to another role no figure draws.
     for (const rec of deferred) {
       if (used.has(rec.hex)) continue;
-      const free = ['part-1', 'part-2', 'part-3', 'part-4', 'part-line', 'hair', 'shell', 'focus', 'press'].find((r) => !roleByHex.has(rec.hex) && !used.has(rec.hex) && (!material.colors[r] || !Object.values(roleByHex).includes(r)));
+      const taken = new Set(roleByHex.values());
+      const free = ['part-1', 'part-2', 'part-3', 'part-4', 'part-line', 'hair', 'shell', 'focus', 'press'].find((r) => !taken.has(r));
       if (free) pick(free, rec);
     }
     for (const t of tints) {
       const slot = roleByHex.get(t.src.hex);
       const out = softRole({
-        name: t.role as 'pale' | 'mist' | 'whisper', theirHex: t.src.hex, groundHex: contentGroundHex, midHex, accentHex, inkHex,
+        name: t.role as 'pale' | 'mist' | 'whisper', theirHex: t.src.hex, groundHex: contentGroundHex, midHex, accentHex, inkHex, wordHex: wordsOnGroundHex,
         theirLabel: `${t.src.hex} (area ${Math.round(t.src.area * 100) / 100} pt2, pages ${t.src.pages.join(', ')})`,
         stays: slot ? `is kept as the measured colour ${slot}` : 'keeps its measured colour', why: t.why,
       });
@@ -506,10 +532,13 @@ export async function learnPdf(file: string, bytes: Buffer, slidePages?: number[
     if (!pick) return undefined;
     const track = Math.max(0, pick.tracking);
     const em = Number(track.toFixed(3));
+    const lf = pick.g.runs.find((r) => r.face)?.face ?? null;
+    const lfRole = lf ? (lf.fontClass === 'mono' ? 'mono' : (tierFace && lf.family === tierFace.family ? 'display' : 'sans')) : 'sans';
     return {
       color: { value: refOf(pick.colour!), from: 'measured' as const, measure: { hex: pick.colour! } },
       caps: { value: pick.caps, from: 'measured' as const, measure: { letters: pick.letters, line_y_pt: round2(pick.g.y) } },
       tracking: { value: `${em}em`, from: 'measured' as const, measure: { em, size_pt: round2(pick.g.size), runs: pick.g.runs.length } },
+      face: { value: lfRole, from: 'measured' as const, measure: { face: lf?.family ?? '' } },
     };
   })();
 
@@ -686,6 +715,18 @@ export async function learnPdf(file: string, bytes: Buffer, slidePages?: number[
     return bodyColour ?? labelHex;
   };
 
+  // Corners: solid rectangles seen in the file, and whether any of them is a rounded rectangle.
+  let pdfRects = 0, pdfRounded = 0;
+  for (const list of pageFillRects.values()) for (const f of list) {
+    if (f.alpha < 0.9) continue;
+    const w = f.box[2] - f.box[0], h = f.box[3] - f.box[1];
+    if (!(w >= 2 && h >= 2)) continue;
+    const bbox = w * h, ratio = f.area / bbox;
+    if (f.curved) {
+      if (w >= 8 && h >= 8 && ratio >= 0.85 && ratio <= 0.995 && w / h >= 0.1 && w / h <= 10) pdfRounded++;
+    } else if (ratio >= 0.95) pdfRects++;
+  }
+  const pdfPictures = pageImages.filter((im) => (im.box[2] - im.box[0]) * (im.box[3] - im.box[1]) >= 400).length;
   // Parts, forms and text pairs.
   const chosenS = (): Value<string> => ({ value: '', from: 'chosen' });
   const chosenN = (): Value<number> => ({ value: 0, from: 'chosen' });
@@ -695,7 +736,7 @@ export async function learnPdf(file: string, bytes: Buffer, slidePages?: number[
     title: {
       color: { value: titleHex ? refOf(titleHex) : 'ink', from: 'measured', measure: { size_pt: maxSize, lines: tier.length } },
       face: { value: 'display', from: 'measured', measure: { face: tierFace?.family ?? '(none)', size_pt: maxSize } },
-      weight: { value: titleWeight, from: 'measured', measure: { face: tierFace?.family ?? '(none)', weight: titleWeight, size_pt: maxSize } },
+      weight: { value: titleWeight, from: titleHasWeight ? 'measured' : 'ours', measure: { face: tierFace?.family ?? '(none)', weight: titleWeight, size_pt: maxSize } },
       align: { value: titleAlign, from: 'measured', measure: { largest_size_pt: maxSize, lines: tier.length, left_starts: leftStarts, left_edge_pt: Math.round(tierLeft * 100) / 100 } },
       caps: { value: titleCaps, from: 'measured', measure: { largest_size_pt: maxSize, letters: tierLetters.length } },
       tracking: { value: '0', from: 'ours' },
@@ -703,11 +744,17 @@ export async function learnPdf(file: string, bytes: Buffer, slidePages?: number[
     label: {
       color: { value: labelHexUsed ? refOf(labelHexUsed) : 'quiet', from: labelHexUsed ? 'measured' : 'ours' },
       face: { value: labelStackName, from: labelFamily ? 'measured' : 'ours', ...(labelFamily ? { measure: { face: labelFamily, class: classOfFamily(labelFamily) } } : {}) },
-      weight: { value: footerRun?.face && isWeightValue(footerRun.face.weight) ? Number(footerRun.face.weight) : 400, from: 'measured' },
+      weight: { value: footerRun?.face && isWeightValue(footerRun.face.weight) ? Number(footerRun.face.weight) : 400, from: footerRun?.face && isWeightValue(footerRun.face.weight) ? 'measured' : 'ours' },
     },
     keyCard: { ground: chosenS(), ink: chosenS(), rule: chosenS(), em: chosenS() },
     tableHead: { color: chosenS(), ground: chosenS(), rule: chosenS() },
-    figureMain: { color: chosenS() }, cornerFactor: chosenN(), figureFace: chosenS(),
+    figureMain: { color: chosenS() },
+    cornerFactor: pdfRounded > 0
+      ? { value: 1, from: 'measured', measure: { rounded_rectangles_seen: pdfRounded, rectangles_seen: pdfRects, pictures_seen: pdfPictures } }
+      : (pdfRects + pdfPictures > 0
+        ? { value: 0, from: 'measured', measure: { rounded_rectangles_seen: 0, rectangles_seen: pdfRects, pictures_seen: pdfPictures } }
+        : chosenN()),
+    figureFace: chosenS(),
     emphasis: { color: chosenS() }, mark: { color: chosenS() },
   };
   material.forms = {

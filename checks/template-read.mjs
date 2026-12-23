@@ -168,9 +168,11 @@ for (const dir of dirs) {
     const groundName = look.frame?.kinds?.content?.ground?.value;
     const groundHex = typeof groundName === 'string' && groundName.startsWith('#') ? groundName : look.material?.colors?.[groundName]?.value;
     for (const name of ['pale', 'mist', 'whisper']) {
-      const v = look.material?.colors?.[name]?.value;
+      const ent = look.material?.colors?.[name];
+      const v = ent?.value;
       const c = typeof v === 'string' && typeof groundHex === 'string' ? contrastRatio(v, groundHex) : null;
       check(c !== null && c <= 2 + 1e-9, `soft ${name} is 2:1 or less against the content ground`, `${c === null ? 'missing' : c.toFixed(2) + ':1'} (${v} on ${groundHex})`);
+      if (ent?.from === 'ours') check(c !== null && c >= 1.25 - 1e-9, `soft ${name} tint stays visible (1.25:1 or more) on the content ground`, `${c === null ? 'missing' : c.toFixed(2) + ':1'} (${v} on ${groundHex})`);
     }
     for (const k of KINDS) {
       const a = look.frame?.kinds?.[k]?.title?.align;
@@ -227,6 +229,26 @@ for (const dir of dirs) {
     // Words of a page's body never become frame: only a tagline beside their logo stays as a text shape.
     if (id === 'hadrevin') check(!(look.frame.kinds.closing?.fixed ?? []).some((f) => /Questions/i.test(f.text.value)), 'Hadrevin closing body words are not carried into the look', JSON.stringify(look.frame.kinds.closing?.fixed));
     if (id === 'brimmel') check((look.frame.kinds.cover?.fixed ?? []).some((f) => /Oat drinks for the whole table/.test(f.text.value)), 'Brimmel tagline beside the logo stays as frame', JSON.stringify(look.frame.kinds.cover?.fixed));
+    const twM = /title weight (\d+); corner factor (\d); table form (\w+)(?: \(header ground ([^,]+), words ([^,]+), rule ([^)]+)\))?/.exec(factsText);
+    if (twM) {
+      const tw = look.material.parts?.title?.weight;
+      check(tw && Number(tw.value) === Number(twM[1]) && ['read', 'measured'].includes(tw.from), 'title weight matches facts', JSON.stringify(tw));
+      const cf = look.material.parts?.cornerFactor;
+      check(cf && Number(cf.value) === Number(twM[2]) && ['read', 'measured'].includes(cf.from), 'corner factor matches facts', JSON.stringify(cf));
+      const ft = look.material.forms?.table;
+      check(ft && (twM[3] === 'chosen' ? ft.from === 'chosen' : (ft.value === twM[3] && ft.from === 'read')), 'table form matches facts', JSON.stringify(ft));
+      const th = look.material.parts?.tableHead;
+      if (twM[4]) {
+        const norm = (v) => String(v).trim() === 'transparent' ? 'transparent' : colHex(String(v).trim());
+        const groundVal = th?.ground?.value === 'transparent' ? 'transparent' : colHex(th?.ground?.value);
+        check(th && norm(groundVal) === norm(twM[4]) && colHex(th.color?.value) === norm(twM[5]) && colHex(th.rule?.value) === norm(twM[6]) && ['read', 'measured'].includes(th.ground?.from) && ['read', 'measured'].includes(th.color?.from) && ['read', 'measured'].includes(th.rule?.from), 'table header ground, words and rule match facts', JSON.stringify(th));
+      } else check(ft?.from === 'chosen', 'no table in the file: table form is chosen', JSON.stringify(ft));
+      const gm = /slide grounds cover #([0-9A-Fa-f]{6}), content #([0-9A-Fa-f]{6}), section #([0-9A-Fa-f]{6}), dark #([0-9A-Fa-f]{6})/.exec(factsText);
+      if (gm) {
+        const gs = ['cover', 'content', 'section', 'dark'].map((k, i) => [k, colHex(look.frame.kinds[k].ground.value), '#' + gm[i + 1].toUpperCase()]);
+        check(gs.every(([, got, exp]) => got === exp), 'slide grounds per kind match facts', JSON.stringify(gs));
+      }
+    }
     const slidesM = /slides measured from page (\d+): (\d+) panels \(([^)]*)\); slides ground cover #([0-9A-Fa-f]{6}), content #([0-9A-Fa-f]{6}), section #([0-9A-Fa-f]{6}), dark #([0-9A-Fa-f]{6}); document page ground #([0-9A-Fa-f]{6}), ink #([0-9A-Fa-f]{6}); footer words "([^"]+)"/.exec(factsText);
     if (slidesM) {
       const sm = look.frame?.slides;
@@ -481,6 +503,12 @@ if (fs.existsSync(logoPdf) && fs.existsSync(path.join(logoDir, 'facts.md'))) {
       check(/Logo: given \(pictures\//.test(out), 'read says the logo is given');
       const pass = agentPass(a);
       check(pass.ok, 'given logo look passes template check after the stand-in agent pass', pass.out.trim().split('\n').slice(0, 2).join(' | '));
+      // Without --slides the document rule still places a given logo at the right end of the title line on content.
+      const plain = path.join(tmp, 'plain');
+      const rp2 = spawnSync(process.execPath, [CLI, 'template', 'read', logoPdf, '--logo', logoFile, '--out', plain], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      const lp = rp2.status === 0 ? JSON.parse(fs.readFileSync(path.join(plain, 'look.json'), 'utf8')) : null;
+      const lc = lp?.frame?.kinds?.content, cv = lp?.frame?.kinds?.cover;
+      check(rp2.status === 0 && lc?.logos?.[0]?.box && lc.logos[0].box[0] + lc.logos[0].box[2] === lc.body.box[0] + lc.body.box[2] && lc.logos[0].box[1] === lc.title.box[1] && cv?.logos?.[0]?.box?.[0] === lc?.body?.box?.[0], 'PDF read without --slides keeps the given logo at the right end of the title line on content and the frame left edge on the cover', JSON.stringify({ content: lc?.logos?.[0]?.box, cover: cv?.logos?.[0]?.box }));
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
@@ -733,6 +761,47 @@ function simplePdf(content, extraObjs = [], extraRes = '') {
       check(ri.status === 0 && /page 1: a slide-shaped panel is a picture and cannot be measured; give the slide file/.test(ri.stdout || ''), 'a slide pasted as one picture is named, not guessed', (ri.stdout || ri.stderr || '').trim().split('\n').slice(-3).join(' | '));
       const rpi = run([pic, '--slides', '1', '--out', path.join(tmp, 'pic2')]);
       check(rpi.status !== 0 && /picture and cannot be measured/.test(`${rpi.stdout || ''}${rpi.stderr || ''}`), '--slides on a picture panel is refused and asks for the slide file', (rpi.stderr || rpi.stdout || '').trim().slice(0, 160));
+      const rbad = run([lumPdf, '--slides', 'six', '--out', path.join(tmp, 'bad')]);
+      check(rbad.status !== 0 && /--slides six/.test(`${rbad.stdout || ''}${rbad.stderr || ''}`), '--slides with a bad value is refused', (rbad.stderr || rbad.stdout || '').trim().slice(0, 160));
+      const rfar = run([lumPdf, '--slides', '99', '--out', path.join(tmp, 'far')]);
+      check(rfar.status !== 0 && /page 99/.test(`${rfar.stdout || ''}${rfar.stderr || ''}`) && /does not have/.test(`${rfar.stdout || ''}${rfar.stderr || ''}`), '--slides with a page the PDF does not have is refused and names the page', (rfar.stderr || rfar.stdout || '').trim().slice(0, 160));
+      // A malformed frame.slides is refused by name, never a crash.
+      const good = path.join(tmp, 'good');
+      const rgood = run([lumPdf, '--slides', '6', '--out', good]);
+      if (rgood.status === 0 && fs.existsSync(path.join(good, 'look.json'))) {
+        applyAgentPass(good, { companyDir: lumDir, actualFonts: true });
+        const mutate = (label, fn, expect) => {
+          const d = path.join(tmp, `mut-${label}`);
+          fs.cpSync(good, d, { recursive: true });
+          const lf = path.join(d, 'look.json');
+          const look = JSON.parse(fs.readFileSync(lf, 'utf8'));
+          fn(look.frame.slides);
+          fs.writeFileSync(lf, JSON.stringify(look, null, 2) + '\n');
+          const rc = spawnSync(process.execPath, [CLI, 'template', 'check', d], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+          const out = `${rc.stdout || ''}${rc.stderr || ''}`;
+          check(rc.status !== 0 && !/TypeError/.test(out) && out.includes(expect), `template check refuses malformed frame.slides ${label} by name`, out.trim().split('\n').slice(0, 3).join(' | '));
+        };
+        mutate('question-null', (sl) => { sl.answer = ''; sl.questions = [null]; }, 'slides.questions');
+        mutate('questions-object', (sl) => { sl.answer = ''; sl.questions = { length: 1 }; }, 'slides.questions');
+        mutate('panel-no-page-pt', (sl) => { delete sl.panels[0].page_pt; }, 'slides.panels');
+        mutate('panel-bad-page-pt', (sl) => { sl.panels[0].page_pt = [238.5, -1]; }, 'slides.panels');
+      }
+      // Sixteen colours in one PDF: no role answers for two colours, and a colour with no free role keeps its hex.
+      {
+        const cols = ['#E11D48','#F97316','#EAB308','#84CC16','#22C55E','#10B981','#14B8A6','#06B6D4','#0EA5E9','#3B82F6','#6366F1','#8B5CF6','#A855F7','#D946EF','#EC4899','#F43F5E'];
+        const rgb = (h) => [1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255).toFixed(4)).join(' ');
+        const rects = cols.map((h, i) => `${rgb(h)} rg ${40 + (i % 4) * 90} ${300 - Math.floor(i / 4) * 60} 70 50 re f`).join('\n');
+        const many = path.join(tmp, 'many.pdf');
+        fs.writeFileSync(many, simplePdf(`${rects}\nBT /F1 24 Tf 0 0 0 rg 40 540 Td (Colour sample) Tj ET`));
+        const rm = run([many, '--out', path.join(tmp, 'many')]);
+        const lm = rm.status === 0 ? lookOf(path.join(tmp, 'many')) : null;
+        const outM = rm.stdout || '';
+        const roleHits = [...outM.matchAll(/^\s+(#[0-9A-F]{6}): area[^\n]*\(([a-z0-9-]+)\)/gm)].map((m) => m[2]);
+        const measuredVals = Object.entries(lm?.material?.colors ?? {}).filter(([, v]) => v.from === 'measured').map(([, v]) => v.value.toUpperCase());
+        check(rm.status === 0 && new Set(roleHits).size === roleHits.length, 'sixteen-colour PDF: no role answers for two colours', JSON.stringify(roleHits));
+        check(new Set(measuredVals).size === measuredVals.length, 'sixteen-colour PDF: measured colour roles hold one colour each', JSON.stringify(measuredVals));
+        check(roleHits.length < cols.length && cols.some((h) => !measuredVals.includes(h)), 'sixteen-colour PDF: a colour with no free role keeps its hex', JSON.stringify({ roles: roleHits.length, measured: measuredVals.length }));
+      }
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }

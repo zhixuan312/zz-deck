@@ -102,7 +102,7 @@ function mergeHolder(base: PptxHolder | undefined, over: PptxHolder | undefined)
   };
   return {
     type: over.type || base.type, name: over.name || base.name, idx: over.idx ?? base.idx, box: over.box ?? base.box, anchor: over.anchor !== 'top' ? over.anchor : base.anchor,
-    align: over.align || base.align, sizePx: nonEmpty('sizePx'), bold: Boolean(over.bold || base.bold),
+    align: over.align || base.align, sizePx: nonEmpty('sizePx'), bold: Boolean(over.bold || base.bold), face: over.face ?? base.face,
     caps: Boolean(over.caps || base.caps), colour: nonEmpty('colour'), fill: nonEmpty('fill'), geom: nonEmpty('geom'),
     text: over.text || base.text,
   };
@@ -178,9 +178,13 @@ function mediaPictureName(ctx: Ctx, part: string): string {
   return name;
 }
 
-function addShape(ctx: Ctx, shape: PptxShape, kind: string, shapes: FrameShape[], boxes: Box[], pictures: { file: Value<string>; box: BoxValue; fit?: Value<'cover' | 'contain'> }[], fixed: { box: BoxValue; text: Value<string>; color?: Value<string> }[]): void {
+function addShape(ctx: Ctx, shape: PptxShape, kind: string, shapes: FrameShape[], boxes: Box[], pictures: { file: Value<string>; box: BoxValue; fit?: Value<'cover' | 'contain'> }[], fixed: { box: BoxValue; text: Value<string>; color?: Value<string>; align?: Value<'left' | 'center' | 'right'> }[]): void {
   if (shape.kind === 'text') {
-    if (shape.text && shape.text.trim()) fixed.push({ box: { box: validBox(shape.box), from: 'read' }, text: { value: shape.text.trim(), from: 'read' }, ...(shape.colour ? { color: { value: ctx.refOf(shape.colour), from: 'read' as const } } : {}) });
+    if (shape.text && shape.text.trim()) {
+      const raw = (shape.align ?? '').toLowerCase();
+      const align: 'left' | 'center' | 'right' = /^(ctr|center)$/.test(raw) ? 'center' : /^(r|right)$/.test(raw) ? 'right' : 'left';
+      fixed.push({ box: { box: validBox(shape.box), from: 'read' }, text: { value: shape.text.trim(), from: 'read' }, ...(shape.colour ? { color: { value: ctx.refOf(shape.colour), from: 'read' as const } } : {}), align: { value: align, from: 'read', measure: { align: shape.align ?? 'left' } } });
+    }
     return;
   }
   if (shape.kind === 'picture') {
@@ -195,7 +199,7 @@ function addShape(ctx: Ctx, shape: PptxShape, kind: string, shapes: FrameShape[]
     }
     const clipped = clipBox(shape.box) ?? shape.box;
     const name = mediaPictureName(ctx, part);
-    const fit: Value<'cover' | 'contain'> = { value: shape.box[2] >= CANVAS_W * 0.3 || shape.box[3] >= CANVAS_H * 0.6 ? 'cover' : 'contain', from: 'read' };
+    const fit: Value<'cover' | 'contain'> = { value: shape.box[2] >= CANVAS_W * 0.3 || shape.box[3] >= CANVAS_H * 0.6 ? 'cover' : 'contain', from: 'ours' };
     pictures.push({ file: { value: name, from: 'read' }, box: { box: validBox(clipped), from: 'read' }, fit });
     return;
   }
@@ -307,7 +311,7 @@ function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withM
   const labelBox: Box = validBox(footer?.box ?? fallback?.kind.label.box ?? [bodyBox[0], Math.min(CANVAS_H, bodyBox[1] + bodyBox[3]), bodyBox[2], 24]);
   const pageBox: Box = validBox(number?.box ?? fallback?.kind.page.box ?? [CANVAS_W - 140, CANVAS_H - 34, 60, 24]);
   const sheets = sheetsOf(ctx, layout);
-  const shapes: FrameShape[] = [], boxes: Box[] = [], pictures: { file: Value<string>; box: BoxValue; fit?: Value<'cover' | 'contain'> }[] = [], fixed: { box: BoxValue; text: Value<string>; color?: Value<string> }[] = [];
+  const shapes: FrameShape[] = [], boxes: Box[] = [], pictures: { file: Value<string>; box: BoxValue; fit?: Value<'cover' | 'contain'> }[] = [], fixed: { box: BoxValue; text: Value<string>; color?: Value<string>; align?: Value<'left' | 'center' | 'right'> }[] = [];
   for (const sheet of sheets) {
     for (const shape of sheet.shapes) {
       if (shape.kind === 'picture' && shape.part && logoBySize(shape.part, shape.box)) {
@@ -433,7 +437,8 @@ function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withM
     ...(number ? { pageStyle: {
       color: { value: ctx.refOf(number.colour ?? (dark ? ctx.deck.theme.slots['lt1'] ?? '#FFFFFF' : ctx.deck.theme.slots['dk1'] ?? '#000000')), from: 'read' as const },
       align: { value: (/^(ctr|center)$/i.test(number.align) ? 'center' : /^(r|right)$/i.test(number.align) ? 'right' : 'left') as 'left' | 'center' | 'right', from: 'read' as const },
-      weight: { value: number.bold ? 700 : 500, from: 'read' as const },
+      weight: { value: number.bold ? 700 : 400, from: 'read' as const },
+      face: { value: number.face && ctx.deck.theme.major && number.face.toLowerCase() === ctx.deck.theme.major.toLowerCase() ? 'display' : (number.face && ctx.deck.theme.minor && number.face.toLowerCase() === ctx.deck.theme.minor.toLowerCase() ? 'sans' : 'display'), from: 'read' as const, measure: { face: number.face ?? '(theme major)' } },
     } } : {}),
     source: { box: sourceBox, from: 'read' },
     shapes, pictures,
@@ -448,15 +453,14 @@ function bodyOf(ctx: Ctx, layout: PptxSheet | null, withMaster: boolean): PptxHo
   return hold(ctx, layout, ['body'], withMaster);
 }
 
-function buildTableForm(deck: Pptx): { form: 'rules' | 'fill' | 'grid' | 'zebra'; head: { fill?: string; ink?: string } } {
+function buildTableForm(deck: Pptx): { found: boolean; form: 'rules' | 'fill' | 'grid' | 'zebra'; head: { fill?: string; ink?: string; rule?: string } } {
   const t = deck.tableSample();
-  if (!t) return { form: 'rules', head: {} };
+  if (!t.found) return { found: false, form: 'rules', head: {} };
   let form: 'rules' | 'fill' | 'grid' | 'zebra' = 'rules';
-  if (t.headFill && t.vertical) form = 'grid';
+  if (t.vertical) form = 'grid';
   else if (t.headFill && (t.band || t.cellFill)) form = 'zebra';
   else if (t.headFill) form = 'fill';
-  else if (t.vertical) form = 'grid';
-  return { form, head: { ...(t.headFill ? { fill: t.headFill } : {}), ...(t.headInk ? { ink: t.headInk } : {}) } };
+  return { found: true, form, head: { ...(t.headFill ? { fill: t.headFill } : {}), ...(t.headInk ? { ink: t.headInk } : {}), ...(t.headRule ? { rule: t.headRule } : t.headFill ? { rule: t.headFill } : {}) } };
 }
 
 function collectWeights(deck: Pptx): { major: Set<string>; minor: Set<string> } {
@@ -489,7 +493,7 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   const general = resolveTemplate(OURS_DIR);
   const material: MaterialJson = JSON.parse(JSON.stringify(general.material)) as MaterialJson;
   const refName = (hex: string): string | null => refNameFor(deck, hex);
-  const refOf = (hex: string): string => refName(hex) ?? hex;
+  let refOf = (hex: string): string => refName(hex) ?? hex;
   const notDrawn: string[] = [];
   const ctx: Ctx = { deck, refName, refOf, material, pictures: new Map(), pictureNames: new Map(), logos: new Map(), notDrawn };
 
@@ -535,6 +539,7 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
       midHex: material.colors.mid?.value ?? entry.value,
       accentHex: material.colors.accent?.value ?? material.colors.mid?.value ?? entry.value,
       inkHex: material.colors.ink?.value ?? '#000000',
+      wordHex: isDarkColour(contentGroundHex) ? (material.colors['on-deep']?.value ?? '#FFFFFF') : (material.colors.ink?.value ?? '#000000'),
       theirLabel: `${slot} ${entry.value}`,
       stays: partRole ? `stays as ${partRole}` : `stays in the theme slot ${slot}`,
     });
@@ -561,6 +566,7 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   };
   ctx.refName = finalRole;
   ctx.refOf = (hex: string): string => finalRole(hex) ?? hex;
+  refOf = ctx.refOf;
 
   // Faces and weights from the theme font scheme; a name a writer cannot carry is left out with a line.
   const themeNames = [deck.theme.major, deck.theme.minor, deck.theme.eaMajor, deck.theme.eaMinor];
@@ -697,10 +703,19 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   const titleColour = content.title?.colour ? refOf(content.title.colour) : 'ink';
   const footerColour = content.footer?.colour ? refOf(content.footer.colour) : 'quiet';
   const table = buildTableForm(deck);
+  const cornerEv = deck.cornerEvidence();
+  const cornerFactor: Value<number> = cornerEv.rounded > 0
+    ? { value: 1, from: 'read', measure: { rounded_rectangles: cornerEv.rounded, rectangles: cornerEv.panels, pictures: cornerEv.pictures, tables: cornerEv.tables } }
+    : (cornerEv.panels + cornerEv.pictures + cornerEv.tables > 0
+      ? { value: 0, from: 'read', measure: { rounded_rectangles: 0, rectangles: cornerEv.panels, pictures: cornerEv.pictures, tables: cornerEv.tables } }
+      : chosenN());
+  const contentLayoutPart = plain ? deck.layoutParts[layouts.indexOf(plain)] : undefined;
+  const contentSlidePart = contentLayoutPart ? deck.slideParts.find((p) => Object.values(deck.rels(p)).find((x) => /slideLayouts\/slideLayout\d+\.xml$/.test(x)) === contentLayoutPart) : undefined;
+  const titleBold = deck.titleBold({ layout: contentLayoutPart, slide: contentSlidePart });
   material.parts = {
     title: {
       color: { value: titleColour, from: 'read' }, face: { value: 'display', from: 'read' },
-      weight: { value: content.title?.bold ? 700 : 700, from: 'read' },
+      weight: { value: titleBold ? 700 : 400, from: 'read' },
       align: { value: (/^(ctr|center)$/i.test(content.title?.align || deck.titleAlign) ? 'center' : 'left') as 'left' | 'center', from: 'read' },
       caps: { value: Boolean(content.title?.caps), from: 'read' },
     },
@@ -709,17 +724,23 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
       weight: { value: content.footer?.bold ? 700 : 400, from: 'read' },
     },
     keyCard: { ground: chosenS(), ink: chosenS(), rule: chosenS(), em: chosenS() },
-    tableHead: table.head.fill && table.head.ink
-      ? { color: { value: refOf(table.head.ink), from: 'read' }, ground: { value: refOf(table.head.fill), from: 'read' }, rule: { value: refOf(table.head.fill), from: 'read' } }
+    tableHead: table.found && table.head.ink
+      ? {
+        color: { value: refOf(table.head.ink), from: 'read' },
+        ground: table.head.fill ? { value: refOf(table.head.fill), from: 'read' } : { value: 'transparent', from: 'read' },
+        rule: table.form === 'grid' && table.head.fill ? { value: refOf(table.head.fill), from: 'read' }
+          : table.head.rule ? { value: refOf(table.head.rule), from: 'read' }
+            : table.head.fill ? { value: refOf(table.head.fill), from: 'read' } : { value: 'transparent', from: 'read' },
+      }
       : { color: chosenS(), ground: chosenS(), rule: chosenS() },
     figureMain: { color: chosenS() },
-    cornerFactor: chosenN(),
+    cornerFactor,
     figureFace: chosenS(),
     emphasis: { color: chosenS() },
     mark: { color: chosenS() },
   };
   material.forms = {
-    table: { value: table.form, from: 'read' },
+    table: table.found ? { value: table.form, from: 'read' as const } : { value: 'rules' as const, from: 'chosen' as const },
     numbers: { value: '' as 'rules', from: 'chosen' },
     sectionMark: { value: '' as 'bar', from: 'chosen' },
   };

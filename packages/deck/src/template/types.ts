@@ -112,6 +112,7 @@ export interface PageStyle {
   color: Value<string>;
   align: Value<'left' | 'center' | 'right'>;
   weight?: Value<number>;
+  face?: Value<string>;
 }
 export interface FrameNumber {
   box: BoxValue;
@@ -123,6 +124,7 @@ export interface CoverLabelStyle {
   color: Value<string>;
   caps: Value<boolean>;
   tracking: Value<string>;
+  face?: Value<string>;
 }
 export interface CoverPanel {
   box: BoxValue;
@@ -143,7 +145,7 @@ export interface FrameKind {
   source: BoxValue;
   shapes: FrameShape[];
   pictures: FramePicture[];
-  fixed?: { box: BoxValue; text: Value<string>; color?: Value<string> }[];
+  fixed?: { box: BoxValue; text: Value<string>; color?: Value<string>; align?: Value<'left' | 'center' | 'right'> }[];
   number?: FrameNumber;
   labelAbove?: CoverLabelStyle;
   panel?: CoverPanel;

@@ -501,6 +501,9 @@
                         },
                         "weight": {
                           "$ref": "#/$defs/value"
+                        },
+                        "face": {
+                          "$ref": "#/$defs/value"
                         }
                       },
                       "description": "The style of the page number where their layout gives one: colour, alignment and optional weight."
@@ -597,6 +600,9 @@
                           },
                           "color": {
                             "$ref": "#/$defs/value"
+                          },
+                          "align": {
+                            "$ref": "#/$defs/value"
                           }
                         }
                       },
@@ -678,6 +684,9 @@
                         },
                         "tracking": {
                           "$ref": "#/$defs/stringValue"
+                        },
+                        "face": {
+                          "$ref": "#/$defs/value"
                         }
                       },
                       "description": "The label above the cover title: colour, capitals and tracking read from their file."
@@ -767,7 +776,8 @@
                     "required": [
                       "page",
                       "box",
-                      "kind"
+                      "kind",
+                      "page_pt"
                     ],
                     "properties": {
                       "page": {

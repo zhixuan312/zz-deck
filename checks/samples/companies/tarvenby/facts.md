@@ -86,4 +86,6 @@ DejaVuMathTeXGyre-Regular for the bullet glyph). The file has not been opened in
 
 ## Soft palette names (`pale`, `mist`, `whisper`)
 
-These names are soft tints in the engine, so a colour of theirs holds one only when its contrast with the content ground (white, #FFFFFF) is 2:1 or less; this requirement changed for this rule. Measured: all three become our tints made with Tide Blue (mid, accent3, #6C8EAD): `pale` #CCD7E2 from accent4 Port Red (#C8472D, 4.78:1), which stays unchanged as part-4; `mist` #E2E8EF from accent5 Steel Grey (#5F6F7D, 5.18:1); and `whisper` #F0F4F7 from accent6 Depot Green (#5E8C3A, 3.97:1). Steel Grey and Depot Green stay unchanged in their theme slots.
+These names are soft tints in the engine, so a colour of theirs holds one only when its contrast with the content ground (white, #FFFFFF) is 2:1 or less; this requirement changed for this rule. Measured: all three become our tints made with Tide Blue (mid, accent3, #6C8EAD): `pale` #CCD7E2 from accent4 Port Red (#C8472D, 4.78:1), which stays unchanged as part-4; `mist` #D7E0E9 from accent5 Steel Grey (#5F6F7D, 5.18:1) at 27% and `whisper` #DFE6ED from accent6 Depot Green (#5E8C3A, 3.97:1) at 22% (the lowest shares that keep each tint visible at 1.25:1, 1.34:1 and 1.26:1 here). Steel Grey and Depot Green stay unchanged in their theme slots.
+
+Read by `template read`: title weight 700; corner factor 0; table form fill (header ground #0E1F33, words #FFFFFF, rule #5F6F7D73); slide grounds cover #0E1F33, content #FFFFFF, section #0E7C86, dark #0E7C86.

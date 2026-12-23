@@ -13,7 +13,7 @@ import type { FrameJson, FrameKind, KindName, LogoValue, MaterialJson, ResolvedT
 import { ALL_KIND_NAMES, KIND_NAMES } from './types.ts';
 import { isDarkColour } from './pptx.ts';
 import { prepareLearnedFonts, readFontTables } from '../subset.ts';
-import { logoMinContrast } from './media.ts';
+import { imageAspect, logoMinContrast } from './media.ts';
 
 export const htmlEsc = htmlAttr;
 const kebab = (s: string): string => s.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
@@ -88,30 +88,42 @@ function logoScore(rt: ResolvedTemplate, file: string, ext: string, ground: stri
   cache.set(key, score);
   return score;
 }
-function logoChoice(rt: ResolvedTemplate, k: FrameKind): { logo: LogoValue; plate: boolean } {
+function logoChoice(rt: ResolvedTemplate, k: FrameKind): { logo: LogoValue; plate: boolean; plateGround: string } {
   const m = rt.material, light = m.logos.light, dark = m.logos.dark;
+  const contentGround = colourHexOf(m, rt.frame.kinds.content.ground.value) ?? '#FFFFFF';
   if (!(light.from === 'given' || dark.from === 'given')) {
-    return { logo: logoDarkFor(m, k) ? dark.value : light.value, plate: false };
+    return { logo: logoDarkFor(m, k) ? dark.value : light.value, plate: false, plateGround: contentGround };
   }
   const ground = logoGroundHex(m, k);
-  const contentGround = colourHexOf(m, rt.frame.kinds.content.ground.value) ?? '#FFFFFF';
-  const cands: { key: 'light' | 'dark'; logo: LogoValue; score: number; plateScore: number }[] = [];
+  const cands: { key: 'light' | 'dark'; logo: LogoValue; score: number }[] = [];
   for (const key of ['light', 'dark'] as const) {
     const entry = m.logos[key];
     if (!entry || entry.value.kind === 'none') continue;
-    let score = 21, plateScore = 21;
+    let score = 21;
     if (entry.value.kind === 'img') {
       const ext = path.extname(entry.value.file).toLowerCase();
       score = logoScore(rt, entry.value.file, ext, ground) ?? 21;
-      plateScore = logoScore(rt, entry.value.file, ext, contentGround) ?? 21;
     }
-    if (!cands.some((c) => JSON.stringify(c.logo) === JSON.stringify(entry.value))) cands.push({ key, logo: entry.value, score, plateScore });
+    if (!cands.some((c) => JSON.stringify(c.logo) === JSON.stringify(entry.value))) cands.push({ key, logo: entry.value, score });
   }
-  if (!cands.length) return { logo: light.value, plate: false };
+  if (!cands.length) return { logo: light.value, plate: false, plateGround: contentGround };
   const holds = cands.filter((c) => c.score >= 1.25 - 1e-9).sort((a, b) => b.score - a.score || (a.key === 'light' ? -1 : 1));
-  if (holds.length) return { logo: holds[0]!.logo, plate: false };
-  const plate = [...cands].sort((a, b) => b.plateScore - a.plateScore || (a.key === 'light' ? -1 : 1))[0]!;
-  return { logo: plate.logo, plate: true };
+  if (holds.length) return { logo: holds[0]!.logo, plate: false, plateGround: contentGround };
+  // Neither given logo holds on the page ground: set the logo on a ground of the look where none of its parts disappears.
+  const grounds: string[] = [];
+  for (const kk of ALL_KIND_NAMES) { const fk = rt.frame.kinds[kk]; if (!fk) continue; const h = colourHexOf(m, fk.ground.value); if (h && !grounds.includes(h)) grounds.push(h); }
+  for (const nm of ['paper', 'white', 'on-deep', 'ink', 'deep', 'accent', 'pale', 'mist']) { const h = colourHexOf(m, nm); if (h && !grounds.includes(h)) grounds.push(h); }
+  let best: { c: typeof cands[number]; ground: string; score: number } | null = null;
+  for (const c of cands) {
+    if (c.logo.kind !== 'img') continue;
+    const ext = path.extname(c.logo.file).toLowerCase();
+    for (const g of grounds) {
+      const sc = logoScore(rt, c.logo.file, ext, g) ?? 0;
+      if (!best || sc > best.score + 1e-9 || (Math.abs(sc - best.score) <= 1e-9 && g === contentGround)) best = { c, ground: g, score: sc };
+    }
+  }
+  if (!best) return { logo: cands[0]!.logo, plate: true, plateGround: contentGround };
+  return { logo: best.c.logo, plate: true, plateGround: best.ground };
 }
 
 export function stackValue(m: MaterialJson, id: string): string {
@@ -334,7 +346,22 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
     // Our secondary words take the footer pair when it holds 4.5:1 on the kind's ground, else the body pair.
     const groundHex = colourHexOf(m, k.ground.value), footHex = colourHexOf(m, pair.footer.color.value), bodyHex = colourHexOf(m, pair.body.color.value);
     const subValue = k.dark.value && groundHex && footHex && colourContrast(footHex, groundHex) + 1e-9 < 4.5 && bodyHex ? pair.body.color.value : pair.footer.color.value;
-    const inkVars = `--bg:${ink(k.ground.value)};--fg:${ink(pair.title.color.value)};--sub:${ink(subValue)};--body:${ink(pair.body.color.value)}${k.dark.value ? ';--rule:var(--on-deep-rule);--em:var(--on-deep)' : ''}`;
+    let emValue = '';
+    if (k.dark.value) {
+      const em = m.parts.emphasis?.color;
+      let chosenEm = '';
+      if (em && (em.from === 'read' || em.from === 'measured')) {
+        const eh = colourHexOf(m, em.value);
+        if (eh && groundHex && colourContrast(eh, groundHex) >= 4.5 - 1e-9) chosenEm = ink(em.value);
+      }
+      if (!chosenEm) {
+        const th = colourHexOf(m, pair.title.color.value), bh = colourHexOf(m, pair.body.color.value);
+        const pick = th && groundHex && colourContrast(th, groundHex) >= 4.5 - 1e-9 ? pair.title.color.value : (bh && groundHex && colourContrast(bh, groundHex) >= 4.5 - 1e-9 ? pair.body.color.value : pair.title.color.value);
+        chosenEm = ink(pick);
+      }
+      emValue = `;--em:${chosenEm}`;
+    }
+    const inkVars = `--bg:${ink(k.ground.value)};--fg:${ink(pair.title.color.value)};--sub:${ink(subValue)};--body:${ink(pair.body.color.value)}${k.dark.value ? `;--rule:var(--on-deep-rule)${emValue}` : ''}`;
     rules.push(`${sel}{${inkVars}}`);
     if (k.label.text.value) {
       rules.push(`${sel} .tpl-label{color:${ink(pair.footer.color.value)}}`);
@@ -367,8 +394,18 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
       const flushRight = slot.box[0] + slot.box[2] >= rightEdge - 2 && slot.box[0] > k.body.box[0] + k.body.box[2] / 2;
       rules.push(`${sel} .tpl-logo-${kindName}-${i}{${boxCss(slot.box)}${flushRight ? ';justify-content:flex-end' : ''}}`);
       if (pick?.plate) {
-        const q = Math.round(slot.box[3] / 4);
-        rules.push(`${sel} .tpl-logo-${kindName}-${i}::before{content:"";position:absolute;left:-${q}px;top:-${q}px;right:-${q}px;bottom:-${q}px;background:${colour(f.kinds.content.ground.value)};z-index:-1}`);
+        // The plate is as wide as the logo drawn, with the same space on both sides.
+        let aspect: number | null = null;
+        if (pick.logo.kind === 'img') {
+          const lp = templateLogoPath(rt!, pick.logo.file), le = path.extname(lp).toLowerCase();
+          if (fs.existsSync(lp)) aspect = imageAspect(fs.readFileSync(lp), le);
+        }
+        const drawW = aspect ? Math.min(slot.box[2], slot.box[3] * aspect) : slot.box[2];
+        const drawH = aspect ? drawW / aspect : slot.box[3];
+        const q = Math.round(drawH / 4);
+        const vOff = Math.round((slot.box[3] - drawH) / 2 - q);
+        const side = flushRight ? `right:-${q}px` : `left:-${q}px`;
+        rules.push(`${sel} .tpl-logo-${kindName}-${i}::before{content:"";position:absolute;${side};top:${vOff}px;width:${Math.round(drawW + 2 * q)}px;height:${Math.round(drawH + 2 * q)}px;background:${colour(pick.plateGround)};z-index:-1}`);
       }
       // A content logo read with the visible part of its picture sized to the slot: its transparent margins hang outside the box.
       const lm = slot.measure;
@@ -427,7 +464,8 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
     });
     (k.fixed ?? []).forEach((item, i) => {
       const fc = item.color ? `;color:${ink(item.color.value)}` : '';
-      rules.push(`${sel} .tpl-fixed-${kindName}-${i}{${boxCss(item.box.box)}${fc}}`);
+      const al = item.align ? `;justify-content:${item.align.value === 'center' ? 'center' : item.align.value === 'right' ? 'flex-end' : 'flex-start'};text-align:${item.align.value}` : '';
+      rules.push(`${sel} .tpl-fixed-${kindName}-${i}{${boxCss(item.box.box)}${fc}${al}}`);
     });
   }
   // The cover logo slot sizes the product sign.
@@ -449,7 +487,7 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
       rules.push(`html:not(.reading) .table :is(th,td):first-child{padding-left:24px}`);
     } else if (t === 'zebra') {
       rules.push(`html:not(.reading) .table :is(th,td){border-bottom:0}`);
-      rules.push(`html:not(.reading) .table thead th{border-bottom:1.5px solid var(--rule)}`);
+      rules.push(`html:not(.reading) .table thead th{background:var(--table-head-ground);color:var(--table-head-color);border-bottom:1.5px solid var(--rule)}`);
       rules.push(`html:not(.reading) .table tbody tr:nth-child(odd)>:not(.on){background:var(--mist)}`);
       rules.push(`html:not(.reading) .table :is(th,td):first-child{padding-left:24px}`);
     }

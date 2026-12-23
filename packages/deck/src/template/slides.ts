@@ -25,7 +25,6 @@ export function questionLine(page: number, count: number): string {
 
 // Every filled panel in the shape of a slide (16:9 or 4:3, within 2%) that holds words is one slide of theirs.
 export function findSlidePanels(page: number, rects: PdfRect[], runs: Run[], Wp: number, Hp: number): SlidePanel[] {
-  const pageArea = Wp * Hp;
   const cands: (SlidePanel & { area: number })[] = [];
   for (const f of rects) {
     if (f.alpha < 0.9) continue;
@@ -49,7 +48,6 @@ export function findSlidePanels(page: number, rects: PdfRect[], runs: Run[], Wp:
     if (!contained) kept.push({ page: c.page, box: c.box, pw: c.pw, ph: c.ph, ground: c.ground, pageW: c.pageW, pageH: c.pageH });
   }
   kept.sort((a, b) => a.box[0] - b.box[0] || b.box[3] - a.box[3] || a.box[1] - b.box[1]);
-  void pageArea;
   return kept;
 }
 
@@ -134,6 +132,14 @@ export function slideGroundHex(panels: SlidePanel[]): string | null {
 
 export function measureSlideLook(input: SlidesInput): { kinds: Record<KindName, FrameKind>; summary: string[]; notes: string[]; panels: { page: number; box: [number, number, number, number]; kind: KindName; page_pt: [number, number] }[] } {
   const { panels, runs, fills, material, base, refOf } = input;
+  const stackRole = (family: string | undefined): string => {
+    if (!family) return 'sans';
+    const f = material.faces.find((x) => x.family.value === family || x.standsFor?.value === family);
+    if (f?.class?.value === 'mono') return 'mono';
+    const disp = material.stacks.display?.value ?? '';
+    if (disp.includes(family) || (f && (disp.includes(f.family.value) || (f.standsFor && disp.includes(f.standsFor.value))))) return 'display';
+    return 'sans';
+  };
   const slides: LocalSlide[] = panels.map((p, i) => {
     const pr = runs.filter((r) => r.page === p.page && !r.mark && !r.garbled && r.words && inside(r.x, r.y, p.box, 1)).map((r) => ({ ...r, page: i + 1, x: r.x - p.box[0], y: r.y - p.box[1] }));
     const pf = fills.filter((f) => f.page === p.page && f.alpha >= 0.9).map((f) => ({
@@ -268,14 +274,15 @@ export function measureSlideLook(input: SlidesInput): { kinds: Record<KindName, 
     if (footerRuns.some((f) => Math.abs(f.x - r.x) < 0.5 && Math.abs(f.y - r.y) < 0.5 && f.words === r.words)) return false;
     return r.y <= sl.panel.ph * 0.25;
   });
-  const pageBoxOf = (sl: LocalSlide): { box: Box; color: string | null; weight: number } | null => {
+  const pageBoxOf = (sl: LocalSlide): { box: Box; color: string | null; weight: number; face: string } | null => {
     const rs = pageRunsOf(sl); if (!rs.length) return null;
     const c = rs.map((r) => runCanvas(r, sl.panel));
     const left = Math.min(...c.map((x) => x.left)), right = Math.max(...c.map((x) => x.right));
     const bottom = Math.max(...c.map((x) => x.bottom));
     const color = rs.find((r) => r.colour)?.colour ?? null;
-    const weight = rs.find((r) => r.face && isWeightValue(r.face.weight))?.face?.weight;
-    return { box: [round2(left), round2(bottom - 12), round2(Math.max(16, right - left)), 24], color, weight: weight && isWeightValue(weight) ? Number(weight) : 400 };
+    const pRun = rs.find((r) => r.face) ?? null;
+    const weight = pRun?.face?.weight;
+    return { box: [round2(left), round2(bottom - 12), round2(Math.max(16, right - left)), 24], color, weight: weight && isWeightValue(weight) ? Number(weight) : 400, face: stackRole(pRun?.face?.family) };
   };
 
   // Title runs and label above the title of a slide.
@@ -315,10 +322,12 @@ export function measureSlideLook(input: SlidesInput): { kinds: Record<KindName, 
     const pick = scored[0]; if (!pick) return undefined;
     const track = Math.max(0, pick.tracking);
     const em = Number(track.toFixed(3));
+    const lface = pick.g.runs.find((r) => r.face)?.face ?? null;
     return {
       color: { value: refOf(pick.colour!), from: 'measured', measure: { hex: pick.colour!, page: sl.panel.page, panel: sl.index + 1 } },
       caps: { value: pick.caps, from: 'measured', measure: { letters: pick.letters, panel: sl.index + 1 } },
-      tracking: { value: `${em}em`, from: 'measured', measure: { em, size_pt: round2(pick.g.size), runs: pick.g.runs.length } },
+      tracking: { value: `${em}em`, from: 'measured', measure: { em, size_pt: round2(pick.g.size), runs: pick.g.runs.length, page: sl.panel.page } },
+      face: { value: stackRole(lface?.family), from: 'measured', measure: { face: lface?.family ?? '', page: sl.panel.page, panel: sl.index + 1 } },
     };
   };
 
@@ -341,7 +350,6 @@ export function measureSlideLook(input: SlidesInput): { kinds: Record<KindName, 
   const inset = nearest8(marginRatio * W);
   const marginMeasure = { margin_left: medianLeft, margin_right: medianRight, margin_used: marginRatio, page_width_pt: panels[0]?.pw ?? 0, page_height_pt: panels[0]?.ph ?? 0, inset_px: inset, source: 'slide panels' };
 
-  const groundHexOf = (g: Value<string>): string => g.value.startsWith('#') ? g.value : (material.colors[g.value]?.value ?? '#FFFFFF');
   const refGround = (hex: string, measureExtra: Record<string, number | string>, page: number): Value<string> => ({ value: refOf(hex), from: 'measured', measure: { hex, page, ...measureExtra } });
 
   // Shapes of a slide kind: the shapes common to the content panels; the cover's own on the cover.
@@ -359,11 +367,6 @@ export function measureSlideLook(input: SlidesInput): { kinds: Record<KindName, 
     const lists = contentSlides.map((sl) => edgeShapesOf(sl).map((s) => shapeOf(sl, s)));
     contentShapes = lists[0]!.filter((s) => { const k = shapeKey(s); return lists.every((l) => l.some((x) => shapeKey(x) === k)); });
   }
-  const panelFill = (sl: LocalSlide, hex: string): string => {
-    // a panel fill that is a logo shape or content panel is left alone; the frame shapes above are only edges and rules
-    void sl; return hex;
-  };
-  void panelFill;
 
   // Build the kinds from the slides.
   const kinds = JSON.parse(JSON.stringify(base)) as Record<KindName, FrameKind>;
@@ -437,7 +440,7 @@ export function measureSlideLook(input: SlidesInput): { kinds: Record<KindName, 
     };
     k.body = { box: bodyBox, from: 'measured', measure: marginMeasure };
     k.logos = logo ? [{ box: logo, from: 'measured', measure: { kind: 'slide mark group', panel: sourceRuns[0] ? (slides.find((s) => s.kind === kindName)?.index ?? 0) + 1 : 1 } }] : [];
-    const labelBox: Box = [frameLeft, base[kindName].label.box[1], Math.min(base[kindName].label.box[2], bodyBox[2]), base[kindName].label.box[3] + (footerAll.length ? 0 : 0)];
+    const labelBox: Box = [frameLeft, base[kindName].label.box[1], Math.min(base[kindName].label.box[2], bodyBox[2]), base[kindName].label.box[3]];
     k.label = { box: labelBox, text: { value: labelText, from: labelText ? 'measured' : 'ours' }, from: 'ours', align: footerAlignMeasured };
     const pr = sourceRuns.map(pageBoxOf).find((x) => x);
     const pageW = pr ? Math.max(16, pr.box[2]) : base[kindName].page.box[2];
@@ -450,6 +453,7 @@ export function measureSlideLook(input: SlidesInput): { kinds: Record<KindName, 
         color: { value: refOf(pr.color), from: 'measured', measure: { hex: pr.color } },
         align: { value: 'right', from: 'measured', measure: { source: 'slide page number' } },
         weight: { value: pr.weight, from: 'measured', measure: { weight: pr.weight } },
+        face: { value: pr.face, from: 'measured', measure: { face: pr.face, source: 'slide page number' } },
       };
     } else delete k.pageStyle;
     const labelOverlaps = !(k.page.box[0] >= labelBox[0] + labelBox[2] || k.page.box[0] + k.page.box[2] <= labelBox[0]);
@@ -466,14 +470,15 @@ export function measureSlideLook(input: SlidesInput): { kinds: Record<KindName, 
     delete k.panel;
     if (extraLabelAbove) {
       k.labelAbove = JSON.parse(JSON.stringify(extraLabelAbove)) as CoverLabelStyle;
-      k.fixed = [{ box: { box: [0, 0, 1, 1], from: 'read' }, text: { value: '', from: 'ours' }, color: JSON.parse(JSON.stringify(extraLabelAbove.color)) as Value<string> }];
+      if (kindName === 'cover') k.fixed = [{ box: { box: [0, 0, 1, 1], from: 'read' }, text: { value: '', from: 'ours' }, color: JSON.parse(JSON.stringify(extraLabelAbove.color)) as Value<string> }];
     } else delete k.labelAbove;
   };
 
   const coverLabelAbove = coverTitle ? labelAboveOf(coverSlide, coverTitle) : undefined;
   setKind('cover', coverGroundHex, coverShapes, coverLogo, coverTitle, [coverSlide], coverLabelAbove);
   const contentRep = contentSlides.length ? contentSlides : [coverSlide];
-  setKind('content', contentGroundHex, contentShapes, contentLogo, contentTitles[0]?.t ?? null, contentRep);
+  const contentLabelAbove = contentTitles[0]?.t ? labelAboveOf(contentTitles[0].sl, contentTitles[0].t) : undefined;
+  setKind('content', contentGroundHex, contentShapes, contentLogo, contentTitles[0]?.t ?? null, contentRep, contentLabelAbove);
   // section, dark and closing follow the rules that already exist, from these slides.
   setKind('section', contentGroundHex, contentShapes, contentLogo, contentTitles[0]?.t ?? null, contentRep);
   setKind('dark', contentGroundHex, contentShapes, contentLogo, contentTitles[0]?.t ?? null, contentRep);
@@ -481,8 +486,33 @@ export function measureSlideLook(input: SlidesInput): { kinds: Record<KindName, 
   // The closing page is the cover's frame without its facts and label above the title, as the derived closing rule says.
   const closing = kinds.closing;
   delete closing.labelAbove; delete closing.fixed; delete closing.panel;
-  kinds.closing = closing;
 
+  // A chart mark drawn once in a colour other than the rest of its marks is their chosen mark (measured).
+  {
+    let found: { hex: string; slide: LocalSlide } | null = null;
+    for (const sl of slides) {
+      if (sl.kind === 'cover' && slides.length > 1) continue;
+      const bars = sl.fills.filter((f) => {
+        const [x0, y0, x1, y1] = f.box, w = x1 - x0, h = y1 - y0;
+        return f.alpha >= 0.9 && w >= 4 && h >= 2 && w <= 0.2 * sl.panel.pw && h <= 0.7 * sl.panel.ph && f.area >= 0.85 * w * h && f.hex !== sl.panel.ground;
+      });
+      const groups: { f: typeof bars[number] }[][] = [];
+      for (const f of bars) {
+        const g = groups.find((x) => Math.abs(x[0]!.f.box[1] - f.box[1]) <= 0.8 && Math.abs((x[0]!.f.box[2] - x[0]!.f.box[0]) - (f.box[2] - f.box[0])) <= 1.5);
+        if (g) g.push({ f }); else groups.push([{ f }]);
+      }
+      for (const g of groups) {
+        if (g.length < 3) continue;
+        const counts = new Map<string, number>();
+        for (const q of g) counts.set(q.f.hex, (counts.get(q.f.hex) ?? 0) + 1);
+        const single = [...counts.entries()].filter(([, c]) => c === 1);
+        const multi = [...counts.entries()].filter(([, c]) => c >= 2);
+        if (single.length === 1 && multi.length === 1) { found = { hex: single[0]![0], slide: sl }; break; }
+      }
+      if (found) break;
+    }
+    if (found) material.parts.figureMain = { color: { value: refOf(found.hex), from: 'measured', measure: { hex: found.hex, page: found.slide.panel.page, panel: found.slide.index + 1, kind: 'chart mark' } } };
+  }
   // Parts and text pairs from the slides.
   const titleFace = titleForKind('content')?.face ?? coverTitle?.face ?? null;
   const titleWeightNum = titleFace && isWeightValue(titleFace.weight) ? Number(titleFace.weight) : 400;
@@ -521,7 +551,6 @@ export function measureSlideLook(input: SlidesInput): { kinds: Record<KindName, 
     section: { title: pair(contentTitleColour, contentGroundHex, 'title', contentRep[0]!.panel.page, contentPages), body: pair(contentBodyColour, contentGroundHex, 'body', contentRep[0]!.panel.page, contentPages), footer: pair(contentFooterColour, contentGroundHex, 'footer', contentRep[0]!.panel.page, contentPages) },
     closing: { title: pair(coverTitleColour, coverGroundHex, 'title', coverSlide.panel.page, String(coverSlide.index + 1)), body: pair(coverBodyColour, coverGroundHex, 'body', coverSlide.panel.page, String(coverSlide.index + 1)), footer: pair(coverFooterColour, coverGroundHex, 'footer', coverSlide.panel.page, String(coverSlide.index + 1)) },
   };
-  void groundHexOf;
   // The colours of their rules on the slides, and the text colour on a dark slide, measured from the slides.
   const ruleFills = contentSlides.flatMap((sl) => edgeShapesOf(sl).filter((s) => s.kind === 'rule').map((s) => s.hex));
   const ruleHex = [...new Set(ruleFills)].sort((a, b) => ruleFills.filter((x) => x === b).length - ruleFills.filter((x) => x === a).length)[0] ?? contentFooterColour;

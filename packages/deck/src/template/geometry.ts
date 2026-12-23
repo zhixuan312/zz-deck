@@ -36,6 +36,7 @@ const COVER_TALK_GAP = 6;
 // A closing page's line (source or chapter) stands this far under the lede when the stack flows down.
 const CLOSING_LINE_GAP = 16;
 const META_H = 48;
+const META_MIN_W = 280;
 const SOURCE_H = 24;
 // One line of our body text (--t2) between the last content and the source line; inside a card the source also clears the card's side inset.
 const SOURCE_GAP = 25;
@@ -59,6 +60,26 @@ function hex6(v: string | null): string | null {
 }
 function colourCss(v: string): string {
   return v.startsWith('#') ? cssColor(v) : `var(--${cssCustomName(v)})`;
+}
+function faceCss(name: string): string {
+  if (name === 'mono') return 'var(--mono)';
+  if (name === 'display') return 'var(--display)';
+  if (name === 'figure') return 'var(--fig-font)';
+  if (name === 'doc') return 'var(--doc-sans)';
+  return 'var(--sans)';
+}
+function emphasisCss(m: MaterialJson, kind: KindName, k: FrameKind, ground: string): string {
+  if (!k.dark.value) return colourCss(m.parts.emphasis.color.value);
+  const em = m.parts.emphasis?.color;
+  if (em && (em.from === 'read' || em.from === 'measured')) {
+    const eh = hex6(resolveColour(m, em.value));
+    if (eh && contrastHex(eh, ground) >= TEXT_MIN - 1e-9) return colourCss(em.value);
+  }
+  const titleC = hex6(resolveColour(m, m.textPairs[kind].title.color.value));
+  if (titleC && contrastHex(titleC, ground) >= TEXT_MIN - 1e-9) return colourCss(m.textPairs[kind].title.color.value);
+  const bodyC = hex6(resolveColour(m, m.textPairs[kind].body.color.value));
+  if (bodyC && contrastHex(bodyC, ground) >= TEXT_MIN - 1e-9) return colourCss(m.textPairs[kind].body.color.value);
+  return colourCss(m.textPairs[kind].title.color.value);
 }
 function lum(hex: string): number {
   const h = hex.slice(1, 7);
@@ -215,10 +236,14 @@ function findMeta(m: MaterialJson, k: FrameKind, ground: string, own: Box[]): Sl
   const w = tw, h = META_H;
   const obs = [...hardObstacles(m, k, ground, { shapes: true }), ...own];
   for (let y = Math.max(0, Math.floor(ty - 14 - h)); y >= 0; y -= 4) {
-    const r: Box = [tx, y, w, h];
-    if (!anyOverlap(r, obs) && clearOfShapes(m, k, ground, r, 12)) {
-      const g = slotGround(m, k, r);
-      return { left: tx, top: y, width: w, height: h, color: pairColour(m, 'cover', g).css };
+    // The facts keep the title's left edge and narrow from its right edge when a shape stands there.
+    for (let rw = w; rw >= Math.min(w, META_MIN_W); rw -= 4) {
+      const r: Box = [tx, y, rw, h];
+      if (anyOverlap(r, obs)) continue;
+      if (clearOfShapes(m, k, ground, r, 12)) {
+        const g = slotGround(m, k, r);
+        return { left: tx, top: y, width: rw, height: h, color: pairColour(m, 'cover', g).css };
+      }
     }
   }
   return null;
@@ -354,13 +379,16 @@ function cardOf(m: MaterialJson, k: FrameKind, ground: string): Box | null {
 }
 // Content on a panel of theirs keeps 24 px or more from the panel's edges on all four sides.
 const PANEL_INSET = 24;
+const PANEL_TEXT_INSET = 40;
 function contentBounds(m: MaterialJson, k: FrameKind, ground: string): Box {
   const base = k.body.box;
   const card = cardOf(m, k, ground);
   if (!card) return [...base] as Box;
-  const left = Math.max(0, card[0] + PANEL_INSET);
+  // Inside a drawn card the body keeps the left and right inset their own text has there, and at least 40 px.
+  const ownLeft = base[0] - card[0], ownRight = (card[0] + card[2]) - (base[0] + base[2]);
+  const left = Math.max(0, card[0] + Math.max(PANEL_TEXT_INSET, ownLeft > 0 ? ownLeft : 0));
   const top = Math.max(0, card[1] + PANEL_INSET);
-  const right = Math.min(1440, card[0] + card[2] - PANEL_INSET);
+  const right = Math.min(1440, card[0] + card[2] - Math.max(PANEL_TEXT_INSET, ownRight > 0 ? ownRight : 0));
   const bottom = Math.min(810, card[1] + card[3] - PANEL_INSET);
   if (right - left < 240 || bottom - top < 160) return [...base] as Box;
   return [left, top, right - left, bottom - top];
@@ -489,6 +517,12 @@ export function learnedCss(rt: ResolvedTemplate): string {
     section: `${NR} :is(.slide[data-zz-kind="section"],.slide[data-zz-kind="statement-section"])`,
     closing: `${NR} .slide[data-zz-kind="closing"]`,
   };
+  // A look whose file states square corners draws every card, panel, table mark, code block and picture square on the slides;
+  // the viewer's bar and buttons are ours and a circle stays a circle.
+  if (m.parts.cornerFactor?.value === 0) {
+    const zero = Object.keys(m.corners).filter((k) => k !== 'circle' && k !== 'ctl');
+    rules.push(`${NR} .slide{${zero.map((k) => `--corner-${cssCustomName(k)}:0px`).join(';')};--r1:0px;--r2:0px;--r3:0px}`);
+  }
   const frameOf = (kind: KindName): FrameKind => f.kinds[kind] ?? f.kinds.cover;
   const pairOfKind = (kind: KindName) => m.textPairs[kind] ?? m.textPairs.cover;
   const cssKinds: readonly KindName[] = f.kinds.closing ? ALL_KIND_NAMES : KIND_NAMES;
@@ -520,14 +554,17 @@ export function learnedCss(rt: ResolvedTemplate): string {
     const pair = pairOfKind(kind);
     const groundH = hex6(resolveColour(m, k.ground.value)), footH = hex6(resolveColour(m, pair.footer.color.value)), bodyH = hex6(resolveColour(m, pair.body.color.value));
     const subV = k.dark.value && groundH && footH && bodyH && contrastHex(footH, groundH) + 1e-9 < TEXT_MIN ? pair.body.color.value : pair.footer.color.value;
-    rules.push(`${sel[kind]}{--bg:${ink(k.ground.value)};--fg:${ink(pair.title.color.value)};--sub:${ink(subV)};--body:${ink(pair.body.color.value)}${k.dark.value ? ';--rule:var(--on-deep-rule);--em:var(--on-deep)' : ''}}`);
+    const kGround = hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF';
+    rules.push(`${sel[kind]}{--bg:${ink(k.ground.value)};--fg:${ink(pair.title.color.value)};--sub:${ink(subV)};--body:${ink(pair.body.color.value)}${k.dark.value ? `;--rule:var(--on-deep-rule);--em:${emphasisCss(m, kind, k, kGround)}` : ''}}`);
+    // A slide ground named mist keeps the look's own rule and way colours, never a blend of two company colours.
+    rules.push(`${sel[kind]}[data-ground="mist"]{--rule:${k.dark.value ? 'var(--on-deep-rule)' : 'var(--hair)'};--way:${k.dark.value ? 'var(--on-deep-rule)' : 'var(--hair)'}}`);
   }
   // The cover's chapter line (and the cover's footer-role words) take the cover words tint; deck check notes it as their pair.
   // A closing page keeps its source line visible even when it borrows the cover's frame; its page number is not drawn.
   rules.push(`${NR} .slide[data-zz-kind="closing"]>.foot{visibility:visible!important;display:flex}`);
   rules.push(`${NR} .slide[data-zz-kind="closing"]>.foot .no{display:none!important}`);
   // A slide panel measured with a page number on the cover draws it there; our own cover keeps its foot hidden.
-  if (f.kinds.cover.page.measure?.source === 'slide panels') rules.push(`${NR} .slide:has(.cover)>.foot .no{visibility:visible}`);
+  if (f.kinds.cover.page.measure?.source === 'slide panels') { rules.push(`${NR} .slide:has(.cover)>.foot{display:flex}`); rules.push(`${NR} .slide:has(.cover)>.foot .no{visibility:visible}`); }
   const coverTalkSpec = layout.kinds.cover?.talk;
   if (coverTalkSpec && coverTalkSpec.color.startsWith('#')) {
     rules.push(`${sel.cover}{--sub:${coverTalkSpec.color}}`);
@@ -559,13 +596,15 @@ export function learnedCss(rt: ResolvedTemplate): string {
   rules.push(`${P} .slide .stage .label{color:var(--body)}`);
   rules.push(`${P} .slide .stage :is(.panel--deep,.panel--mist,.option.on,.layer.on,.quad>.cell.on,.tag--on,.app,.app .line.on) .label{color:inherit}`);
   rules.push(`${P} .slide .stage .app .line.on{background:var(--key-ground);color:var(--key-ink);--sub:var(--key-ink)}`);
-  // A look whose content ground is dark draws our light panels and tags with words that hold on them, and our
-  // step numbers and open tags in the body colour rather than dark ink on dark.
+  // In a learned look a colour on a slide is one of theirs, lighter or transparent, never a blend of two hues:
+  // the step numbers take the quiet ink of the ground when it holds, the chapter line takes the words' colour with
+  // its shown part in full, and an open tag takes the body colour.
+  rules.push(`${P} .slide .stage .step:not(.on) .no{color:var(--sub)}`);
+  rules.push(`${P} .slide .stage .tag--open{color:var(--body)}`);
+  // A look whose content ground is dark draws our light panels and app with words that hold on them.
   if (f.kinds.content.dark?.value) {
     rules.push(`${NR} .slide .stage .panel--mist{background:var(--white);color:var(--ink);--body:var(--ink);--sub:var(--quiet);--rule:var(--hair);--em:var(--ink);--fg:var(--ink)}`);
     rules.push(`${P} .slide .stage .app{--body:var(--ink);--sub:var(--quiet);--rule:var(--hair);--em:var(--ink);--fg:var(--ink)}`);
-    rules.push(`${P} .slide .stage .step:not(.on) .no{color:var(--body)}`);
-    rules.push(`${P} .slide .stage .tag--open{color:var(--body)}`);
   }
   rules.push(`:where(${P} .slide) .fig text{fill:var(--body)}`);
   // Words on a fill of ours take the look's ink or light colour, or a ground of the look on which one of them holds.
@@ -606,6 +645,12 @@ export function learnedCss(rt: ResolvedTemplate): string {
   rules.push(`${P} .fig text.g-ink{fill:var(--ink)}`);
   rules.push(`${P} .fig text.g-light{fill:var(--on-deep)}`);
   rules.push(`${P} .fig text.tl{fill:var(--body,var(--fg))}`);
+  // Words on the chosen mark's fill take ink or the light colour, whichever holds on that fill.
+  {
+    const mainH = hex6(resolveColour(m, m.parts.figureMain.color.value));
+    const inkH = hex6(resolveColour(m, 'ink')), lightH = hex6(resolveColour(m, 'on-deep'));
+    if (mainH && inkH && lightH) rules.push(`${P} .fig text.w{fill:var(--${contrastHex(inkH, mainH) >= contrastHex(lightH, mainH) ? 'ink' : 'on-deep'})}`);
+  }
   // The kit's colour and grounds pages: words take ink or the light colour on each fill; when neither holds they stand below it on the page.
   const directOn = (fillName: string): string | null => {
     const fill = hex6(resolveColour(m, fillName)), inkHex = hex6(resolveColour(m, INK_NAME)), lightHex = hex6(resolveColour(m, LIGHT_NAME));
@@ -677,6 +722,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     ];
     if (coverLabel) {
       bits.push(`color:${ink(coverLabel.color.value)}`);
+      if (coverLabel.face) bits.push(`font-family:${faceCss(coverLabel.face.value)}`);
       bits.push(`text-transform:${coverLabel.caps.value ? 'uppercase' : 'none'}`);
       bits.push(`letter-spacing:${cssLength(coverLabel.tracking.value)}`);
     }
@@ -718,6 +764,15 @@ export function learnedCss(rt: ResolvedTemplate): string {
       if (coverPanelShapeIdx >= 0) rules.push(`${coverNoFacts} .tpl-shape-cover-${coverPanelShapeIdx}{display:none}`);
     }
   }
+  // The label above the title on content pages: their face, colour, capitals and spacing over our words.
+  {
+    const cl = f.kinds.content.labelAbove;
+    if (cl) {
+      const kb = [`font-family:${faceCss(cl.face?.value ?? m.parts.label.face.value)}`, `color:${ink(cl.color.value)}`, `letter-spacing:${cssLength(cl.tracking.value)}`, 'font-weight:400'];
+      if (cl.caps?.value) kb.push('text-transform:uppercase');
+      rules.push(`${P} .slide .head .kicker{${kb.join(';')}}`);
+    }
+  }
   // The cover's facts and supporting sentence share the title's alignment.
   rules.push(`${P} .slide:has(.cover) .cover>.lede{text-align:${alignOf('cover')}}`);
   rules.push(`${P} .slide:has(.cover) .cover>.meta{text-align:${alignOf('cover')}${!coverPanel ? `;justify-content:${alignOf('cover') === 'center' ? 'center' : 'flex-start'}` : ''}}`);
@@ -739,7 +794,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     if (k.pageStyle) {
       const align = k.pageStyle.align.value;
       const justify = align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start';
-      rules.push(`${S} .foot .no{position:absolute;left:${cssPx(k.page.box[0])};top:${cssPx(k.page.box[1])};width:${cssPx(k.page.box[2])};height:${cssPx(k.page.box[3])};margin:0;display:flex;align-items:center;justify-content:${justify};color:${ink(k.pageStyle.color.value)};font-weight:${k.pageStyle.weight?.value ?? 500};font-size:var(--t1);line-height:1.3}`);
+      rules.push(`${S} .foot .no{position:absolute;left:${cssPx(k.page.box[0])};top:${cssPx(k.page.box[1])};width:${cssPx(k.page.box[2])};height:${cssPx(k.page.box[3])};margin:0;display:flex;align-items:center;justify-content:${justify};color:${ink(k.pageStyle.color.value)};font-weight:${k.pageStyle.weight?.value ?? 400};font-size:var(--t1);line-height:1.3${k.pageStyle.face ? `;font-family:${faceCss(k.pageStyle.face.value)}` : ''}}`);
     } else if (layout.boxed) {
       rules.push(`${S} .foot .no{display:none}`);
     } else {
@@ -791,6 +846,8 @@ export function learnedCss(rt: ResolvedTemplate): string {
         const talkTop = cssPx(kind === 'cover' ? tk.top - COVER_TALK_RAISE_OPEN : tk.top);
         rules.push(`${K}>.talk{position:absolute;grid-row:auto;left:${cssPx(tk.left)};top:${talkTop};width:${cssPx(tk.width)};height:auto;z-index:1;color:${tk.color};font-size:var(--t1);line-height:${kind === 'cover' ? COVER_TALK_LH : 1.2}}`);
         rules.push(`${K}>.talk>span{gap:${kind === 'cover' ? COVER_TALK_GAP : 6}px}`);
+        rules.push(`${K}>.talk i{background:${tk.color};opacity:.3}`);
+        rules.push(`${K}>.talk :is(.read,.now) i{background:${tk.color};opacity:1}`);
       } else {
         rules.push(`${nsel[kind]}>.talk{display:none}`);
         if (kind === 'section') {
@@ -867,6 +924,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
       rules.push(`${S} .cover>.meta.stacked>span{flex:none;min-width:0;white-space:normal}`);
       rules.push(`${S}>.talk{position:static!important;left:auto!important;top:auto!important;margin:24px 0 0;width:100%!important;height:auto;flex:none;align-self:stretch;grid-row:auto}`);
       rules.push(`${coverNoFacts}>.talk{margin-top:28px}`);
+      if (spec.talk) { rules.push(`${S}>.talk i{background:${spec.talk.color};opacity:.3}`); rules.push(`${S}>.talk :is(.read,.now) i{background:${spec.talk.color};opacity:1}`); }
     }
     return rules.join('\n');
   }
@@ -920,6 +978,8 @@ export function learnedCss(rt: ResolvedTemplate): string {
       const talkTop = cssPx(ts.top - COVER_TALK_RAISE);
       rules.push(`${S}>.talk{position:absolute;grid-row:auto;left:${cssPx(ts.left)};top:${talkTop};width:${cssPx(ts.width)};height:auto;z-index:1;color:${ts.color};font-size:var(--t1);line-height:${COVER_TALK_LH}}`);
       rules.push(`${S}>.talk>span{gap:${COVER_TALK_GAP}px}`);
+      rules.push(`${S}>.talk i{background:${ts.color};opacity:.3}`);
+      rules.push(`${S}>.talk :is(.read,.now) i{background:${ts.color};opacity:1}`);
     } else {
       rules.push(`${S}>.talk{display:none}`);
     }
@@ -963,6 +1023,8 @@ export function learnedCss(rt: ResolvedTemplate): string {
       const ts = spec.talk;
       rules.push(`${S}>.talk{position:absolute;grid-row:auto;left:${cssPx(ts.left)};top:${cssPx(ts.top)};width:${cssPx(ts.width)};height:auto;z-index:1;color:${ts.color};font-size:var(--t1);line-height:1.2}`);
       rules.push(`${S}>.talk>span{gap:6px}`);
+      rules.push(`${S}>.talk i{background:${ts.color};opacity:.3}`);
+      rules.push(`${S}>.talk :is(.read,.now) i{background:${ts.color};opacity:1}`);
     } else {
       rules.push(`${S}>.talk{display:none}`);
       rules.push(`${NR} .slide[data-zz-kind="section"]>.foot{display:flex}`);

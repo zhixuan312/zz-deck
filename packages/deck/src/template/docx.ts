@@ -119,6 +119,7 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
       midHex: material.colors.mid?.value ?? entry.value,
       accentHex: material.colors.accent?.value ?? material.colors.mid?.value ?? entry.value,
       inkHex: material.colors.ink?.value ?? '#000000',
+      wordHex: material.colors.ink?.value ?? '#000000',
       theirLabel: `${slot} ${entry.value}`,
       stays: `stays in the theme slot ${slot}`,
     });
@@ -266,10 +267,13 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
       const em = Number(((info.trackingPt ?? 0) / size).toFixed(3));
       const letters = [...labelPara.text].filter((c) => /\p{L}/u.test(c)).join('');
       const textCaps = letters.length > 0 && letters === letters.toUpperCase() && letters !== letters.toLowerCase();
+      const lf = info.face;
+      const lfRole = lf && monoFamily && lf === monoFamily ? 'mono' : (lf && titleInfo.face && lf === titleInfo.face ? 'display' : 'sans');
       coverLabelAbove = {
         color: { value: refOf(info.colour), from: 'read', measure: { hex: info.colour, style: labelPara.styleId } },
         caps: { value: info.caps || textCaps, from: 'read', measure: { style: labelPara.styleId, size_pt: size } },
         tracking: { value: `${em}em`, from: 'read', measure: { em, tracking_pt: info.trackingPt ?? 0, size_pt: size, style: labelPara.styleId } },
+        face: { value: lfRole, from: 'read', measure: { face: lf ?? '', style: labelPara.styleId } },
       };
     }
   }
@@ -398,43 +402,68 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
     if (issue) notDrawn.push(`a logo picture could not be sized (${issue}); its slot keeps the default width`);
   }
 
-  // Table style from the first table: header fill and ink, banding.
-  const firstTable = descendant(body, 'tbl');
-  const tblStyleId = attr(child(child(firstTable, 'tblPr') ?? undefined, 'tblStyle') ?? undefined, 'val') ?? null;
-  const tblStyle = tblStyleId ? doc.styles.get(tblStyleId) : undefined;
+  // The data table with a table style, else the file's default table style, else any table: header fill, ink, banding and rules.
+  const allTables = descendants(body, 'tbl');
+  const styleIdOf = (t: XmlNode | undefined): string | null => attr(child(child(t, 'tblPr') ?? undefined, 'tblStyle') ?? undefined, 'val') ?? null;
+  const styledTable = allTables.find((t) => { const id = styleIdOf(t); return Boolean(id && doc.styles.get(id)?.type === 'table'); });
+  const defaultStyle = [...doc.styles.values()].find((st) => st.type === 'table' && ['1', 'true'].includes((attr(st.node, 'default') ?? '').toLowerCase()));
+  const firstTable = styledTable ?? allTables[0];
+  const tblStyleId = styledTable ? styleIdOf(styledTable) : null;
+  const tblStyle = tblStyleId ? doc.styles.get(tblStyleId) : (styledTable ? undefined : defaultStyle);
+  let tableFound = Boolean(allTables.length || tblStyle);
+  let tableVertical = false;
   let tableForm: 'rules' | 'fill' | 'grid' | 'zebra' = 'rules';
   let tableHead: { color: Value<string>; ground: Value<string>; rule: Value<string> } | null = null;
   let tableBand: string | null = null;
+  const hexOfShd = (shd: XmlNode | undefined): string | null => {
+    const raw = shd ? attr(shd, 'fill') ?? '' : '';
+    if (!/^[0-9a-fA-F]{6}$/.test(raw)) return null;
+    const tf = attr(shd!, 'themeFill');
+    return tf && THEME_COLOR[tf] ? (doc.theme.slots[THEME_COLOR[tf]!] ?? '#' + raw.toUpperCase()) : '#' + raw.toUpperCase();
+  };
+  let fill: string | null = null, ink: string | null = null;
   if (tblStyle) {
     const firstRow = kids(tblStyle.node, 'tblStylePr').find((x) => attr(x, 'type') === 'firstRow');
     const band = kids(tblStyle.node, 'tblStylePr').find((x) => attr(x, 'type') === 'band2Horz');
     const tcPr = firstRow ? child(firstRow, 'tcPr') : undefined;
-    const shd = tcPr ? child(tcPr, 'shd') : undefined;
-    const fillRaw = shd ? (attr(shd, 'fill') ?? '') : '';
-    let fill: string | null = null;
-    if (/^[0-9a-fA-F]{6}$/.test(fillRaw)) {
-      const tf = attr(shd, 'themeFill');
-      fill = tf && THEME_COLOR[tf] ? (doc.theme.slots[THEME_COLOR[tf]!] ?? '#' + fillRaw.toUpperCase()) : '#' + fillRaw.toUpperCase();
-    }
+    fill = hexOfShd(tcPr ? child(tcPr, 'shd') : undefined);
     const rPr = firstRow ? child(firstRow, 'rPr') : undefined;
-    const ink = rPr ? doc.colourOf(rPr) ?? (doc.runInfo('Normal', rPr).colour) : null;
+    ink = rPr ? doc.colourOf(rPr) ?? doc.runInfo('Normal', rPr).colour : null;
     const bandShd = band && child(band, 'tcPr') ? child(child(band, 'tcPr')!, 'shd') : undefined;
-    const bandRaw = bandShd ? attr(bandShd, 'fill') ?? '' : '';
-    if (/^[0-9a-fA-F]{6}$/.test(bandRaw)) tableBand = '#' + bandRaw.toUpperCase();
-    if (fill) {
-      tableForm = tableBand ? 'zebra' : 'fill';
-      if (ink) tableHead = {
-        color: { value: refOf(ink), from: 'read' }, ground: { value: refOf(fill), from: 'read' },
-        rule: { value: refOf(fill), from: 'read' },
-      };
-    }
+    tableBand = hexOfShd(bandShd);
+    const tblPr = child(tblStyle.node, 'tblPr');
+    const bdr = tblPr ? child(tblPr, 'tblBorders') : undefined;
+    const insideV = bdr ? child(bdr, 'insideV') : undefined;
+    if (insideV && !/^(nil|none)$/i.test(attr(insideV, 'val') ?? '') && Number(attr(insideV, 'sz') ?? '0') > 0) tableVertical = true;
+  } else if (firstTable) {
+    const tr = child(firstTable, 'tr'), tc = tr ? child(tr, 'tc') : undefined;
+    const tcPr = tc ? child(tc, 'tcPr') : undefined;
+    fill = hexOfShd(tcPr ? child(tcPr, 'shd') : undefined);
+    const run = tc ? descendants(tc, 'rPr')[0] : undefined;
+    ink = run ? doc.runInfo('Normal', run).colour : null;
   }
+  if (tableFound) {
+    if (tableVertical) tableForm = 'grid';
+    else if (fill && tableBand) tableForm = 'zebra';
+    else if (fill) tableForm = 'fill';
+    if (fill || ink) tableHead = {
+      color: { value: ink ? refOf(ink) : 'ink', from: 'read' },
+      ground: { value: fill ? refOf(fill) : 'transparent', from: 'read' },
+      rule: { value: fill ? refOf(fill) : 'transparent', from: 'read' },
+    };
+  }
+  void tableBand;
+  // Corners: rounded rectangles in their drawings; else filled panels, pictures or table cells are square.
+  const drawingRoots = [body, ...['word/header1.xml', 'word/footer1.xml'].filter((n) => doc.names.includes(n)).map((n) => doc.xml(n))];
+  const roundRects = drawingRoots.reduce((n, r) => n + descendants(r, 'prstGeom').filter((g) => attr(g, 'prst') === 'roundRect').length, 0);
+  const drawPics = drawingRoots.reduce((n, r) => n + descendants(r, 'drawing').length + descendants(r, 'pict').length, 0) - (logoPic ? 1 : 0);
+  const cornerEv = { rounded: roundRects, panels: allTables.length + (coverPanel ? 1 : 0), pictures: Math.max(0, drawPics), tables: allTables.length };
 
   const chosenS = (): Value<string> => ({ value: '', from: 'chosen' });
   const chosenN = (): Value<number> => ({ value: 0, from: 'chosen' });
   material.parts = {
     title: {
-      color: { value: titleInfo.colour ? refOf(titleInfo.colour) : 'ink', from: 'read' },
+      color: titleInfo.colour ? { value: refOf(titleInfo.colour), from: 'read' as const } : { value: 'ink', from: 'ours' as const },
       face: { value: 'display', from: 'read' },
       weight: { value: titleInfo.weight, from: 'read' },
       align: { value: doc.paraInfo(charStyle?.id ?? 'Normal').jc === 'center' ? 'center' : 'left', from: 'read' },
@@ -445,20 +474,20 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
       },
     },
     label: {
-      color: { value: footerInfo.colour ? refOf(footerInfo.colour) : 'quiet', from: 'read' },
+      color: footerInfo.colour ? { value: refOf(footerInfo.colour), from: 'read' as const } : { value: 'quiet', from: 'ours' as const },
       face: { value: 'sans', from: 'read' },
       weight: { value: footerInfo.weight, from: 'read' },
     },
     keyCard: { ground: chosenS(), ink: chosenS(), rule: chosenS(), em: chosenS() },
     tableHead: tableHead ?? { color: chosenS(), ground: chosenS(), rule: chosenS() },
     figureMain: { color: chosenS() },
-    cornerFactor: chosenN(),
+    cornerFactor: cornerEv.rounded > 0 ? { value: 1, from: 'read', measure: { rounded_rectangles: cornerEv.rounded, tables: cornerEv.tables, pictures: cornerEv.pictures } } : (cornerEv.panels + cornerEv.pictures + cornerEv.tables > 0 ? { value: 0, from: 'read', measure: { rounded_rectangles: 0, tables: cornerEv.tables, pictures: cornerEv.pictures } } : chosenN()),
     figureFace: chosenS(),
     emphasis: { color: chosenS() },
     mark: { color: chosenS() },
   };
   material.forms = {
-    table: { value: tableForm, from: 'read' },
+    table: tableFound ? { value: tableForm, from: 'read' as const } : { value: 'rules' as const, from: 'chosen' as const },
     numbers: { value: '' as 'rules', from: 'chosen' },
     sectionMark: { value: '' as 'bar', from: 'chosen' },
   };

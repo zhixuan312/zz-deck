@@ -57,6 +57,7 @@ Placement: on pages 2+ it is a picture (logo.png, 4.2 cm wide) at the left of th
 
 ## Cover
 
+Read by `template read`: cover label above title face Söhne (sans); table style Wrenholt Table read: header ground #17382F, words #FFFFFF, rule #17382F, zebra rows.
 Read by `template read`: cover label above title colour #A67C3D, caps yes, tracking 0.316 em; cover rule top border 1.5 pt #A67C3D under style Eyebrow; cover panel fill #17382F, label #D9C7A0, value #F5F0E6, 5 rows.
 Read by `template read`: footer words align left; closing page derived from the cover.
 Read by `template read`: cover footer words: their read colour #A67C3D; slide title rule 0.75 pt #A67C3D (Moor Bronze, accent2, Heading 1 bottom border).
@@ -85,3 +86,5 @@ document dates. The file has not been opened in Microsoft Word.
 ## Soft palette names (`pale`, `mist`, `whisper`)
 
 These names are soft tints in the engine, so a colour of theirs holds one only when its contrast with the content ground (white, #FFFFFF) is 2:1 or less; this requirement changed for this rule. Measured: `pale` keeps Mist (accent4, #E6ECE8, 1.20:1); `whisper` keeps Sand (accent6, #D9C7A0, 1.66:1); `mist` is our tint #D5DFDC made from accent5 Heather Rust (#8E3B2B, 7.47:1) with Leaf Green (mid, #2E5E4E) at 20%, and Heather Rust stays unchanged in its theme slot.
+
+Read by `template read`: title weight 400; corner factor 0; table form zebra (header ground #17382F, words #FFFFFF, rule #17382F); slide grounds cover #FFFFFF, content #FFFFFF, section #FFFFFF, dark #FFFFFF.

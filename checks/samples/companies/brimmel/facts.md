@@ -317,4 +317,6 @@ number on an orange sticker bottom right.
 
 ## Soft palette names (`pale`, `mist`, `whisper`)
 
-These names are soft tints in the engine, so a colour of theirs holds one only when its contrast with the content ground (Oat Cream, #FFF3E0) is 2:1 or less; this requirement changed for this rule. Measured: `pale` keeps Sprout (accent4, #B9D3A8, 1.48:1); `mist` is our tint #FBD5B9 made from accent5 Crust (#C98A4B, 2.65:1) with accent Marmalade at 20%, because Peach (mid, #F9BFA8) is itself soft (1.47:1); `whisper` is our tint #FDE4CC made from accent6 Berry (#D8435A, 3.93:1) at 10%. Both colours stay unchanged in their theme slots.
+These names are soft tints in the engine, so a colour of theirs holds one only when its contrast with the content ground (Oat Cream, #FFF3E0) is 2:1 or less; this requirement changed for this rule. Measured: `pale` keeps Sprout (accent4, #B9D3A8, 1.48:1); `mist` is our tint #F9CDAD made from accent5 Crust (#C98A4B, 2.65:1) with accent Marmalade at 26% (the lowest share that keeps the tint visible at 1.25:1, 1.33:1 here), because Peach (mid, #F9BFA8) is itself soft (1.47:1); `whisper` is our tint #FAD4B7 made from accent6 Berry (#D8435A, 3.93:1) at 21% (1.26:1 on the ground). Both colours stay unchanged in their theme slots.
+
+Read by `template read`: title weight 700; corner factor 1; table form fill (header ground #E95F1C, words #FFFFFF, rule #E95F1C); slide grounds cover #E95F1C, content #FFF3E0, section #FFCE6B, dark #E95F1C.
