@@ -18,6 +18,7 @@ const OUT = path.join(ROOT, 'out/shell-theirs');
 const COMPANIES = ['brimmel', 'eskerlune', 'hadrevin', 'lumaquill', 'tarvenby', 'wrenholt'];
 const LANGS = ['en-US', 'zh-CN'];
 const GENERAL = JSON.parse(fs.readFileSync(path.join(ROOT, 'packages/deck/assets/templates/general/look.json'), 'utf8'));
+const OUR_LIGHT = ((JSON.parse(fs.readFileSync(path.join(ROOT, 'packages/deck/assets/family.json'), 'utf8')).light.match(/stop-color="(#[0-9a-f]{6})"/i) || [])[1] || '#e3b56d').toLowerCase();
 // Our blue family, from the general look's shell and palette; shared neutrals such as white and the bar's grey stay ours.
 const FORBIDDEN = ['deep', 'accent', 'focus', 'mid', 'pale', 'mist', 'whisper']
   .map((name) => String(GENERAL.material.colors[name]?.value ?? '').toLowerCase())
@@ -86,6 +87,26 @@ function shellChecks(id, look, templateDir) {
     if (a && b && contrast(a, b) + 1e-9 < 4.5) low.push(`${part}.${fg} ${contrast(a, b).toFixed(2)}:1 on ${part}.${bg}`);
   }
   ok(!low.length, `${id}: every shell pair holds 4.5:1`, low.join(', '));
+  // The opening path light holds 3:1 on the opening ground, and document panels stand apart from the sheet.
+  {
+    const lit = hex6(sh.door?.lit?.value), dg = hex6(sh.door?.ground?.value);
+    ok(lit && dg && contrast(lit, dg) + 1e-9 >= 3, `${id}: opening path light holds 3:1 on the opening ground`,
+      `${sh.door?.lit?.value} on ${sh.door?.ground?.value} ${lit && dg ? contrast(lit, dg).toFixed(2) : ''}`);
+  }
+  {
+    const d = sh.doc || {};
+    const G = hex6(d.ground?.value), ink = hex6(d.ink?.value), deep = hex6(d.deep?.value), quiet = hex6(d.quiet?.value);
+    const mist = hex6(d.mist?.value), whisper = hex6(d.whisper?.value);
+    const panelBad = [];
+    const near = (name, h, checks) => {
+      if (!h || !G) { panelBad.push(`${name} missing`); return; }
+      if (contrast(h, G) + 1e-9 < 1.1) panelBad.push(`${name} ${h} only ${contrast(h, G).toFixed(2)}:1 from sheet ${G}`);
+      for (const [word, w] of checks) if (w && contrast(w, h) + 1e-9 < 4.5) panelBad.push(`${name} ${word} ${w} on ${h} is ${contrast(w, h).toFixed(2)}:1`);
+    };
+    near('note panel and slide chips', mist, [['ink', ink], ['link', deep]]);
+    near('inline code', whisper, [['ink', ink], ['link', deep], ['quiet', quiet]]);
+    ok(!panelBad.length, `${id}: document note panel, slide chips and inline code stand 1.1:1 from the sheet and carry their words at 4.5:1`, panelBad.join('; '));
+  }
   const prov = [];
   for (const part of ['bar', 'door', 'doc']) for (const [k, v] of Object.entries(sh[part] || {})) {
     if (!v || !v.value) continue;
@@ -341,7 +362,8 @@ function shellChecks(id, look, templateDir) {
   };
   const sectionPageTheirs = look.frame?.kinds?.section?.title?.from === 'read' || (look.frame?.slides?.panels ?? []).some((p) => p.kind === 'section');
   const sectionNumberExpected = Boolean(look.frame?.kinds?.section?.number) || !sectionPageTheirs;
-  return { ground, plateGround, onDark, expectedVariant, expectedPlate, expectedHeight, sameLogos, readingLogos, holdsDrawn, fixedExpected, labelExpected, sectionNumberExpected };
+  return { ground, plateGround, onDark, expectedVariant, expectedPlate, expectedHeight, sameLogos, readingLogos, holdsDrawn, fixedExpected, labelExpected, sectionNumberExpected,
+    lit: hex6(sh.door?.lit?.value), cornerFactor: Number(look.material.parts?.cornerFactor?.value ?? 1) };
 }
 
 async function audit(page, selectors, opts) {
@@ -773,6 +795,186 @@ async function auditOpeningLogo(browser, probe) {
   await page.close();
 }
 
+async function lightColours(page, sel) {
+  return page.evaluate((sel) => {
+    const svg = document.querySelector(sel);
+    if (!svg) return null;
+    const stops = [...svg.querySelectorAll('stop')].map((s) => getComputedStyle(s).stopColor);
+    const direct = [];
+    for (const el of svg.querySelectorAll('circle,ellipse,path,rect,line,polygon,use')) {
+      const cs = getComputedStyle(el);
+      for (const v of [cs.fill, cs.stroke]) if (v && v !== 'none' && v !== '' && !/^url\(/i.test(v)) direct.push(v);
+    }
+    return { stops: [...new Set(stops)], direct: [...new Set(direct)] };
+  }, sel);
+}
+
+async function titleState(page) {
+  return page.evaluate(() => {
+    const h1 = document.querySelector('#door h1');
+    if (!h1) return null;
+    const cover = document.querySelector('#stage .slide .cover>h1, #stage .slide .cover h1');
+    const split = (el) => {
+      const parts = [], buf = [];
+      for (const n of el.childNodes) {
+        if (n.nodeType === 1 && n.tagName === 'BR') { parts.push(buf.join('')); buf.length = 0; }
+        else buf.push(n.textContent || '');
+      }
+      parts.push(buf.join(''));
+      return parts.map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    };
+    const rangeRects = (el, node) => {
+      const r = document.createRange();
+      if (node) r.selectNodeContents(node); else r.selectNodeContents(el);
+      return [...r.getClientRects()].filter((b) => b.width > 0 && b.height > 0);
+    };
+    const lineCount = (el) => new Set(rangeRects(el).map((b) => Math.round(b.top))).size;
+    const coverLines = cover ? split(cover) : [];
+    const before = h1.innerHTML;
+    h1.textContent = h1.textContent.replace(/\s+/g, ' ').trim();
+    const plainLines = lineCount(h1);
+    let expected = false;
+    if (plainLines > 1 && coverLines.length > 1) {
+      h1.replaceChildren(...coverLines.flatMap((p, i) => {
+        const t = document.createTextNode(p);
+        return i < coverLines.length - 1 ? [t, document.createElement('br')] : [t];
+      }));
+      expected = coverLines.every((p, i) => {
+        const node = h1.childNodes[i * 2];
+        if (!node || node.nodeType !== 3) return false;
+        const rects = rangeRects(h1, node);
+        if (!rects.length) return true;
+        return new Set(rects.map((b) => Math.round(b.top))).size === 1 && rects.every((b) => b.width <= h1.clientWidth + 0.5);
+      });
+    }
+    h1.innerHTML = before;
+    const lines = split(h1), br = h1.querySelectorAll('br').length;
+    const tops = new Set(rangeRects(h1).map((b) => Math.round(b.top))).size;
+    const man = JSON.parse(document.getElementById('deck-manifest').textContent);
+    return { lines, coverLines, br, lineCount: tops, plainLines, expected, name: man.name, docTitle: document.title,
+      text: h1.textContent.replace(/\s+/g, ' ').trim() };
+  });
+}
+
+function titleChecks(tag, st, where) {
+  const nameNorm = st ? String(st.name || '').replace(/\s+/g, ' ').trim() : '';
+  ok(Boolean(st) && st.text === nameNorm, `${tag}: ${where} title keeps the page's title words`, st ? JSON.stringify({ got: st.text, want: nameNorm }) : 'no title');
+  ok(Boolean(st) && st.docTitle === st.name, `${tag}: ${where} page title stays the document's name`, st ? JSON.stringify({ docTitle: st.docTitle, name: st.name }) : 'no title');
+  if (!st) return;
+  if (st.expected) {
+    ok(st.br > 0 && st.lines.join('|') === st.coverLines.join('|') && st.lineCount === st.lines.length,
+      `${tag}: ${where} title breaks where the cover breaks, each part on one line`, JSON.stringify({ lines: st.lines, coverLines: st.coverLines, br: st.br, lineCount: st.lineCount }));
+  } else {
+    ok(st.br === 0 && (st.plainLines !== 1 || st.lineCount === 1),
+      `${tag}: ${where} title stays balanced as before when the cover break cannot be used`, JSON.stringify({ lines: st.lines, br: st.br, plainLines: st.plainLines, lineCount: st.lineCount }));
+  }
+}
+
+async function radiiOf(page, specs) {
+  return page.evaluate((specs) => {
+    const out = {};
+    for (const [name, sel] of specs) {
+      const el = document.querySelector(sel);
+      if (!el) { out[name] = null; continue; }
+      const cs = getComputedStyle(el);
+      out[name] = { tl: cs.borderTopLeftRadius, tr: cs.borderTopRightRadius, br: cs.borderBottomRightRadius, bl: cs.borderBottomLeftRadius };
+    }
+    return out;
+  }, specs);
+}
+
+async function docPanels(page) {
+  return page.evaluate(() => {
+    const parse = (s) => {
+      if (!s) return null;
+      const t = String(s).trim();
+      let m = /^#([0-9a-f]{6})/i.exec(t);
+      if (m) return [parseInt(m[1].slice(0, 2), 16), parseInt(m[1].slice(2, 4), 16), parseInt(m[1].slice(4, 6), 16), 1];
+      m = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+)(%?))?\s*\)/i.exec(t);
+      if (!m) return null;
+      const a = m[4] === undefined ? 1 : Number(m[4]) / (m[5] === '%' ? 100 : 1);
+      return [+m[1], +m[2], +m[3], a];
+    };
+    const toHex = (c) => c ? '#' + c.slice(0, 3).map((x) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0')).join('') : null;
+    const lum = (c) => {
+      const a = c.slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+      return 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2];
+    };
+    const con = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const comp = (fg, bg) => { const a = fg[3] ?? 1; return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a), 1]; };
+    const effBg = (el) => {
+      const layers = [];
+      for (let p = el; p; p = p.parentElement) {
+        const c = parse(getComputedStyle(p).backgroundColor);
+        if (c && c[3] > 0) layers.push(c);
+        if (c && c[3] >= 0.999) break;
+      }
+      let bg = [255, 255, 255, 1];
+      for (let i = layers.length - 1; i >= 0; i--) bg = comp(layers[i], bg);
+      return bg;
+    };
+    const word = (fgStr, bg) => { const fg = parse(fgStr); if (!fg) return null; const c = comp(fg, bg); return { fg: toHex(c), ratio: con(c, bg) }; };
+    const sheet = effBg(document.getElementById('doc'));
+    const out = { sheet: toHex(sheet) };
+    const callout = document.querySelector('#doc .callout');
+    if (callout) {
+      const bg = effBg(callout), cs = getComputedStyle(callout), before = getComputedStyle(callout, '::before');
+      out.callout = { bg: toHex(bg), sep: con(bg, sheet), words: [{ what: 'body', ...word(cs.color, bg) }] };
+      if (before && before.content !== 'none' && before.content !== 'normal') out.callout.words.push({ what: 'label', ...word(before.color, bg) });
+    }
+    const cite = document.querySelector('#doc .cite');
+    if (cite) {
+      const bg = effBg(cite), cs = cite.querySelector('a') ? getComputedStyle(cite.querySelector('a')) : getComputedStyle(cite);
+      out.cite = { bg: toHex(bg), sep: con(bg, sheet), ...word(cs.color, bg) };
+    }
+    const p = document.querySelector('#doc .sec-body p') || document.querySelector('#doc .sec p');
+    if (p) {
+      const code = document.createElement('code'); code.textContent = 'x'; p.append(code);
+      const bg = effBg(code), cs = getComputedStyle(code);
+      out.code = { bg: toHex(bg), sep: con(bg, sheet), ...word(cs.color, bg) };
+      code.remove();
+    }
+    const chipOnFigure = document.querySelector('#doc .doc-fig .cite');
+    if (chipOnFigure) {
+      const bg = effBg(chipOnFigure), fig = effBg(chipOnFigure.closest('.doc-fig'));
+      out.chipOnFigure = { bg: toHex(bg), fig: toHex(fig), sep: con(bg, fig) };
+    }
+    return out;
+  });
+}
+
+async function docFigureMark(page) {
+  return page.evaluate(() => {
+    const parse = (s) => {
+      const t = String(s || '').trim();
+      let m = /^#([0-9a-f]{6})/i.exec(t);
+      if (m) return '#' + m[1].toLowerCase();
+      m = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(t);
+      return m ? '#' + [m[1], m[2], m[3]].map((x) => Math.max(0, Math.min(255, Math.round(+x))).toString(16).padStart(2, '0')).join('') : null;
+    };
+    const cs = getComputedStyle(document.documentElement);
+    const resolve = (v) => {
+      let s = String(v || '').trim();
+      for (let i = 0; i < 6; i++) {
+        const m = /^var\(\s*(--[\w-]+)\s*\)$/.exec(s);
+        if (!m) break;
+        s = (cs.getPropertyValue(m[1]) || '').trim();
+      }
+      return parse(s);
+    };
+    const mark = resolve(cs.getPropertyValue('--fig-mark') || cs.getPropertyValue('--fig-main'));
+    const fig = document.querySelector('#doc .doc-fig');
+    if (!fig) return null;
+    const ground = parse(getComputedStyle(fig).backgroundColor);
+    const markEl = fig.querySelector('.deep, .ln.on, .edge.on, .tip.on, .box.on');
+    let actual = null;
+    if (markEl) { const mcs = getComputedStyle(markEl); actual = parse(mcs.fill !== 'none' ? mcs.fill : mcs.stroke); }
+    const docEl = document.getElementById('doc');
+    const fallback = parse(getComputedStyle(docEl).getPropertyValue('--doc-deep'));
+    return { mark, ground, actual, fallback, found: Boolean(markEl) };
+  });
+}
+
 async function auditDeck(browser, id, lang, deck, info, shots) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 810 }, reducedMotion: 'reduce' });
   const errors = [];
@@ -820,6 +1022,27 @@ async function auditDeck(browser, id, lang, deck, info, shots) {
     // opening desktop screenshot taken later after we set view; take now.
     await page.screenshot({ path: shots.desktopOpen });
   }
+  // A5/A6/A3 on the opening page at a wide window.
+  titleChecks(tag, await titleState(page), 'opening');
+  {
+    const doorLight = await lightColours(page, '#door .path em svg');
+    const bad = [];
+    if (!doorLight || !doorLight.stops.length) bad.push('no light stops');
+    else for (const c of [...doorLight.stops, ...doorLight.direct]) if (hex6(c) !== info.lit) bad.push(`${c} want ${info.lit}`);
+    ok(!bad.length, `${tag}: opening path light takes the look's lit colour, core and glow alike`, bad.slice(0, 5).join('; '));
+  }
+  {
+    const doorRadii = await radiiOf(page, [['productSign', '#door .product-sign'], ['way', '#door .way'], ['pathPiece', '#door .path i']]);
+    const zero = (r) => r && ['tl', 'tr', 'br', 'bl'].every((k) => parseFloat(r[k]) === 0);
+    const round = (r) => r && ['tl', 'tr', 'br', 'bl'].every((k) => parseFloat(r[k]) > 0);
+    const square = info.cornerFactor === 0, bad = [];
+    for (const [name, r] of Object.entries(doorRadii)) {
+      if (!r) continue;
+      if (name === 'way') { if (!round(r)) bad.push(`${name} ${JSON.stringify(r)}`); continue; }
+      if (square ? !zero(r) : !round(r)) bad.push(`${name} ${JSON.stringify(r)}`);
+    }
+    ok(!bad.length, `${tag}: opening page takes the look's ${square ? 'square' : 'rounded'} corners while its buttons keep theirs`, bad.join('; '));
+  }
   // Document view.
   await page.evaluate(() => window.deck.open('#/doc'));
   await page.waitForTimeout(350);
@@ -827,6 +1050,56 @@ async function auditDeck(browser, id, lang, deck, info, shots) {
   ok(!docAudit.badColors.length, `${tag}: document page draws no blue of our look`, docAudit.badColors.join('; '));
   ok(!docAudit.low.length, `${tag}: document page words hold contrast`, docAudit.low.join('; '));
   ok(docAudit.words > 0, `${tag}: document page words were measured`, '0');
+  {
+    const trailLight = await lightColours(page, '#trail svg');
+    const bad = [];
+    if (!trailLight || !trailLight.stops.length) bad.push('no light stops');
+    else for (const c of [...trailLight.stops, ...trailLight.direct]) if (hex6(c) !== info.lit) bad.push(`${c} want ${info.lit}`);
+    ok(!bad.length, `${tag}: bar trail light takes the look's lit colour, core and glow alike`, bad.slice(0, 5).join('; '));
+  }
+  {
+    const panels = await docPanels(page);
+    const bad = [];
+    if (!panels.callout) bad.push('no note panel');
+    else {
+      if (!(panels.callout.sep + 1e-9 >= 1.1)) bad.push(`note panel ${panels.callout.bg} ${panels.callout.sep.toFixed(2)}:1 from sheet ${panels.sheet}`);
+      for (const w of panels.callout.words) if (w.ratio + 1e-9 < 4.5) bad.push(`note ${w.what} ${w.fg} ${w.ratio.toFixed(2)}:1`);
+    }
+    if (!panels.cite) bad.push('no slide chip');
+    else {
+      if (!(panels.cite.sep + 1e-9 >= 1.1)) bad.push(`slide chip ${panels.cite.bg} ${panels.cite.sep.toFixed(2)}:1 from sheet ${panels.sheet}`);
+      if (panels.cite.ratio + 1e-9 < 4.5) bad.push(`chip words ${panels.cite.fg} ${panels.cite.ratio.toFixed(2)}:1`);
+    }
+    if (!panels.code) bad.push('no inline code');
+    else {
+      if (!(panels.code.sep + 1e-9 >= 1.1)) bad.push(`inline code ${panels.code.bg} ${panels.code.sep.toFixed(2)}:1 from sheet ${panels.sheet}`);
+      if (panels.code.ratio + 1e-9 < 4.5) bad.push(`code words ${panels.code.fg} ${panels.code.ratio.toFixed(2)}:1`);
+    }
+    if (panels.chipOnFigure && !(panels.chipOnFigure.sep + 1e-9 >= 1.1)) bad.push(`chip on figure ${panels.chipOnFigure.bg} ${panels.chipOnFigure.sep.toFixed(2)}:1 from ${panels.chipOnFigure.fig}`);
+    ok(!bad.length, `${tag}: document note panel, slide chips and inline code stand apart from the sheet and their words hold`, bad.join('; '));
+  }
+  {
+    const figMark = await docFigureMark(page);
+    if (!figMark) ok(false, `${tag}: document figure uses the slide's mark colour where it holds 3:1 on the figure's ground`, 'no #doc .doc-fig');
+    else {
+      const expected = figMark.mark && figMark.ground && contrast(figMark.mark, figMark.ground) + 1e-9 >= 3 ? figMark.mark : figMark.fallback;
+      ok(figMark.found && figMark.actual === expected, `${tag}: document figure uses the slide's mark colour where it holds 3:1 on the figure's ground, else today's colour`,
+        JSON.stringify({ ...figMark, expected }));
+    }
+  }
+  {
+    const docRadii = await radiiOf(page, [['sheet', '#doc'], ['docTile', '#doc .doc-tile'], ['metaChip', '#doc .doc-meta div'], ['callout', '#doc .callout'],
+      ['cite', '#doc .cite'], ['code', '#doc code'], ['docFig', '#doc .doc-fig'], ['docCode', '#doc .doc-code'], ['docImg', '#doc img'], ['barButton', '#bar button']]);
+    const zero = (r) => r && ['tl', 'tr', 'br', 'bl'].every((k) => parseFloat(r[k]) === 0);
+    const round = (r) => r && ['tl', 'tr', 'br', 'bl'].some((k) => parseFloat(r[k]) > 0);
+    const square = info.cornerFactor === 0, bad = [];
+    for (const [name, r] of Object.entries(docRadii)) {
+      if (!r) continue;
+      if (name === 'barButton') { if (!round(r)) bad.push(`${name} ${JSON.stringify(r)}`); continue; }
+      if (square ? !zero(r) : !round(r)) bad.push(`${name} ${JSON.stringify(r)}`);
+    }
+    ok(!bad.length, `${tag}: document takes the look's ${square ? 'square' : 'rounded'} corners while the viewer's bar stays ours`, bad.join('; '));
+  }
   const head = await page.evaluate(() => {
     const door = getComputedStyle(document.getElementById('door'));
     const tile = getComputedStyle(document.querySelector('#doc .doc-tile'));
@@ -841,6 +1114,13 @@ async function auditDeck(browser, id, lang, deck, info, shots) {
     await page.evaluate(() => scrollTo(0, 0));
     await page.waitForTimeout(100);
     await page.screenshot({ path: shots.desktopDoc });
+  }
+  if (shots && lang === 'zh-CN') {
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.waitForTimeout(80);
+    await page.locator('#doc .doc-tile').screenshot({ path: shots.docHeadZh }).catch(() => {});
+    const note = page.locator('#doc .callout').first();
+    if (await note.count()) await note.screenshot({ path: shots.docNoteZh }).catch(() => {});
   }
   // Slides on a computer: every slide, its words and its source-link underline.
   const slideList = await page.evaluate(() => window.deck.slides.map((s, i) => ({ i, id: s.dataset.slideId })));
@@ -900,7 +1180,20 @@ async function auditDeck(browser, id, lang, deck, info, shots) {
   if (pLogo && info.expectedPlate) ok(pLogo.plate && pLogo.gaps && Object.values(pLogo.gaps).every((g) => g + 0.75 >= pLogo.h / 4),
     `${tag}: phone opening logo plate keeps a quarter of the logo height on every side`, JSON.stringify(pLogo));
   ok(pLogo && pLogo.wide, `${tag}: phone opening page fits the screen`, JSON.stringify(pLogo));
+  {
+    const pLayout = await phone.evaluate(() => {
+      const door = document.getElementById('door'), h1 = door.querySelector('header h1'), facts = door.querySelector('.top .facts');
+      if (!h1 || !facts) return null;
+      const hr = h1.getBoundingClientRect(), fr = facts.getBoundingClientRect(), dr = door.getBoundingClientRect();
+      const cs = getComputedStyle(door);
+      return { titleLeft: hr.left, factsLeft: fr.left, pad: parseFloat(cs.paddingLeft), doorLeft: dr.left };
+    });
+    ok(pLayout && Math.abs(pLayout.factsLeft - pLayout.titleLeft) <= 1 && Math.abs((pLayout.titleLeft - pLayout.doorLeft) - pLayout.pad) <= 1,
+      `${tag}: phone opening facts row starts at the page's left edge with the title`, JSON.stringify(pLayout));
+  }
+  titleChecks(tag, await titleState(phone), 'phone opening');
   if (shots && lang === 'en-US') await phone.screenshot({ path: shots.phoneOpen });
+  if (shots && lang === 'zh-CN' && shots.phoneOpenZh) await phone.screenshot({ path: shots.phoneOpenZh });
   await phone.locator('#door .way--deck').tap();
   await phone.waitForTimeout(500);
   const reading = await phone.evaluate(() => document.documentElement.classList.contains('reading'));
@@ -1091,24 +1384,110 @@ async function auditPhoneCorners(browser, id, look, sampleHtml) {
   await context.close();
 }
 
+function prepareOurs() {
+  const dir = path.join(OUT, 'ours', 'decks');
+  fs.mkdirSync(dir, { recursive: true });
+  const decks = {};
+  for (const lang of LANGS) {
+    const deck = path.join(dir, `${lang}.html`);
+    must(['deck', 'build', path.join(ROOT, 'checks/samples/sample-set', lang, 'slides.html'),
+      '--doc', path.join(ROOT, 'checks/samples/sample-set', lang, 'article.md'), '--lang', lang, '--out', deck]);
+    decks[lang] = deck;
+  }
+  return decks;
+}
+
+async function auditOurs(browser, decks) {
+  const tag = 'ours';
+  for (const lang of LANGS) {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 810 }, reducedMotion: 'reduce' });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('file://' + path.resolve(decks[lang]));
+    await page.evaluate(() => window.deck && window.deck.ready);
+    await page.waitForTimeout(300);
+    titleChecks(`${tag} ${lang}`, await titleState(page), 'opening');
+    {
+      const light = await lightColours(page, '#door .path em svg');
+      ok(light && light.stops.length > 0 && light.stops.concat(light.direct).some((c) => hex6(c) === OUR_LIGHT),
+        `${tag} ${lang}: opening path light keeps its own gold`, JSON.stringify(light));
+    }
+    {
+      const r = await radiiOf(page, [['productSign', '#door .product-sign'], ['way', '#door .way'], ['pathPiece', '#door .path i']]);
+      const round = (x) => x && ['tl', 'tr', 'br', 'bl'].every((k) => parseFloat(x[k]) > 0);
+      const bad = Object.entries(r).filter(([, x]) => x && !round(x)).map(([n, x]) => `${n} ${JSON.stringify(x)}`);
+      ok(!bad.length, `${tag} ${lang}: opening page keeps its rounded corners`, bad.join('; '));
+    }
+    await page.evaluate(() => window.deck.open('#/doc'));
+    await page.waitForTimeout(350);
+    {
+      const light = await lightColours(page, '#trail svg');
+      ok(light && light.stops.length > 0 && light.stops.concat(light.direct).some((c) => hex6(c) === OUR_LIGHT),
+        `${tag} ${lang}: bar trail light keeps its own gold`, JSON.stringify(light));
+    }
+    {
+      const figMark = await docFigureMark(page);
+      if (!figMark) ok(false, `${tag} ${lang}: document figure uses the slide's mark colour`, 'no figure');
+      else {
+        const expected = figMark.mark && figMark.ground && contrast(figMark.mark, figMark.ground) + 1e-9 >= 3 ? figMark.mark : figMark.fallback;
+        ok(figMark.found && figMark.actual === expected, `${tag} ${lang}: document figure uses the slide's mark colour`, JSON.stringify({ ...figMark, expected }));
+      }
+    }
+    {
+      const r = await radiiOf(page, [['sheet', '#doc'], ['docTile', '#doc .doc-tile'], ['callout', '#doc .callout'], ['cite', '#doc .cite'], ['docFig', '#doc .doc-fig'], ['barButton', '#bar button']]);
+      const round = (x) => x && ['tl', 'tr', 'br', 'bl'].some((k) => parseFloat(x[k]) > 0);
+      const bad = Object.entries(r).filter(([, x]) => x && !round(x)).map(([n, x]) => `${n} ${JSON.stringify(x)}`);
+      ok(!bad.length, `${tag} ${lang}: document keeps its rounded corners and the viewer's bar its own`, bad.join('; '));
+    }
+    ok(errors.length === 0, `${tag} ${lang}: no script error`, errors.join('; '));
+    await page.close();
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    const phone = await context.newPage();
+    await phone.goto('file://' + path.resolve(decks[lang]));
+    await phone.evaluate(() => window.deck && window.deck.ready);
+    await phone.waitForTimeout(300);
+    {
+      const pLayout = await phone.evaluate(() => {
+        const door = document.getElementById('door'), h1 = door.querySelector('header h1'), facts = door.querySelector('.top .facts');
+        if (!h1 || !facts) return null;
+        const hr = h1.getBoundingClientRect(), fr = facts.getBoundingClientRect(), dr = door.getBoundingClientRect();
+        return { titleLeft: hr.left, factsLeft: fr.left, pad: parseFloat(getComputedStyle(door).paddingLeft), doorLeft: dr.left };
+      });
+      ok(pLayout && Math.abs(pLayout.factsLeft - pLayout.titleLeft) <= 1 && Math.abs((pLayout.titleLeft - pLayout.doorLeft) - pLayout.pad) <= 1,
+        `${tag} ${lang}: phone opening facts row starts at the page's left edge with the title`, JSON.stringify(pLayout));
+    }
+    titleChecks(`${tag} ${lang}`, await titleState(phone), 'phone opening');
+    await context.close();
+  }
+}
+
 async function makeSheet(shots) {
   const sheetPage = await pw.chromium.launch().then((b) => b.newPage({ viewport: { width: 1900, height: 1000 } }).then(async (p) => ({ b, p })));
   try {
+    const img = (f) => `data:image/png;base64,${fs.readFileSync(f).toString('base64')}`;
     const rows = COMPANIES.map((id) => {
       const open = path.join(shots.dir, `${id}-opening.png`);
       const doc = path.join(shots.dir, `${id}-document.png`);
       const phone = path.join(shots.dir, `${id}-phone.png`);
-      const img = (f) => `data:image/png;base64,${fs.readFileSync(f).toString('base64')}`;
       const card = (kind, label) => `<figure><img src="${img(path.join(shots.dir, `${id}-phone-${kind}.png`))}"><figcaption>${id} · ${label} · phone card</figcaption></figure>`;
       return `<section class="row"><figure><img src="${img(open)}"><figcaption>${id} · opening page · computer</figcaption></figure><figure><img src="${img(doc)}"><figcaption>${id} · document page · computer</figcaption></figure><figure class="phone"><img src="${img(phone)}"><figcaption>${id} · opening page · phone</figcaption></figure></section>`
         + `<section class="row row--cards">${card('cover', 'cover')}${card('content', 'content')}${card('section', 'section')}</section>`;
     }).join('');
     await sheetPage.p.setContent(`<style>body{margin:0;background:#6f7177;color:#fff;font:500 20px/1.3 system-ui,sans-serif;padding:16px}.row{display:grid;grid-template-columns:1.55fr 1.55fr .7fr;gap:14px;margin:0 0 18px}.row--cards{grid-template-columns:repeat(3,minmax(0,360px));margin:-6px 0 26px}figure{margin:0}img{width:100%;display:block;border-radius:12px}figcaption{padding:7px 2px 0}</style>${rows}`, { waitUntil: 'load' });
     await sheetPage.p.screenshot({ path: path.join(shots.dir, 'sheet.png'), fullPage: true });
+    // The six phone openings in zh-CN.
+    const phones = COMPANIES.map((id) => `<figure><img src="${img(path.join(shots.dir, `${id}-phone-zh.png`))}"><figcaption>${id} · opening page · phone · zh-CN</figcaption></figure>`).join('');
+    await sheetPage.p.setContent(`<style>body{margin:0;background:#6f7177;color:#fff;font:500 20px/1.3 system-ui,sans-serif;padding:16px}.row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}figure{margin:0}img{width:100%;display:block;border-radius:12px}figcaption{padding:7px 2px 0}</style><section class="row">${phones}</section>`, { waitUntil: 'load' });
+    await sheetPage.p.screenshot({ path: path.join(shots.dir, 'phone-openings-zh.png'), fullPage: true });
+    // The head and first note of the six documents in zh-CN.
+    const docs = COMPANIES.map((id) => `<section class="row"><figure><img src="${img(path.join(shots.dir, `${id}-doc-head-zh.png`))}"><figcaption>${id} · document head</figcaption></figure><figure><img src="${img(path.join(shots.dir, `${id}-doc-note-zh.png`))}"><figcaption>${id} · first note</figcaption></figure></section>`).join('');
+    await sheetPage.p.setContent(`<style>body{margin:0;background:#6f7177;color:#fff;font:500 20px/1.3 system-ui,sans-serif;padding:16px}.row{display:grid;grid-template-columns:1.5fr 1fr;gap:16px;margin:0 0 22px;align-items:start}figure{margin:0}img{width:100%;display:block;border-radius:12px}figcaption{padding:7px 2px 0}</style>${docs}`, { waitUntil: 'load' });
+    await sheetPage.p.screenshot({ path: path.join(shots.dir, 'document-heads.png'), fullPage: true });
   } finally { await sheetPage.b.close(); }
 }
 
 const looks = await prepareDecks();
+const ourDecks = prepareOurs();
 const probeLogos = await prepareProbes(looks);
 const shotsDir = path.join(OUT, 'shots');
 fs.mkdirSync(shotsDir, { recursive: true });
@@ -1118,15 +1497,21 @@ try {
     const info = looks[id].shell;
     for (const lang of LANGS) {
       const deck = path.join(OUT, id, 'decks', `${lang}.html`);
-      const shots = lang === 'en-US' ? {
+      const shots = {
         dir: shotsDir,
-        desktopOpen: path.join(shotsDir, `${id}-opening.png`),
-        desktopDoc: path.join(shotsDir, `${id}-document.png`),
-        phoneOpen: path.join(shotsDir, `${id}-phone.png`),
-        phoneContent: path.join(shotsDir, `${id}-phone-content.png`),
-        phoneCover: path.join(shotsDir, `${id}-phone-cover.png`),
-        phoneSection: path.join(shotsDir, `${id}-phone-section.png`),
-      } : null;
+        ...(lang === 'en-US' ? {
+          desktopOpen: path.join(shotsDir, `${id}-opening.png`),
+          desktopDoc: path.join(shotsDir, `${id}-document.png`),
+          phoneOpen: path.join(shotsDir, `${id}-phone.png`),
+          phoneContent: path.join(shotsDir, `${id}-phone-content.png`),
+          phoneCover: path.join(shotsDir, `${id}-phone-cover.png`),
+          phoneSection: path.join(shotsDir, `${id}-phone-section.png`),
+        } : {
+          phoneOpenZh: path.join(shotsDir, `${id}-phone-zh.png`),
+          docHeadZh: path.join(shotsDir, `${id}-doc-head-zh.png`),
+          docNoteZh: path.join(shotsDir, `${id}-doc-note-zh.png`),
+        }),
+      };
       await auditDeck(browser, id, lang, deck, info, shots);
     }
     await auditPhoneCorners(browser, id, looks[id].look, looks[id].sampleHtml);
@@ -1134,9 +1519,10 @@ try {
   for (const probe of probeLogos) await auditOpeningLogo(browser, probe);
   // The same opening logo plate and variant for Brimmel whatever slides the deck holds (here: none of its four part-* chapters).
   await auditOpeningLogo(browser, { id: 'brimmel without part slides', deck: looks.brimmel.noPartsDeck, info: looks.brimmel.shell });
+  await auditOurs(browser, ourDecks);
 } finally {
   await browser.close();
 }
 await makeSheet({ dir: shotsDir });
-console.log(`shell-theirs: ${bad ? `${bad} FAIL` : 'all pass'} · sheet ${path.join(shotsDir, 'sheet.png')}`);
+console.log(`shell-theirs: ${bad ? `${bad} FAIL` : 'all pass'} · sheets ${path.join(shotsDir, 'sheet.png')}, ${path.join(shotsDir, 'phone-openings-zh.png')}, ${path.join(shotsDir, 'document-heads.png')}`);
 process.exit(bad ? 1 : 0);
