@@ -191,6 +191,11 @@ function unmarkedSlidesHtml() {
   ]].map(([id, inner]) => `<section class="slide" data-slide-id="${id}" data-chapter="Test" aria-label="${id}">${inner}</section>`).join('\n') + '\n';
 }
 
+function tablesSlidesHtml() {
+  return `<section class="slide" data-slide-id="tables" data-chapter="Test" aria-label="Marked cells on a striped row and a plain row"><header class="head"><h2>Marked cells on a striped row and a plain row</h2></header><div class="stage"><table class="table"><thead><tr><th>Stage</th><th class="n">Count</th><th class="n">Status</th></tr></thead><tbody><tr><th>Row one</th><td class="n">12</td><td class="n on">Marked one</td></tr><tr><th>Row two</th><td class="n">18</td><td class="n on">Marked two</td></tr><tr><th>Row three</th><td class="n">24</td><td class="n">Plain</td></tr><tr><th>Row four</th><td class="n">30</td><td class="n">Plain</td></tr></tbody></table></div><p class="source">Source: fictional test.</p></section>
+`;
+}
+
 async function prepare() {
   fs.rmSync(OUT, { recursive: true, force: true });
   fs.mkdirSync(OUT, { recursive: true });
@@ -234,7 +239,21 @@ async function prepare() {
     fs.writeFileSync(unmarkedSlides, unmarkedSlidesHtml());
     const unmarkedDeck = path.join(OUT, id, 'unmarked.html');
     must(['deck', 'build', unmarkedSlides, '--lang', 'en-US', '--template', template, '--out', unmarkedDeck]);
-    looks[id] = { dir, template, sample: path.join(template, 'sample.html'), look, nomarkDeck, radarAlt, unmarkedDeck };
+    // Marked table cells on a striped (odd) row and on a plain (even) row, for the slide and the phone column.
+    const tablesSlides = path.join(OUT, id, 'tables.slides.html');
+    fs.writeFileSync(tablesSlides, tablesSlidesHtml());
+    const tablesDeck = path.join(OUT, id, 'tables.html');
+    must(['deck', 'build', tablesSlides, '--lang', 'en-US', '--template', template, '--out', tablesDeck]);
+    const entry = { dir, template, sample: path.join(template, 'sample.html'), look, nomarkDeck, radarAlt, unmarkedDeck, tablesDeck };
+    if (id === 'wrenholt') {
+      // The agreed sample's measures slide: its marked target cell on a striped row.
+      const measuresDeck = path.join(OUT, id, 'measures.html');
+      must(['deck', 'build', path.join(ROOT, 'checks/samples/sample-set/en-US/slides.html'),
+        '--doc', path.join(ROOT, 'checks/samples/sample-set/en-US/article.md'),
+        '--lang', 'en-US', '--template', template, '--out', measuresDeck]);
+      entry.measuresDeck = measuresDeck;
+    }
+    looks[id] = entry;
   }
   const oursDir = path.join(OUT, 'ours');
   fs.mkdirSync(oursDir, { recursive: true });
@@ -1317,6 +1336,62 @@ function evaluateUnmarked(id, info, facts, desktop, phone) {
   ok(phoneKeyBad.length === 0, `${id}: in the phone column each unmarked radar key line matches the bar it names`, phoneKeyBad.slice(0, 4).join(' | '));
 }
 
+async function measureTables(page, file, reading = false) {
+  await page.goto('file://' + path.resolve(file) + '?shot=1');
+  await page.evaluate(() => window.deck?.ready);
+  await page.evaluate(() => document.fonts.ready);
+  if (reading) {
+    await page.evaluate(() => window.deck?.setMode('reading'));
+    await page.waitForFunction(() => document.documentElement.classList.contains('reading')).catch(() => {});
+    await page.waitForTimeout(400);
+  } else {
+    await page.waitForTimeout(80);
+  }
+  return page.evaluate(() => {
+    const s = document.querySelector('.slide[data-slide-id="tables"]');
+    if (!s) return null;
+    const sheet = getComputedStyle(s).backgroundColor;
+    const rows = [...s.querySelectorAll('.table tbody tr')];
+    const cells = [];
+    rows.forEach((tr, idx) => {
+      const rowCells = [...tr.children];
+      for (const c of rowCells) {
+        if (!c.classList.contains('on')) continue;
+        const cs = getComputedStyle(c);
+        const sib = rowCells.find((x) => x !== c && !x.classList.contains('on')) || rowCells.find((x) => x !== c);
+        cells.push({ row: idx + 1, odd: idx % 2 === 0, background: cs.backgroundColor, color: cs.color,
+          rowBackground: sib ? getComputedStyle(sib).backgroundColor : null, text: c.textContent.trim() });
+      }
+    });
+    return { sheet, cells };
+  });
+}
+
+function evaluateTables(id, info, desktop, phone) {
+  const look = info.look;
+  const zebra = look.material.forms?.table?.value === 'zebra';
+  const stripeHex = zebra ? cssHex(look, 'mist') : null;
+  const bad = [];
+  for (const [where, data] of [['slide', desktop], ['phone', phone]]) {
+    if (!data) { bad.push(`${where}: table slide missing`); continue; }
+    if (!data.cells?.length) { bad.push(`${where}: no marked cells`); continue; }
+    if (!data.cells.some((c) => c.odd) || !data.cells.some((c) => !c.odd)) bad.push(`${where}: marked cells need a striped and a plain row`);
+    const sheet = hexOf(data.sheet);
+    for (const c of data.cells) {
+      const bg = blend(c.background, data.sheet) ?? hexOf(c.background);
+      const words = hexOf(c.color);
+      if (!bg) { bad.push(`${where} row ${c.row}: marked cell has no ground (${c.background})`); continue; }
+      if (sheet && contrast(bg, sheet) + 1e-9 < 1.2) bad.push(`${where} row ${c.row} marked ${bg} vs sheet ${sheet} ${contrast(bg, sheet).toFixed(2)}:1`);
+      const rowGround = c.rowBackground ? (blend(c.rowBackground, data.sheet) ?? hexOf(c.rowBackground)) : sheet;
+      const vsStripe = stripeHex ? (where === 'slide' && c.odd ? (rowGround ?? stripeHex) : stripeHex) : null;
+      if (vsStripe && contrast(bg, vsStripe) + 1e-9 < 1.2) bad.push(`${where} row ${c.row} marked ${bg} vs stripe ${vsStripe} ${contrast(bg, vsStripe).toFixed(2)}:1`);
+      if (!words) bad.push(`${where} row ${c.row}: no words colour`);
+      else if (contrast(words, bg) + 1e-9 < 4.5) bad.push(`${where} row ${c.row} words ${words} on ${bg} ${contrast(words, bg).toFixed(2)}:1`);
+    }
+  }
+  ok(bad.length === 0, `${id}: a marked table cell stands 1.2:1 off the sheet and stripe with its words at 4.5:1 on the slide and in the phone column`, bad.slice(0, 6).join(' | '));
+}
+
 async function captureSlides(page, sample, shotsDir, id, slides, tag) {
   await page.goto('file://' + path.resolve(sample) + '?shot=1');
   await page.evaluate(() => window.deck?.ready);
@@ -1465,6 +1540,28 @@ try {
     evaluatePhoneAlt(id, info, facts, pma);
     await phoneAlt.close();
     // Unmarked series: radar and grouped with no marked series (focus left out and focus -1), slide and phone.
+    // Marked table cells: striped and plain row, slide and phone column.
+    const tablesDesktop = await measureTables(page, info.tablesDeck, false);
+    const tablePhone = await phoneCtx.newPage();
+    const tablesPhone = await measureTables(tablePhone, info.tablesDeck, true);
+    evaluateTables(id, info, tablesDesktop, tablesPhone);
+    await tablePhone.close();
+    if (id === 'wrenholt' && info.measuresDeck) {
+      await page.goto('file://' + path.resolve(info.measuresDeck) + '?shot=1');
+      await page.evaluate(() => window.deck?.ready);
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(100);
+      const shown = await page.evaluate(() => {
+        const list = window.deck?.slides || [];
+        const i = list.findIndex((s) => s.dataset.slideId === 'measures');
+        if (i >= 0) window.deck.show(i, false);
+        return i >= 0;
+      });
+      if (shown) {
+        await page.waitForTimeout(150);
+        await page.screenshot({ path: path.join(shotsDir, 'wrenholt-measures.png') });
+      }
+    }
     const unmarkedDesktop = await measureUnmarked(page, info.unmarkedDeck);
     const phoneUn = await phoneCtx.newPage();
     const unmarkedPhone = await measureUnmarkedPhone(phoneUn, info.unmarkedDeck);

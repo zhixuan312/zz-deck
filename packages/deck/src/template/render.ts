@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fontPath, templateLogoPath } from './load.ts';
 import { CORNER_NAMES } from './schema.ts';
-import { learnedCss, learnedLayout, sourceBoxOf, stageBoxOf } from './geometry.ts';
+import { learnedCss, learnedLayout, markedOnFill, sourceBoxOf, stageBoxOf, textOnFill } from './geometry.ts';
 import {
   base64Text, cssBoolean, cssColor, cssCustomName, cssFamily, cssKeyword, cssLength, cssNumber, cssPositiveNumber, cssPx, cssStack, cssStyle, cssWeight,
   htmlAttr, htmlText, isColourValue, isHexColour, isLengthValue,
@@ -798,9 +798,50 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
   return rules.join('\n');
 }
 
+// A learned look's marked table cell stands at least 1.2:1 from the sheet and, in a striped table, from the stripe too,
+// with its words at 4.5:1 on its ground (slide and phone column). The grounds follow the soft-mark derivation:
+// the look's mist when it holds, otherwise the first of deep, ink and accent whose words hold in ink or the light colour.
+function tableMarkCss(m: MaterialJson, f: FrameJson): string {
+  const sheet = colourHexOf(m, f.kinds.content.ground.value) ?? '#FFFFFF';
+  const stripe = m.forms.table.value === 'zebra' ? colourHexOf(m, 'mist') : null;
+  const behinds: string[] = stripe ? [sheet, stripe] : [sheet];
+  const stands = (g: string | null): g is string => {
+    if (g == null) return false;
+    return behinds.every((b) => colourContrast(g, b) + 1e-9 >= 1.2);
+  };
+  const ink = colourHexOf(m, 'ink'), light = colourHexOf(m, 'on-deep');
+  const fgFor = (gh: string): string | null => {
+    if (!ink || !light) return null;
+    const ci = colourContrast(ink, gh), cl = colourContrast(light, gh);
+    const okI = ci + 1e-9 >= 4.5, okL = cl + 1e-9 >= 4.5;
+    if (!okI && !okL) return null;
+    return okI && (!okL || ci >= cl) ? 'ink' : 'on-deep';
+  };
+  const current = markedOnFill(m, 'mist', sheet) ?? textOnFill(m, 'mist');
+  let pick: { ground: string; fg: string } | null = null;
+  if (current) {
+    const gh = colourHexOf(m, current.ground), fgh = colourHexOf(m, current.fg);
+    if (gh && fgh && stands(gh) && fgFor(gh) && colourContrast(fgh, gh) + 1e-9 >= 4.5) pick = current;
+  }
+  if (!pick) {
+    for (const name of ['mist', 'deep', 'ink', 'accent']) {
+      const gh = colourHexOf(m, name);
+      if (!gh || !stands(gh)) continue;
+      const fg = fgFor(gh);
+      if (fg) { pick = { ground: name, fg }; break; }
+    }
+  }
+  if (!pick) return '';
+  const bg = `var(--${cssCustomName(pick.ground)})`, fg = `var(--${cssCustomName(pick.fg)})`;
+  // A marked cell on a slide or in the phone column takes this pair; the stage keeps it over the frame's own table rules.
+  return `html.tpl-frame .slide .stage .table tbody .on,html.tpl-frame .slide .stage .table thead .on{background:${bg};color:${fg}}`;
+}
+
 export function renderCss(rt: ResolvedTemplate): string {
   const base = variables(rt.material, rt.frame, rt);
-  return rt.source.learnedFrom ? `${base}\n${learnedCss(rt)}` : base;
+  if (!rt.source.learnedFrom) return base;
+  const mark = tableMarkCss(rt.material, rt.frame);
+  return [base, learnedCss(rt), mark].filter(Boolean).join('\n');
 }
 
 export function kindOfSlide(openTag: string, inner: string, learned = false, index = 0, total = 0): KindName {
