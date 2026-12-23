@@ -72,6 +72,7 @@ interface Unit {
   stage?: string;
   held?: string;
   todo?: string;
+  info?: string;
 }
 
 function units(document: Document): Unit[] {
@@ -106,6 +107,33 @@ const NUMBER = /^[-+\u2212~\u2248<>]?\s*[A-Z]{0,3}[$\u20ac\u00a3\u00a5]?\d[\d,.]
 
 let WORDS = meta().draftWords['en-US']!;
 let cut = 0;
+let zhLang = false;
+
+interface CellNumber { value: number; unit: string; raw: string }
+function cellNumber(cell: string): CellNumber | null {
+  const s = cell.trim();
+  const m = /^([-\u2212+]?)\s*(S\$|US\$|[$\u20ac\u00a3\u00a5])?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(%|[A-Za-z\u4e00-\u9fff]{1,12})?$/.exec(s);
+  if (!m) return null;
+  const value = Number(m[3]!.replaceAll(',', ''));
+  if (!Number.isFinite(value)) return null;
+  const sign = m[1] === '-' || m[1] === '\u2212' ? -1 : 1;
+  return { value: sign * value, unit: `${m[2] ?? ''}${m[4] ?? ''}`.trim(), raw: s };
+}
+function periodRun(values: string[]): boolean {
+  const v = values.map((x) => x.trim());
+  if (v.length < 3) return false;
+  const all = (re: RegExp) => v.every((x) => re.test(x));
+  if (all(/^(?:19|20)\d{2}(?:\s*年)?$/)) return true;
+  if (all(/^(?:19|20)\d{2}[-/.]\d{1,2}(?:[-/.]\d{1,2})?$/)) return true;
+  if (all(/^\d{1,2}\s*月$/)) return true;
+  if (all(/^(?:Q[1-4]|(?:19|20)?\d{2}\s*Q[1-4]|(?:第)?[一二三四1-4]季度)$/i)) return true;
+  if (all(/^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?$/i)) return true;
+  if (all(/^\d{1,2}[-/]\d{1,2}(?:[-/]\d{2,4})?$/)) return true;
+  if (all(/^(?:week|wk|day|month|year|周|第)\s*\d+$/i)) return true;
+  if (all(/^(?:W|D|M|Y)\d+$/)) return true;
+  if (all(/^\d+$/) && v.every((x, i) => i === 0 || Number(x) > Number(v[i - 1]))) return true;
+  return false;
+}
 
 function briefWords(rest: string): string {
   if (cpLen(rest) <= 150) return rest;
@@ -119,7 +147,7 @@ function rowsOf(items: ListEntry[]): string {
     `<div class="row"><span class="no">${i + 1}</span><h3>${e(name)}</h3>` + (rest ? `<p>${e(briefWords(rest))}</p>` : '') + '</div>').join('') + '</div>';
 }
 
-function choose(unit: Unit): [string, string, string, string] {
+function choose(unit: Unit): [string, string, string, string, string] {
   const e = htmlEscape;
   const blocks = unit.blocks;
   const kinds = blocks.map((b) => b[0]);
@@ -132,7 +160,7 @@ function choose(unit: Unit): [string, string, string, string] {
     const todo = table
       ? `its table (${table[2].length} row${table[2].length === 1 ? '' : 's'} and ${table[1].length} column${table[1].length === 1 ? '' : 's'}) is left out: a slide holds a figure or a table, not both`
       : '';
-    return [meta().figureLayout[kind] ?? kind, body, '', todo];
+    return [meta().figureLayout[kind] ?? kind, body, '', todo, ''];
   }
   let held = '';
   for (let i = 0; i < blocks.length; i++) {
@@ -143,6 +171,24 @@ function choose(unit: Unit): [string, string, string, string] {
         if (!held) held = `its table has ${rows.length} rows and ${head.length} columns, and a slide holds seven and five: choose the rows that carry the point`;
         continue;
       }
+      if (head.length === 2 && rows.length >= 3 && rows.length <= 7) {
+        const nums = rows.map((r) => cellNumber(r[1] ?? ''));
+        const units = new Set(nums.map((n) => n?.unit.toLowerCase() ?? ''));
+        if (nums.every(Boolean) && units.size === 1) {
+          const kind = periodRun(rows.map((r) => r[0] ?? '')) ? 'columns' : 'bars';
+          const unit = nums[0]!.unit;
+          const data: Record<string, unknown> = { items: rows.map((r, k) => [r[0] ?? '', nums[k]!.value]) };
+          if (unit) data.unit = unit;
+          const say = zhLang
+            ? `${head[1]}：${rows.map((r, k) => `${r[0]} ${nums[k]!.raw}`).join('，')}。`
+            : `${head[1]} by ${head[0]}: ${rows.map((r, k) => `${r[0]} ${nums[k]!.raw}`).join(', ')}.`;
+          const layout = meta().figureLayout[kind] ?? kind;
+          const body = `<figure class="fig" data-fig="${kind}" aria-label="${e(say)}"><script type="application/json">`
+            + pyJsonDumps(data, { ensureAscii: false }).replaceAll('<', '\\u003c') + '</script></figure>';
+          const info = `its table (one text column and one numeric column in one unit) is drawn as ${kind} (${layout}); run npx zz-deck layouts records to keep it as a table`;
+          return [layout, body, '', '', info];
+        }
+      }
       const side = head.map((_h, k) => {
         const filled = rows.filter((r) => r[k]);
         return filled.length > 0 && filled.every((r) => NUMBER.test(r[k]!));
@@ -152,7 +198,7 @@ function choose(unit: Unit): [string, string, string, string] {
         + head.map((c, k) => `<th${n[k]}>${e(c)}</th>`).join('') + '</tr></thead><tbody>'
         + rows.map((r) => '<tr>' + r.map((c, k) => (k ? `<td${n[k]}>${e(c)}</td>` : `<th>${e(c)}</th>`)).join('') + '</tr>').join('')
         + '</tbody></table>';
-      return ['records', body, '', ''];
+      return ['records', body, '', '', ''];
     }
     if (block[0] === 'ol' || block[0] === 'ul') {
       let items = block[1];
@@ -171,7 +217,7 @@ function choose(unit: Unit): [string, string, string, string] {
         const steps = items.map(([name, rest], k) =>
           `<div class="step "><span class="no">${k + 1}</span><div><h3>${e(name || rest)}</h3>`
           + (name && rest ? `<p>${e(briefWords(rest))}</p>` : '') + '</div></div>').join('');
-        return ['process', `<div class="steps">${steps}</div>`, '', also];
+        return ['process', `<div class="steps">${steps}</div>`, '', also, ''];
       }
       if (!named && items.every(([, rest]) => cpLen(sentence(rest)) <= 80)) {
         items = items.map(([, rest]) => {
@@ -189,7 +235,7 @@ function choose(unit: Unit): [string, string, string, string] {
           }
           continue;
         }
-        return ['reasons', rowsOf(items), '', also];
+        return ['reasons', rowsOf(items), '', also, ''];
       }
       if (!held) held = 'its list has long items with no name in bold: a slide needs a short name for each point';
     }
@@ -201,10 +247,10 @@ function choose(unit: Unit): [string, string, string, string] {
         continue;
       }
       const words = stripChars(block[1].trim(), '"\u201c\u201d\u300c\u300d');
-      return ['quote', `<div class="quote"><blockquote>${WORDS.lq}${e(words)}${WORDS.rq}</blockquote><p class="lede">${e(after)}</p></div>`, '', ''];
+      return ['quote', `<div class="quote"><blockquote>${WORDS.lq}${e(words)}${WORDS.rq}</blockquote><p class="lede">${e(after)}</p></div>`, '', '', ''];
     }
   }
-  return ['', '', held, ''];
+  return ['', '', held, '', ''];
 }
 
 export interface DraftArgs { doc: string; brief: string; out: string }
@@ -218,6 +264,7 @@ export function draft(args: DraftArgs): void {
   const e = htmlEscape;
   const zh = brief.Language.toLowerCase().startsWith('zh');
   WORDS = meta().draftWords[zh ? 'zh-CN' : 'en-US']!;
+  zhLang = zh;
   cut = 0;
   const slides: string[] = [];
   const lines: [string, string, string][] = [];
@@ -239,13 +286,13 @@ export function draft(args: DraftArgs): void {
   let todo = 0;
   const shown = new Set<Unit>();
   const allUnits = units(document);
-  for (const unit of allUnits) [unit.layout, unit.stage, unit.held, unit.todo] = choose(unit);
+  for (const unit of allUnits) [unit.layout, unit.stage, unit.held, unit.todo, unit.info] = choose(unit);
   for (const unit of allUnits) {
     const name = bare(unit.heading), chapter = bare(unit.chapter);
     if (unit.layout) {
       const quote = unit.layout === 'quote', left = unit.todo || '';
       if (left) todo += 1;
-      add(unit.anchor, chapter, name, unit.layout, unit.stage!, unit, !quote, quote ? 'paper' : '', left, left);
+      add(unit.anchor, chapter, name, unit.layout, unit.stage!, unit, !quote, quote ? 'paper' : '', left || unit.info || '', left);
       shown.add(unit);
     } else if (unit.top && !unit.children.some((c) => c.layout)) {
       shown.add(unit);

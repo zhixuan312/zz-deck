@@ -81,7 +81,23 @@ The cover takes the document's title and the brief's point. Keep the title to ni
 A draft is a start. It has the right evidence in the right order, and it still reads like a table of contents. For each slide:
 
 - **Write the claim as the title.** The heading "Wait times" becomes "Arrivals at 9 AM wait 26 minutes longer than at 10 AM". Read the titles in order: they should make the argument without the slides.
-- **Choose the layout the claim needs.** `npx zz-deck layouts` prints every layout with its use and limits. `npx zz-deck layouts finding bars` prints the markup of a layout, or of the layout that draws a figure type. Open `deck-guidebook.html` to see them: O browses, G explains, Code shows the markup.
+- **Choose the layout the claim needs.** `npx zz-deck layouts` prints every layout with its use and limits. `npx zz-deck layouts finding bars` prints the markup of a layout, or of the layout that draws a figure type. Open `deck-guidebook.html` to see them: O browses, G explains, Code shows the markup. Start from what the claim says:
+
+| What the claim says | Layout or figure type |
+|---|---|
+| Amounts compared | `bars` (`ranking`) |
+| Change over time | `trend` (`line`) |
+| Parts of a whole | `shares` (`stacked`), or `dots` for one share |
+| Before and after | `before-after` |
+| Dates or a plan | `timeline`, `gantt` |
+| Steps in order | `process` |
+| Who does what by when | `lanes`, `gantt` |
+| A choice between options | `options` |
+| One number that matters | `one-figure` |
+| Exact values to look up | `records` |
+| Several points of equal weight | `reasons` (numbered rows) |
+
+- **Keep doubts off the slide.** A doubt or a contradiction found in the material goes in the final answer, never on a slide or in a source line. A chart whose numbers have a unit says the unit, in its unit field and in its aria-label.
 - **Settle every TO DO slide.** Give it a layout, fold it into the slide beside it, or delete it when the talk does not need it, then remove `data-todo`. The build refuses a slide that still has it. A sources section rarely needs a slide.
 - **Cut to the time.** Merge or drop slides until the count fits what `deck draft` printed. The document keeps everything a slide loses.
 - **Mark the one thing** the claim rests on. In `columns` and `bars`, add a third item `1` to its row. In a figure with series, run `layouts` on its figure type: its example marks one series, and yours marks it the same way. In a table, put `class="on"` on the cells of its row or column. A step, a layer, a date or an option takes `class="on"` beside its own class, and a row `row--on`. In a sentence, wrap it in `<span class="em">`. Points of equal weight stay unmarked.

@@ -294,14 +294,36 @@ function paintedAbove(el,src){
   return !!(sa.compareDocumentPosition(ea)&Node.DOCUMENT_POSITION_FOLLOWING);
 }
 // What is wrong with a source line: it runs across other words, or a shape covers it or hides it.
+// Whether a source line the author wrote is hidden by a style, in its own element or an ancestor up to the slide.
+function sourceHidden(slide,src){
+  const was=slide.classList.contains('active'),prev=slide.style.getPropertyValue('transition'),prio=slide.style.getPropertyPriority('transition');
+  slide.style.setProperty('transition','none','important');if(!was)slide.classList.add('active');
+  let hidden=false;
+  try{
+    for(let el=src;el;el=el.parentElement){
+      const cs=getComputedStyle(el);
+      if(cs.display==='none'||cs.opacity==='0'){hidden=true;break}
+      if(cs.visibility==='hidden'||cs.visibility==='collapse'){
+        if(el===slide){if(was){hidden=true;break}}
+        else{const ps=el.parentElement?getComputedStyle(el.parentElement).visibility:'visible';if(ps!=='hidden'&&ps!=='collapse'){hidden=true;break}}
+      }
+      if(el===slide)break;
+    }
+  }finally{
+    if(!was)slide.classList.remove('active');
+    if(prev)slide.style.setProperty('transition',prev,prio);else slide.style.removeProperty('transition');
+  }
+  if(!hidden&&!sourceTextLines(src).length)hidden=true;
+  return hidden;
+}
 function sourceFindings(root,prefix){
   const pre=prefix?prefix+', ':'',out=[];let note=null;
   const slide=root.matches?.('.slide')?root:root.closest?.('.slide');if(!slide)return out;
   for(const src of $$('.source',slide)){
     if(src.hasAttribute('data-foot-chapter'))continue;
     if(!src.textContent.trim()||src.closest('script,style,.notes,details,summary,.sr'))continue;
-    const cs=getComputedStyle(src);if(cs.display==='none'||cs.opacity==='0')continue;
-    if(slide.classList.contains('active')&&cs.visibility==='hidden')continue;
+    if(sourceHidden(slide,src)){out.push(['Source',`${pre}the source line is not shown: "${src.textContent.trim().slice(0,30)}".`]);continue}
+    const cs=getComputedStyle(src);
     const sLines=sourceTextLines(src);if(!sLines.length)continue;
     const other=textLines(slide).filter(([p])=>!src.contains(p)&&!p.contains(src));
     if(!note){let hit=null;
@@ -399,11 +421,88 @@ function printCss(on){
 }
 function runSurface(id){
   const out={deckSurface:id,slides:[],sections:[]},rows=()=>slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:[]}));
-  if(id==='canvas'){if(view!=='deck')open(slideHash());if(mode!=='slide')setMode('slide');out.slides=slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:check(s)}));return out}
+  if(id==='canvas'){if(view!=='deck')open(slideHash());if(mode!=='slide')setMode('slide');out.slides=slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:check(s)}));
+    const repeat=repetitionFindings(slides,slides.map(s=>compositionOf(s)));
+    repeat.forEach((list,i)=>{if(list.length)out.slides[i].bad.push(...list)});
+    return out}
   if(id==='phone'){if(view!=='deck')open(slideHash());if(mode!=='reading')setMode('reading',0);out.slides=slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:surfaceBad(s,'In the phone column',{kind:'slide',surface:'phone'})}));return out}
   if(id==='doc1180'||id==='doc820'){if(!doc)return out;if(view!=='doc')open('#/doc');const label=`In the document at ${SURF[id].w} wide`;for(const r of $$('#doc>.doc-tile,#doc>.sec',doc)){const bad=surfaceBad(r,label,{kind:'doc',surface:'doc'});if(bad.length)out.sections.push({...secInfo(r),bad})}return out}
   if(id==='printSlides'){if(view!=='deck')open(slideHash());if(mode!=='slide')setMode('slide');printCss(true);drawFigures();out.slides=slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:surfaceBad(s,'In the printed slides',{kind:'slide',surface:'print'})}));printCss(false);return out}
   if(id==='printHandout'){if(!doc)return out;if(view!=='doc')open('#/doc');printCss(true);drawFigures();D.figures(true);out.slides=slides.map((s,i)=>({n:i+1,id:s.dataset.slideId,title:title(s),bad:surfaceBad(s,'In the print handout',{kind:'slide',surface:'print'})}));for(const r of $$('#doc>.doc-tile,#doc>.sec',doc)){const bad=surfaceBad(r,'In the print handout',{kind:'doc',surface:'print'});if(bad.length)out.sections.push({...secInfo(r),bad})}printCss(false);return out}
+  return out;
+}
+// A slide's composition: the layout it takes, named by the layout or figure type the layouts command prints.
+function compositionOf(s){
+  const st=$('.stage',s);if(!st)return 'empty';
+  if($('.cover',s))return 'cover';
+  if(s.matches('.bleed'))return 'cover-picture';
+  if(s.matches('.full'))return 'picture-full';
+  if($('.section',st))return 'section';
+  if($('.statement',st))return 'statement';
+  if($('.quote',st))return 'quote';
+  if($('.finding',st))return 'finding';
+  if($('.verdict',st))return 'verdict';
+  if($('.options',st))return 'options';
+  if($('.quad',st))return 'quadrant';
+  if($('.layers',st))return 'layers';
+  if($('.rings',st))return 'rings';
+  if($('.timeline',st))return 'timeline';
+  if($('.steps',st))return $('.steps--stages',st)?'roadmap':'process';
+  if($('.shots',st))return 'shots';
+  if($('.rows',st))return 'reasons';
+  if($('.metrics',st))return 'figures';
+  if($('table',st)){
+    if($('.table--data',st)&&!$('.table--fill',st))return 'scorecard';
+    if($('.table--data',st))return $$('thead th.c',st).length>=2?'coverage':'records';
+    return $$('thead th.c',st).length?'owners':'risks';
+  }
+  const fig=$('.fig',st);
+  if(fig){
+    const type=fig.getAttribute('data-fig')||'';
+    if($('.split',st)){
+      if(type==='radar')return 'profiles';
+      if(type==='dots')return 'dots';
+      if($('.app',st))return 'screen';
+      return 'split';
+    }
+    const map={columns:'columns',bars:'ranking',grouped:'groups',stacked:'shares',waterfall:'bridge',line:'trend',scatter:'scatter',heat:'heat',dots:'dots',funnel:'funnel',radar:'profiles',gantt:'gantt',map:'lanes',sequence:'sequence',loop:'loop',venn:'overlap'};
+    return map[type]||type||'figure';
+  }
+  if($('.split',st)){
+    if($('.panel--deep',st))return 'answer';
+    if($('.app',st))return 'screen';
+    if($('.figure-no',st))return 'one-figure';
+    if($('.rings',st)||$('.ring',st))return 'rings';
+    return 'split';
+  }
+  const first=st.firstElementChild;
+  return first?(first.classList[0]||first.tagName.toLowerCase()):'empty';
+}
+function joinNumbers(nums){return nums.length<2?String(nums[0]??''):nums.slice(0,-1).join(', ')+' and '+nums[nums.length-1]}
+function repetitionFindings(slides,comps){
+  const out=slides.map(()=>[]),n=slides.length;
+  if(n<3)return out;
+  const body=slides.map((_,i)=>i).filter(i=>i>0&&i<n-1);
+  const limit=Math.max(2,Math.ceil(body.length/3));
+  const by=new Map();
+  for(const i of body){const c=comps[i];if(!c)continue;(by.get(c)||by.set(c,[]).get(c)).push(i)}
+  for(const [c,list] of by){
+    if(list.length>limit){
+      const msg=`Slides ${joinNumbers(list.map(i=>i+1))} use the same composition (${c}) on ${list.length} of ${body.length} content slides. Run npx zz-deck layouts and give each claim the layout it needs; merge slides that say the same thing.`;
+      for(const i of list)out[i].push(['Repeat',msg]);
+    }
+  }
+  for(let i=0;i<n;){
+    const c=comps[i];let j=i+1;
+    while(j<n&&comps[j]===c)j++;
+    const len=j-i;
+    if(c&&c!=='cover'&&len>=3){
+      const nums=slides.slice(i,j).map((_,k)=>i+k+1),shown=slides.slice(i,j);
+      const msg=`Slides ${joinNumbers(nums)} use the same composition (${c}) on ${len===3?'three slides':len+' slides'} in a row. Run npx zz-deck layouts and vary the layout where the claim asks for another.`;
+      for(const sl of shown){const k=slides.indexOf(sl);if(!out[k].some(x=>x[0]==='Repeat'))out[k].push(['Repeat',msg])}
+    }
+    i=j;
+  }
   return out;
 }
 const surfaceCache=new Map();

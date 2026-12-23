@@ -55,6 +55,10 @@ import { spawnSync, execFileSync } from 'node:child_process';
 // 15. Brand-strip names and markup placeholders (both directions): `ZZ Deck` -> `zz-deck`, `<!-- ZZ:CONTENT -->` ->
 //    `<!-- deck:content -->`, `<!-- ZZ:DOC -->` -> `<!-- deck:doc -->`. Used on package deck-chassis.html,
 //    deck-guidebook.html, agents/openai.yaml and SKILL.md; no other comparison changes.
+// 16. Variety: SKILL.md and article.md gain the claim-to-layout table, the doubt sentence and the chart-unit sentence
+//    (mapped on the 2.5.1 side by INTENDED_WORDS); deck draft now draws the talk example's one-unit two-column table
+//    as a `bars` figure instead of a `records` table, so its printed draft line and that slide's stage are mapped
+//    to the 2.5.1 form in the talk draft comparison only.
 const ROOT = path.resolve(import.meta.dirname, '..');
 const REF_COMMIT = 'a369df4';
 const REF_VERSION = '2.5.1';
@@ -95,6 +99,10 @@ function productRename(text) {
     .split('dockline').join('<PRODUCT-ID>').split('tessimer').join('<PRODUCT-ID>');
 }
 
+// Normalisation 17: the talk example's one-unit two-column table is a bars figure in the new draft; map its stage to one placeholder.
+function varietyDraft(text) {
+  return text.replace(/(<section class="slide" data-slide-id="(?:reserved-books-go-back-uncollected|\u9884\u7ea6\u7684\u4e66\u6ca1\u4eba\u53d6)"[^>]*>[\s\S]*?<div class="stage">)[\s\S]*?(<\/div>\s*<p class="source">)/g, '$1<VARIETY-TABLE>$2');
+}
 // Normalisation 15, both directions: brand-strip names and markup placeholders.
 const brandStripMap = (text) => text.split('ZZ Deck').join('zz-deck')
   .split('<!-- ZZ:CONTENT -->').join('<!-- deck:content -->').split('<!-- ZZ:DOC -->').join('<!-- deck:doc -->');
@@ -122,10 +130,13 @@ const INTENDED_WORDS = [
   // article step
   ["4. Show the user the article when they have time to read it. In the handover, say that you wrote it from their material and name what you could not verify.", "4. Continue to the brief without waiting for the user to read the article. In the handover, say that you wrote it from their material, name what was chosen and name what you could not verify."],
   // article figure types
-  ["The word after `figure` is the figure's type: `columns`, `bars`, `line`, `stacked`, `grouped`, `waterfall`, `heat`, `scatter`, `radar`, `dots` or `funnel`. The first lines are one sentence that says what the figure shows, with its numbers. It is drawn above the chart and read aloud by a screen reader.", "The word after `figure` is the figure's type: `columns`, `bars`, `grouped`, `stacked`, `line`, `heat`, `waterfall`, `dots`, `scatter`, `funnel`, `radar`, `gantt`, `sequence`, `loop`, `venn` or `map`. The first lines are one sentence that says what the figure shows, with its numbers. It is drawn above the chart only when the chart does not write its own numbers, and a screen reader reads it always."],
+  ["The word after `figure` is the figure's type: `columns`, `bars`, `line`, `stacked`, `grouped`, `waterfall`, `heat`, `scatter`, `radar`, `dots` or `funnel`. The first lines are one sentence that says what the figure shows, with its numbers. It is drawn above the chart and read aloud by a screen reader.", "The word after `figure` is the figure's type: `columns`, `bars`, `grouped`, `stacked`, `line`, `heat`, `waterfall`, `dots`, `scatter`, `funnel`, `radar`, `gantt`, `sequence`, `loop`, `venn` or `map`. A chart whose numbers have a unit says the unit. The first lines are one sentence that says what the figure shows, with its numbers. It is drawn above the chart only when the chart does not write its own numbers, and a screen reader reads it always."],
   // PILOT-1: flags the content cannot fix and source headings
   ["- Fix each flagged slide, build again and check again until all pass. Read each note and decide it: mark the value the claim rests on, or leave it when the table or chart is there to be read whole. For a number, change the slide or the document until they agree, or cite the section that holds it.", "- Fix every flag the content can fix, such as words that leave their box or a crowded slide: cut words, split the slide, shorten the title, build again and check again. When a flag is not the content's to fix, such as one that comes from the look or from a value read from their file, leave it, do not edit or re-seal the template for it, and stop trying to fix that slide. Name every flag left to the person, by slide and message, in the final answer. Read each note and decide it: mark the value the claim rests on, or leave it when the table or chart is there to be read whole. For a number, change the slide or the document until they agree, or cite the section that holds it."],
   ["Link the finished files. Say which is safe to distribute after review. Say that the article was written from their material, name every brief line you chose rather than read, and name what could not be verified:", "Link the finished files. Say which is safe to distribute after review. Name every flag `deck check` left to the person, by slide and message. Say that the article was written from their material, name every brief line you chose rather than read, and name what could not be verified:"],
+  // DECK-VARIETY: claim table, doubt sentence, chart unit
+  ["Code shows the markup.\n- **Settle every TO DO slide.**", "Code shows the markup. Start from what the claim says:\n\n| What the claim says | Layout or figure type |\n|---|---|\n| Amounts compared | `bars` (`ranking`) |\n| Change over time | `trend` (`line`) |\n| Parts of a whole | `shares` (`stacked`), or `dots` for one share |\n| Before and after | `before-after` |\n| Dates or a plan | `timeline`, `gantt` |\n| Steps in order | `process` |\n| Who does what by when | `lanes`, `gantt` |\n| A choice between options | `options` |\n| One number that matters | `one-figure` |\n| Exact values to look up | `records` |\n| Several points of equal weight | `reasons` (numbered rows) |\n\n- **Keep doubts off the slide.** A doubt or a contradiction found in the material goes in the final answer, never on a slide or in a source line. A chart whose numbers have a unit says the unit, in its unit field and in its aria-label.\n- **Settle every TO DO slide.**"],
+  ["- Separate what was observed from what you conclude from it.\n", "- Separate what was observed from what you conclude from it.\n- A doubt or a contradiction found in the material goes in the handover to the person, never on a slide or in a source line.\n"],
   ["- Write headings as statements where you can, such as \"Readers arrive after closing\". The outline alone should tell the story.", "- Every section heading states what the section shows, such as \"Readers arrive after closing\", never a bare label like \"Summary\" or \"Proposal\": a slide's source line names the section it links to, so the heading is read on the slide as the source. The outline alone should tell the story."],
 ];
 function intendedWords(text) {
@@ -143,7 +154,8 @@ function normalize(text, reference = false) {
     .split('article.md, brief.md, slides.html, template/look.json').join('<EXAMPLE-FILES>');
   out = guideWording(out);
   for (const root of new Set([ROOT_REF, ROOT_NEW, fs.realpathSync(ROOT_REF), fs.realpathSync(ROOT_NEW)])) out = out.split(root).join('<ROOT>');
-  out = productRename(out);
+  out = productRename(out)
+    .replace(/^(  \d+  \S+\s+)ranking\s+its table \(one text column and one numeric column in one unit\) is drawn as bars \(ranking\); run npx zz-deck (?:layouts|list) records to keep it as a table$/gm, '$1records   ');
   return reference ? intendedWords(out) : out;
 }
 
@@ -334,7 +346,7 @@ try {
     cmd(`${id} outline`, ['outline', path.join(wr, 'article.md')], ['deck', 'outline', path.join(wn, 'article.md')]);
     cmd(`${id} draft`, ['draft', path.join(wr, 'article.md'), '--brief', path.join(wr, 'brief.md'), '--out', path.join(wr, 'drafted.html')],
       ['deck', 'draft', path.join(wn, 'article.md'), '--brief', path.join(wn, 'brief.md'), '--out', path.join(wn, 'drafted.html')]);
-    compareFile(`${id} drafted.html`, path.join(wr, 'drafted.html'), path.join(wn, 'drafted.html'), productRename);
+    compareFile(`${id} drafted.html`, path.join(wr, 'drafted.html'), path.join(wn, 'drafted.html'), (text) => varietyDraft(productRename(text)));
     // A drafted slide still marked TO DO is refused.
     cmd(`${id} build refuses TO DO`, ['build', path.join(wr, 'drafted.html'), '--doc', path.join(wr, 'article.md'), '--lang', lang, '--out', path.join(wr, 'drafted-talk.html')],
       ['deck', 'build', path.join(wn, 'drafted.html'), '--doc', path.join(wn, 'article.md'), '--lang', lang, '--out', path.join(wn, 'drafted-talk.html')]);

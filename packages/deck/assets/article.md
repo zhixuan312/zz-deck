@@ -31,6 +31,7 @@ Use the parts the argument needs, in this order. A short talk may need five of t
 - Keep quotes word for word, with the speaker and the date.
 - Write "not known" where the material is silent, and list it under open questions. Never invent a number, a name, a date or a source.
 - Separate what was observed from what you conclude from it.
+- A doubt or a contradiction found in the material goes in the handover to the person, never on a slide or in a source line.
 
 ## Writing
 
@@ -72,7 +73,7 @@ Parcels returned unclaimed each week: 212, 198, 224 and 231.
 ```
 ````
 
-The word after `figure` is the figure's type: `columns`, `bars`, `grouped`, `stacked`, `line`, `heat`, `waterfall`, `dots`, `scatter`, `funnel`, `radar`, `gantt`, `sequence`, `loop`, `venn` or `map`. The first lines are one sentence that says what the figure shows, with its numbers. It is drawn above the chart only when the chart does not write its own numbers, and a screen reader reads it always. The JSON follows, in the same structure the slides use: run `npx zz-deck layouts bars` with a figure type for its structure, and read [Figures](figures.md) for its limits. Every number in a figure also stands in the text or in a table of the same section, with its source. Never draw a number the material does not hold. A sum or a share you work out from the user's own numbers may be shown, with the word "calculated" beside it.
+The word after `figure` is the figure's type: `columns`, `bars`, `grouped`, `stacked`, `line`, `heat`, `waterfall`, `dots`, `scatter`, `funnel`, `radar`, `gantt`, `sequence`, `loop`, `venn` or `map`. A chart whose numbers have a unit says the unit. The first lines are one sentence that says what the figure shows, with its numbers. It is drawn above the chart only when the chart does not write its own numbers, and a screen reader reads it always. The JSON follows, in the same structure the slides use: run `npx zz-deck layouts bars` with a figure type for its structure, and read [Figures](figures.md) for its limits. Every number in a figure also stands in the text or in a table of the same section, with its source. Never draw a number the material does not hold. A sum or a share you work out from the user's own numbers may be shown, with the word "calculated" beside it.
 
 ### The reader's map
 

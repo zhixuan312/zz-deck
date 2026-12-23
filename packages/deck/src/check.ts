@@ -229,6 +229,97 @@ function retryLine(file: string): string {
   return isZh(file) ? 'Chrome 第一次没有给出结果，所以检查又运行了一次。' : 'Chrome gave no report the first time, so the check ran again.';
 }
 
+function stripTags(markup: string): string {
+  return htmlUnescape(markup.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+}
+
+interface NumberToken { start: number; end: number; unit: string; raw: string }
+function numberTokens(text: string): NumberToken[] {
+  const re = /(?<![\p{L}\p{N}])(S\$|US\$|[$\u00a3\u20ac\u00a5])?\s*(\d+(?:,\d{3})*(?:\.\d+)?)(?:\s*(%|[A-Za-z]{1,12}|[\u4e00-\u9fff]{1,3}))?(?![\p{L}\p{N}])/gu;
+  const out: NumberToken[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) {
+    const currency = m[1] ?? '';
+    const suffix = (m[3] ?? '').toLowerCase();
+    const joiners = new Set(['and', 'or', 'to', 'of', 'the', 'in', 'at', 'on', 'per', 'for', 'by', 'with', 'from', 'a', 'an', '\u548c', '\u53ca', '\u81f3', '\u5230', '\u4e0e', '\u6216', '\u6bcf']);
+    const unit = (currency + (joiners.has(suffix) ? '' : suffix)).trim().toLowerCase();
+    const end = m.index + m[0].length - (joiners.has(suffix) ? (m[3] ?? '').length : 0);
+    out.push({ start: m.index, end, unit, raw: text.slice(m.index, end).trim() });
+  }
+  return out;
+}
+
+/** Three or more numbers in one unit side by side in one block of the article. */
+function sideBySideNumbers(article: string): string | null {
+  const clean = article.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ');
+  const blocks: string[] = [];
+  for (const m of clean.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)) {
+    const cells = (m[0].match(/<t[dh]\b[\s\S]*?<\/t[dh]>/g) ?? []).map((c) => stripTags(c));
+    blocks.push(cells.filter(Boolean).join(' '));
+  }
+  for (const m of clean.matchAll(/<(?:p|li|figcaption|pre|blockquote)\b[^>]*>[\s\S]*?<\/(?:p|li|figcaption|pre|blockquote)>/g)) {
+    blocks.push(stripTags(m[0]));
+  }
+  const between = /^\s*(?:,|;|and|&|\u3001|\uff0c|\u53ca|\u548c|to|\u81f3|\u5230|\/|\u2013|\u2014|-)?\s*$/i;
+  for (const block of blocks) {
+    const tokens = numberTokens(block);
+    for (let i = 0; i < tokens.length;) {
+      let j = i + 1;
+      while (j < tokens.length && tokens[j]!.unit === tokens[i]!.unit && between.test(block.slice(tokens[j - 1]!.end, tokens[j]!.start))) j++;
+      if (j - i >= 3) return tokens.slice(i, j).map((t) => t.raw).join(', ').replace(/, ([^,]*)$/, ' and $1');
+      i = j > i ? j : i + 1;
+    }
+  }
+  return null;
+}
+
+/** Notes that belong to the article and deck as a whole, not to one slide: a table no slide cites, and no figure where numbers invite one. */
+function articleNotes(file: string): string[] {
+  let html: string;
+  try { html = fs.readFileSync(file, 'utf8'); } catch { return []; }
+  const found = /<article id="doc"[^>]*>([\s\S]*?)<\/article>/.exec(html);
+  if (!found) return [];
+  const article = found[1]!;
+  const cited = new Set<string>();
+  let hasFigure = false;
+  const slides = html.match(/<section\b[^>]*\bclass\s*=\s*["'][^"']*\bslide\b[^"']*["'][^>]*>[\s\S]*?<\/section>/g) ?? [];
+  for (const sec of slides) {
+    if (/\bdata-fig\s*=/.test(sec)) hasFigure = true;
+    for (const m of sec.matchAll(/<p class="source"[^>]*>([\s\S]*?)<\/p>/g)) {
+      for (const a of m[1]!.matchAll(/href="#\/doc\/([^"]+)"/g)) cited.add(a[1]!);
+    }
+  }
+  const notes: string[] = [];
+  const stack: { level: number; anchor: string; name: string }[] = [];
+  const blocks = /<h([1-6])\b[^>]*\bid="doc-([^"]+)"[^>]*>([\s\S]*?)<\/h\1>|<div class="doc-table"[^>]*>([\s\S]*?)<\/table>\s*<\/div>/g;
+  let m: RegExpExecArray | null;
+  while ((m = blocks.exec(article))) {
+    if (m[1]) {
+      const level = Number(m[1]);
+      while (stack.length && stack[stack.length - 1]!.level >= level) stack.pop();
+      stack.push({ level, anchor: m[2]!, name: stripTags(m[3]!) });
+      continue;
+    }
+    const table = m[4]!;
+    const body = /<tbody>([\s\S]*?)<\/tbody>/.exec(table)?.[1] ?? table;
+    const rows = body.match(/<tr\b[\s\S]*?<\/tr>/g) ?? [];
+    let numeric = 0;
+    for (const row of rows) {
+      const cells = (row.match(/<t[dh]\b[\s\S]*?<\/t[dh]>/g) ?? []).map((c) => stripTags(c));
+      if (cells.some((c) => /\d/.test(c))) numeric += 1;
+    }
+    if (numeric >= 2 && !stack.some((h) => cited.has(h.anchor))) {
+      const name = stack.length ? stack[stack.length - 1]!.name : '';
+      notes.push(`Table note: the article table${name ? ` under "${name}"` : ''} has ${numeric} rows with numbers, and no slide cites this section. Consider a figure or a slide that uses its numbers.`);
+    }
+  }
+  if (!hasFigure) {
+    const run = sideBySideNumbers(article);
+    if (run) notes.push(`Figure note: the deck has no figure, and the article gives three or more numbers in one unit side by side: ${run}. Consider a figure such as columns or bars.`);
+  }
+  return notes;
+}
+
 interface BadItem extends Array<string> { 0: string; 1: string }
 interface SlideReport { n: number; id: string; bad: BadItem[] }
 interface SectionReport { name: string; anchor: string | null; bad: BadItem[] }
@@ -297,10 +388,12 @@ export async function check(args: { file: string; shots?: string }): Promise<voi
     for (const s of slides) for (const [name, what] of s.bad) if (notes.includes(name)) noted.push([s, what]);
     const notedSections: [SectionReport, string][] = [];
     for (const s of report.sections ?? []) for (const [name, what] of s.bad) if (notes.includes(name)) notedSections.push([s, what]);
-    if (noted.length || notedSections.length) {
+    const extraNotes = articleNotes(file);
+    if (noted.length || notedSections.length || extraNotes.length) {
       console.log('Notes. They do not fail the check: look at each slide and decide.');
       for (const [s, what] of noted) console.log(`  ${String(s.n).padStart(2, '0')}  ${s.id}  ${what}`);
       for (const [s, what] of notedSections) console.log(`  \u00a7 ${s.name}  ${what}`);
+      for (const line of extraNotes) console.log(`  ${line}`);
     }
     const broken = report.figures ?? [];
     for (const figure of broken) {
