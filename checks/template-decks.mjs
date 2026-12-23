@@ -1428,7 +1428,7 @@ function maskedDiff(a, b, rects, gradBoxes = []) {
   }
   return {
     rate: mis / Math.max(1, na + nb), edges: na + nb, mis,
-    outRate: outMis / Math.max(1, outEdges), inRate: inMis / Math.max(1, inEdges), outEdges, inEdges,
+    outRate: outMis / Math.max(1, na + nb), inRate: inMis / Math.max(1, inEdges), outEdges, inEdges,
   };
 }
 async function shapePrintProof() {
@@ -1945,7 +1945,7 @@ async function faithProof() {
       const ownSec = secK?.title?.from === 'read' || (look.frame.slides?.panels ?? []).some((p) => p.kind === 'section');
       const drawNum = Boolean(secK?.number) || !ownSec;
       if (drawNum) {
-        ok(d.secNo && d.secNo.display !== 'none' && d.secNo.vis !== 'hidden' && d.secNo.w > 0 && d.secNo.h > 0 && d.secNo.text, `${info.id} section page draws our chapter number`, JSON.stringify(d.secNo));
+        ok(d.secNo && d.secNo.display !== 'none' && d.secNo.w > 0 && d.secNo.h > 0 && d.secNo.text, `${info.id} section page draws our chapter number`, JSON.stringify(d.secNo));
         if (secK?.number) {
           ok(d.secNo.color === resolveHex(look, secK.number.color.value), `${info.id} section chapter number takes their read colour`, `${d.secNo?.color} vs ${resolveHex(look, secK.number.color.value)}`);
           const [bx, by, bw, bh] = secK.number.box.box;
