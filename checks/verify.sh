@@ -117,7 +117,7 @@ refused "refuses house naming a layout the engine does not have" "$T/house-layou
 refused "refuses a stand-in face with no face it stands in for" "$T/font-standin" "fonts/: stand-in face Sora"
 refused "refuses a font file with no licence" "$T/font-licence" "fonts/sora-variable.woff2: licence:"
 out="$(zz-deck template check "$T/theirs-empty" 2>&1)"; rc=$?; keep "$out"
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check' && printf '%s' "$out" | grep -q 'note theirs/: no pictures of their pages were seen; run: zz-deck template read their-file.pptx --pages <their.pdf> --out '; then echo "ok    a learned template with no pictures in theirs/ passes check with the --pages note"; else echo "FAIL  learned template with no pictures: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'passes check' && printf '%s' "$out" | grep -q "note theirs/: no pictures of their pages were seen; run: zz-deck template read 'their-file.pptx' --pages <their.pdf> --out '"; then echo "ok    a learned template with no pictures in theirs/ passes check with the --pages note"; else echo "FAIL  learned template with no pictures: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 refused "refuses a value that is not a colour" "$T/value-format" "look.json: material.colors.ink:.*not a hex colour"
 refused "refuses a picture path outside the look folder" "$T/path-outside" "look.json: material.logos.light:.*inside the look folder"
 refused "refuses a symbolic link inside the look folder" "$T/path-outside" "look.json: source.files:.*symbolic link"

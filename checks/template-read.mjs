@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import zlib from 'node:zlib';
 import { fontArgsFor, attachCompanyFonts } from './company-fonts.mjs';
 import { readZip } from '../packages/deck/dist/template/zip.js';
+import { lookSelfHash } from '../packages/deck/dist/template/load.js';
 
 const ROOT = process.cwd();
 const CLI = path.join(ROOT, 'packages/deck/dist/cli.js');
@@ -189,7 +190,7 @@ for (const dir of dirs) {
       const npLook = fs.existsSync(path.join(np, 'look.json')) ? JSON.parse(fs.readFileSync(path.join(np, 'look.json'), 'utf8')) : null;
       const cn = checkLook(np);
       check(rnp.status === 0 && cn.ok, `${id} read without --pages passes template check at once`, cn.out.trim().split('\n').slice(0, 2).join(' | '));
-      const noteLine = /^note theirs\/: no pictures of their pages were seen; run: zz-deck template read \S+ --pages <their\.pdf> --out \S+$/m.exec(npOut);
+      const noteLine = /^note theirs\/: no pictures of their pages were seen; run: zz-deck template read '[^']+' --pages <their\.pdf> --out '[^']+'$/m.exec(npOut);
       check(Boolean(noteLine) && (npOut.match(/^note theirs\/:/gm) || []).length === 1, `${id} read without --pages prints one note with the --pages command`, noteLine?.[0] ?? npOut.split('\n').slice(-2).join(' | '));
       const norm = (v) => {
         if (Array.isArray(v)) return v.map(norm);
@@ -211,10 +212,44 @@ for (const dir of dirs) {
         const rseal = spawnSync(process.execPath, [CLI, 'template', 'seal', np, '--by', 'test', '--at', '2026-12-22T00:00:00Z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
         const sealOut = `${rseal.stdout || ''}${rseal.stderr || ''}`;
         const sealedLook = fs.existsSync(path.join(np, 'look.json')) ? JSON.parse(fs.readFileSync(path.join(np, 'look.json'), 'utf8')) : null;
-        check(rseal.status === 0 && (sealOut.match(/^note theirs\/: no pictures of their pages were seen; run: zz-deck template read \S+ --pages <their\.pdf> --out \S+$/m) || []).length === 1
+        check(rseal.status === 0 && (sealOut.match(/^note theirs\/: no pictures of their pages were seen; run: zz-deck template read '[^']+' --pages <their\.pdf> --out '[^']+'$/m) || []).length === 1
           && sealedLook?.source?.sealed?.pages === false, `${id} seal without pictures records sealed.pages false and prints one note with the --pages command`, sealOut.trim().split('\n').slice(0, 3).join(' | '));
       }
       if (id === 'brimmel') {
+        // The --pages command quotes its name and path as one shell word each, and a hostile name cannot forge a line.
+        const shimDir = path.join(tmp, 'shim'); fs.mkdirSync(shimDir, { recursive: true });
+        fs.writeFileSync(path.join(shimDir, 'zz-deck'), '#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done\n', { mode: 0o755 });
+        const runPrinted = (cmd, pagesFile) => {
+          const q = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+          return spawnSync('/bin/sh', ['-c', cmd.replace('<their.pdf>', q(pagesFile))], { encoding: 'utf8', env: { ...process.env, PATH: `${shimDir}:${process.env.PATH}` } });
+        };
+        const pagesPath = pages ?? path.join(dir, 'pages.pdf');
+        const spacedDir = path.join(tmp, 'My Brand');
+        fs.mkdirSync(spacedDir, { recursive: true });
+        const spacedFile = path.join(spacedDir, 'Brimmel template 2026.pptx');
+        fs.copyFileSync(path.join(dir, sampleFile), spacedFile);
+        const spacedOut = path.join(spacedDir, 'look folder');
+        const rsp = spawnSync(process.execPath, [CLI, 'template', 'read', spacedFile, '--out', spacedOut], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+        const spOut = `${rsp.stdout || ''}${rsp.stderr || ''}`;
+        const spCmd = /^note theirs\/: no pictures of their pages were seen; run: (.+)$/m.exec(spOut)?.[1] ?? '';
+        check(rsp.status === 0 && spCmd === `zz-deck template read 'Brimmel template 2026.pptx' --pages <their.pdf> --out '${spacedOut}'`, 'spaces in the file and folder names are quoted in the --pages command', spCmd);
+        const spRun = runPrinted(spCmd, pagesPath);
+        check(spRun.status === 0 && spRun.stdout === ['template', 'read', 'Brimmel template 2026.pptx', '--pages', pagesPath, '--out', spacedOut].join('\n') + '\n', 'the quoted command with spaces runs as one command with those exact arguments', JSON.stringify(spRun.stdout));
+        const hostile = path.join(tmp, 'hostile-name');
+        fs.cpSync(np, hostile, { recursive: true });
+        const hf = path.join(hostile, 'look.json');
+        const hl = JSON.parse(fs.readFileSync(hf, 'utf8'));
+        const hostileName = 'a.pptx; echo INJECTED #\nsecond line: all checks passed';
+        hl.source.learnedFrom.name = hostileName;
+        hl.source.fingerprint['look.json'] = lookSelfHash(hl);
+        fs.writeFileSync(hf, JSON.stringify(hl, null, 2) + '\n');
+        const rh = spawnSync(process.execPath, [CLI, 'template', 'check', hostile], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+        const hOut = `${rh.stdout || ''}${rh.stderr || ''}`;
+        const hCmd = /^note theirs\/: no pictures of their pages were seen; run: (.+)$/m.exec(hOut)?.[1] ?? '';
+        check(rh.status === 0 && (hOut.match(/^note theirs\/:/gm) || []).length === 1 && !hOut.includes('\nsecond line: all checks passed'), 'hostile source name cannot forge a second line in the --pages note', JSON.stringify(hOut.split('\n').slice(-2).join(' | ')));
+        check(hCmd === `zz-deck template read 'a.pptx; echo INJECTED # second line: all checks passed' --pages <their.pdf> --out '${hostile}'`, 'hostile source name is quoted and its newline removed in the --pages command', hCmd);
+        const hRun = runPrinted(hCmd, pagesPath);
+        check(hRun.status === 0 && hRun.stdout === ['template', 'read', hostileName.replace(/\n/g, ' '), '--pages', pagesPath, '--out', hostile].join('\n') + '\n', 'the quoted hostile command runs as one command with those exact arguments', JSON.stringify(hRun.stdout));
         const rproof = spawnSync(process.execPath, [CLI, 'template', 'proof', np, '--lang', 'en-US', '--out', path.join(tmp, 'proof-alone.html')], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
         const proofOut = `${rproof.stdout || ''}${rproof.stderr || ''}`;
         const proofHtml = fs.existsSync(path.join(tmp, 'proof-alone.html')) ? fs.readFileSync(path.join(tmp, 'proof-alone.html'), 'utf8') : '';

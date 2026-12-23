@@ -26,13 +26,20 @@ export function hasTheirsPictures(dir: string): boolean {
   const theirs = path.join(dir, 'theirs');
   return fs.existsSync(theirs) && templateFiles(theirs).some((f) => /\.(png|jpe?g|webp|svg|gif)$/i.test(f));
 }
+// A printed command is pasted as one shell word per argument: control characters and newlines never reach the output,
+// and single quotes keep any space or shell metacharacter inside the name or path.
+function shellWord(s: string): string {
+  const clean = s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();
+  return `'${clean.replace(/'/g, `'\\''`)}'`;
+}
 export function missingPagesCommand(dir: string, sourceName?: string): string {
   const abs = path.resolve(dir);
   let name = sourceName;
   if (!name) {
     try { name = readJson<LookJson>(path.join(abs, LOOK_FILE)).source.learnedFrom?.name; } catch { /* the look is named below */ }
   }
-  return `zz-deck template read ${name ?? 'their-file.pptx'} --pages <their.pdf> --out ${abs}`;
+  const cleanName = typeof name === 'string' ? name.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim() : '';
+  return `zz-deck template read ${shellWord(cleanName || 'their-file.pptx')} --pages <their.pdf> --out ${shellWord(abs)}`;
 }
 export function missingPagesNote(dir: string, sourceName?: string): string {
   return `note theirs/: no pictures of their pages were seen; run: ${missingPagesCommand(dir, sourceName)}`;

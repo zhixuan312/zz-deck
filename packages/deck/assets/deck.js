@@ -1220,7 +1220,7 @@ function fitTalkRows(){
 }
 // The chapter row on a cover or section page ends at least 24 px above their footer words, their logo and
 // the page number where one of these lies below it, and stands at least 24 px under the title block.
-// It moves up as a whole; when there is no room for both, it is left out for the whole deck.
+// It moves up as a whole; when there is no room for both, it is removed from the whole deck, as when its names are too wide.
 function placeTalkRows(isPrint=false){
   if(!tplLayout)return;
   const boxOf=(r,sr,k)=>({left:(r.left-sr.left)/k,right:(r.right-sr.left)/k,top:(r.top-sr.top)/k,bottom:(r.bottom-sr.top)/k});
@@ -1238,21 +1238,26 @@ function placeTalkRows(isPrint=false){
     // A slide that is not the one on screen is hidden by visibility, not display: its boxes still measure.
     const slideVis=getComputedStyle(s).visibility;
     const shows=(el)=>{const cs=getComputedStyle(el);if(cs.display==='none')return false;if(cs.visibility==='hidden'&&slideVis!=='hidden')return false;const r=el.getBoundingClientRect();return r.width>0&&r.height>0};
-    let blockBottom=0;
+    let blockTop=Infinity,blockBottom=0;
     const kids=cover?$$(':scope>h1,:scope>.lede,:scope>.meta',cover):$$(':scope>h1,:scope>.no',sec);
     for(const el of kids){
       if(!shows(el))continue;
-      blockBottom=Math.max(blockBottom,boxOf(el.getBoundingClientRect(),sr,k).bottom);
+      const kb=boxOf(el.getBoundingClientRect(),sr,k);
+      blockTop=Math.min(blockTop,kb.top);
+      blockBottom=Math.max(blockBottom,kb.bottom);
     }
-    const minTop=blockBottom+24;
+    const titleTop=blockTop===Infinity?0:blockTop,minTop=blockBottom+24;
     let maxBottom=Infinity;
     for(const sel of [':scope>.tpl-label',':scope>.tpl-logo',':scope>.foot .no'])for(const el of $$(sel,s)){
       if(!shows(el))continue;
       if(el.matches('.tpl-label')&&!(el.textContent||'').trim())continue;
       const ob=boxOf(el.getBoundingClientRect(),sr,k);
-      // Under the row's width, footer words and the page number always ask it to stand clear above them (a long title
-      // can push the row past them); a logo asks only when it lies below the row or runs into it.
-      if(ob.right>lb.left+0.5&&ob.left<lb.right-0.5&&(!el.matches('.tpl-logo')||ob.bottom>lb.top+0.5))maxBottom=Math.min(maxBottom,ob.top-24);
+      if(ob.right<=lb.left+0.5||ob.left>=lb.right-0.5)continue;
+      // Under the row's width, footer words and the page number ask only when they stand below the title block: a box
+      // above it, such as a footer placeholder at the top, constrains nothing, while a long title that pushes the row
+      // past them still counts them. A logo asks only when it lies below the row or runs into it.
+      const asks=el.matches('.tpl-logo')?ob.bottom>lb.top+0.5:ob.bottom>titleTop+0.5;
+      if(asks)maxBottom=Math.min(maxBottom,ob.top-24);
     }
     lines.push({line,s,lb,minTop,maxBottom,static:getComputedStyle(line).position==='static'});
   }
@@ -1271,7 +1276,8 @@ function placeTalkRows(isPrint=false){
     plans.push({it,top});
   }
   if(noRoom){
-    for(const it of lines){it.line.style.display='none';it.line.dataset.tplRow='none';it.line.dataset.tplPlace='none'}
+    // Removed as the width leave-out removes it, so a section page says its chapter in the foot on screen and in print.
+    for(const it of lines)it.line.remove();
     talkFitChoice='none';
     return;
   }
