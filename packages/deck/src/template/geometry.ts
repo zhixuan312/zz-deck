@@ -492,6 +492,8 @@ export function learnedCss(rt: ResolvedTemplate): string {
   // The cover's chapter line (and the cover's footer-role words) take the cover words tint; deck check notes it as their pair.
   // A closing page keeps its source line visible even when it borrows the cover's frame; its page number is not drawn.
   rules.push(`${NR} .slide[data-zz-kind="closing"]>.foot{visibility:visible!important;display:flex}`);
+  // In the phone column the closing page still shows its source line, though it borrows the cover's hidden marker.
+  rules.push(`${P}.reading .slide[data-zz-kind="closing"]>.foot{visibility:visible!important;display:block}`);
   rules.push(`${NR} .slide[data-zz-kind="closing"]>.foot .no{display:none!important}`);
   const coverTalkSpec = layout.kinds.cover?.talk;
   if (coverTalkSpec && coverTalkSpec.color.startsWith('#')) {
