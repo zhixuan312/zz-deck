@@ -118,7 +118,7 @@ function cell(v,max,x,y,w,h,show,unit,peak){
   if(show){const label=v==null?'\u2014':num(v,unit),cx=x+w/2,cy=y+h/2;
     let plate=level>=4,cls=c;
     if(heatVar){
-      // No plate: their ink, their paper, black, white, the first that holds 4.5:1 on the cell's own fill.
+      // No plate: their ink, their paper, or the two neutrals, the first that holds 4.5:1 on the cell's own fill.
       const fill=varRgb('--fig-heat-'+level),ink=varRgb('--ink'),paper=varRgb('--paper');
       const cands=[[ink,'g-ink'],[paper,'g-paper'],[[0,0,0],'g-black'],[[255,255,255],'g-white']];
       let hit=null;
