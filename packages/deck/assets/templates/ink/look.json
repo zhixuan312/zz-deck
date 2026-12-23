@@ -473,6 +473,10 @@
         "rule": {
           "from": "ours",
           "value": "ink"
+        },
+        "weight": {
+          "from": "ours",
+          "value": 500
         }
       },
       "title": {
@@ -933,7 +937,7 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "bbb38ba65dce9be21e8835fe4b60946dbb003f8b1e2c48989f3c3494d7cd0a65"
+      "look.json": "870ddc7ae931c8c002743b2a2a3df1f582138bd09e791ae1215eca409cc4bc25"
     },
     "frameHash": null,
     "id": "ink",

@@ -360,6 +360,11 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
     refColor(`${P}.parts.label`, m.parts.label?.color?.value); refStack(`${P}.parts.label`, m.parts.label?.face?.value);
     refColor(`${P}.parts.keyCard`, m.parts.keyCard?.ground?.value); refColor(`${P}.parts.keyCard`, m.parts.keyCard?.ink?.value); refColor(`${P}.parts.keyCard`, m.parts.keyCard?.rule?.value); refColor(`${P}.parts.keyCard`, m.parts.keyCard?.em?.value);
     refColor(`${P}.parts.tableHead`, m.parts.tableHead?.color?.value); refColor(`${P}.parts.tableHead`, m.parts.tableHead?.ground?.value); refColor(`${P}.parts.tableHead`, m.parts.tableHead?.rule?.value);
+    if (m.parts.tableHead?.weight !== undefined) {
+      const tw = m.parts.tableHead.weight as { value?: unknown; from?: unknown };
+      if (typeof tw.value !== 'number' || !Number.isFinite(tw.value) || tw.value < 100 || tw.value > 900 || tw.value % 100 !== 0) issues.push({ file: F, item: `${P}.parts.tableHead.weight`, message: 'the table head weight must be a weight from 100 to 900 in steps of 100' });
+      if (!FROM_VALUES.includes(String(tw.from))) issues.push({ file: F, item: `${P}.parts.tableHead.weight`, message: 'the table head weight must say where it came from' });
+    }
     refColor(`${P}.parts.figureMain`, m.parts.figureMain?.color?.value); refStack(`${P}.parts.figureFace`, m.parts.figureFace?.value);
     refColor(`${P}.parts.emphasis`, m.parts.emphasis?.color?.value); refColor(`${P}.parts.mark`, m.parts.mark?.color?.value);
     if (!m.parts.cornerFactor || typeof m.parts.cornerFactor.value !== 'number') issues.push({ file: F, item: `${P}.parts.cornerFactor`, message: 'the part value is missing' });
@@ -728,13 +733,44 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
     (k.shapes ?? []).forEach((s, i) => {
       const item = `${P}.${kindName}.shapes.${i}`;
       if (!s || typeof s !== 'object' || Array.isArray(s)) { issues.push({ file: F, item, message: 'a shape must be an object with a rect and a fill' }); return; }
-      for (const key of Object.keys(s)) if (!['rect', 'fill', 'radius', 'ellipse', 'arc'].includes(key)) issues.push({ file: F, item: `${item}.${key}`, message: `the name "${key}" is not in the schema` });
+      for (const key of Object.keys(s)) if (!['rect', 'fill', 'gradient', 'radius', 'ellipse', 'arc'].includes(key)) issues.push({ file: F, item: `${item}.${key}`, message: `the name "${key}" is not in the schema` });
       const rect = s.rect as { box?: unknown; from?: unknown } | undefined;
       if (!rect || typeof rect !== 'object' || !checkShapeBox(`${item}.rect`, rect.box, issues)) { /* reported */ }
       else if (!FRAME_FROM.includes(String(rect.from))) issues.push({ file: F, item: `${item}.rect`, message: 'the shape rect must say where it came from' });
       const fill = s.fill?.value;
       if (!s.fill || typeof s.fill !== 'object' || typeof fill !== 'string' || (!(fill in colors) && !isHexColour(fill))) issues.push({ file: F, item: `${item}.fill`, message: 'the colour is not a hex colour or a name in material' });
       else if (!FRAME_FROM.includes(String((s.fill as { from?: unknown }).from))) issues.push({ file: F, item: `${item}.fill`, message: 'the fill must say where it came from' });
+      const grad = s.gradient as Record<string, unknown> | undefined;
+      if (grad !== undefined) {
+        const gi = `${item}.gradient`;
+        if (!grad || typeof grad !== 'object' || Array.isArray(grad)) issues.push({ file: F, item: gi, message: 'the gradient must be an object with an angle and stops' });
+        else {
+          for (const key of Object.keys(grad)) if (!['angle', 'stops'].includes(key)) issues.push({ file: F, item: `${gi}.${key}`, message: `the name "${key}" is not in the schema` });
+          const angle = grad.angle as { value?: unknown; from?: unknown } | undefined;
+          if (!checkValueFrom(`${gi}.angle`, angle, issues, VALUE_KEYS)) { /* reported */ }
+          else {
+            if (typeof angle.value !== 'number' || !Number.isFinite(angle.value)) issues.push({ file: F, item: `${gi}.angle`, message: 'the gradient angle must be a finite number in degrees' });
+            if (!FRAME_FROM.includes(String(angle.from))) issues.push({ file: F, item: `${gi}.angle`, message: 'the gradient angle must say where it came from' });
+          }
+          const stops = grad.stops as unknown[] | undefined;
+          if (!Array.isArray(stops) || stops.length === 0) issues.push({ file: F, item: `${gi}.stops`, message: 'the gradient needs stops' });
+          else stops.forEach((rawStop, si) => {
+            const stop = rawStop as Record<string, unknown> | undefined;
+            const siItem = `${gi}.stops.${si}`;
+            if (!stop || typeof stop !== 'object' || Array.isArray(stop)) { issues.push({ file: F, item: siItem, message: 'a gradient stop must be an object with color, alpha and at' }); return; }
+            for (const key of Object.keys(stop)) if (!['color', 'alpha', 'at'].includes(key)) issues.push({ file: F, item: `${siItem}.${key}`, message: `the name "${key}" is not in the schema` });
+            const col = stop.color as { value?: unknown; from?: unknown } | undefined;
+            if (!checkValueFrom(`${siItem}.color`, col, issues, VALUE_KEYS)) { /* reported */ }
+            else if (typeof col.value !== 'string' || (!(col.value in colors) && !isHexColour(col.value))) issues.push({ file: F, item: `${siItem}.color`, message: 'the colour is not a hex colour or a name in material' });
+            const al = stop.alpha as { value?: unknown; from?: unknown } | undefined;
+            if (!checkValueFrom(`${siItem}.alpha`, al, issues, VALUE_KEYS)) { /* reported */ }
+            else if (typeof al.value !== 'number' || !Number.isFinite(al.value) || al.value < 0 || al.value > 1) issues.push({ file: F, item: `${siItem}.alpha`, message: 'the opacity must be a number from 0 to 1' });
+            const at = stop.at as { value?: unknown; from?: unknown } | undefined;
+            if (!checkValueFrom(`${siItem}.at`, at, issues, VALUE_KEYS)) { /* reported */ }
+            else if (typeof at.value !== 'number' || !Number.isFinite(at.value) || at.value < 0 || at.value > 100) issues.push({ file: F, item: `${siItem}.at`, message: 'the stop position must be a number from 0 to 100' });
+          });
+        }
+      }
       const rad = s.radius as { value?: unknown; from?: unknown } | undefined;
       if (rad !== undefined) {
         if (!checkValueFrom(`${item}.radius`, rad, issues, VALUE_KEYS)) { /* reported */ }

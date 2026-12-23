@@ -62,6 +62,7 @@ Every slide and every document page carries "LUMAQUILL · INTERNAL · lumaquill.
 - Read by `template read` (--slides 6): slides measured from page 6: 3 panels (cover, content, content); slides ground cover #0B1F1E, content #0B1F1E, section #0B1F1E, dark #0B1F1E; document page ground #F3EEE3, ink #0B1F1E; footer words "LUMAQUILL · INTERNAL · lumaquill.example.com".
 - Read by `template read` (--slides 6): content logo place [1231.5, 738, 124.89, 33], cover logo place [84, 72, 248.15, 66]; content page number [1175.7, 748.5, 20.47, 24], cover page number [1333.95, 754.5, 20.47, 24].
 - Read by `template read` (--slides 6): slide title weight 500 (Space Grotesk Medium), align left, caps no.
+Read by `template read` (--slides 6): large number -78% is accent #FFB020, measured as the emphasis colour (page 6, panel 3).
 Read by `template read` (--slides 6): cover label above the title face JetBrains Mono (mono); content label above the title face JetBrains Mono, colour #FFB020 (accent), caps yes, tracking 0.14 em; page number face JetBrains Mono (mono); chart chosen mark #FFB020 (Nib Amber, measured from the one amber bar on page 6).
 
 - Square, flat, hairline-ruled shapes.

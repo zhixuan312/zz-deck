@@ -473,6 +473,10 @@
         "rule": {
           "from": "ours",
           "value": "ink"
+        },
+        "weight": {
+          "from": "ours",
+          "value": 500
         }
       },
       "title": {
@@ -933,7 +937,7 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "ab2139eddc4580f0c24ead8d7018fe0a129441d622c65192a55beb2764fc6cef"
+      "look.json": "31c2de7da6d04cbf74991d7fff3015903062c400c1ed72057ffdcb699144e76a"
     },
     "frameHash": null,
     "id": "verdigris",

@@ -473,6 +473,10 @@
         "rule": {
           "from": "ours",
           "value": "ink"
+        },
+        "weight": {
+          "from": "ours",
+          "value": 500
         }
       },
       "title": {
@@ -933,7 +937,7 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "65ab383f331bcfac1c2910b3b5341c78707427811a75ceec1aa57be45dbf52f4"
+      "look.json": "21fd2de9adcb7642ff2fc5a0a9197a66338f8f7f2b446ea6e8e4f7b8e87bc402"
     },
     "frameHash": null,
     "id": "tyrian-purple",

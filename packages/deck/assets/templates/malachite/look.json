@@ -473,6 +473,10 @@
         "rule": {
           "from": "ours",
           "value": "ink"
+        },
+        "weight": {
+          "from": "ours",
+          "value": 500
         }
       },
       "title": {
@@ -933,7 +937,7 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "bd3417e4bb529ece2f4443aa50ea1b41d2273cdc563a53212d0e178fb895f90b"
+      "look.json": "a8031609e709b6b8c16ab1885c0b53fe3d9b2c952889dc3610524fdb1194600a"
     },
     "frameHash": null,
     "id": "malachite",

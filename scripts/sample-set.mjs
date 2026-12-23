@@ -12,7 +12,7 @@ import { chromium } from '@playwright/test';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 process.chdir(ROOT);
-const { applyAgentPass } = await import(pathToFileURL(path.join(ROOT, 'checks/agent-pass.mjs')).href);
+const { fontArgsFor, attachCompanyFonts } = await import(pathToFileURL(path.join(ROOT, 'checks/company-fonts.mjs')).href);
 
 const SAMPLE = path.join(ROOT, 'checks/samples/sample-set');
 const COMPANIES = path.join(ROOT, 'checks/samples/companies');
@@ -344,7 +344,7 @@ try {
   const ours = { id: 'ours', name: 'Ours', kind: 'ours', folder: null, origins: oursOrigins, languages: {} };
   looks.push(ours);
 
-  // The six company looks: read their own file, stand-in agent pass, sealed.
+  // The six company looks: read their own file, their own font files given with --font (or attached for a PDF), sealed.
   const companyDirs = fs.readdirSync(COMPANIES, { withFileTypes: true })
     .filter((e) => e.isDirectory() && fs.existsSync(path.join(COMPANIES, e.name, 'facts.md')))
     .map((e) => path.join(COMPANIES, e.name)).sort();
@@ -365,8 +365,9 @@ try {
       // Lumaquill's brand guide shows their slides on page 6; the guide's own pages are not the slides.
       if (slidesOption) readArgs.push('--slides', '6');
     }
+    if (sample.kind !== 'pdf') readArgs.push(...fontArgsFor(dir, path.join(dir, sample.file), sample.kind));
     zzMust(readArgs);
-    applyAgentPass(template, { companyDir: dir, actualFonts: true });
+    if (sample.kind === 'pdf') attachCompanyFonts(template, dir);
     zzMust(['template', 'seal', template, '--by', 'zz-deck', '--at', '2026-12-22T00:00:00.000Z']);
     const checked = zzMust(['template', 'check', template]);
     if (!/passes check/.test(checked.out)) throw new Error(`${id}: template check did not pass`);

@@ -473,6 +473,10 @@
         "rule": {
           "from": "ours",
           "value": "ink"
+        },
+        "weight": {
+          "from": "ours",
+          "value": 500
         }
       },
       "title": {
@@ -933,7 +937,7 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "e5f74075902469dc336eb8836f9eae08b327d2389c43ca0608996f3dca9510df"
+      "look.json": "a642fe97d84fca9319848245bf982ff7f69ee4b2dacef01b04b23747f9f6097a"
     },
     "frameHash": null,
     "id": "cinnabar",

@@ -110,6 +110,48 @@ function inShape(sh,cx,cy){
   if(r>0){const rr=Math.min(r,b.width/2,b.height/2);const nx=Math.max(b.left+rr,Math.min(cx,b.right-rr)),ny=Math.max(b.top+rr,Math.min(cy,b.bottom-rr));if((cx-nx)**2+(cy-ny)**2>rr*rr)return false}
   return true;
 }
+// A gradient shape's colour at one point, kept with its opacity so words on a scrim are measured on what is drawn.
+const parseCol=s=>{s=s.trim();if(s[0]==='#'){let h=s.slice(1);if(h.length===3||h.length===4)h=[...h].map(c=>c+c).join('');if(h.length===6||h.length===8)return [parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16),h.length===8?parseInt(h.slice(6,8),16)/255:1]}return rgb(s)};
+function shapeColorAt(f,cx,cy){
+  const bg=getComputedStyle(f).backgroundImage;
+  if(!bg||!bg.startsWith('linear-gradient('))return rgb(getComputedStyle(f).backgroundColor);
+  const inner=bg.slice(16,bg.lastIndexOf(')'));
+  const parts=[];let d=0,st=0;
+  for(let i=0;i<inner.length;i++){const ch=inner[i];if(ch==='(')d++;else if(ch===')')d--;else if(ch===','&&d===0){parts.push(inner.slice(st,i));st=i+1}}
+  parts.push(inner.slice(st));
+  let idx=0,ang=180;
+  const angS=parts[0]?.trim()||'';
+  const am=/^(-?[\d.]+)(deg|rad|grad|turn)$/.exec(angS);
+  if(am){ang=parseFloat(am[1])*(am[2]==='deg'?1:am[2]==='rad'?180/Math.PI:am[2]==='grad'?0.9:360);idx=1}
+  else if(/^to\s/.test(angS)){const d=angS.slice(2).trim().split(/\s+/).reduce((a,x)=>a+(x==='top'?-1:x==='bottom'?1:0),0),h=angS.slice(2).trim().split(/\s+/).reduce((a,x)=>a+(x==='right'?1:x==='left'?-1:0),0);ang=(Math.atan2(h,-d)*180/Math.PI+360)%360;idx=1}
+  const stops=[];
+  for(;idx<parts.length;idx++){
+    let text=parts[idx].trim();let p1=null,p2=null;
+    const pm=/\s+(-?[\d.]+)%(?:\s+(-?[\d.]+)%)?\s*$/.exec(text);
+    if(pm){p1=+pm[1];if(pm[2]!==undefined)p2=+pm[2];text=text.slice(0,pm.index).trim()}
+    if(!text)continue;
+    const col=parseCol(text);
+    if(p1===null)stops.push({c:col,p:null});
+    else if(p2!==null){stops.push({c:col,p:p1},{c:col,p:p2})}
+    else stops.push({c:col,p:p1});
+  }
+  if(!stops.length)return rgb(getComputedStyle(f).backgroundColor);
+  if(stops[0].p===null)stops[0].p=0;
+  if(stops[stops.length-1].p===null)stops[stops.length-1].p=100;
+  let prev=stops[0];
+  for(let i=1;i<stops.length-1;i++){if(stops[i].p===null)stops[i].p=prev.p+(100-prev.p)/(stops.length-i);prev=stops[i]}
+  const box=f.getBoundingClientRect(),a=ang*Math.PI/180;
+  const dx=cx-(box.left+box.width/2),dy=cy-(box.top+box.height/2);
+  const L=Math.abs(box.width*Math.sin(a))+Math.abs(box.height*Math.cos(a));
+  const t=L>0?Math.max(0,Math.min(1,0.5+(dx*Math.sin(a)-dy*Math.cos(a))/L)):0.5;
+  const p=t*100;
+  let lo=stops[0],hi=stops[stops.length-1];
+  for(let i=0;i<stops.length-1;i++)if(p>=stops[i].p&&p<=stops[i+1].p){lo=stops[i];hi=stops[i+1];break}
+  if(p<=lo.p)return lo.c.slice();
+  if(p>=hi.p)return hi.c.slice();
+  const k=hi.p===lo.p?0:(p-lo.p)/(hi.p-lo.p);
+  return [0,1,2,3].map(i=>lo.c[i]+(hi.c[i]-lo.c[i])*k);
+}
 // The ground a word stands on is what is drawn under it: the slide, then their pictures and shapes in their order, then our panels.
 function ground(el,rect){
   const chain=[];let top=null;
@@ -124,7 +166,7 @@ function ground(el,rect){
         const fb=f.getBoundingClientRect();if(cx<fb.left||cx>fb.right||cy<fb.top||cy>fb.bottom)continue;
         const px=picPixel(f,cx,cy);if(px&&px[3]>0)c=px;
       }else if(inShape(f,cx,cy)){
-        const cc=rgb(getComputedStyle(f).backgroundColor);if(cc[3]>0)c=cc;
+        const cc=shapeColorAt(f,cx,cy);if(cc[3]>0)c=cc;
       }
       if(!c)continue;
       if(c[3]>=1){let acc=c.slice(0,3);for(let j=upper.length-1;j>=0;j--)acc=over(acc,upper[j]);for(const ac of chain.reverse())acc=over(acc,ac);return acc}

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import zlib from 'node:zlib';
-import { applyAgentPass } from './agent-pass.mjs';
+import { fontArgsFor, attachCompanyFonts } from './company-fonts.mjs';
 import { readZip } from '../packages/deck/dist/template/zip.js';
 
 const ROOT = process.cwd();
@@ -92,15 +92,9 @@ function boxMatches(box, boxes) {
   return false;
 }
 
-// The stand-in agent pass: copy our Sora font and licence into the look, name Sora as the stand-in face,
-// and give the chosen items our own choices, so the look passes template check.
-function agentPass(dir) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-read-pass-'));
-  const out = path.join(tmp, 'look');
-  fs.cpSync(dir, out, { recursive: true });
-  applyAgentPass(out, { actualFonts: false });
-  const r = spawnSync(process.execPath, [CLI, 'template', 'check', out], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
-  fs.rmSync(tmp, { recursive: true, force: true });
+// What template read wrote, checked at once with no step between.
+function checkLook(dir) {
+  const r = spawnSync(process.execPath, [CLI, 'template', 'check', dir], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
   return { ok: r.status === 0 && /passes check/.test(r.stdout || ''), out: (r.stdout || '') + (r.stderr || '') };
 }
 
@@ -123,9 +117,10 @@ for (const dir of dirs) {
   const a = path.join(tmp, 'a'), b = path.join(tmp, 'b');
   try {
     const slidesArg = id === 'lumaquill' && kind === 'pdf' ? ['--slides', '6'] : [];
-    const run = (out) => {
+    const run = (out, extra = []) => {
       const args = [CLI, 'template', 'read', path.join(dir, sampleFile), '--out', out, ...slidesArg];
       if (pages) args.push('--pages', pages);
+      args.push(...extra);
       return spawnSync(process.execPath, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     };
     const ra = run(a), rb = run(b);
@@ -159,6 +154,79 @@ for (const dir of dirs) {
       if (ok) { console.log(`  match ${item}`); totalMatch++; }
       else { console.log(`  MISMATCH ${item}${detail ? ` (${detail})` : ''}`); totalMismatch++; }
     };
+    // Chosen values name pages of theirs, and not always page 1; house stays empty after read.
+    {
+      const chosenVals = [];
+      (function walk(v, at) {
+        if (Array.isArray(v)) { v.forEach((x, i) => walk(x, `${at}.${i}`)); return; }
+        if (!v || typeof v !== 'object') return;
+        if (v.from === 'chosen') chosenVals.push({ at, value: v.value, page: v.page });
+        for (const [k, x] of Object.entries(v)) walk(x, at ? `${at}.${k}` : k);
+      })(look, '');
+      const theirs = new Set(filesUnder(path.join(a, 'theirs')).map((f) => f.split('/').pop()));
+      check(chosenVals.length > 0 && chosenVals.every((c) => typeof c.page === 'string' && theirs.has(c.page)), `${id} every chosen value names a page of theirs`, JSON.stringify(chosenVals.filter((c) => !theirs.has(c.page)).slice(0, 3)));
+      check(chosenVals.some((c) => c.page !== 'page-1.png'), `${id} chosen pages are not always page 1`, JSON.stringify([...new Set(chosenVals.map((c) => c.page))]));
+      check(Array.isArray(look.house) && look.house.length === 0, `${id} house stays empty after read`, JSON.stringify(look.house));
+    }
+    {
+      const bare = checkLook(a);
+      check(bare.ok, `${id} read passes template check at once, no step between (no font files)`, bare.out.trim().split('\n').slice(0, 2).join(' | '));
+      const withFonts = kind === 'pdf'
+        ? (fs.existsSync(path.join(dir, 'fonts/SpaceGrotesk-Regular.ttf')) ? ['--font', `Space Grotesk=${path.join(dir, 'fonts/SpaceGrotesk-Regular.ttf')}@400`] : [])
+        : fontArgsFor(dir, path.join(dir, sampleFile), kind);
+      if (withFonts.length) {
+        const fd = path.join(tmp, 'withfonts');
+        const rf = run(fd, withFonts);
+        const cf = rf.status === 0 ? checkLook(fd) : { ok: false, out: (rf.stderr || rf.stdout || '') };
+        check(rf.status === 0 && cf.ok, `${id} read with company font files passes template check at once`, cf.out.trim().split('\n').slice(0, 2).join(' | '));
+      }
+    }
+    // Point 6 facts: table header weight, gradient scrim, cover chapter names, soft unused colour, large number, Chinese class.
+    {
+      const colHex = (name) => {
+        const v = typeof name === 'string' && name.startsWith('#') ? name : look.material?.colors?.[name]?.value;
+        return typeof v === 'string' && /^#[0-9A-Fa-f]{6}/.test(v) ? '#' + v.slice(1, 7).toUpperCase() : '';
+      };
+      const saM = /footer hairline shape #([0-9A-Fa-f]{6}) at 45% opacity \(solid fill keeps its alpha 0\.45\)/.exec(factsText);
+      if (saM) {
+        const alpha = Math.round(0.45 * 255).toString(16).padStart(2, '0').toUpperCase();
+        const want = '#' + saM[1].toUpperCase() + alpha;
+        const hit = (look.frame?.kinds?.content?.shapes ?? []).find((x) => !x.arc && !x.gradient && String(x.fill?.value ?? '').toUpperCase() === want && ['read', 'measured'].includes(x.fill?.from));
+        check(Boolean(hit), 'a solid fill keeps its opacity (hex alpha)', JSON.stringify((look.frame?.kinds?.content?.shapes ?? []).map((x) => x.fill?.value)));
+      }
+      const tw = /table header weight (\d+)/.exec(factsText);
+      if (tw) check(look.material?.parts?.tableHead?.weight?.value === Number(tw[1]) && ['read', 'measured'].includes(look.material.parts.tableHead.weight.from), `${id} table header weight matches facts`, JSON.stringify(look.material?.parts?.tableHead?.weight));
+      const gM = /section scrim gradient #([0-9A-Fa-f]{6}) \(([^)]+)\) at 0% opacity on stop 0% to 80% opacity on stop 100%, direction 180deg \(top to bottom\)/.exec(factsText);
+      if (gM) {
+        const grads = [];
+        for (const k of ['section', 'dark', 'cover', 'content']) for (const sh of look.frame?.kinds?.[k]?.shapes ?? []) if (sh.gradient) grads.push({ k, sh });
+        const g0 = grads[0];
+        const st = g0?.sh.gradient?.stops ?? [];
+        check(Boolean(g0) && colHex(g0.sh.gradient.stops[0].color.value) === '#' + gM[1].toUpperCase() && g0.sh.gradient.angle.value === 180
+          && st.length === 2 && st[0].at.value === 0 && st[0].alpha.value === 0 && st[1].at.value === 100 && Math.abs(st[1].alpha.value - 0.8) < 1e-6
+          && st.every((x) => colHex(x.color.value) === '#' + gM[1].toUpperCase()), 'section scrim keeps its gradient stops, opacity and direction', JSON.stringify(grads.map((g) => g.sh.gradient)));
+      }
+      const cM = /cover chapter names use the cover small words colour #([0-9A-Fa-f]{6})/.exec(factsText);
+      if (cM) {
+        const fp = look.material.textPairs.cover.footer;
+        check(colHex(fp.color.value) === '#' + cM[1].toUpperCase() && (fp.from === 'read' || fp.from === 'measured'), 'cover small words colour matches facts for the chapter names', JSON.stringify(fp));
+      }
+      const sM = /soft pale is our tint #([0-9A-Fa-f]{6})/.exec(factsText);
+      if (sM) check(look.material.colors.pale.from === 'ours' && look.material.colors.pale.value === '#' + sM[1].toUpperCase() && /not drawn on any slide, layout, chart or table/.test(out), 'soft pale takes our tint when their theme colour is not drawn', JSON.stringify(look.material.colors.pale));
+      const lM = /large number -78% is accent #([0-9A-Fa-f]{6}), measured as the emphasis colour/.exec(factsText);
+      if (lM) {
+        const em = look.material.parts.emphasis;
+        check(em.color.from === 'measured' && em.color.value === 'accent' && colHex(em.color.value) === '#' + lM[1].toUpperCase() && em.color.measure?.kind === 'large number' && /−78%/.test(String(em.color.measure?.text ?? '')), 'large number colour is measured as the emphasis colour', JSON.stringify(em));
+      }
+      const zhM = /Chinese face (.+?) is a serif, so the system Chinese fallback is (.*)\./.exec(factsText);
+      if (zhM) {
+        const names = zhM[2].split(',').map((x) => x.trim().replace(/^["']|["']$/g, ''));
+        const st = look.material.stacks;
+        const toks = (x) => x.split(',').map((t) => t.trim().replace(/^["']|["']$/g, ''));
+        const dt = toks(st.display.value), stk = toks(st.sans.value);
+        check(names.every((n) => dt.includes(n) && stk.includes(n)) && dt.includes('Songti SC') && stk.includes('SimSun'), 'a serif Chinese face falls back to serif system faces in every stack', JSON.stringify([st.display.value, st.sans.value]));
+      }
+    }
     for (const slot of SLOTS) {
       const expected = facts.slots[slot];
       const got = look.material?.theme?.slots?.[slot]?.value?.toUpperCase();
@@ -289,7 +357,7 @@ for (const dir of dirs) {
         check(/note textPairs\.cover\.body:/.test(out) && /note textPairs\.cover\.footer:/.test(out) && /note textPairs\.dark\.body:/.test(out) && /note textPairs\.dark\.footer:/.test(out) && !/note textPairs\.(cover|dark)\.title:/.test(out), 'read notes: a 60 px title at 3.43:1 is not noted, its body and footer are');
       }
       for (const face of look.material?.faces ?? []) {
-        const name = face.family.value;
+        const name = face.standsFor?.value ?? face.family.value;
         check(factsText.toLowerCase().includes(name.toLowerCase()), `face ${name}`, 'name not in facts.md');
       }
       for (const kindName of KINDS) {
@@ -303,7 +371,7 @@ for (const dir of dirs) {
     } else if (kind === 'docx') {
       // Word: style faces and sizes, page margins, title rule, logo.
       for (const face of look.material?.faces ?? []) {
-        const name = face.family.value;
+        const name = face.standsFor?.value ?? face.family.value;
         check(factsText.toLowerCase().includes(name.toLowerCase()), `face ${name}`, 'name not in facts.md');
       }
       if (id === 'wrenholt') {
@@ -325,12 +393,11 @@ for (const dir of dirs) {
         for (const line of lines) check(out.includes(line), `style line: ${line.split(':')[0]}`, 'line missing from read output');
         // Word's fontTable.xml family and pitch give each face its class; without their commercial files the
         // serif title takes our serif stand-in and the sans body our sans stand-in.
-        const wf = (fac) => look.material.faces.find((f) => f.family.value === fac);
+        const wf = (fac) => look.material.faces.find((f) => f.family.value === fac || f.standsFor?.value === fac);
         check(wf('Tiempos Headline')?.class?.value === 'serif' && wf('Tiempos Headline')?.class?.measure?.font_table_family === 'roman', 'Tiempos Headline class read from Word fontTable (roman -> serif)', JSON.stringify(wf('Tiempos Headline')?.class));
         check(wf('Söhne')?.class?.value === 'sans' && wf('Söhne Mono')?.class?.value === 'mono', 'Söhne read as sans and Söhne Mono as mono from fontTable family and pitch', JSON.stringify([wf('Söhne')?.class, wf('Söhne Mono')?.class]));
         const wc = path.join(tmp, 'wcompany');
         fs.cpSync(a, wc, { recursive: true });
-        applyAgentPass(wc, { companyDir: dir, actualFonts: true });
         const wl = JSON.parse(fs.readFileSync(path.join(wc, 'look.json'), 'utf8'));
         const wx = (forFace) => wl.material.faces.find((f) => f.standsFor?.value === forFace);
         check(wx('Tiempos Headline')?.family.value === 'ZZ Deck Serif' && wx('Tiempos Headline')?.standIn.value === true && wx('Söhne')?.family.value === 'Sora' && wx('Söhne')?.standIn.value === true && wx('Söhne Mono')?.family.value === 'JetBrains Mono', 'Wrenholt serif title and sans body are named as stand-ins of their class', JSON.stringify(wl.material.faces.map((f) => [f.family.value, f.standsFor?.value, f.standIn.value])));
@@ -430,11 +497,11 @@ for (const dir of dirs) {
         // The company's own files replace the stand-ins: Space Grotesk titles, Source Serif 4 body, JetBrains Mono labels.
         const c = path.join(tmp, 'company');
         fs.cpSync(a, c, { recursive: true });
-        applyAgentPass(c, { companyDir: dir, actualFonts: true });
+        attachCompanyFonts(c, dir);
         const cl = JSON.parse(fs.readFileSync(path.join(c, 'look.json'), 'utf8'));
         const cf = (fac) => cl.material.faces.find((f) => f.family.value === fac);
-        check(['Space Grotesk', 'Source Serif 4', 'JetBrains Mono'].every((fac) => { const f = cf(fac); return f && f.standIn.value === false && !f.standsFor && f.weights.every((w) => fs.existsSync(path.join(c, w.file.value)) && /\.ttf$/i.test(w.file.value)); }), 'agent pass gives the company PDF its own three faces, no longer stand-ins');
-        check(cl.material.stacks.display.value.startsWith('"Space Grotesk"') && cl.material.stacks.sans.value.startsWith('"Source Serif 4"') && cl.material.stacks.figure.value.startsWith('"JetBrains Mono"'), 'stacks name the company faces after the agent pass', JSON.stringify({ display: cl.material.stacks.display.value, sans: cl.material.stacks.sans.value, figure: cl.material.stacks.figure.value }));
+        check(['Space Grotesk', 'Source Serif 4', 'JetBrains Mono'].every((fac) => { const f = cf(fac); return f && f.standIn.value === false && !f.standsFor && f.weights.every((w) => fs.existsSync(path.join(c, w.file.value)) && /\.ttf$/i.test(w.file.value)); }), 'company fonts give the PDF look its own three faces, no longer stand-ins');
+        check(cl.material.stacks.display.value.startsWith('"Space Grotesk"') && cl.material.stacks.sans.value.startsWith('"Source Serif 4"') && cl.material.stacks.figure.value.startsWith('"JetBrains Mono"'), 'stacks name the company faces after the company fonts are attached', JSON.stringify({ display: cl.material.stacks.display.value, sans: cl.material.stacks.sans.value, figure: cl.material.stacks.figure.value }));
         const cc = spawnSync(process.execPath, [CLI, 'template', 'check', c], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
         check(cc.status === 0 && /passes check/.test(cc.stdout || ''), 'Lumaquill look with its own fonts passes template check', (cc.stdout || cc.stderr || '').trim().split('\n').slice(0, 2).join(' | '));
         // --font does the same on a PDF: Space Grotesk becomes their face and is no longer a stand-in.
@@ -448,12 +515,91 @@ for (const dir of dirs) {
         check(pics.length === 7 && pics.includes('page-1.png') && pics.includes('page-7.png'), 'PDF pages written to theirs/', `got ${pics.length}`);
       }
     }
-    if (kind !== 'pptx') {
-      const pass = agentPass(a);
-      check(pass.ok, 'passes template check after the stand-in agent pass', pass.out.trim().split('\n').slice(0, 2).join(' | '));
-    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
+// A dark-theme PowerPoint (a mutation of Hadrevin, not a seventh company) passes check at once, with and without font files.
+{
+  const hadDir = path.join(SAMPLES, 'hadrevin');
+  const hadPptx = path.join(hadDir, 'hadrevin-template.pptx');
+  const hadPages = path.join(hadDir, 'pages.pdf');
+  if (fs.existsSync(hadPptx)) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-read-dark-'));
+    const check = (ok, item, detail = '') => { if (ok) { console.log(`  match ${item}`); totalMatch++; } else { console.log(`  MISMATCH ${item}${detail ? ` (${detail})` : ''}`); totalMismatch++; } };
+    try {
+      const { entries, names } = readZip(fs.readFileSync(hadPptx));
+      const list = names.map((n) => {
+        let data = entries.get(n);
+        if (n === 'ppt/theme/theme1.xml') {
+          const text = data.toString('utf8')
+            .replace(/(<a:dk1><a:srgbClr val=")[0-9A-Fa-f]{6}(")/, '$1FFFFFF$2')
+            .replace(/(<a:lt1><a:srgbClr val=")[0-9A-Fa-f]{6}(")/, '$110141C$2')
+            .replace(/(<a:accent1><a:srgbClr val=")[0-9A-Fa-f]{6}(")/, '$1FFB020$2');
+          data = Buffer.from(text, 'utf8');
+        }
+        return [n, data];
+      });
+      const darkFile = path.join(tmp, 'dark-theme.pptx');
+      fs.writeFileSync(darkFile, writeZip(list));
+      const dark = path.join(tmp, 'dark');
+      const runDark = (out, extra = []) => spawnSync(process.execPath, [CLI, 'template', 'read', darkFile, '--out', out, '--pages', hadPages, ...extra], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      const r = runDark(dark);
+      const c = checkLook(dark);
+      check(r.status === 0 && c.ok, 'dark-theme PowerPoint read passes template check at once (no font files)', c.out.trim().split('\n').slice(0, 3).join(' | '));
+      const dl = r.status === 0 ? JSON.parse(fs.readFileSync(path.join(dark, 'look.json'), 'utf8')) : null;
+      const hv = (name) => typeof name === 'string' && name.startsWith('#') ? name : dl?.material?.colors?.[name]?.value;
+      const pairs = dl?.material?.textPairs ?? {};
+      for (const k of ['cover', 'dark']) {
+        const fp = pairs[k]?.footer;
+        const cr = fp ? contrastRatio(hv(fp.color.value) || '', hv(fp.ground.value) || '') : null;
+        check(fp && fp.color.from === 'read' && cr !== null && cr >= 4.5 - 1e-9, `dark theme ${k} footer pair takes the file's tx1 colour and holds on its ground`, JSON.stringify([fp, cr]));
+      }
+      const ps = dl?.frame?.kinds?.content?.pageStyle;
+      const pc = ps ? contrastRatio(hv(ps.color.value) || '', hv(dl.frame.kinds.content.ground.value) || '') : null;
+      check(ps && ps.color.from === 'read' && pc !== null && pc >= 4.5 - 1e-9, 'dark theme page number takes the colour the file draws and holds on its ground', JSON.stringify([ps, pc]));
+      check(/^note look\.json: textPairs\.section\.footer: 1\.91:1 \(#898989 on accent; a read pair; a person decides\)/m.test(c.out), 'a read pair that is only weak stays a note (R3) in the dark theme', c.out.split('\n').filter((l) => /textPairs/.test(l)).join(' | '));
+      const specs = fontArgsFor(hadDir, darkFile, 'pptx');
+      const df = path.join(tmp, 'dark-fonts');
+      const rf = runDark(df, specs);
+      const cf = checkLook(df);
+      check(specs.length > 0 && rf.status === 0 && cf.ok, 'dark-theme PowerPoint read with font files passes template check at once', cf.out.trim().split('\n').slice(0, 3).join(' | '));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  }
+}
+// A gradient that cannot be read is named in a note and left out.
+{
+  const eskPptx = path.join(SAMPLES, 'eskerlune', 'eskerlune-template.pptx');
+  if (fs.existsSync(eskPptx)) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-read-grad-'));
+    const check = (ok, item, detail = '') => { if (ok) { console.log(`  match ${item}`); totalMatch++; } else { console.log(`  MISMATCH ${item}${detail ? ` (${detail})` : ''}`); totalMismatch++; } };
+    try {
+      const { entries, names } = readZip(fs.readFileSync(eskPptx));
+      let replaced = false;
+      const list = names.map((n) => {
+        let data = entries.get(n);
+        if (/^ppt\/slideLayouts\/slideLayout\d+\.xml$/.test(n)) {
+          const text = data.toString('utf8');
+          if (text.includes('<a:lin ang="5400000" scaled="0"/>')) {
+            data = Buffer.from(text.replace('<a:lin ang="5400000" scaled="0"/>', '<a:path path="circle"/>'), 'utf8');
+            replaced = true;
+          }
+        }
+        return [n, data];
+      });
+      const bad = path.join(tmp, 'bad-gradient.pptx');
+      fs.writeFileSync(bad, writeZip(list));
+      const outDir = path.join(tmp, 'look');
+      const r = spawnSync(process.execPath, [CLI, 'template', 'read', bad, '--out', outDir], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      const out = `${r.stdout || ''}${r.stderr || ''}`;
+      const l = r.status === 0 ? JSON.parse(fs.readFileSync(path.join(outDir, 'look.json'), 'utf8')) : null;
+      const grads = ['section', 'dark', 'cover', 'content'].flatMap((k) => (l?.frame?.kinds?.[k]?.shapes ?? []).filter((sh) => sh.gradient));
+      check(replaced && r.status === 0 && /^note gradient: a gradient fill that could not be read is not drawn\./m.test(out) && grads.length === 0, 'a gradient that cannot be read is named in a note and left out', out.split('\n').filter((x) => /gradient/i.test(x)).join(' | '));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
   }
 }
 // Lumaquill's logo files given with --logo: any input takes a given SVG or PNG; every file is byte-identical between runs.
@@ -501,8 +647,8 @@ if (fs.existsSync(logoPdf) && fs.existsSync(path.join(logoDir, 'facts.md'))) {
         else check(k.logos?.length === 1 && k.logos[0].box?.[0] < 200 && k.logos[0].box?.[1] < 200 && k.logos[0].from === 'measured', `given logo keeps the measured slide place top left on ${kindName}`, JSON.stringify(k.logos));
       }
       check(/Logo: given \(pictures\//.test(out), 'read says the logo is given');
-      const pass = agentPass(a);
-      check(pass.ok, 'given logo look passes template check after the stand-in agent pass', pass.out.trim().split('\n').slice(0, 2).join(' | '));
+      const pass = checkLook(a);
+      check(pass.ok, 'given logo look passes template check at once', pass.out.trim().split('\n').slice(0, 2).join(' | '));
       // Without --slides the document rule still places a given logo at the right end of the title line on content.
       const plain = path.join(tmp, 'plain');
       const rp2 = spawnSync(process.execPath, [CLI, 'template', 'read', logoPdf, '--logo', logoFile, '--out', plain], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -728,7 +874,7 @@ function simplePdf(content, extraObjs = [], extraRes = '') {
       const expectedLine = 'note theirs/page-6.png: 3 panels in the shape of a slide. If these are their slides, read the file again with --slides 6; if not, with --slides none.';
       check(rq.status === 0 && (rq.stdout || '').includes(expectedLine), 'without --slides it prints the open question line');
       check(lq?.frame?.slides?.answer === '' && lq.frame.slides.questions?.some((x) => x.page === 6 && x.count === 3), 'the open question is written into the look (page, count)', JSON.stringify(lq?.frame?.slides));
-      const qa = path.join(tmp, 'qa'); fs.cpSync(q, qa, { recursive: true }); applyAgentPass(qa, { companyDir: lumDir, actualFonts: true });
+      const qa = path.join(tmp, 'qa'); fs.cpSync(q, qa, { recursive: true });
       const rc = spawnSync(process.execPath, [CLI, 'template', 'check', qa], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
       check(rc.status === 0 && (rc.stdout || '').includes(expectedLine), 'template check prints the open question line', (rc.stdout || rc.stderr || '').trim().split('\n').slice(0, 3).join(' | '));
       spawnSync(process.execPath, [CLI, 'template', 'seal', qa, '--by', 'zz-deck', '--at', '2026-12-22T00:00:00.000Z'], { encoding: 'utf8' });
@@ -769,7 +915,6 @@ function simplePdf(content, extraObjs = [], extraRes = '') {
       const good = path.join(tmp, 'good');
       const rgood = run([lumPdf, '--slides', '6', '--out', good]);
       if (rgood.status === 0 && fs.existsSync(path.join(good, 'look.json'))) {
-        applyAgentPass(good, { companyDir: lumDir, actualFonts: true });
         const mutate = (label, fn, expect) => {
           const d = path.join(tmp, `mut-${label}`);
           fs.cpSync(good, d, { recursive: true });

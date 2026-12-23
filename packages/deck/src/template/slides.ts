@@ -53,7 +53,6 @@ export function findSlidePanels(page: number, rects: PdfRect[], runs: Run[], Wp:
 
 export interface SlidesInput {
   panels: SlidePanel[];
-  pictures: { page: number; box: [number, number, number, number] }[];
   runs: Run[];
   fills: PdfRect[];
   material: MaterialJson;
@@ -63,7 +62,6 @@ export interface SlidesInput {
   guideGroundHex: string;
   guideInkHex: string;
   fillsSorted: { hex: string; alpha: number; area: number; pages: number[]; transform: number[] }[];
-  softNotes: string[];
 }
 
 interface LocalSlide {
@@ -130,7 +128,7 @@ export function slideGroundHex(panels: SlidePanel[]): string | null {
   return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 }
 
-export function measureSlideLook(input: SlidesInput): { kinds: Record<KindName, FrameKind>; summary: string[]; notes: string[]; panels: { page: number; box: [number, number, number, number]; kind: KindName; page_pt: [number, number] }[] } {
+export function measureSlideLook(input: SlidesInput): { kinds: Record<KindName, FrameKind>; summary: string[]; panels: { page: number; box: [number, number, number, number]; kind: KindName; page_pt: [number, number] }[] } {
   const { panels, runs, fills, material, base, refOf } = input;
   const stackRole = (family: string | undefined): string => {
     if (!family) return 'sans';
@@ -226,12 +224,12 @@ export function measureSlideLook(input: SlidesInput): { kinds: Record<KindName, 
     }
   }
   let coverLogo: Box | null = null;
-  if (contentLogo) {
+  if (contentLogo || !contentSlides.length) {
     const cs = clustersOf[coverSlide.index] ?? [];
-    const pick = cs.find((c) => c.count === contentLogoCount) ?? [...cs].sort((a, b) => b.count - a.count || (b.box[2] - b.box[0]) * (b.box[3] - b.box[1]) - (a.box[2] - a.box[0]) * (a.box[3] - a.box[1]))[0];
+    const pick = (contentLogo ? cs.find((c) => c.count === contentLogoCount) : undefined) ?? [...cs].sort((a, b) => b.count - a.count || (b.box[2] - b.box[0]) * (b.box[3] - b.box[1]) - (a.box[2] - a.box[0]) * (a.box[3] - a.box[1]))[0];
     if (pick) coverLogo = canvasBox(wordmarkBox(coverSlide, pick.box), coverSlide.panel);
   }
-  if (contentLogo) for (const sl of slides) sl.logo = sl.kind === 'cover' ? coverLogo : contentLogo;
+  if (contentLogo || coverLogo) for (const sl of slides) sl.logo = sl.kind === 'cover' ? coverLogo : contentLogo;
 
   // Runs of a slide that are not the logo (mark and wordmark), footer words or page number.
   const inLogo = (sl: LocalSlide, r: Run): boolean => {
@@ -513,6 +511,38 @@ export function measureSlideLook(input: SlidesInput): { kinds: Record<KindName, 
     }
     if (found) material.parts.figureMain = { color: { value: refOf(found.hex), from: 'measured', measure: { hex: found.hex, page: found.slide.panel.page, panel: found.slide.index + 1, kind: 'chart mark' } } };
   }
+  // The large number: when a page draws a number much larger than its body text, its colour is the emphasis colour.
+  {
+    let found: { hex: string; slide: LocalSlide; size: number; body: number; text: string } | null = null;
+    const isNumber = (s: string): boolean => /^[\s\u2212\u2013\-+]?(?:[$\u20ac\u00a3\u00a5]\s*)?\d[\d.,\s]*\s*(?:%|\u2030|\u00d7|x|X)?$/.test(s.trim());
+    for (const sl of slides) {
+      if (sl.kind === 'cover' && slides.length > 1) continue;
+      const pool = sl.runs.filter((r) => !inLogo(sl, r) && r.words && r.face && r.alpha >= 0.9 && !footerRuns.some((f) => Math.abs(f.x - r.x) < 0.6 && Math.abs(f.y - r.y) < 0.6 && f.page === r.page) && !pageRunsOf(sl).some((f) => Math.abs(f.x - r.x) < 0.5 && Math.abs(f.y - r.y) < 0.5 && f.words === r.words));
+      if (!pool.length) continue;
+      const sizes = pool.map((r) => r.size).sort((a, b) => a - b);
+      const body = sizes[Math.floor(sizes.length / 2)] ?? sizes[0]!;
+      const bigs = pool.filter((r) => r.colour && r.size >= Math.max(body * 1.8, body + 2) && /\d/.test(r.words ?? ''))
+        .sort((a, b) => a.y - b.y || a.x - b.x);
+      const groups: { runs: Run[]; size: number; y: number; colour: string }[] = [];
+      for (const r of bigs) {
+        const g = groups.find((x) => Math.abs(x.y - r.y) <= 2 && Math.abs(x.size - r.size) <= 0.6 && x.colour === r.colour);
+        if (g) g.runs.push(r); else groups.push({ runs: [r], size: r.size, y: r.y, colour: r.colour! });
+      }
+      for (const g of groups) {
+        const text = g.runs.sort((a, b) => a.x - b.x).map((r) => r.words ?? '').join(' ').replace(/\s+/g, ' ').trim();
+        if (!isNumber(text)) continue;
+        if (!found || g.size > found.size) found = { hex: g.colour, slide: sl, size: g.size, body, text };
+      }
+    }
+    if (found) {
+      material.parts.emphasis = {
+        color: {
+          value: refOf(found.hex), from: 'measured',
+          measure: { hex: found.hex, page: found.slide.panel.page, panel: found.slide.index + 1, kind: 'large number', size_pt: round2(found.size), body_pt: round2(found.body), text: found.text.slice(0, 24) },
+        },
+      };
+    }
+  }
   // Parts and text pairs from the slides.
   const titleFace = titleForKind('content')?.face ?? coverTitle?.face ?? null;
   const titleWeightNum = titleFace && isWeightValue(titleFace.weight) ? Number(titleFace.weight) : 400;
@@ -576,6 +606,5 @@ export function measureSlideLook(input: SlidesInput): { kinds: Record<KindName, 
     `Footer words (slides): ${labelText || '(none)'}`,
     `Logo place: ${coverLogo ? `cover [${coverLogo.join(', ')}]` : 'cover (none)'}${contentLogo ? `, content [${contentLogo.join(', ')}]` : ', content (none)'} (measured from the slides)`,
   ];
-  const notes: string[] = [];
-  return { kinds, summary, notes, panels: panels.map((p, i) => ({ page: p.page, box: p.box, kind: slides[i]!.kind, page_pt: [p.pageW, p.pageH] })) };
+  return { kinds, summary, panels: panels.map((p, i) => ({ page: p.page, box: p.box, kind: slides[i]!.kind, page_pt: [p.pageW, p.pageH] })) };
 }

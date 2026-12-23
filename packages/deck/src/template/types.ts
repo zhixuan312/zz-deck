@@ -48,7 +48,7 @@ export interface PartTitle {
 }
 export interface PartLabel { color: Value<string>; face: Value<string>; weight: Value<number> }
 export interface PartKeyCard { ground: Value<string>; ink: Value<string>; rule: Value<string>; em: Value<string> }
-export interface PartTableHead { color: Value<string>; ground: Value<string>; rule: Value<string> }
+export interface PartTableHead { color: Value<string>; ground: Value<string>; rule: Value<string>; weight?: Value<number> }
 
 export interface TextPair {
   color: Value<string>;
@@ -94,9 +94,12 @@ export interface MaterialJson {
   };
 }
 
+export interface ShapeGradientStop { color: Value<string>; alpha: Value<number>; at: Value<number> }
+export interface ShapeGradient { angle: Value<number>; stops: ShapeGradientStop[] }
 export interface FrameShape {
   rect: BoxValue;
   fill: Value<string>;
+  gradient?: ShapeGradient;
   radius?: Value<string>;
   ellipse?: Value<boolean>;
   arc?: { from: Value<number>; to: Value<number>; weight: Value<number>; round?: Value<boolean> };

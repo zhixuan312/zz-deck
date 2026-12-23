@@ -114,7 +114,7 @@ function logoDirectGround(m: MaterialJson, k: FrameKind): string | null {
   let ground = base, panel = false;
   for (const s of k.shapes) {
     if (!covers(s.rect.box)) continue;
-    if (s.arc) return null;
+    if (s.arc || s.gradient) return null;
     const f = colourHexOf(m, s.fill.value);
     if (!f) return null;
     ground = f;
@@ -315,7 +315,7 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
     `--title-color:${color(p.title.color.value)}`, `--title-face:${titleFace}`, `--title-weight:${cssNumber(p.title.weight.value)}`,
     `--label-color:${color(p.label.color.value)}`, `--label-face:${labelFace}`, `--label-weight:${cssNumber(p.label.weight.value)}`,
     `--key-ground:${colour(p.keyCard.ground.value)}`, `--key-ink:${colour(p.keyCard.ink.value)}`, `--key-rule:${colour(p.keyCard.rule.value)}`, `--key-em:${colour(p.keyCard.em.value)}`,
-    `--table-head-color:${colour(p.tableHead.color.value)}`, `--table-head-ground:${colour(p.tableHead.ground.value)}`, `--table-head-rule:${colour(p.tableHead.rule.value)}`,
+    `--table-head-color:${colour(p.tableHead.color.value)}`, `--table-head-ground:${colour(p.tableHead.ground.value)}`, `--table-head-rule:${colour(p.tableHead.rule.value)}`, `--table-head-weight:${cssNumber(p.tableHead.weight?.value ?? 500)}`,
     `--fig-main:${color(p.figureMain.color.value)}`, `--fig-corner:${cssNumber(p.cornerFactor.value)}`,
     `--emphasis:${color(p.emphasis.color.value)}`, `--mark:${color(p.mark.color.value)}`,
   ].join(';');
@@ -600,7 +600,17 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
             : (() => { throw new Error('A shape radius is not a length or a corner name.'); })())
         : '';
       const radius = radiusSpec ? `border-radius:${radiusSpec};` : '';
-      rules.push(`${sel} .tpl-shape-${kindName}-${i}{${boxCss(shape.rect.box)};background:${colour(shape.fill.value)};${radius}}`);
+      const gradientCss = ((): string | null => {
+        if (!shape.gradient) return null;
+        const stops = shape.gradient.stops.map((s) => {
+          const hex = colourHexOf(m, s.color.value);
+          const a = Math.max(0, Math.min(1, Number(s.alpha.value)));
+          const c = hex ? (a < 1 ? cssColor(`${hex.slice(0, 7)}${Math.round(a * 255).toString(16).padStart(2, '0')}`) : cssColor(hex)) : colour(s.color.value);
+          return `${c} ${cssPositiveNumber(s.at.value)}%`;
+        });
+        return `linear-gradient(${cssNumber(shape.gradient.angle.value)}deg, ${stops.join(', ')})`;
+      })();
+      rules.push(`${sel} .tpl-shape-${kindName}-${i}{${boxCss(shape.rect.box)};background:${gradientCss ?? colour(shape.fill.value)};${radius}}`);
       // A shape that runs past the slide edge is cut by that edge in print and otherwise as on the screen.
       if (radiusSpec) {
         const clip = shape.ellipse?.value ? 'ellipse(50% 50% at 50% 50%)' : `inset(0 round ${radiusSpec})`;
@@ -624,6 +634,7 @@ function variables(m: MaterialJson, f: FrameJson, rt?: ResolvedTemplate): string
 
   // The parts forms (numbers, table, section mark).
   const forms = m.forms;
+  rules.push(`html:not(.reading) .table thead th{font-weight:var(--table-head-weight)}`);
   if (forms.table.value !== 'rules') {
     const t = forms.table.value;
     if (t === 'fill') {

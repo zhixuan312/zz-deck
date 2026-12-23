@@ -473,6 +473,10 @@
         "rule": {
           "from": "ours",
           "value": "ink"
+        },
+        "weight": {
+          "from": "ours",
+          "value": 500
         }
       },
       "title": {
@@ -933,7 +937,7 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "ed0caeff937678c9c757f970877a1535a50520f7bc0353e19c53b1724dcd3560"
+      "look.json": "fe8f8186b82e4a63bf89c8e7dcc528c02399e036fcbf5223cd02f949238b9d94"
     },
     "frameHash": null,
     "id": "viridian",

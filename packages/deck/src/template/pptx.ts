@@ -1,7 +1,7 @@
 // Reading a PowerPoint file: its slide size, theme, masters, layouts and the sample slides' tables.
 import { readZip, ZipRefusal } from './zip.ts';
 import { attr, child, descendants, descendant, kids, nodeText, parseXml, type XmlNode } from './xml.ts';
-import { classFromPptx } from './standins.ts';
+import { classFromPptx, inferFaceClass } from './standins.ts';
 
 // The words a text body holds: <a:t> runs, but never a field's own text (‹#›, a date or a slide number).
 function textOf(n: XmlNode | undefined | null): string {
@@ -79,6 +79,10 @@ export class Pptx {
   readonly bodyColour: string | null;
   readonly titleAlign: string;
   readonly bodyAlign: string;
+  readonly styleFaces: { title: string | null; body: string | null; other: string | null };
+  readonly clrMap: Record<string, string>;
+  readonly defaultTextColour: string | null;
+  readonly otherColour: string | null;
 
   constructor(file: string, bytes: Buffer) {
     this.file = file;
@@ -107,6 +111,12 @@ export class Pptx {
       ?? this.names.find((n) => /^ppt\/theme\/theme\d+\.xml$/.test(n));
     if (!themePart) throw new ZipRefusal('the presentation has no theme');
     this.theme = this.readTheme(themePart);
+    const masterRoot = this.xml(this.masterPart);
+    const cm = descendant(masterRoot, 'clrMap');
+    const clrMap: Record<string, string> = {};
+    for (const name of Object.keys(SLOT)) clrMap[name] = (cm ? attr(cm, name) : undefined) || SLOT[name]!;
+    this.clrMap = clrMap;
+    this.defaultTextColour = this.theme.slots[clrMap.tx1 ?? 'dk1'] ?? null;
     try {
       const ts = this.names.find((n) => /^ppt\/tableStyles\.xml$/.test(n));
       if (ts) {
@@ -115,7 +125,7 @@ export class Pptx {
         this.tableStyle = def ? descendants(root, 'tblStyle').find((x) => attr(x, 'styleId') === def) ?? null : null;
       }
     } catch { this.tableStyle = null; }
-    const styles = descendant(this.xml(this.masterPart), 'txStyles');
+    const styles = descendant(masterRoot, 'txStyles');
     const styleColour = (name: string): string | null => {
       const st = styles ? child(styles, name) : undefined;
       const lvl = st ? child(st, 'lvl1pPr') : undefined;
@@ -124,6 +134,7 @@ export class Pptx {
     };
     this.titleColour = styleColour('titleStyle');
     this.bodyColour = styleColour('bodyStyle');
+    this.otherColour = styleColour('otherStyle') ?? this.defaultTextColour;
     const styleAlign = (name: string): string => {
       const st = styles ? child(styles, name) : undefined;
       const lvl = st ? child(st, 'lvl1pPr') : undefined;
@@ -131,6 +142,18 @@ export class Pptx {
     };
     this.titleAlign = styleAlign('titleStyle');
     this.bodyAlign = styleAlign('bodyStyle');
+    const styleFace = (name: string): string | null => {
+      const st = styles ? child(styles, name) : undefined;
+      const lvl = st ? child(st, 'lvl1pPr') : undefined;
+      const rpr = lvl ? child(lvl, 'defRPr') : undefined;
+      const latin = rpr ? child(rpr, 'latin') : undefined;
+      const raw = latin ? attr(latin, 'typeface') ?? '' : '';
+      if (!raw) return null;
+      if (raw === '+mj-lt') return this.theme.major || null;
+      if (raw === '+mn-lt') return this.theme.minor || null;
+      return raw;
+    };
+    this.styleFaces = { title: styleFace('titleStyle'), body: styleFace('bodyStyle'), other: styleFace('otherStyle') };
     this.master = this.readSheet(this.masterPart);
     this.layouts = this.layoutParts.map((p) => this.readSheet(p));
   }
@@ -201,7 +224,7 @@ export class Pptx {
       const has = Boolean(attr(node, 'pitchFamily') || attr(node, 'panose'));
       if (has || !(name in fontClasses)) fontClasses[name] = has
         ? classFromPptx(attr(node, 'pitchFamily'), attr(node, 'panose'))
-        : { value: 'sans', from: 'ours' };
+        : { value: inferFaceClass(name) ?? 'sans', from: 'ours' };
     };
     const fontOf = (which: string, tag: string): string => {
       const f = fs ? child(fs, which) : undefined;
@@ -235,7 +258,8 @@ export class Pptx {
     else if (tag === 'sysClr') hex = '#' + (attr(n, 'lastClr') ?? '000000').toUpperCase();
     else if (tag === 'schemeClr') {
       const name = attr(n, 'val') ?? '';
-      hex = this.theme.slots[SLOT[name] ?? name] ?? null;
+      const slot = this.clrMap?.[name] ?? SLOT[name] ?? name;
+      hex = this.theme.slots[slot] ?? null;
     }
     if (!hex || !/^#[0-9A-Fa-f]{6}$/.test(hex)) return null;
     const alpha = child(n, 'alpha');
@@ -303,7 +327,9 @@ export class Pptx {
       const run = runs.find((r) => attr(r, 'sz')) ?? defRuns.find((r) => attr(r, 'sz'));
       const faceRun = [...runs, ...defRuns].find((r) => attr(child(r, 'latin') ?? r, 'typeface'));
       const tfRaw = faceRun ? attr(child(faceRun, 'latin') ?? faceRun, 'typeface') : undefined;
-      const faceResolved = tfRaw === '+mj-lt' ? this.theme.major : tfRaw === '+mn-lt' ? this.theme.minor : tfRaw ?? null;
+      let faceResolved = tfRaw === '+mj-lt' ? this.theme.major : tfRaw === '+mn-lt' ? this.theme.minor : tfRaw ?? null;
+      if (!faceResolved) faceResolved = type === 'title' || type === 'ctrTitle' ? this.styleFaces.title
+        : type === 'body' || type === 'subTitle' ? this.styleFaces.body : this.styleFaces.other;
       const para = txBody ? [...descendants(txBody, 'pPr'), ...descendants(txBody, 'lvl1pPr')].find((p) => attr(p, 'algn')) : undefined;
       const boldTag = [...runs, ...defRuns].find((r) => attr(r, 'b') === '1');
       const capTag = [...runs, ...defRuns].find((r) => attr(r, 'cap') === 'all');
@@ -339,15 +365,25 @@ export class Pptx {
     const geomNode = spPr ? descendant(spPr, 'prstGeom') : undefined;
     const geom = geomNode ? attr(geomNode, 'prst') ?? 'rect' : 'rect';
     const text = textOf(node).trim();
-    if (grad && geom === 'rect') {
+    if (grad) {
       const lin = child(grad, 'lin');
-      const stops = kids(child(grad, 'gsLst'), 'gs').map((gs) => {
-        const inner = gs.children[0];
-        const base = inner ? this.colourElement(inner) ?? '#000000' : '#000000';
-        const alphaNode = inner ? child(inner, 'alpha') : undefined;
-        return { pos: Number(attr(gs, 'pos') ?? '0') / 1000, colour: base.slice(0, 7), alpha: alphaNode ? Number(attr(alphaNode, 'val')) / 100000 : 1 };
-      });
-      if (stops.length) { sheet.shapes.push({ kind: 'gradient', box: at, stops, angle: lin ? Number(attr(lin, 'ang') ?? '0') / 60000 : 90 }); return; }
+      const pathGrad = child(grad, 'path');
+      if (geom === 'rect' && !pathGrad) {
+        const stops = kids(child(grad, 'gsLst'), 'gs').map((gs) => {
+          const inner = gs.children[0];
+          const base = inner ? this.colourElement(inner) : null;
+          const alphaNode = inner ? child(inner, 'alpha') : undefined;
+          const pos = Number(attr(gs, 'pos') ?? 'NaN') / 1000;
+          const alphaVal = alphaNode ? Number(attr(alphaNode, 'val')) / 100000 : 1;
+          return { pos, colour: base && /^#[0-9A-Fa-f]{6}/.test(base) ? base.slice(0, 7) : '', alpha: Number.isFinite(alphaVal) ? alphaVal : NaN };
+        });
+        if (stops.length && stops.every((x) => x.colour && Number.isFinite(x.pos) && Number.isFinite(x.alpha))) {
+          sheet.shapes.push({ kind: 'gradient', box: at, stops, angle: lin ? Number(attr(lin, 'ang') ?? '0') / 60000 : 90 });
+          return;
+        }
+      }
+      sheet.skipped.push('a gradient fill that could not be read is not drawn');
+      return;
     }
     if (text && !fill && !stroke) {
       const rPrs = descendants(node, 'rPr');
@@ -404,6 +440,24 @@ export class Pptx {
     };
     if (spTree) for (const c of spTree.children) walk(c);
     return sheet;
+  }
+
+  /** Every colour drawn by their slides, layouts, master, charts and table styles; a theme slot nothing draws is not here. */
+  drawnColours(): Set<string> {
+    const out = new Set<string>();
+    const parts = [this.masterPart, ...this.layoutParts, ...this.slideParts,
+      ...this.names.filter((n) => /^ppt\/(?:charts|diagrams)\/.*\.xml$/.test(n) || /^ppt\/tableStyles\.xml$/.test(n))];
+    for (const part of parts) {
+      let root: XmlNode;
+      try { root = this.xml(part); } catch { continue; }
+      for (const tag of ['srgbClr', 'schemeClr', 'sysClr'] as const) {
+        for (const n of descendants(root, tag)) {
+          const c = this.colourElement(n);
+          if (c && /^#[0-9A-Fa-f]{6}/.test(c)) out.add(c.slice(0, 7).toUpperCase());
+        }
+      }
+    }
+    return out;
   }
 
   /** The series fill colours of the first chart on the sample slides, in the order the chart draws them. */
@@ -489,7 +543,7 @@ export class Pptx {
     return w > 0 && Boolean(child(ln, 'solidFill'));
   }
   // The table on a slide, or else the file's default table style: header ground, words and rule, row lines and vertical borders.
-  tableSample(): { found: boolean; headFill: string | null; headInk: string | null; headRule: string | null; vertical: boolean; horizontal: boolean; band: boolean; cellFill: string | null } {
+  tableSample(): { found: boolean; headFill: string | null; headInk: string | null; headRule: string | null; headBold: boolean | null; vertical: boolean; horizontal: boolean; band: boolean; cellFill: string | null } {
     for (const part of this.slideParts) {
       const root = this.xml(part);
       const tbl = descendant(root, 'tbl');
@@ -502,6 +556,9 @@ export class Pptx {
       const run = tc ? descendants(tc, 'rPr')[0] : undefined;
       const headInk = (run ? this.firstColourIn(run) : null) ?? (tc ? this.firstColourIn(child(tc, 'txBody')) : null);
       const headRule = this.cellBorder(tcPr, 'lnB')?.colour ?? null;
+      const headRuns = tr ? descendants(tr, 'rPr') : [];
+      const headB = headRuns.map((r) => attr(r, 'b')).filter((v): v is string => v !== undefined);
+      const headBold = headB.some((v) => ['1', 'true', 'on'].includes(v.toLowerCase()));
       const band = attr(tblPr, 'bandRow') === '1' || attr(tblPr, 'bandRow') === 'true';
       let vertical = false, horizontal = false;
       for (const row of rows) for (const cell of kids(row, 'tc')) {
@@ -513,7 +570,7 @@ export class Pptx {
       }
       const tr2 = rows[1], tc2 = tr2 ? child(tr2, 'tc') : undefined;
       const cellFill = tc2 && child(tc2, 'tcPr') ? this.colourNode(child(tc2, 'tcPr')) : null;
-      return { found: true, headFill, headInk, headRule, vertical, horizontal, band, cellFill };
+      return { found: true, headFill, headInk, headRule, headBold, vertical, horizontal, band, cellFill };
     }
     const st = this.tableStyle;
     if (st) {
@@ -521,11 +578,14 @@ export class Pptx {
       const whole = child(st, 'wholeTbl');
       const headFill = this.styleFill(firstRow);
       const headInk = this.styleInk(firstRow);
+      const txStyle = firstRow ? child(firstRow, 'tcTxStyle') : undefined;
+      const b = txStyle ? attr(txStyle, 'b') : undefined;
+      const headBold = b !== undefined ? ['1', 'true', 'on'].includes(b.toLowerCase()) : false;
       const vertical = this.styleBorder(whole, 'insideV');
       const horizontal = this.styleBorder(whole, 'insideH');
-      return { found: true, headFill, headInk, headRule: null, vertical, horizontal, band: false, cellFill: null };
+      return { found: true, headFill, headInk, headRule: null, headBold, vertical, horizontal, band: false, cellFill: null };
     }
-    return { found: false, headFill: null, headInk: null, headRule: null, vertical: false, horizontal: false, band: false, cellFill: null };
+    return { found: false, headFill: null, headInk: null, headRule: null, headBold: null, vertical: false, horizontal: false, band: false, cellFill: null };
   }
   // Filled panels, pictures and tables across the master, layouts and slides, and how many rectangles are rounded.
   cornerEvidence(): { rounded: number; panels: number; pictures: number; tables: number } {

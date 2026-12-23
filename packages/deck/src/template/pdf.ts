@@ -10,7 +10,7 @@ import { contrast, softRole } from './soft.ts';
 import { STAND_INS } from './standins.ts';
 import { placeDerivedClosingRule } from './closing.ts';
 import { deriveShell } from './shell.ts';
-import { findSlidePanels, measureSlideLook, questionLine, slideGroundHex, slideShape, type SlidePanel } from './slides.ts';
+import { findSlidePanels, measureSlideLook, questionLine, slideGroundHex, slideShape, type PdfRect, type SlidePanel } from './slides.ts';
 import type { Box, FaceClass, FrameJson, FrameKind, FrameShape, KindName, LookJson, MaterialJson, Value } from './types.ts';
 import { ALL_KIND_NAMES, KIND_NAMES, TITLE_PX } from './types.ts';
 import type { ReadResult } from './read.ts';
@@ -747,7 +747,7 @@ export async function learnPdf(file: string, bytes: Buffer, slidePages?: number[
       weight: { value: footerRun?.face && isWeightValue(footerRun.face.weight) ? Number(footerRun.face.weight) : 400, from: footerRun?.face && isWeightValue(footerRun.face.weight) ? 'measured' : 'ours' },
     },
     keyCard: { ground: chosenS(), ink: chosenS(), rule: chosenS(), em: chosenS() },
-    tableHead: { color: chosenS(), ground: chosenS(), rule: chosenS() },
+    tableHead: { color: chosenS(), ground: chosenS(), rule: chosenS(), weight: chosenN() },
     figureMain: { color: chosenS() },
     cornerFactor: pdfRounded > 0
       ? { value: 1, from: 'measured', measure: { rounded_rectangles_seen: pdfRounded, rectangles_seen: pdfRects, pictures_seen: pdfPictures } }
@@ -841,24 +841,21 @@ export async function learnPdf(file: string, bytes: Buffer, slidePages?: number[
   placeDerivedClosingRule(closingPdf);
   kinds.closing = closingPdf;
   let slideSummary: string[] = [];
-  let slideNotes: string[] = [];
   let guideDoc: { ground: string; ink: string } | null = null;
   if (slidePages?.length) {
     const selected = slidePages.flatMap((n) => panelsByPage.get(n) ?? []);
-    const allFills: PdfFillRect[] = [];
-    for (const [pg, list] of pageFillRects) for (const f of list) allFills.push({ ...f, page: pg } as PdfFillRect & { page: number });
-    const fillsWithPage = allFills.map((f) => ({ ...f, page: (f as PdfFillRect & { page?: number }).page ?? 0 }));
+    const fillsWithPage: PdfRect[] = [];
+    for (const [pg, list] of pageFillRects) for (const f of list) fillsWithPage.push({ ...f, page: pg });
     const guideInkHex = material.colors.ink?.value && material.colors.ink.value.startsWith('#') ? material.colors.ink.value : '#000000';
     guideDoc = { ground: guideContentGround ?? '#FFFFFF', ink: guideInkHex };
     const measured = measureSlideLook({
-      panels: selected, pictures: pageImages, runs, fills: fillsWithPage, material, kinds,
+      panels: selected, runs, fills: fillsWithPage, material, kinds,
       base: kinds, refOf, guideGroundHex: guideDoc.ground, guideInkHex: guideDoc.ink,
-      fillsSorted, softNotes: [],
+      fillsSorted,
     });
     for (const k of ALL_KIND_NAMES) if (measured.kinds[k]) kinds[k] = measured.kinds[k]!;
     slidesMeta = { answer: 'slides', pages: slidePages, panels: measured.panels.map((x) => ({ page: x.page, box: x.box, kind: x.kind, page_pt: x.page_pt })) };
     slideSummary = measured.summary;
-    slideNotes = measured.notes;
   }
   const not_drawn = [...new Set(notDrawn)].sort();
   const frame: FrameJson = { canvas: [CANVAS_W, CANVAS_H], kinds, not_drawn, ...(slidesMeta ? { slides: slidesMeta } : {}) };
@@ -925,7 +922,7 @@ export async function learnPdf(file: string, bytes: Buffer, slidePages?: number[
     summary.push(`Page number side: right (from the slides)`);
     summary.push(`Not drawn: ${not_drawn.length ? not_drawn.join('; ') : 'none'}`);
   }
-  const notes = [...contrastNotesPdf(material), ...softNotes, 'closing: no closing page in the file, so the closing page is the cover\'s frame without its facts and chapter line.', ...slideExtraNotes, ...slideNotes, ...pictureNotes];
+  const notes = [...contrastNotesPdf(material), ...softNotes, 'closing: no closing page in the file, so the closing page is the cover\'s frame without its facts and chapter line.', ...slideExtraNotes, ...pictureNotes];
   for (const [hex, share] of leftOut) {
     const f = agg.get(hex)!;
     notes.push(`fill ${hex}: seen once, on page ${f.pages[0]}, ${shareText(share)} of the coloured area (area ${Math.round(f.area * 100) / 100} pt2); left out of the named colours`);

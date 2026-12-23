@@ -556,6 +556,44 @@
                               }
                             },
                             "description": "A PowerPoint arc: its start and end angles in degrees, line weight in px and round ends."
+                          },
+                          "gradient": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "angle",
+                              "stops"
+                            ],
+                            "properties": {
+                              "angle": {
+                                "$ref": "#/$defs/value"
+                              },
+                              "stops": {
+                                "type": "array",
+                                "minItems": 1,
+                                "items": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "color",
+                                    "alpha",
+                                    "at"
+                                  ],
+                                  "properties": {
+                                    "color": {
+                                      "$ref": "#/$defs/value"
+                                    },
+                                    "alpha": {
+                                      "$ref": "#/$defs/value"
+                                    },
+                                    "at": {
+                                      "$ref": "#/$defs/value"
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "description": "A linear gradient fill: CSS angle in degrees, each stop's colour, opacity (0 to 1) and position (0 to 100)."
                           }
                         }
                       }
@@ -1171,6 +1209,9 @@
                 },
                 "rule": {
                   "$ref": "#/$defs/stringValue"
+                },
+                "weight": {
+                  "$ref": "#/$defs/numberValue"
                 }
               }
             },

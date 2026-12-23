@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import * as pw from '@playwright/test';
-import { applyAgentPass } from './agent-pass.mjs';
+import { fontArgsFor, attachCompanyFonts } from './company-fonts.mjs';
 import { logoMinContrast } from '../packages/deck/dist/template/media.js';
 import { readZip } from '../packages/deck/dist/template/zip.js';
 import { deriveShell } from '../packages/deck/dist/template/shell.js';
@@ -406,8 +406,9 @@ async function prepareDecks() {
       const f = path.join(dir, logo);
       if (fs.existsSync(f)) args.push('--logo', f);
     }
+    if (sample.kind !== 'pdf') args.push(...fontArgsFor(dir, path.join(dir, sample.file), sample.kind));
     must(args);
-    applyAgentPass(template, { companyDir: dir, actualFonts: true });
+    if (sample.kind === 'pdf') attachCompanyFonts(template, dir);
     must(['template', 'seal', template, '--by', 'zz-deck', '--at', '2026-12-22T00:00:00.000Z']);
     const checked = must(['template', 'check', template]);
     if (!/passes check/.test(checked)) throw new Error(`${id}: template check did not pass\n${checked}`);

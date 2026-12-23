@@ -28,7 +28,8 @@ status cells 00B050 (green), FFC000 (amber), FF0000 (red); note text 595959 and 
 
 ## Faces and sizes
 Read by `template read`: footer words align center; closing page from the Closing layout.
-Read by `template read`: cover footer words: none read, our footer takes the cover text colour #FFFFFF.
+Read by `template read`: cover footer words: their read colour #000000.
+Read by `template read`: table header weight 700.
 
 
 - One face: Liberation Sans, open-licence and shipped in `fonts/` with its licence (Regular, Bold and Italic). The theme's major and minor font are both `Liberation Sans`; nothing is embedded in the pptx. The theme also names the Chinese face **Noto Sans SC** (east Asian font); its one shared copy is `../fonts-han/NotoSansSC.ttf`.

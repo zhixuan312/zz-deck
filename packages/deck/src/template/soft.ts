@@ -13,6 +13,7 @@ export interface SoftInput {
   theirLabel: string;
   stays: string;
   why?: string;
+  drawn?: boolean;
 }
 export interface SoftResult {
   keep: boolean;
@@ -46,7 +47,7 @@ export function softRole(i: SoftInput): SoftResult {
   const word = i.wordHex ?? i.inkHex;
   const base: 'mid' | 'accent' = contrast(i.midHex, i.groundHex) <= SOFT_MAX ? 'accent' : 'mid';
   const baseHex = base === 'accent' ? i.accentHex : i.midHex;
-  if (theirContrast <= SOFT_MAX + 1e-9) {
+  if (i.drawn !== false && theirContrast <= SOFT_MAX + 1e-9) {
     return { keep: true, value: i.theirHex, base, baseHex, share: 0, contrastGround: theirContrast, contrastInk: contrast(word, i.theirHex) };
   }
   const pref = SHARES[i.name];
@@ -76,7 +77,7 @@ export function softRole(i: SoftInput): SoftResult {
   }
   const ink = contrast(word, tint), onGround = contrast(tint, i.groundHex);
   const shareText = `${Math.round(share * 100)}%`;
-  const why = i.why ?? 'over 2:1';
+  const why = i.why ?? (i.drawn === false ? 'not drawn on any slide, layout, chart or table of theirs' : 'over 2:1');
   const note = `colors.${i.name}: their ${i.theirLabel} is ${theirContrast.toFixed(2)}:1 against the content ground ${i.groundHex} (${why}), so ${i.name} is our tint of ${base} ${baseHex} at ${shareText} in ${i.groundHex}: ${tint} (from: ours; the words hold ${ink.toFixed(2)}:1, the tint is ${onGround.toFixed(2)}:1 on the ground); their colour is unchanged and ${i.stays}`;
   return { keep: false, value: tint, base, baseHex, share, contrastGround: theirContrast, contrastInk: ink, note };
 }

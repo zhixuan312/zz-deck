@@ -157,13 +157,20 @@ function clearOfShapes(m: MaterialJson, k: FrameKind, ground: string, r: Box, in
   }
   return true;
 }
-// Chapter names on a cover are our words: they take the cover's own text colour when it holds 4.5:1 on the ground,
-// or its soft form mixed towards the look's ink (then black) until it holds.
+// Chapter names on a cover are our words: they take the colour of the other small words on that cover
+// (its footer words when their ground is this ground), even when that read pair is weak (a note, not a refusal);
+// without them they take the cover's own text colour when it holds 4.5:1, or a soft form mixed until it holds.
 function coverTalkColour(m: MaterialJson, ground: string): string {
   const g = hex6(ground) ?? '#FFFFFF';
-  const title = hex6(resolveColour(m, m.textPairs.cover.title.color.value));
-  const body = hex6(resolveColour(m, m.textPairs.cover.body.color.value));
-  const footer = hex6(resolveColour(m, m.textPairs.cover.footer.color.value));
+  const pair = m.textPairs.cover;
+  const footerFull = resolveColour(m, pair.footer.color.value);
+  const footerGround = hex6(resolveColour(m, pair.footer.ground.value));
+  const footerTheirs = (pair.footer.from === 'read' || pair.footer.from === 'measured')
+    && (pair.footer.color.from === 'read' || pair.footer.color.from === 'measured');
+  if (footerFull && footerTheirs && footerGround && footerGround === g) return colourCss(footerFull);
+  const title = hex6(resolveColour(m, pair.title.color.value));
+  const body = hex6(resolveColour(m, pair.body.color.value));
+  const footer = hex6(footerFull);
   const inkHex = hex6(resolveColour(m, 'ink')) ?? '#000000';
   for (const c of [title, body, footer]) {
     if (c && contrastHex(c, g) >= TEXT_MIN - 1e-9) return colourCss(c);
@@ -1018,6 +1025,8 @@ export function learnedCss(rt: ResolvedTemplate): string {
       else if (anchor === 'middle') rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(kb[1] + kb[3] / 2)};transform:translateY(-50%);width:${cssPx(z.width)};height:auto;max-width:none;display:grid;align-content:start;gap:32px}`);
       else rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(z.top)};width:${cssPx(z.width)};height:${cssPx(z.height)};max-width:none;display:grid;align-content:start;gap:32px}`);
       if (alignOf('section') === 'center') rules.push(`${S} .section .no{text-align:center}`);
+      // The layout has no chapter number box of theirs: do not draw our own number over their page.
+      rules.push(`${S} .section .no{display:none}`);
     }
     if (spec.talk) {
       const ts = spec.talk;
@@ -1058,7 +1067,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
       }
       bottom = Math.max(top + 80, bottom);
       rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
-      rules.push(`${S} .statement{position:absolute;left:${cssPx(kb[0])};top:${cssPx(top)};width:${cssPx(kb[2])};height:${cssPx(Math.max(80, bottom - top))};max-width:none;margin:0;display:grid;align-content:start;justify-items:${al === 'center' ? 'center' : 'start'};gap:16px;text-align:${al}}`);
+      rules.push(`${S} .statement{position:absolute;left:${cssPx(kb[0])};top:${cssPx(top)};width:${cssPx(kb[2])};height:${cssPx(Math.max(80, bottom - top))};max-width:none;margin:0;display:grid;align-content:${anchor === 'bottom' ? 'end' : 'start'};justify-items:${al === 'center' ? 'center' : 'start'};gap:16px;text-align:${al}}`);
       rules.push(`${S} .statement h1{position:static;margin:0;font-family:var(--title-face);font-size:${px}px;display:block;line-height:1.12;font-weight:var(--title-weight);color:var(--fg);text-align:${al};letter-spacing:0}`);
       rules.push(`${S} .statement .lede{position:static;margin:0;color:var(--body);text-align:${al}}`);
       continue;

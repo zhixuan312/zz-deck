@@ -14,8 +14,10 @@ import { softRole, type SoftName } from './soft.ts';
 import { visibleLogoSlot } from './media.ts';
 import { placeDerivedClosingRule } from './closing.ts';
 import { deriveShell } from './shell.ts';
+import { completeLook } from './ready.ts';
 import { learnDocx } from './docx.ts';
 import { learnPdf } from './pdf.ts';
+import { inferFaceClass } from './standins.ts';
 import { logoFileIssue } from './check.ts';
 import type { Box, BoxValue, FrameJson, FrameKind, FrameShape, KindName, LookJson, MaterialJson, Value } from './types.ts';
 import { ALL_KIND_NAMES, KIND_NAMES, TITLE_PX } from './types.ts';
@@ -53,6 +55,7 @@ interface Ctx {
   pictureNames: Map<string, string>;
   logos: Map<string, { light: boolean; dark: boolean }>;
   notDrawn: string[];
+  gradientNotes: string[];
 }
 
 function refNameFor(deck: Pptx, hex: string): string | null {
@@ -234,15 +237,43 @@ function addShape(ctx: Ctx, shape: PptxShape, kind: string, shapes: FrameShape[]
   }
   const visible = clipBox(shape.box);
   if (!visible) { ctx.notDrawn.push(`a ${shape.kind} shape outside the slide is not drawn`); return; }
+  // A solid fill keeps its opacity: a colour with alpha stays an 8-digit hex, using its role's base colour.
+  const solidRef = (raw: string): string => {
+    const m = /^#([0-9A-Fa-f]{6})([0-9A-Fa-f]{2})$/i.exec(raw);
+    if (!m || m[2]!.toUpperCase() === 'FF') return ctx.refOf(raw);
+    const base = '#' + m[1]!;
+    const role = ctx.refOf(base);
+    const hex = role.startsWith('#') ? base.toUpperCase() : '#' + String(ctx.material.colors[role]?.value ?? base).slice(1, 7).toUpperCase();
+    return hex + m[2]!.toUpperCase();
+  };
   // Keep the shape's own box, even where it bleeds off the canvas: clipping it would turn their circle into an oval.
   const box: Box = shape.box.map((v) => Math.round(v * 100) / 100) as Box;
-  let fill = shape.fill ?? '#000000';
   if (shape.kind === 'gradient') {
-    const stop = shape.stops?.[shape.stops.length - 1];
-    if (!stop) return;
-    fill = stop.colour + (stop.alpha < 1 ? Math.round(stop.alpha * 255).toString(16).padStart(2, '0') : '');
+    const rawStops = shape.stops ?? [];
+    if (!rawStops.length || rawStops.some((s) => !/^#[0-9A-Fa-f]{6}$/.test(s.colour) || !Number.isFinite(s.pos) || !Number.isFinite(s.alpha))) {
+      ctx.gradientNotes.push('theirs: a gradient fill that could not be read is not drawn.');
+      return;
+    }
+    const last = rawStops[rawStops.length - 1]!;
+    const lastAlpha = last.alpha < 1 ? Math.round(Math.max(0, Math.min(1, last.alpha)) * 255).toString(16).padStart(2, '0').toUpperCase() : '';
+    const cssAngle = (((shape.angle ?? 90) + 90) % 360 + 360) % 360;
+    const out: FrameShape = {
+      rect: { box, from: 'read' },
+      fill: { value: solidRef(last.colour + lastAlpha), from: 'read' },
+      gradient: {
+        angle: { value: Math.round(cssAngle * 10) / 10, from: 'read' },
+        stops: rawStops.map((s) => ({
+          color: { value: ctx.refOf(s.colour), from: 'read' },
+          alpha: { value: Math.round(Math.max(0, Math.min(1, s.alpha)) * 1000) / 1000, from: 'read' },
+          at: { value: Math.round(s.pos * 10) / 10, from: 'read' },
+        })),
+      },
+    };
+    shapes.push(out);
+    return;
   }
-  const out: FrameShape = { rect: { box, from: 'read' }, fill: { value: ctx.refOf(fill), from: 'read' } };
+  let fill = shape.fill ?? '#000000';
+  const out: FrameShape = { rect: { box, from: 'read' }, fill: { value: solidRef(fill), from: 'read' } };
   if (shape.kind === 'ellipse') out.ellipse = { value: true, from: 'read' };
   else if (shape.radius) out.radius = { value: `${shape.radius}px`, from: 'read' };
   shapes.push(out);
@@ -262,6 +293,24 @@ interface KindBuild {
 function pairOf(ctx: Ctx, entry: PptxHolder | undefined, ground: Value<string>, dark: boolean): { color: Value<string>; ground: Value<string>; from: 'read' | 'ours' } {
   if (entry?.colour) {
     return { color: { value: ctx.refOf(entry.colour), from: 'read' }, ground: { ...ground }, from: ground.from === 'read' ? 'read' : 'ours' };
+  }
+  // No holder states a colour: the master's text style (tx1 through the colour map) is what the file draws,
+  // and the pair is theirs when it holds on that ground. When it does not, the pair is ours and must hold.
+  const groundHex = colourHexOf(ctx.material, ground.value);
+  if (ctx.deck.otherColour) {
+    const ratio = groundHex ? contrastRatio(ctx.deck.otherColour, groundHex) : null;
+    if (ratio === null || ratio >= 4.5 - 1e-9) {
+      return { color: { value: ctx.refOf(ctx.deck.otherColour), from: 'read' }, ground: { ...ground }, from: ground.from === 'read' ? 'read' : 'ours' };
+    }
+  }
+  if (groundHex) {
+    for (const role of [dark ? 'on-deep' : 'ink', 'on-deep', 'ink', 'white', 'paper', 'quiet']) {
+      const hex = colourHexOf(ctx.material, role);
+      const cr = hex ? contrastRatio(hex, groundHex) : null;
+      if (cr !== null && cr >= 4.5 - 1e-9) {
+        return { color: { value: role, from: 'ours' }, ground: { ...ground }, from: 'ours' };
+      }
+    }
   }
   const fallback = dark ? 'on-deep' : 'ink';
   return { color: { value: fallback, from: 'ours' }, ground: { ...ground }, from: 'ours' };
@@ -435,10 +484,27 @@ function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withM
     titleMark: null,
     page: { box: pageBox, from: 'read' },
     ...(number ? { pageStyle: {
-      color: { value: ctx.refOf(number.colour ?? (dark ? ctx.deck.theme.slots['lt1'] ?? '#FFFFFF' : ctx.deck.theme.slots['dk1'] ?? '#000000')), from: 'read' as const },
+      color: number.colour ? { value: ctx.refOf(number.colour), from: 'read' as const }
+        : (() => {
+          if (ctx.deck.otherColour) {
+            const ratio = contrastRatio(ctx.deck.otherColour, groundHex);
+            if (ratio === null || ratio >= 4.5 - 1e-9) return { value: ctx.refOf(ctx.deck.otherColour), from: 'read' as const };
+          }
+          for (const role of [dark ? 'on-deep' : 'ink', 'on-deep', 'ink', 'white', 'paper', 'quiet']) {
+            const hex = colourHexOf(ctx.material, role);
+            const cr = hex ? contrastRatio(hex, groundHex) : null;
+            if (cr !== null && cr >= 4.5 - 1e-9) return { value: role, from: 'ours' as const };
+          }
+          return { value: dark ? 'on-deep' : 'ink', from: 'ours' as const };
+        })(),
       align: { value: (/^(ctr|center)$/i.test(number.align) ? 'center' : /^(r|right)$/i.test(number.align) ? 'right' : 'left') as 'left' | 'center' | 'right', from: 'read' as const },
       weight: { value: number.bold ? 700 : 400, from: 'read' as const },
-      face: { value: number.face && ctx.deck.theme.major && number.face.toLowerCase() === ctx.deck.theme.major.toLowerCase() ? 'display' : (number.face && ctx.deck.theme.minor && number.face.toLowerCase() === ctx.deck.theme.minor.toLowerCase() ? 'sans' : 'display'), from: 'read' as const, measure: { face: number.face ?? '(theme major)' } },
+      face: number.face
+        ? {
+          value: ctx.deck.theme.major && number.face.toLowerCase() === ctx.deck.theme.major.toLowerCase() ? 'display' : (ctx.deck.theme.minor && number.face.toLowerCase() === ctx.deck.theme.minor.toLowerCase() ? 'sans' : 'display'),
+          from: 'read' as const, measure: { face: number.face },
+        }
+        : { value: 'sans' as const, from: 'ours' as const, measure: { face: '(unstated)' } },
     } } : {}),
     source: { box: sourceBox, from: 'read' },
     shapes, pictures,
@@ -453,14 +519,14 @@ function bodyOf(ctx: Ctx, layout: PptxSheet | null, withMaster: boolean): PptxHo
   return hold(ctx, layout, ['body'], withMaster);
 }
 
-function buildTableForm(deck: Pptx): { found: boolean; form: 'rules' | 'fill' | 'grid' | 'zebra'; head: { fill?: string; ink?: string; rule?: string } } {
+function buildTableForm(deck: Pptx): { found: boolean; form: 'rules' | 'fill' | 'grid' | 'zebra'; headBold: boolean; head: { fill?: string; ink?: string; rule?: string } } {
   const t = deck.tableSample();
-  if (!t.found) return { found: false, form: 'rules', head: {} };
+  if (!t.found) return { found: false, form: 'rules', headBold: false, head: {} };
   let form: 'rules' | 'fill' | 'grid' | 'zebra' = 'rules';
   if (t.vertical) form = 'grid';
   else if (t.headFill && (t.band || t.cellFill)) form = 'zebra';
   else if (t.headFill) form = 'fill';
-  return { found: true, form, head: { ...(t.headFill ? { fill: t.headFill } : {}), ...(t.headInk ? { ink: t.headInk } : {}), ...(t.headRule ? { rule: t.headRule } : t.headFill ? { rule: t.headFill } : {}) } };
+  return { found: true, form, headBold: Boolean(t.headBold), head: { ...(t.headFill ? { fill: t.headFill } : {}), ...(t.headInk ? { ink: t.headInk } : {}), ...(t.headRule ? { rule: t.headRule } : t.headFill ? { rule: t.headFill } : {}) } };
 }
 
 function collectWeights(deck: Pptx): { major: Set<string>; minor: Set<string> } {
@@ -486,6 +552,7 @@ export interface ReadResult {
   summary: string[];
   notes: string[];
   slideCount: number;
+  pageKinds?: KindName[];
 }
 
 export function learnPptx(file: string, bytes: Buffer): ReadResult {
@@ -495,7 +562,7 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   const refName = (hex: string): string | null => refNameFor(deck, hex);
   let refOf = (hex: string): string => refName(hex) ?? hex;
   const notDrawn: string[] = [];
-  const ctx: Ctx = { deck, refName, refOf, material, pictures: new Map(), pictureNames: new Map(), logos: new Map(), notDrawn };
+  const ctx: Ctx = { deck, refName, refOf, material, pictures: new Map(), pictureNames: new Map(), logos: new Map(), notDrawn, gradientNotes: [] };
 
   // Theme colours: fixed roles read from the theme slots, and the theme's own slot names kept in material.theme.
   for (const [slot, role] of Object.entries(SLOT_ROLE)) {
@@ -529,6 +596,7 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   const softNotes: string[] = [];
   const lostSoftPart = new Map<string, string>();
   const contentGroundHex = plain ? groundOf(ctx, plain) : (deck.theme.slots['lt1'] ?? '#FFFFFF');
+  const drawnHexes = deck.drawnColours();
   for (const name of ['pale', 'mist', 'whisper'] as SoftName[]) {
     const entry = material.colors[name];
     if (!entry || entry.from !== 'read') continue;
@@ -542,6 +610,7 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
       wordHex: isDarkColour(contentGroundHex) ? (material.colors['on-deep']?.value ?? '#FFFFFF') : (material.colors.ink?.value ?? '#000000'),
       theirLabel: `${slot} ${entry.value}`,
       stays: partRole ? `stays as ${partRole}` : `stays in the theme slot ${slot}`,
+      drawn: drawnHexes.has(entry.value.slice(0, 7).toUpperCase()),
     });
     if (!out.keep) {
       material.colors[name] = { value: out.value, from: 'ours', measure: { from_colour: entry.value, share: out.share, base: out.base } };
@@ -599,7 +668,12 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   const majorStack = quoteFamily(majorName || minorName || 'sans-serif');
   const minorStack = quoteFamily(minorName || majorName || 'sans-serif');
   // The stacks name their Chinese face: the heading face for display and figures, the text face for body and prose.
-  const hanTail = (face: string): string => `,${quoteFamily(face)},"PingFang SC",system-ui,sans-serif`;
+  // A Chinese face with no file is drawn by the system's face of the same class: a serif for a serif, a sans for a sans.
+  const hanTail = (face: string): string => {
+    const cls = inferFaceClass(face) === 'serif' ? 'serif' : 'sans';
+    const sys = cls === 'serif' ? ['Songti SC', 'Noto Serif CJK SC', 'SimSun'] : ['PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei'];
+    return `,${quoteFamily(face)},${sys.map(quoteFamily).join(',')},system-ui,${cls === 'serif' ? 'serif' : 'sans-serif'}`;
+  };
   const majorHan = eaMajor || eaMinor || 'Noto Sans SC';
   const minorHan = eaMinor || eaMajor || 'Noto Sans SC';
   material.stacks = {
@@ -731,8 +805,9 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
         rule: table.form === 'grid' && table.head.fill ? { value: refOf(table.head.fill), from: 'read' }
           : table.head.rule ? { value: refOf(table.head.rule), from: 'read' }
             : table.head.fill ? { value: refOf(table.head.fill), from: 'read' } : { value: 'transparent', from: 'read' },
+        weight: { value: table.headBold ? 700 : 400, from: 'read' },
       }
-      : { color: chosenS(), ground: chosenS(), rule: chosenS() },
+      : { color: chosenS(), ground: chosenS(), rule: chosenS(), weight: chosenN() },
     figureMain: { color: chosenS() },
     cornerFactor,
     figureFace: chosenS(),
@@ -800,9 +875,19 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   const summary = summaryLines(deck, frame, material, ctx, not_drawn);
   if (left.length) for (const x of left) summary.push(`Left out for this look: ${x.id} — it needs a body box of at least ${x.need.w} x ${x.need.h}, and this look's body box is ${x.body[2]} x ${x.body[3]}.`);
   else summary.push('Left out for this look: no layout.');
-  const notes = [...contrastNotes(material), ...softNotes, ...(closingDerived ? ['closing: no closing layout in the file, so the closing page is the cover\'s frame without its facts and chapter line.'] : []),
+  const notes = [...contrastNotes(material), ...softNotes, ...ctx.gradientNotes, ...(notDrawn.some((x) => /gradient fill that could not be read/.test(x)) ? ['gradient: a gradient fill that could not be read is not drawn.'] : []), ...(closingDerived ? ['closing: no closing layout in the file, so the closing page is the cover\'s frame without its facts and chapter line.'] : []),
     ...systemFaces.map((face) => `Chinese face ${face}: no font file; the system's Chinese face draws it. Keep it in the stacks and out of material.faces; to embed their file: --font "${face}=<file>@400"`) ];
-  return { look, pictures: ctx.pictures, summary: summary.map(terminalText), notes: notes.map(terminalText), slideCount: deck.slideParts.length };
+  const layoutPartOf = (l: PptxSheet | null): string | undefined => (l ? deck.layoutParts[layouts.indexOf(l)] : undefined);
+  const kindByLayout = new Map<string, KindName>();
+  const kindEntries: [string | undefined, KindName][] = [[contentLayoutPart, 'content'], [layoutPartOf(coverLayout), 'cover'], [layoutPartOf(openerLayout), 'section'], [layoutPartOf(closingLayout), 'closing']];
+  for (const [part, kind] of kindEntries) {
+    if (part && !kindByLayout.has(part)) kindByLayout.set(part, kind);
+  }
+  const pageKinds: KindName[] = deck.slideParts.map((p) => {
+    const lp = layoutOfSlide(p);
+    return (lp ? kindByLayout.get(lp) : undefined) ?? 'content';
+  });
+  return { look, pictures: ctx.pictures, summary: summary.map(terminalText), notes: notes.map(terminalText), slideCount: deck.slideParts.length, pageKinds };
 }
 
 function contrastRatio(a: string, b: string): number | null {
@@ -996,6 +1081,20 @@ export async function readTemplate(file: string, outDir: string, pages: string |
     const fname = path.basename(src);
     const target = `fonts/${fname}`;
     result.pictures.set(target, data);
+    // A licence file beside the given font covers it: match the face name, or the one licence in its folder.
+    let licTarget = '';
+    try {
+      const dir = path.dirname(src);
+      const norm = (x: string): string => x.toLowerCase().replace(/[^a-z0-9]+/g, '');
+      const fn = norm(faceName!);
+      const cands = fs.readdirSync(dir).filter((f) => /^(ofl|license|licence)/i.test(f) && /\.(txt|md)$/i.test(f)).sort();
+      const baseOf = (f: string): string => norm(f.replace(/\.(txt|md)$/i, '')).replace(/^(ofl|license|licence)/, '');
+      const hit = cands.find((f) => baseOf(f) === fn) ?? cands.find((f) => baseOf(f).includes(fn) || fn.includes(baseOf(f))) ?? (cands.length === 1 ? cands[0] : undefined);
+      if (hit) {
+        licTarget = `fonts/${hit}`;
+        if (!result.pictures.has(licTarget)) result.pictures.set(licTarget, fs.readFileSync(path.join(dir, hit)));
+      }
+    } catch { /* no licence folder beside the font */ }
     let face = result.look.material.faces.find((f) => f.family.value === faceName || f.standsFor?.value === faceName);
     if (face && face.standsFor?.value === faceName && isPdf) {
       const drawn = face.family.value;
@@ -1010,8 +1109,12 @@ export async function readTemplate(file: string, outDir: string, pages: string |
     }
     const existing = face.weights.find((w) => w.weight.value === weight!.trim());
     const wVal: Value<string> = { value: weight!.trim(), from: 'read' };
-    if (existing) existing.file = { value: target, from: 'read' };
-    else face.weights.push({ weight: wVal, style: { value: 'normal', from: 'read' }, file: { value: target, from: 'read' } });
+    if (existing) {
+      existing.file = { value: target, from: 'read' };
+      if (licTarget) existing.licence = { value: licTarget, from: 'read' };
+    } else {
+      face.weights.push({ weight: wVal, style: { value: 'normal', from: 'read' }, file: { value: target, from: 'read' }, ...(licTarget ? { licence: { value: licTarget, from: 'read' } } : {}) });
+    }
   }
   if (fonts.length) {
     const referenced = new Set<string>();
@@ -1064,6 +1167,18 @@ export async function readTemplate(file: string, outDir: string, pages: string |
       }
       pageBuffers = drawn.pages;
     }
+  }
+  // The package's finishing pass: stand-ins for faces with no file and every chosen value filled with a page where it is seen.
+  const ready = completeLook(result.look, result.pictures, pageBuffers ?? new Map(), result.pageKinds);
+  result.summary = result.summary.filter((line) => !/^Stand-in: /.test(line));
+  for (const si of ready.standIns) {
+    result.summary.push(`Stand-in: ${si.their} -> ${si.drawn}; give their file with --font "${si.their}=<file>@<weight>" (weights ${si.weights.join(', ')})`);
+  }
+  if (isPptx || isWord) {
+    const facesLine = `Faces: ${result.look.material.faces.map((f) => `${f.family.value} (${f.weights.map((w) => w.weight.value + (w.style?.value === 'italic' ? ' italic' : '')).join(', ')})`).join('; ') || '(none)'}`;
+    const at = result.summary.findIndex((line) => line.startsWith('Faces: '));
+    if (at >= 0) result.summary[at] = facesLine;
+    else result.summary.push(facesLine);
   }
   writeResult(result, absOut, pageBuffers);
   console.log(terminalText(`template ${result.look.source.id} read from ${path.basename(file)}:`));

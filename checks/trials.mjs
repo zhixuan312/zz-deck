@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { applyAgentPass } from './agent-pass.mjs';
+import { fontArgsFor, attachCompanyFonts } from './company-fonts.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const INPUTS = path.join(ROOT, 'checks/samples/inputs');
@@ -197,8 +197,9 @@ function prepareLook(project, id) {
   const args = ['template', 'read', path.join(companyDir, sample.file), '--out', look];
   if (sample.kind !== 'pdf' && fs.existsSync(pages)) args.push('--pages', pages);
   args.push(...logoArgs(project, companyDir, id));
+  if (sample.kind !== 'pdf') args.push(...fontArgsFor(companyDir, path.join(companyDir, sample.file), sample.kind));
   mustCli(project, args);
-  applyAgentPass(look, { companyDir, actualFonts: true });
+  if (sample.kind === 'pdf') attachCompanyFonts(look, companyDir);
   mustCli(project, ['template', 'seal', look, '--by', 'zz-deck', '--at', '2026-12-22T00:00:00.000Z']);
   const checked = mustCli(project, ['template', 'check', look]);
   if (!/passes check/.test(`${checked.stdout}${checked.stderr}`)) throw new Error(`template check did not pass for ${id}`);

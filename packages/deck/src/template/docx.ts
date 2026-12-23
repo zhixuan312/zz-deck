@@ -10,7 +10,7 @@ import { KIND_NAMES } from './types.ts';
 import type { ReadResult } from './read.ts';
 import { softRole, type SoftName } from './soft.ts';
 import { pngIssue, visibleLogoSlot } from './media.ts';
-import { classFromWord } from './standins.ts';
+import { classFromWord, inferFaceClass } from './standins.ts';
 import { placeDerivedClosingRule } from './closing.ts';
 import { deriveShell } from './shell.ts';
 
@@ -188,7 +188,12 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   const majorName = isFamilyName(doc.theme.major) ? doc.theme.major : (isFamilyName(doc.theme.minor) ? doc.theme.minor : 'sans-serif');
   const minorName = isFamilyName(doc.theme.minor) ? doc.theme.minor : majorName;
   // The stacks name their Chinese face: the heading face for display and figures, the text face for body and prose.
-  const hanTail = (face: string): string => `,${quoteFamily(face)},"PingFang SC",system-ui,sans-serif`;
+  // A Chinese face with no file is drawn by the system's face of the same class: a serif for a serif, a sans for a sans.
+  const hanTail = (face: string): string => {
+    const cls = inferFaceClass(face) === 'serif' ? 'serif' : 'sans';
+    const sys = cls === 'serif' ? ['Songti SC', 'Noto Serif CJK SC', 'SimSun'] : ['PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei'];
+    return `,${quoteFamily(face)},${sys.map(quoteFamily).join(',')},system-ui,${cls === 'serif' ? 'serif' : 'sans-serif'}`;
+  };
   const majorHan = eaMajor || eaMinor || 'Noto Sans SC';
   const minorHan = eaMinor || eaMajor || 'Noto Sans SC';
   const monoFamily = [...directFonts].find((f) => /mono/i.test(f)) ?? null;
@@ -413,8 +418,9 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   let tableFound = Boolean(allTables.length || tblStyle);
   let tableVertical = false;
   let tableForm: 'rules' | 'fill' | 'grid' | 'zebra' = 'rules';
-  let tableHead: { color: Value<string>; ground: Value<string>; rule: Value<string> } | null = null;
+  let tableHead: { color: Value<string>; ground: Value<string>; rule: Value<string>; weight: Value<number> } | null = null;
   let tableBand: string | null = null;
+  let tableBold = false;
   const hexOfShd = (shd: XmlNode | undefined): string | null => {
     const raw = shd ? attr(shd, 'fill') ?? '' : '';
     if (!/^[0-9a-fA-F]{6}$/.test(raw)) return null;
@@ -429,6 +435,7 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
     fill = hexOfShd(tcPr ? child(tcPr, 'shd') : undefined);
     const rPr = firstRow ? child(firstRow, 'rPr') : undefined;
     ink = rPr ? doc.colourOf(rPr) ?? doc.runInfo('Normal', rPr).colour : null;
+    tableBold = rPr ? doc.runInfo('Normal', rPr).weight === 700 : false;
     const bandShd = band && child(band, 'tcPr') ? child(child(band, 'tcPr')!, 'shd') : undefined;
     tableBand = hexOfShd(bandShd);
     const tblPr = child(tblStyle.node, 'tblPr');
@@ -441,6 +448,7 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
     fill = hexOfShd(tcPr ? child(tcPr, 'shd') : undefined);
     const run = tc ? descendants(tc, 'rPr')[0] : undefined;
     ink = run ? doc.runInfo('Normal', run).colour : null;
+    tableBold = run ? doc.runInfo('Normal', run).weight === 700 : false;
   }
   if (tableFound) {
     if (tableVertical) tableForm = 'grid';
@@ -450,9 +458,9 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
       color: { value: ink ? refOf(ink) : 'ink', from: 'read' },
       ground: { value: fill ? refOf(fill) : 'transparent', from: 'read' },
       rule: { value: fill ? refOf(fill) : 'transparent', from: 'read' },
+      weight: { value: tableBold ? 700 : 400, from: 'read' },
     };
   }
-  void tableBand;
   // Corners: rounded rectangles in their drawings; else filled panels, pictures or table cells are square.
   const drawingRoots = [body, ...['word/header1.xml', 'word/footer1.xml'].filter((n) => doc.names.includes(n)).map((n) => doc.xml(n))];
   const roundRects = drawingRoots.reduce((n, r) => n + descendants(r, 'prstGeom').filter((g) => attr(g, 'prst') === 'roundRect').length, 0);
@@ -479,7 +487,7 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
       weight: { value: footerInfo.weight, from: 'read' },
     },
     keyCard: { ground: chosenS(), ink: chosenS(), rule: chosenS(), em: chosenS() },
-    tableHead: tableHead ?? { color: chosenS(), ground: chosenS(), rule: chosenS() },
+    tableHead: tableHead ?? { color: chosenS(), ground: chosenS(), rule: chosenS(), weight: chosenN() },
     figureMain: { color: chosenS() },
     cornerFactor: cornerEv.rounded > 0 ? { value: 1, from: 'read', measure: { rounded_rectangles: cornerEv.rounded, tables: cornerEv.tables, pictures: cornerEv.pictures } } : (cornerEv.panels + cornerEv.pictures + cornerEv.tables > 0 ? { value: 0, from: 'read', measure: { rounded_rectangles: 0, tables: cornerEv.tables, pictures: cornerEv.pictures } } : chosenN()),
     figureFace: chosenS(),

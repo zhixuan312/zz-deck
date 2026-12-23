@@ -752,6 +752,10 @@
         "rule": {
           "from": "ours",
           "value": "ink"
+        },
+        "weight": {
+          "from": "ours",
+          "value": 500
         }
       },
       "title": {
@@ -1219,7 +1223,7 @@
       "fonts/han-500.woff2": "33cd8eb78507f27b2875e30f10c1616505671a08b3d840e55248b7be6f026ff8",
       "fonts/han-600.woff2": "51f2ebeb882fc211a002f6ba7c0c202ac0fecbe892508dac5947a7c23ac35421",
       "fonts/sora-variable.woff2": "fa26406eeda9a3c6ec3d9ea8813c3045d6dc755e30c716d5c094e8ef43be5a7f",
-      "look.json": "fdbde04dfdb66058dd8e0ab56b072db1b28703dcf8743ad823cb6f1de8f452c4"
+      "look.json": "a6f9d93c9080e8fd0ec7db07d5af1c1b81271b3bb675d091d190cfc02a259440"
     },
     "frameHash": "795d1d25030de2ff50d7216136328d290569c49e384e60ae24246eb57c3a88dd",
     "id": "general",

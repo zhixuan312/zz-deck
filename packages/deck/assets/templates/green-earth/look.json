@@ -473,6 +473,10 @@
         "rule": {
           "from": "ours",
           "value": "ink"
+        },
+        "weight": {
+          "from": "ours",
+          "value": 500
         }
       },
       "title": {
@@ -933,7 +937,7 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "96ccdb4e3a13b08fd209cf39cb0d6da58a02599886005754fe43acc1bb64ca97"
+      "look.json": "a2ca4cbd824110f8f65e8a1b4cfbc6047d17f5a7ff95ce6c45bb3452e7a5faba"
     },
     "frameHash": null,
     "id": "green-earth",

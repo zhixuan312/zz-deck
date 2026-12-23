@@ -82,6 +82,8 @@ Ground: Oat Cream (FFF3E0). The master has no date placeholder.
 Read by `template read`: shape Arc 4 arc, colour #E95F1C, weight 4.5 px, angles 50 to 130, round ends.
 Read by `template read`: footer words align center; closing page from the Goodbye layout (the last slide's layout).
 Read by `template read`: cover footer words: their read colour #FFFFFF.
+Read by `template read`: cover chapter names use the cover small words colour #FFFFFF.
+Read by `template read`: soft pale is our tint #F7BF9B (their accent4 #B9D3A8 is not drawn on any slide, layout, chart or table).
 
 | Brimmel logo | `Picture 5` | picture `logo.png` | 0.052 | 0.896 | 0.137 | 0.061 | 1.82 x 0.46 in |
 | Title Placeholder 1 | `Title Placeholder 1` | placeholder `title` | 0.142 | 0.067 | 0.715 | 0.133 | 32 pt bold Outfit (heading font), Cocoa (3A2618), centred, anchored middle, no bullets |
@@ -317,6 +319,6 @@ number on an orange sticker bottom right.
 
 ## Soft palette names (`pale`, `mist`, `whisper`)
 
-These names are soft tints in the engine, so a colour of theirs holds one only when its contrast with the content ground (Oat Cream, #FFF3E0) is 2:1 or less; this requirement changed for this rule. Measured: `pale` keeps Sprout (accent4, #B9D3A8, 1.48:1); `mist` is our tint #F9CDAD made from accent5 Crust (#C98A4B, 2.65:1) with accent Marmalade at 26% (the lowest share that keeps the tint visible at 1.25:1, 1.33:1 here), because Peach (mid, #F9BFA8) is itself soft (1.47:1); `whisper` is our tint #FAD4B7 made from accent6 Berry (#D8435A, 3.93:1) at 21% (1.26:1 on the ground). Both colours stay unchanged in their theme slots.
+These names are soft tints in the engine, so a colour of theirs holds one only when its contrast with the content ground (Oat Cream, #FFF3E0) is 2:1 or less; a soft colour also has to be drawn by some slide, layout, chart or table of theirs. Sprout (accent4, #B9D3A8, 1.48:1) is defined in the theme but never drawn, so it does not take a soft name. Measured: `pale` is our tint #F7BF9B made from accent Marmalade (#E95F1C) at 35%; `mist` is our tint #F9CDAD made from accent5 Crust (#C98A4B, 2.65:1) with accent Marmalade at 26% (the lowest share that keeps the tint visible at 1.25:1, 1.33:1 here), because Peach (mid, #F9BFA8) is itself soft (1.47:1); `whisper` is our tint #FAD4B7 made from accent6 Berry (#D8435A, 3.93:1) at 21% (1.26:1 on the ground). Their colours stay unchanged in their theme slots and chart roles.
 
-Read by `template read`: title weight 700; corner factor 1; table form fill (header ground #E95F1C, words #FFFFFF, rule #E95F1C); slide grounds cover #E95F1C, content #FFF3E0, section #FFCE6B, dark #E95F1C.
+Read by `template read`: title weight 700; corner factor 1; table form fill (header ground #E95F1C, words #FFFFFF, rule #E95F1C); table header weight 700; slide grounds cover #E95F1C, content #FFF3E0, section #FFCE6B, dark #E95F1C.

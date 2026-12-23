@@ -473,6 +473,10 @@
         "rule": {
           "from": "ours",
           "value": "ink"
+        },
+        "weight": {
+          "from": "ours",
+          "value": 500
         }
       },
       "title": {
@@ -933,7 +937,7 @@
   },
   "source": {
     "fingerprint": {
-      "look.json": "786a05fa9e06988bf2850d59843b6f16d0ff278fb8429f25ebd36b8e15456b90"
+      "look.json": "d50cf9125fd0957a04e2b6d8d873959b2ee955b7724b07c6f01b64292aa88c86"
     },
     "frameHash": null,
     "id": "cobalt-violet",

@@ -24,6 +24,16 @@ export const STAND_INS: Record<FaceClass, StandIn> = {
 };
 export const FACE_CLASSES: FaceClass[] = ['sans', 'serif', 'mono'];
 
+// A face name whose file states no class: a serif or monospace word in the name is still a class of face.
+export function inferFaceClass(family: string): FaceClass | null {
+  const f = family.trim();
+  if (!f) return null;
+  if (/mono|courier|consolas|menlo|source code|jetbrains|fira code|inconsolata/i.test(f)) return 'mono';
+  if (/serif|tiempos|georgia|times|garamond|baskerville|caslon|playfair|lora|merriweather|songti|simsun|ming|sung|宋|明|serif/i.test(f)) return 'serif';
+  if (/sans|gothic|grotesk|arial|helvetica|inter|outfit|roboto|barlow|liberation/i.test(f)) return 'sans';
+  return null;
+}
+
 export function standInFamilyClass(family: string): FaceClass | null {
   for (const cls of FACE_CLASSES) if (STAND_INS[cls].family === family) return cls;
   return null;

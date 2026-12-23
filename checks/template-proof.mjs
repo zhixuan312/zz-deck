@@ -1,9 +1,9 @@
-// template proof: for each company sample, read its file, make the stand-in agent pass (font files or stand-ins,
-// chosen items to colours of theirs that hold the standard, house line), seal and check it, then write a proof in both languages.
+// template proof: for each company sample, read its file and give it the company's own font files with --font,
+// seal and check it, then write a proof in both languages.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { applyAgentPass } from './agent-pass.mjs';
+import { fontArgsFor } from './company-fonts.mjs';
 
 const ROOT = process.cwd();
 const CLI = path.join(ROOT, 'packages/deck/dist/cli.js');
@@ -14,10 +14,6 @@ function cli(args, opts = {}) {
   const r = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...opts });
   if (r.status !== 0) throw new Error(`zz-deck ${args.join(' ')} failed (${r.status}):\n${(r.stderr || r.stdout || '').trim()}`);
   return r.stdout ?? '';
-}
-
-function standIn(dir, companyDir) {
-  applyAgentPass(dir, { companyDir, actualFonts: true });
 }
 
 const dirs = fs.existsSync(SAMPLES)
@@ -35,8 +31,8 @@ for (const dir of dirs) {
   fs.mkdirSync(dest, { recursive: true });
   const args = ['template', 'read', path.join(dir, pptx), '--out', template];
   if (pages) args.push('--pages', pages);
+  args.push(...fontArgsFor(dir, path.join(dir, pptx), 'pptx'));
   cli(args);
-  standIn(template, dir);
   cli(['template', 'seal', template, '--by', 'zz-deck', '--at', '2026-12-22T00:00:00.000Z']);
   const checked = cli(['template', 'check', template]);
   if (!/passes check/.test(checked)) throw new Error(`${id}: template check did not pass`);
