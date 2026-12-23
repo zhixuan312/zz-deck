@@ -818,10 +818,29 @@ function tableMarkCss(m: MaterialJson, f: FrameJson): string {
     return okI && (!okL || ci >= cl) ? 'ink' : 'on-deep';
   };
   const current = markedOnFill(m, 'mist', sheet) ?? textOnFill(m, 'mist');
-  let pick: { ground: string; fg: string } | null = null;
+  let pick: { ground: string; fg: string; weight?: number; mix?: boolean } | null = null;
   if (current) {
     const gh = colourHexOf(m, current.ground), fgh = colourHexOf(m, current.fg);
     if (gh && fgh && stands(gh) && fgFor(gh) && colourContrast(fgh, gh) + 1e-9 >= 4.5) pick = current;
+  }
+  if (!pick) {
+    // When mist does not hold, step their main figure colour into the sheet in 5 % steps: the weakest mix that
+    // stands 1.35:1 from the sheet and the stripe with their ink on it at 4.5:1, weighted like the row heads.
+    const inkHex = colourHexOf(m, 'ink');
+    const main = colourHexOf(m, m.parts.figureMain.color.value)
+      ?? colourHexOf(m, m.parts.mark.color.value)
+      ?? ['accent', 'emphasis', 'deep', 'ink'].map((n) => colourHexOf(m, n)).find((h): h is string => Boolean(h))
+      ?? null;
+    if (main && inkHex) {
+      for (let step = 5; step <= 100; step += 5) {
+        const mixed = mixHex(main, sheet, step / 100);
+        if (colourContrast(mixed, sheet) + 1e-9 < 1.35) continue;
+        if (stripe && colourContrast(mixed, stripe) + 1e-9 < 1.35) continue;
+        if (colourContrast(inkHex, mixed) + 1e-9 < 4.5) continue;
+        pick = { ground: mixed, fg: 'ink', weight: 600, mix: true };
+        break;
+      }
+    }
   }
   if (!pick) {
     for (const name of ['mist', 'deep', 'ink', 'accent']) {
@@ -832,9 +851,11 @@ function tableMarkCss(m: MaterialJson, f: FrameJson): string {
     }
   }
   if (!pick) return '';
-  const bg = `var(--${cssCustomName(pick.ground)})`, fg = `var(--${cssCustomName(pick.fg)})`;
+  const bg = pick.mix ? cssColor(pick.ground) : `var(--${cssCustomName(pick.ground)})`;
+  const fg = `var(--${cssCustomName(pick.fg)})`;
+  const weight = pick.weight ? `;font-weight:${pick.weight}` : '';
   // A marked cell on a slide or in the phone column takes this pair; the stage keeps it over the frame's own table rules.
-  return `html.tpl-frame .slide .stage .table tbody .on,html.tpl-frame .slide .stage .table thead .on{background:${bg};color:${fg}}`;
+  return `html.tpl-frame .slide .stage .table tbody .on,html.tpl-frame .slide .stage .table thead .on{background:${bg};color:${fg}${weight}}`;
 }
 
 export function renderCss(rt: ResolvedTemplate): string {

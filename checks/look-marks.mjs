@@ -1360,17 +1360,40 @@ async function measureTables(page, file, reading = false) {
         const cs = getComputedStyle(c);
         const sib = rowCells.find((x) => x !== c && !x.classList.contains('on')) || rowCells.find((x) => x !== c);
         cells.push({ row: idx + 1, odd: idx % 2 === 0, background: cs.backgroundColor, color: cs.color,
-          rowBackground: sib ? getComputedStyle(sib).backgroundColor : null, text: c.textContent.trim() });
+          weight: cs.fontWeight, rowBackground: sib ? getComputedStyle(sib).backgroundColor : null, text: c.textContent.trim() });
       }
     });
-    return { sheet, cells };
+    const head = rows[0]?.querySelector('th:not(.on)');
+    return { sheet, cells, headWeight: head ? getComputedStyle(head).fontWeight : null };
   });
 }
 
-function evaluateTables(id, info, desktop, phone) {
+const mixHexIn = (a, b, t) => {
+  const A = parse(a), B = parse(b);
+  return toHex(A.map((v, i) => v * t + B[i] * (1 - t)));
+};
+// A look whose mist does not hold takes their main figure colour stepped into the sheet in 5 % steps:
+// the weakest mix that stands 1.35:1 from the sheet and the stripe with their ink on it at 4.5:1.
+function tableMarkExpected(look, facts) {
+  const sheet = cssHex(look, look.frame.kinds.content?.ground?.value) ?? '#ffffff';
+  const zebra = look.material.forms?.table?.value === 'zebra';
+  const stripe = zebra ? cssHex(look, 'mist') : null;
+  if (!facts.figMain || !facts.ink) return null;
+  for (let step = 5; step <= 100; step += 5) {
+    const c = mixHexIn(facts.figMain, sheet, step / 100);
+    if (contrast(c, sheet) + 1e-9 < 1.35) continue;
+    if (stripe && contrast(c, stripe) + 1e-9 < 1.35) continue;
+    if (contrast(facts.ink, c) + 1e-9 < 4.5) continue;
+    return { hex: c, step };
+  }
+  return null;
+}
+
+function evaluateTables(id, info, facts, desktop, phone) {
   const look = info.look;
   const zebra = look.material.forms?.table?.value === 'zebra';
   const stripeHex = zebra ? cssHex(look, 'mist') : null;
+  const expectedMix = id === 'wrenholt' ? tableMarkExpected(look, facts) : null;
   const bad = [];
   for (const [where, data] of [['slide', desktop], ['phone', phone]]) {
     if (!data) { bad.push(`${where}: table slide missing`); continue; }
@@ -1387,9 +1410,18 @@ function evaluateTables(id, info, desktop, phone) {
       if (vsStripe && contrast(bg, vsStripe) + 1e-9 < 1.2) bad.push(`${where} row ${c.row} marked ${bg} vs stripe ${vsStripe} ${contrast(bg, vsStripe).toFixed(2)}:1`);
       if (!words) bad.push(`${where} row ${c.row}: no words colour`);
       else if (contrast(words, bg) + 1e-9 < 4.5) bad.push(`${where} row ${c.row} words ${words} on ${bg} ${contrast(words, bg).toFixed(2)}:1`);
+      if (expectedMix) {
+        if (!bg || bg.toLowerCase() !== expectedMix.hex.toLowerCase()) bad.push(`${where} row ${c.row} marked ${bg} is not the ${expectedMix.step}% mix ${expectedMix.hex}`);
+        if (String(c.weight) !== '600' || (data.headWeight != null && String(data.headWeight) !== '600')) bad.push(`${where} row ${c.row} words weight ${c.weight} (row head ${data.headWeight}) is not 600`);
+      }
     }
   }
   ok(bad.length === 0, `${id}: a marked table cell stands 1.2:1 off the sheet and stripe with its words at 4.5:1 on the slide and in the phone column`, bad.slice(0, 6).join(' | '));
+  if (id === 'wrenholt') {
+    ok(expectedMix !== null && expectedMix.hex === '#aeb9b6',
+      'wrenholt: the marked table cell takes the weakest 5 % step of its main figure colour in the sheet (35 %, #aeb9b6)',
+      expectedMix ? `${expectedMix.step}% ${expectedMix.hex}` : 'no mix holds');
+  }
 }
 
 async function captureSlides(page, sample, shotsDir, id, slides, tag) {
@@ -1544,7 +1576,7 @@ try {
     const tablesDesktop = await measureTables(page, info.tablesDeck, false);
     const tablePhone = await phoneCtx.newPage();
     const tablesPhone = await measureTables(tablePhone, info.tablesDeck, true);
-    evaluateTables(id, info, tablesDesktop, tablesPhone);
+    evaluateTables(id, info, facts, tablesDesktop, tablesPhone);
     await tablePhone.close();
     if (id === 'wrenholt' && info.measuresDeck) {
       await page.goto('file://' + path.resolve(info.measuresDeck) + '?shot=1');
