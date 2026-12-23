@@ -63,6 +63,11 @@ import { spawnSync, execFileSync } from 'node:child_process';
 //    8 MB, a `Largest part: ...` line. Those additions are removed in output comparisons only; the files stay.
 // 18. Variety phase C docs: SKILL.md gains the plain-words path for a company template file (removed in the
 //    comparison only) and figures.md the one-space unit sentence (removed likewise). No other doc text changes.
+// 18a. COVER-WORDS docs and guide: SKILL.md gains the cover label/facts sentence, the status-cell rule, the source-line
+//      evidence sentence and example, the built-deck paragraph, the "Not drawn" note wording and the process rule
+//      (removed in the comparison only); figures.md gains the currency-sign scale sentence (removed likewise); the
+//      cover layout's limits gain the company-look sentence (both wordings become one placeholder in layout and
+//      guidebook output). No other text is normalised.
 // 19. Handout coverage line: deck check now prints a line saying when no printed handout was checked (a deck without
 //    a document, or one that could not be made or read); removed in output comparisons only.
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -87,7 +92,10 @@ function run(cmd, args, cwd) {
 
 const OLD_LIMITS = 'Indigo by default. Use --brand with a JSON profile for any product. Use --product only for a family preset.';
 const NEW_LIMITS = 'Azurite by default. Pass a template folder with --template for any other look; left out, it uses ours.';
-const guideWording = (text) => text.split(OLD_LIMITS).join('<TEMPLATE-LIMITS>').split(NEW_LIMITS).join('<TEMPLATE-LIMITS>');
+const OLD_COVER_LIMITS = 'Title up to 9 words. One line under it. Two or three facts in the meta line.';
+const NEW_COVER_LIMITS = "Title up to 9 words. One line under it. Two or three facts in the meta line. In a company's look the logo takes the label's place and the cover may have no place for the facts, so neither the label nor the facts may carry something the room must know.";
+const guideWording = (text) => text.split(OLD_LIMITS).join('<TEMPLATE-LIMITS>').split(NEW_LIMITS).join('<TEMPLATE-LIMITS>')
+  .split(NEW_COVER_LIMITS).join('<COVER-LIMITS>').split(OLD_COVER_LIMITS).join('<COVER-LIMITS>');
 
 // Normalisation 4, in output only: new command names -> the 2.5.1 ones. Exact strings only.
 function outputCommandNames(text) {
@@ -265,6 +273,17 @@ const NEW_EXAMPLE = 'writes a finished example of all of it: the brief, the arti
 
 function skillTemplate(text) {
   let out = text.split(NEW_DESC).join(OLD_DESC)
+    .split("Keep each talk in a new work folder, set `W` to that folder's path, such as `W=~/decks/east-depot`, and keep any helper file you make in `$W`: every command below names your files through `$W`.")
+    .join("Keep each talk in a new work folder, and set `W` to that folder's path, such as `W=~/decks/east-depot`: every command below names your files through `$W`.")
+    .split(" In a company's look the logo takes the label's place and the cover may have no place for the facts, so neither the label nor the facts may carry something the room must know: put what the room must know in the title or the line under it.").join('')
+    .split(' A status or a colour is not a highlight: in a table with a status column, never fill a cell or row whose word is a status (such as `Red` or `At risk`) or a colour with `class="on"` or `row--on`; say which row matters in the title and set its name bold instead.').join('')
+    .split('<p class="source">Source: <a href="#/doc/thursday-has-the-most-missed-pickups">Weekly missed pickups by day, library desk log, four weeks</a></p>')
+    .join('<p class="source">Source: <a href="#/doc/thursday-has-the-most-missed-pickups">Thursday has the most missed pickups</a>, weekly averages</p>')
+    .split(" A source line says something the title does not: when the section's heading says the same as the slide's title, the link's words name the evidence instead — what was measured, over which time, and whose it is (for example `Median failover time by quarter, 2026, reliability brief`) — while the link still goes to that section.").join('')
+    .split('\n\nThe deck a person gets is the file `deck build` wrote. Never draw slides by other means, such as hand-written HTML, a PDF printed from it or another library. When the look or a slide is not right, correct the look or the slides and build again; when that is not possible, hand over the built deck and say what is not right.\n')
+    .join('\n')
+    .split(', words a look does not draw (`Not drawn in this look`, naming a cover label the logo replaces or cover facts the cover has no place for)').join('')
+    .split(' Read each `Not drawn` note: words the look hides are not shown, so move what the room must know into the title or the line under it, or leave them out. A check that hangs ends by itself; end only a process you started yourself, by its number (PID), never by searching for a process name.').join('')
     .replace('`deck-guidebook.html`, `templates/` and `examples/`', '`deck-guidebook.html`, `presets.json` and `examples/`')
     .replace('Fill the lines of `$W/brief.md`', 'Fill the five lines of `$W/brief.md`')
     .replace(/\| Template \| The template folder to build with, or empty for our own look \|\n/, '')
@@ -287,7 +306,7 @@ function fixedDoc(p, f, reference = false) {
     .replaceAll('Keep each talk in a new work folder outside it,', 'Keep each talk in a new work folder,')
     .replaceAll('The package needs no repository, network, Node or external Python modules.', 'The package needs no repository, network or external modules.');
   if (f === 'SKILL.md') text = skillTemplate(text).replace(/\n\nWhen the person says a file is their company's template[\s\S]*? on `deck build`\.\n/, '\n');
-  if (f === 'figures.md') text = text.replace(' A unit that is a word takes one space after the number when the data gives none, and never two ("42 parcels", "42 kg", "42 分钟"); no space goes before %, ‰, °, ×, x, k, K, M, B, bn, tn, a unit that starts with a slash such as `/day`, or what starts with one of those signs.', '');
+  if (f === 'figures.md') text = text.replace(' A unit that starts with a currency sign and goes on puts the sign before the number and the rest after it: `£m` prints £168.9m, `£ million` prints £168.9 million, and `¥万` prints ¥168.9万; the minus stays before the sign (−£1.5m), and a unit that is only a sign stays as it is (£168.90).', '').replace(' A unit that is a word takes one space after the number when the data gives none, and never two ("42 parcels", "42 kg", "42 分钟"); no space goes before %, ‰, °, ×, x, k, K, M, B, bn, tn, a unit that starts with a slash such as `/day`, or what starts with one of those signs.', '');
   return brandStripMap(productRename(docCommands(text)));
 }
 

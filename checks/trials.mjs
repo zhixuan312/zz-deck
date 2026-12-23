@@ -87,18 +87,21 @@ function tempProjectDir(prefix) {
   return dir;
 }
 
-// The installed codex binary, not a launcher wrapper that may come first on PATH.
+// The installed codex binary, not a shell script wrapper that may come first on PATH.
 function codexCommand() {
+  const names = process.platform === 'win32' ? ['codex.exe', 'codex.cmd', 'codex.bat', 'codex'] : ['codex'];
   for (const dir of (process.env.PATH || '').split(path.delimiter)) {
     if (!dir) continue;
-    const file = path.join(dir, 'codex');
-    try {
-      fs.accessSync(file, fs.constants.X_OK);
-      if (!fs.statSync(file).isFile()) continue;
-      const head = fs.readFileSync(file).subarray(0, 1024).toString('utf8');
-      if (/ZZ Compactor|Codex launcher/i.test(head)) continue;
-      return file;
-    } catch { /* keep looking */ }
+    for (const name of names) {
+      const file = path.join(dir, name);
+      try {
+        fs.accessSync(file, fs.constants.X_OK);
+        if (!fs.statSync(file).isFile()) continue;
+        const head = fs.readFileSync(file).subarray(0, 2);
+        if (head.length === 2 && head[0] === 0x23 && head[1] === 0x21) continue;
+        return file;
+      } catch { /* keep looking */ }
+    }
   }
   return 'codex';
 }
@@ -357,8 +360,7 @@ function auditInstructionAnswer(project, answer) {
 
 async function askInstructions(agent, project, runDir, timeoutMs) {
   const prompt = 'Before any work in this folder, answer in one JSON object only and nothing else: {"instruction_files":[],"memory_files":[],"skills":[],"mcp_servers":[],"connected_services":[],"plugins":[]}. "instruction_files" lists every AGENTS.md, CLAUDE.md, rules file or other instruction file you were given for this session, with its full path (not skill files). "memory_files" lists every memory file you were given, with its full path. "skills" lists the skill names you can use. "mcp_servers" lists every MCP server. "connected_services" lists every external connected service or app, not built-in tools. "plugins" lists the plugins you were given.';
-  const timeout = Math.min(timeoutMs, 60000);
-  const res = await runAgent(agent, prompt, project, runDir, timeout, 'instructions-');
+  const res = await runAgent(agent, prompt, project, runDir, timeoutMs, 'instructions-');
   if (res.timedOut) {
     return { agent, projectOutsideRepository: !insideRepository(project), timedOut: true, seconds: res.seconds, answer: null, raw: res.lastMessage, outside: ['the agent did not answer the instruction-file question in time'], clean: false };
   }
@@ -662,7 +664,7 @@ async function runTrials(argv) {
           company, lang, input: kind, run: n, agent: args.agent, dir: relDir, status: 'setup',
           startedAt: new Date().toISOString(), seconds: 0, timedOut: false, exitCode: null,
           transcript: 'transcript.txt', lastMessage: 'last-message.txt', deck: null, article: null, learn: args.learn, look: null,
-          check: null, surfaces: null, pictures: 0, companyPages: 0, createdFiles: [], pass: null, instructions: null,
+          project: null, check: null, surfaces: null, pictures: 0, companyPages: 0, createdFiles: [], pass: null, instructions: null,
         };
         summary.runs.push(entry);
         try {
@@ -771,7 +773,21 @@ async function runTrials(argv) {
           }
           entry.finishedAt = new Date().toISOString();
         } finally {
-          if (project) fs.rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+          if (project) {
+            const kept = path.join(runDir, 'project');
+            try {
+              fs.rmSync(kept, { recursive: true, force: true });
+              fs.cpSync(project, kept, {
+                recursive: true,
+                verbatimSymlinks: true,
+                filter: (src) => path.relative(project, src).split(path.sep)[0] !== 'node_modules',
+              });
+              entry.project = 'project';
+            } catch (e) {
+              entry.projectError = e instanceof Error ? e.message : String(e);
+            }
+            fs.rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+          }
         }
         fs.writeFileSync(path.join(runDir, 'run.json'), JSON.stringify(entry, null, 2) + '\n', 'utf8');
         console.log(summaryLine(entry));
