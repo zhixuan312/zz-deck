@@ -1,6 +1,6 @@
 ---
 name: zz-deck
-description: Create or revise a standalone offline HTML presentation for any product, company or topic, with the full document behind it in the same file. Use for product demos, launches, proposals, reviews, spec walkthroughs, pitches and talks, with a look set by a template folder, speaker notes, reader remarks, a separate audience copy and print-to-PDF support.
+description: "Create or revise a presentation, slide deck or talk as one standalone offline HTML file, with the full document behind it. Use whenever someone asks for a presentation, slides or a deck for any product, company or topic, from a brief, notes, a document or an existing deck: demos, launches, proposals, reviews, spec walkthroughs, pitches and talks. Also use when they give their company's PowerPoint, Word or PDF file as the template and want a presentation that looks like theirs: it learns the look from that file. Includes speaker notes, reader remarks, a separate audience copy and print-to-PDF. Not for a request that names a .pptx file as the result."
 ---
 
 # zz-deck

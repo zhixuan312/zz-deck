@@ -1241,6 +1241,38 @@ console.log(problems.length?problems.join("; "):"ok "+ids.size+" ids");
 ' "$S/packages/deck/assets/SKILL.md" "$S/packages/deck/dist/cli.js")"
 if printf '%s' "$skill_table" | grep -q '^ok '; then echo "ok    every id in SKILL.md's claim table is one layouts prints ($skill_table)"; else echo "FAIL  SKILL.md claim table: $skill_table"; bad=$((bad+1)); fi
 want "SKILL.md keeps doubts off slides and names a chart's unit" "$(cat "$S/packages/deck/assets/SKILL.md")" "doubt or a contradiction"
+# The skill a person installs with `zz-deck skill` has valid YAML front matter: a description of at most 1024 characters naming PowerPoint, Word and PDF.
+rm -rf "$V/skill-front" && mkdir -p "$V/skill-front"
+out="$(cd "$V/skill-front" && zz-deck skill 2>&1)"; rc=$?; keep "$out"
+skill_front="$(node -e '
+const fs=require("fs"),path=require("path");
+const root=process.argv[1];
+const files=[".claude/skills/zz-deck/SKILL.md",".agents/skills/zz-deck/SKILL.md"];
+const texts=files.map((f)=>fs.readFileSync(path.join(root,f),"utf8"));
+if(!texts[0].startsWith("---\n")){console.log("no front matter");process.exit(1);}
+const end=texts[0].indexOf("\n---\n",4); if(end<0){console.log("front matter is not closed");process.exit(1);}
+const fm=texts[0].slice(4,end), out={};
+for(const raw of fm.split("\n")){
+  if(raw.includes("\t")){console.log("tab in YAML");process.exit(1);}
+  const m=/^([A-Za-z0-9_-]+):(?:[ ]+([\s\S]*))?$/.exec(raw);
+  if(!m){console.log("bad YAML line: "+raw.slice(0,40));process.exit(1);}
+  const k=m[1]; if(k in out){console.log("duplicate key "+k);process.exit(1);}
+  const v=(m[2]??"").trim();
+  if(v===""){out[k]=null;continue;}
+  if(v.startsWith("\"")){
+    if(!/^"(?:[^"\\]|\\.)*"$/.test(v)){console.log("bad quoted YAML scalar for "+k);process.exit(1);}
+    try{out[k]=JSON.parse(v);}catch{console.log("bad YAML escape in "+k);process.exit(1);}
+  } else if(/^[\[\]{}&*!|>@`%]/.test(v)||/: |:$/.test(v)){console.log("unsupported YAML plain scalar for "+k);process.exit(1);}
+  else out[k]=v;
+}
+if(typeof out.name!=="string"||typeof out.description!=="string"){console.log("missing name or description");process.exit(1);}
+const d=out.description;
+if(d.length>1024){console.log("description too long: "+d.length);process.exit(1);}
+for(const w of ["PowerPoint","Word","PDF"]) if(!d.includes(w)){console.log("description lacks "+w);process.exit(1);}
+if(texts[0]!==texts[1]){console.log("the two installed copies differ");process.exit(1);}
+console.log("ok "+d.length);
+' "$V/skill-front")"
+if [ "$rc" -eq 0 ] && printf '%s' "$skill_front" | grep -q '^ok '; then echo "ok    the installed skill's front matter is valid YAML with a description of at most 1024 characters naming PowerPoint, Word and PDF ($skill_front)"; else echo "FAIL  installed skill front matter: exit $rc, $skill_front $(printf '%s' "$out" | head -2 | cut -c1-200)"; bad=$((bad+1)); fi
 out="$(zz-deck layouts 2>&1)"; keep "$out"
 want "layouts prints every layout" "$(printf '%s' "$out" | grep -c '^  ')" "[0-9]"
 out="$(zz-deck layouts finding 2>&1)"; keep "$out"

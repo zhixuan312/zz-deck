@@ -1,6 +1,6 @@
 interface:
   display_name: "zz-deck"
-  short_description: "Offline presentations for any product or brand"
-  default_prompt: "Use $zz-deck to turn my material into a clear HTML presentation for this audience, using the product’s identity if supplied."
+  short_description: "Offline presentations; learns the look from a company PowerPoint, Word or PDF"
+  default_prompt: "Use $zz-deck to turn my material into a clear offline HTML presentation for this audience, using the product’s identity if supplied; when I give my company’s PowerPoint, Word or PDF file as the template, learn the look from it for an HTML presentation, not a .pptx."
 policy:
   allow_implicit_invocation: false

@@ -72,6 +72,8 @@ import { spawnSync, execFileSync } from 'node:child_process';
 //    a document, or one that could not be made or read); removed in output comparisons only.
 // 20. Guidebook swatch attributes: the guide's colour and ground swatches carry data-swatch and data-ground-swatch;
 //    those two attributes alone are removed from built-page comparisons.
+// 21. Skill trigger manifest: agents/openai.yaml's short description and default prompt now name a company's
+//    PowerPoint, Word or PDF file as a template (both wordings become one placeholder on both sides).
 const ROOT = path.resolve(import.meta.dirname, '..');
 const REF_COMMIT = 'a369df4';
 const REF_VERSION = '2.5.1';
@@ -122,6 +124,12 @@ function varietyDraft(text) {
 // Normalisation 15, both directions: brand-strip names and markup placeholders.
 const brandStripMap = (text) => text.split('ZZ Deck').join('zz-deck')
   .split('<!-- ZZ:CONTENT -->').join('<!-- deck:content -->').split('<!-- ZZ:DOC -->').join('<!-- deck:doc -->');
+// Normalisation 21, both directions: the skill trigger manifest's two agent-facing lines.
+const openaiManifest = (text) => brandStripMap(text)
+  .split('short_description: "Offline presentations for any product or brand"').join('short_description: "<SHORT>"')
+  .split('short_description: "Offline presentations; learns the look from a company PowerPoint, Word or PDF"').join('short_description: "<SHORT>"')
+  .split('default_prompt: "Use $zz-deck to turn my material into a clear HTML presentation for this audience, using the product\u2019s identity if supplied."').join('default_prompt: "<PROMPT>"')
+  .split('default_prompt: "Use $zz-deck to turn my material into a clear offline HTML presentation for this audience, using the product\u2019s identity if supplied; when I give my company\u2019s PowerPoint, Word or PDF file as the template, learn the look from it for an HTML presentation, not a .pptx."').join('default_prompt: "<PROMPT>"');
 
 // Normalisation 14: "intended words since 2.5.1", applied to the 2.5.1 side before comparing.
 const INTENDED_WORDS = [
@@ -274,12 +282,12 @@ function docCommands(text) {
 }
 
 const OLD_DESC = 'Create or revise a standalone offline HTML presentation for any product, company or topic, with the full document behind it in the same file. Use for product demos, launches, proposals, reviews, spec walkthroughs, pitches and talks, with optional brand assets, speaker notes, reader remarks, a separate audience copy and print-to-PDF support. Includes ZZ Family presets.';
-const NEW_DESC = 'Create or revise a standalone offline HTML presentation for any product, company or topic, with the full document behind it in the same file. Use for product demos, launches, proposals, reviews, spec walkthroughs, pitches and talks, with a look set by a template folder, speaker notes, reader remarks, a separate audience copy and print-to-PDF support.';
+const NEW_DESC = "Create or revise a presentation, slide deck or talk as one standalone offline HTML file, with the full document behind it. Use whenever someone asks for a presentation, slides or a deck for any product, company or topic, from a brief, notes, a document or an existing deck: demos, launches, proposals, reviews, spec walkthroughs, pitches and talks. Also use when they give their company's PowerPoint, Word or PDF file as the template and want a presentation that looks like theirs: it learns the look from that file. Includes speaker notes, reader remarks, a separate audience copy and print-to-PDF. Not for a request that names a .pptx file as the result.";
 const OLD_EXAMPLE = 'writes a finished example of all of it: the brief, the article and the slides that cite it.';
 const NEW_EXAMPLE = 'writes a finished example of all of it: the brief, the article, the slides that cite it and the material-only template it uses.';
 
 function skillTemplate(text) {
-  let out = text.split(NEW_DESC).join(OLD_DESC)
+  let out = text.split(`description: "${NEW_DESC}"`).join(`description: ${OLD_DESC}`)
     .split("Keep each talk in a new work folder, set `W` to that folder's path, such as `W=~/decks/east-depot`, and keep any helper file you make in `$W`: every command below names your files through `$W`.")
     .join("Keep each talk in a new work folder, and set `W` to that folder's path, such as `W=~/decks/east-depot`: every command below names your files through `$W`.")
     .split(" In a company's look the logo takes the label's place and the cover may have no place for the facts, so neither the label nor the facts may carry something the room must know: put what the room must know in the title or the line under it.").join('')
@@ -357,7 +365,7 @@ try {
     const [a, b] = [path.join(REF_PKG, f), path.join(NEW_PKG, 'payload', f)];
     if (f === 'deck-chassis.html') compareFile(`package ${f}`, a, b, chassisPage);
     else if (f === 'deck-guidebook.html') compareBuiltPage(`package ${f}`, a, b);
-    else compareFile(`package ${f}`, a, b, brandStripMap);
+    else compareFile(`package ${f}`, a, b, openaiManifest);
   }
   for (const f of ['SKILL.md', 'article.md', 'figures.md']) {
     same(`package ${f}`, fixedDoc(path.join(REF_PKG, f), f, true) === fixedDoc(path.join(NEW_PKG, 'payload', f), f));
