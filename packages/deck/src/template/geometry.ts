@@ -598,6 +598,15 @@ export function learnedCss(rt: ResolvedTemplate): string {
       if (slideG.toUpperCase() === g.toUpperCase()) return;
       rules.push(`${rsel[kind]} .tpl-fixed-${kind}-${i}{color:${col}!important}`);
     });
+    // Footer words the look read for a page follow the same rule as the fixed words: on their page's own ground they keep
+    // the colour the slide gives them, and on another ground (which the card does not draw) they take the card's lede colour.
+    if (k.label.text.value.trim()) {
+      const pair = pairOfKind(kind);
+      const readInk = kind === 'cover' && pair.footer.color.from === 'ours' ? ink(pair.title.color.value) : ink(pair.footer.color.value);
+      const slideG = slotGround(m, k, k.label.box);
+      const labelCol = slideG.toUpperCase() === g.toUpperCase() ? readInk : col;
+      rules.push(`${rsel[kind]} .tpl-label{color:${labelCol}}`);
+    }
   }
   // Our body words take the body pair; only the title slots take the title pair.
   rules.push(`${P} .slide{color:var(--body)}`);

@@ -1246,7 +1246,8 @@ async function measureUnmarkedPhone(page, file) {
       const badClass = [...s.querySelectorAll('.fig svg *')].filter((e) => /\bundefined\b/.test(e.getAttribute('class') || '')).map((e) => e.getAttribute('class'));
       if (!svg) { out[sid] = { missing: true, badClass }; continue; }
       const bars = [...svg.querySelectorAll('path')].filter((p) => /\bs[12]\b/.test(p.getAttribute('class') || '')).map((p) => ({ cls: p.getAttribute('class') || '', fill: getComputedStyle(p).fill }));
-      out[sid] = { badClass, bars, ground: getComputedStyle(s).backgroundColor };
+      const keys = [...s.querySelectorAll('.key')].map((k) => { const i = k.querySelector('i'), cs = getComputedStyle(i); return { cls: k.getAttribute('class') || '', color: cs.borderTopColor, style: cs.borderTopStyle }; });
+      out[sid] = { badClass, bars, keys, ground: getComputedStyle(s).backgroundColor };
     }
     return out;
   });
@@ -1258,7 +1259,7 @@ function evaluateUnmarked(id, info, facts, desktop, phone) {
   const pal = facts?.palette || [];
   const seriesFor = (radar) => !learned ? [mid, pale] : (radar || theme ? [pal[0] ?? mid, pal[1] ?? pale] : [mid, pale]);
   const lineSeries = learned ? [pal[0] ?? mid, pal[1] ?? pale] : [mid, mid];
-  const classBad = [], fillBad = [], solidBad = [], keyBad = [];
+  const classBad = [], fillBad = [], solidBad = [], keyBad = [], phoneKeyBad = [];
   const ids = ['nomark-grouped-none', 'nomark-grouped-neg', 'nomark-radar-none', 'nomark-radar-neg'];
   for (const [where, data] of [['slide', desktop], ['phone', phone]]) {
     for (const sid of ids) {
@@ -1279,6 +1280,15 @@ function evaluateUnmarked(id, info, facts, desktop, phone) {
             if (g) {
               const ca = contrast(fills[0], g), ce = contrast(exp[n - 1], g);
               if (Math.abs(ca - ce) > 1e-6) fillBad.push(`${where} ${sid} series ${n} contrast ${ca.toFixed(2)} vs ${ce.toFixed(2)}`);
+            }
+          }
+          // In the phone's column a radar's key line takes the colour and solid stroke of the bar it names.
+          if (where === 'phone' && sid.includes('radar')) {
+            const key = (d.keys || [])[n - 1];
+            if (!key) phoneKeyBad.push(`${where} ${sid} series ${n}: key missing`);
+            else {
+              if (!fills[0] || hexOf(key.color) !== fills[0]) phoneKeyBad.push(`${where} ${sid} key ${n}: ${hexOf(key.color)} vs bar ${fills[0] || 'none'}`);
+              if (key.style !== 'solid') phoneKeyBad.push(`${where} ${sid} key ${n} stroke ${key.style} vs bar solid`);
             }
           }
         }
@@ -1304,6 +1314,7 @@ function evaluateUnmarked(id, info, facts, desktop, phone) {
   ok(fillBad.length === 0, `${id}: every unmarked series bar and radar line draws its own series colour on the slide and phone`, fillBad.slice(0, 4).join(' | '));
   ok(solidBad.length === 0, `${id}: an unmarked radar draws exactly one solid line`, solidBad.slice(0, 4).join(' | '));
   ok(keyBad.length === 0, `${id}: every unmarked radar key line matches the line it names`, keyBad.slice(0, 4).join(' | '));
+  ok(phoneKeyBad.length === 0, `${id}: in the phone column each unmarked radar key line matches the bar it names`, phoneKeyBad.slice(0, 4).join(' | '));
 }
 
 async function captureSlides(page, sample, shotsDir, id, slides, tag) {

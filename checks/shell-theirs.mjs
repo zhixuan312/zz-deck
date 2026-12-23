@@ -326,9 +326,22 @@ function shellChecks(id, look, templateDir) {
     if (slideG.toUpperCase() === g.toUpperCase()) return colourOf(look.material, item.color.value);
     return pairColourHex(fkName, g);
   };
+  // Footer words the look read for a page: like the fixed words they keep the colour they have on the slide where they
+  // already stand on the card's own ground, and otherwise take the card's lede colour.
+  const labelExpected = (kind) => {
+    const k = look.frame?.kinds?.[kind];
+    if (!k || !k.label?.text?.value?.trim()) return null;
+    const pair = look.material.textPairs?.[kind] ?? look.material.textPairs?.cover;
+    const g = colourOf(look.material, k.ground?.value);
+    if (!g || !pair) return null;
+    const readHex = colourOf(look.material, kind === 'cover' && pair.footer?.color?.from === 'ours' ? pair.title?.color?.value : pair.footer?.color?.value);
+    if (!readHex) return null;
+    const slideG = slotGround(k, k.label?.box);
+    return slideG.toUpperCase() === g.toUpperCase() ? readHex : pairColourHex(kind, g);
+  };
   const sectionPageTheirs = look.frame?.kinds?.section?.title?.from === 'read' || (look.frame?.slides?.panels ?? []).some((p) => p.kind === 'section');
   const sectionNumberExpected = Boolean(look.frame?.kinds?.section?.number) || !sectionPageTheirs;
-  return { ground, plateGround, onDark, expectedVariant, expectedPlate, expectedHeight, sameLogos, readingLogos, holdsDrawn, fixedExpected, sectionNumberExpected };
+  return { ground, plateGround, onDark, expectedVariant, expectedPlate, expectedHeight, sameLogos, readingLogos, holdsDrawn, fixedExpected, labelExpected, sectionNumberExpected };
 }
 
 async function audit(page, selectors, opts) {
@@ -932,7 +945,7 @@ async function auditDeck(browser, id, lang, deck, info, shots) {
         oneEdge: {
           edge,
           logo: logoEdge,
-          labels: labelEls.map((el) => ({ cls: el.classList.contains('tpl-label-above') ? 'label-above' : 'label', x: rangeLeft(el),
+          labels: labelEls.map((el) => ({ cls: el.classList.contains('tpl-label-above') ? 'label-above' : 'label', x: rangeLeft(el), color: getComputedStyle(el).color,
             ruleX: el.classList.contains('tpl-label-above') && parseFloat(getComputedStyle(el).borderTopWidth) > 0 ? Math.round((el.getBoundingClientRect().left - sr.left) * 100) / 100 : null })),
           title: texted(titleEl) ? rangeLeft(titleEl) : null,
           fixed: [...s.querySelectorAll('.tpl-fixed')].filter(texted).map((el) => ({ text: el.textContent.trim().slice(0, 40), x: rangeLeft(el), color: getComputedStyle(el).color, cls: el.className, above: Boolean(el.closest('.tpl-label-above')) })),
@@ -985,6 +998,22 @@ async function auditDeck(browser, id, lang, deck, info, shots) {
       if (got !== expCol) fixedBad.push(`${card.id} "${f.text}" ${got} vs ${expCol}`);
     }
   }
+  // Footer words on a phone card keep the colour they have on the slide where they stand on the card's own ground,
+  // or take the card's lede colour on another ground (Wrenholt's cover label stays gold, Lumaquill's grey).
+  const labelBad = [];
+  let labelChecked = 0;
+  for (const card of cards) {
+    const expCol = info.labelExpected(card.kind);
+    if (!expCol) continue;
+    for (const l of card.oneEdge.labels) {
+      if (l.cls !== 'label') continue;
+      labelChecked++;
+      const got = hex6(l.color);
+      if (got !== hex6(expCol)) labelBad.push(`${card.id} "${card.kind}" label ${got} vs ${hex6(expCol)}`);
+    }
+  }
+  ok(labelChecked > 0 && labelBad.length === 0,
+    `${tag}: phone card footer words keep their slide colour on the card's own ground or take the card's lede colour`, labelBad.slice(0, 8).join('; '));
   // 11b. A phone section card draws the section number only where the slide does.
   const secCards = cards.filter((c) => c.kind === 'section' && c.sectionNo);
   const secBad = secCards.filter((c) => c.sectionNo.shown !== info.sectionNumberExpected)

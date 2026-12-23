@@ -575,6 +575,8 @@ function draw(host,opt={}){
       }else{
         chosen.forEach((k,i)=>{
           if(inTpl()) setLine(k,`var(--fig-series-${i+1})`,i>0);
+          // In our own look the phone draws the radar as grouped bars: each key takes the bar's colour and solid stroke.
+          else if(opt.down) setLine(k,`var(--${i%2?'pale':'mid'})`,false);
           else setLine(k,'var(--mid)',i>0);
         });
       }
