@@ -1563,12 +1563,12 @@ async function closingProof() {
       const slots = JSON.parse(document.querySelector('#zz-template-slots')?.textContent || 'null');
       const body = slots?.kinds?.closing?.body; let card = null;
       if (body) {
-        const [bx, by, bw, bh] = body, tol = 2;
+        const [bx, by, bw, bh] = body, tol = 2; let area = Infinity;
         for (const sh of s.querySelectorAll(':scope>.tpl-shape')) {
           const cs = getComputedStyle(sh), m = cs.backgroundColor.match(/[\d.]+/g) || [];
           if (cs.display === 'none' || cs.opacity === '0' || !(Number(m[3] ?? 1) > 0)) continue;
           const b = R(sh); if (!b.width || !b.height) continue;
-          if (b.left <= bx + tol && b.top <= by + tol && b.right >= bx + bw - tol && b.bottom >= by + bh - tol) card = b;
+          if (b.left <= bx + tol && b.top <= by + tol && b.right >= bx + bw - tol && b.bottom >= by + bh - tol && b.width * b.height < area) { card = b; area = b.width * b.height; }
         }
       }
       const logos = [...s.querySelectorAll(':scope>.tpl-logo')].map((lg) => {

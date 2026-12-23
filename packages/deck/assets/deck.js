@@ -185,11 +185,11 @@ function closingCard(slide){
   const data=JSON.parse($('#zz-template-slots')?.textContent||'null');const slot=data?.kinds?.closing;if(!slot?.body)return null;
   const sr=slide.getBoundingClientRect(),k=(sr.width||1440)/1440;
   const [bx,by,bw,bh]=slot.body,tol=2*k,L=sr.left+bx*k,T=sr.top+by*k,R=L+bw*k,B=T+bh*k;
-  let card=null;
+  let card=null,area=Infinity;
   for(const sh of $$(':scope>.tpl-shape',slide)){
     const cs=getComputedStyle(sh);if(cs.display==='none'||cs.opacity==='0'||rgb(cs.backgroundColor)[3]<=0)continue;
     const b=sh.getBoundingClientRect();if(!b.width||!b.height)continue;
-    if(b.left<=L+tol&&b.top<=T+tol&&b.right>=R-tol&&b.bottom>=B-tol)card=b;
+    if(b.left<=L+tol&&b.top<=T+tol&&b.right>=R-tol&&b.bottom>=B-tol&&b.width*b.height<area){card=b;area=b.width*b.height}
   }
   return card?{bottom:card.bottom,k}:null;
 }
@@ -210,7 +210,7 @@ function closingCardFindings(root,prefix){
 // Lede words on a closing page keep 12 px clear of their logo, screen and print, in every look.
 function nearLogoFinding(root,prefix){
   const slide=root.matches?.('.slide')?root:root.closest?.('.slide');if(!slide)return null;
-  if(slide.getAttribute('data-zz-kind')!=='closing'||root.classList.contains('reading'))return null;
+  if(slide.getAttribute('data-zz-kind')!=='closing'||document.documentElement.classList.contains('reading'))return null;
   const lede=$('.statement .lede',slide);if(!lede||getComputedStyle(lede).visibility==='hidden')return null;
   const k=(slide.getBoundingClientRect().width||1440)/1440,pre=prefix?prefix+', ':'';
   const lines=textLines(lede).filter(([p,b])=>b.width&&b.height&&getComputedStyle(p).visibility!=='hidden');if(!lines.length)return null;
