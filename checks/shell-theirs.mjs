@@ -848,21 +848,47 @@ async function auditDeck(browser, id, lang, deck, info, shots) {
   // 9. Each phone card takes the logo variant that holds on its own ground, with a plate when neither holds.
   await phone.evaluate(() => Promise.all([...document.querySelectorAll('#stage .slide .tpl-logo img')].map((im) => im.decode ? im.decode().catch(() => {}) : Promise.resolve())));
   await phone.waitForTimeout(120);
-  const cards = await phone.evaluate(() => [...document.querySelectorAll('#stage .slide')].map((s) => {
-    const visible = [...s.querySelectorAll('.tpl-logo')].filter((el) => { const cs = getComputedStyle(el), b = el.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility !== 'hidden' && b.width > 0 && b.height > 0; });
-    return {
-      id: s.dataset.slideId || '', kind: s.getAttribute('data-zz-kind') || '', ground: getComputedStyle(s).backgroundColor,
-      hidden: [...s.querySelectorAll('.tpl-logo:not(.tpl-logo-reading):not(.tpl-logo-shared)')].map((el) => getComputedStyle(el).display),
-      logos: visible.map((el) => {
-        const img = el.querySelector('img'), span = el.getBoundingClientRect(), ir = img ? img.getBoundingClientRect() : null, cs = getComputedStyle(el);
-        const bg = cs.backgroundColor;
-        const plate = el.classList.contains('tpl-logo-reading') ? el.classList.contains('tpl-logo-plate') : el.classList.contains('tpl-logo-shared-plate');
-        return { variant: el.dataset.logoVariant || '', plate, bg, bgAlpha: bg.startsWith('rgba') ? Number(bg.split(',').pop().replace(')', '').trim()) : 1,
-          img: img && ir && ir.width > 0 && ir.height > 0 ? { w: ir.width, h: ir.height, gaps: { left: ir.left - span.left, top: ir.top - span.top, right: span.right - ir.right, bottom: span.bottom - ir.bottom } } : null };
-      }),
-      logoSrcs: visible.map((el) => { const img = el.querySelector('img'); return img ? img.getAttribute('src') || '' : ''; }).concat([...s.querySelectorAll('.tpl-logo svg')].map((x) => x.outerHTML.slice(0, 200))),
-    };
-  }));
+  const cards = await phone.evaluate(() => {
+    const texted = (el) => el && el.textContent.trim().length > 0 && (() => { const c = getComputedStyle(el), r = el.getBoundingClientRect(); return c.display !== 'none' && c.visibility !== 'hidden' && r.width > 0 && r.height > 0; })();
+    return [...document.querySelectorAll('#stage .slide')].map((s) => {
+      const visible = [...s.querySelectorAll('.tpl-logo')].filter((el) => { const cs = getComputedStyle(el), b = el.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility !== 'hidden' && b.width > 0 && b.height > 0; });
+      const sr = s.getBoundingClientRect(), sc = getComputedStyle(s);
+      const edge = parseFloat(sc.paddingLeft) + (parseFloat(sc.borderLeftWidth) || 0);
+      const rangeLeft = (el) => { const range = document.createRange(); range.selectNodeContents(el); const r = range.getBoundingClientRect(); return r.width ? Math.round((r.left - sr.left) * 100) / 100 : null; };
+      const labelEls = [...s.querySelectorAll('.tpl-label,.tpl-label-above')].filter(texted);
+      const titleEl = s.querySelector('.head h2,.cover>h1,.section h1,.statement h1');
+      const srcEl = s.querySelector('.foot .source');
+      const firstLogo = visible[0];
+      let logoEdge = null;
+      if (firstLogo) {
+        const plate = firstLogo.classList.contains('tpl-logo-reading') ? firstLogo.classList.contains('tpl-logo-plate') : firstLogo.classList.contains('tpl-logo-shared-plate');
+        const target = plate ? firstLogo : (firstLogo.querySelector('img') || firstLogo);
+        const r = target.getBoundingClientRect();
+        logoEdge = { plate, x: Math.round((r.left - sr.left) * 100) / 100 };
+      }
+      return {
+        id: s.dataset.slideId || '', kind: s.getAttribute('data-zz-kind') || '', ground: getComputedStyle(s).backgroundColor,
+        hidden: [...s.querySelectorAll('.tpl-logo:not(.tpl-logo-reading):not(.tpl-logo-shared)')].map((el) => getComputedStyle(el).display),
+        logos: visible.map((el) => {
+          const img = el.querySelector('img'), span = el.getBoundingClientRect(), ir = img ? img.getBoundingClientRect() : null, cs = getComputedStyle(el);
+          const bg = cs.backgroundColor;
+          const plate = el.classList.contains('tpl-logo-reading') ? el.classList.contains('tpl-logo-plate') : el.classList.contains('tpl-logo-shared-plate');
+          return { variant: el.dataset.logoVariant || '', plate, bg, bgAlpha: bg.startsWith('rgba') ? Number(bg.split(',').pop().replace(')', '').trim()) : 1,
+            img: img && ir && ir.width > 0 && ir.height > 0 ? { w: ir.width, h: ir.height, gaps: { left: ir.left - span.left, top: ir.top - span.top, right: span.right - ir.right, bottom: span.bottom - ir.bottom } } : null };
+        }).concat(),
+        logoSrcs: visible.map((el) => { const img = el.querySelector('img'); return img ? img.getAttribute('src') || '' : ''; }).concat([...s.querySelectorAll('.tpl-logo svg')].map((x) => x.outerHTML.slice(0, 200))),
+        oneEdge: {
+          edge,
+          logo: logoEdge,
+          labels: labelEls.map((el) => ({ cls: el.classList.contains('tpl-label-above') ? 'label-above' : 'label', x: rangeLeft(el),
+            ruleX: el.classList.contains('tpl-label-above') && parseFloat(getComputedStyle(el).borderTopWidth) > 0 ? Math.round((el.getBoundingClientRect().left - sr.left) * 100) / 100 : null })),
+          title: texted(titleEl) ? rangeLeft(titleEl) : null,
+          fixed: [...s.querySelectorAll('.tpl-fixed')].filter(texted).map((el) => ({ text: el.textContent.trim().slice(0, 40), x: rangeLeft(el), color: getComputedStyle(el).color })),
+          foot: texted(srcEl) ? rangeLeft(srcEl) : null,
+        },
+      };
+    });
+  });
   const expKinds = info.readingLogos || {};
   const seenKinds = new Set();
   for (const card of cards) {
@@ -895,6 +921,31 @@ async function auditDeck(browser, id, lang, deck, info, shots) {
   const missingKinds = Object.keys(expKinds).filter((k) => presentKinds.has(k) && !seenKinds.has(k));
   const requiredKinds = ['cover', 'section', 'content', 'closing'].filter((k) => expKinds[k] && !seenKinds.has(k));
   ok(missingKinds.length === 0 && requiredKinds.length === 0, `${tag}: every phone card kind with a logo was measured (cover, section and closing included)`, [...missingKinds, ...requiredKinds].join(', '));
+  // 10. One reading column: the logo or plate, label, rule, title, fixed words and footer words start at the left text edge,
+  // and fixed words hold 4.5:1 on the card's ground.
+  const edgeBad = [], fixedBad = [], counts = { logo: 0, label: 0, rule: 0, title: 0, fixed: 0, foot: 0 };
+  for (const card of cards) {
+    if (!['cover', 'section', 'content'].includes(card.kind)) continue;
+    const d = card.oneEdge;
+    const close = (x) => typeof x === 'number' && Math.abs(x - d.edge) <= 1;
+    if (d.logo) { counts.logo++; if (!close(d.logo.x)) edgeBad.push(`${card.id} logo${d.logo.plate ? ' plate' : ''}: ${d.logo.x}`); }
+    for (const l of d.labels) {
+      counts.label++; if (!close(l.x)) edgeBad.push(`${card.id} ${l.cls}: ${l.x}`);
+      if (l.ruleX !== null) { counts.rule++; if (!close(l.ruleX)) edgeBad.push(`${card.id} label rule: ${l.ruleX}`); }
+    }
+    if (d.title !== null) { counts.title++; if (!close(d.title)) edgeBad.push(`${card.id} title: ${d.title}`); }
+    for (const f of d.fixed) {
+      counts.fixed++; if (!close(f.x)) edgeBad.push(`${card.id} fixed "${f.text}": ${f.x}`);
+      const ch = hex6(f.color), gh = hex6(card.ground);
+      if (ch && gh && contrast(ch, gh) + 1e-9 < 4.5) fixedBad.push(`${card.id} "${f.text}" ${contrast(ch, gh).toFixed(2)}:1`);
+    }
+    if (d.foot !== null) { counts.foot++; if (!close(d.foot)) edgeBad.push(`${card.id} footer words: ${d.foot}`); }
+  }
+  ok(edgeBad.length === 0, `${tag}: phone cover, section and content cards start logo or plate, label, rule, title, fixed words and footer words at one left edge`, edgeBad.slice(0, 8).join('; '));
+  ok(fixedBad.length === 0, `${tag}: phone fixed words hold 4.5:1 on the card`, fixedBad.join('; '));
+  ok(counts.logo > 0 && counts.label > 0 && counts.title > 0 && counts.foot > 0, `${tag}: phone one-edge elements were measured`, JSON.stringify(counts));
+  const anyFixed = await phone.evaluate(() => [...document.querySelectorAll('#stage .slide .tpl-fixed')].some((el) => el.textContent.trim() && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0));
+  if (anyFixed) ok(counts.fixed > 0, `${tag}: phone fixed words were measured`, JSON.stringify(counts));
   if (shots && lang === 'en-US') {
     for (const [kind, file] of [['cover', shots.phoneCover], ['content', shots.phoneContent], ['section', shots.phoneSection]]) {
       await phone.locator(`#stage .slide[data-zz-kind="${kind}"]`).first().screenshot({ path: file }).catch(() => {});

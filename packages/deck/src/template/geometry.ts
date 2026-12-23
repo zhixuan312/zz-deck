@@ -586,8 +586,21 @@ export function learnedCss(rt: ResolvedTemplate): string {
   for (const kind of cssKinds) {
     const k = frameOf(kind);
     const g = hex6(resolveColour(m, k.ground.value)) ?? '#FFFFFF';
-    const col = pairColour(m, kind, g).css;
+    const pc = pairColour(m, kind, g), col = pc.css;
     rules.push(`${rsel[kind]}{--bg:${ink(k.ground.value)};--fg:${col};--body:${col};--sub:${col}}`);
+    // Fixed words on a phone card keep their read colour when it holds 4.5:1 on the card's ground; otherwise they take its lede colour,
+    // and when that too is below 4.5:1 the look's ink or paper, then black or white, whichever holds.
+    (k.fixed ?? []).forEach((item, i) => {
+      if (!item.color) return;
+      const ch = hex6(resolveColour(m, item.color.value));
+      if (ch && contrastHex(ch, g) + 1e-9 >= TEXT_MIN) return;
+      let fg = pc.css;
+      if (contrastHex(pc.hex, g) + 1e-9 < TEXT_MIN) {
+        const cands = [hex6(resolveColour(m, 'ink')), hex6(resolveColour(m, 'paper')), '#000000', '#FFFFFF'].filter((h): h is string => Boolean(h));
+        fg = cands.find((h) => contrastHex(h, g) + 1e-9 >= TEXT_MIN) ?? (contrastHex('#FFFFFF', g) >= contrastHex('#000000', g) ? '#FFFFFF' : '#000000');
+      }
+      rules.push(`${rsel[kind]} .tpl-fixed-${kind}-${i}{color:${fg}!important}`);
+    });
   }
   // Our body words take the body pair; only the title slots take the title pair.
   rules.push(`${P} .slide{color:var(--body)}`);
@@ -690,6 +703,13 @@ export function learnedCss(rt: ResolvedTemplate): string {
   const reading = 'html.tpl-frame.reading';
   rules.push(`${reading} .slide .tpl-label{width:auto!important;max-width:100%;height:auto!important;white-space:normal}`);
   rules.push(`${reading} .slide .tpl-fixed{position:static;order:10;width:auto!important;max-width:100%;height:auto!important;white-space:normal}`);
+  // One reading column: the logo or its plate, label, rule, title, fixed words and footer words all start at the left text edge.
+  rules.push(`${reading} .slide .tpl-logo{justify-content:flex-start!important;align-self:flex-start!important}`);
+  rules.push(`${reading} .slide .tpl-label,${reading} .slide .tpl-label-above{justify-content:flex-start!important;text-align:left!important;align-self:flex-start!important}`);
+  rules.push(`${reading} .slide .tpl-label-above{width:auto!important;max-width:100%!important}`);
+  rules.push(`${reading} .slide .tpl-fixed{justify-content:flex-start!important;text-align:left!important;align-self:flex-start!important}`);
+  rules.push(`${reading} .slide :is(.head h2,.cover>h1,.section h1,.statement h1){text-align:left!important}`);
+  rules.push(`${reading} .slide>.foot,${reading} .slide>.foot .source{justify-content:flex-start!important;text-align:left!important}`);
   rules.push(`${reading} .slide .stage .no{font-size:var(--s5)!important}`);
   // A sign with a light and a dark file sits inside spans; it takes the same size as a single-file sign, on the slide and in the phone column.
   rules.push(`${P} .product-sign>span>img{display:block;max-width:min(100%,var(--logo-w));height:var(--logo-h);object-fit:contain;object-position:left center}`);
@@ -723,6 +743,20 @@ export function learnedCss(rt: ResolvedTemplate): string {
     rules.push(`${P} .slide:has(.cover) .cover>:is(.eyebrow,[data-sign]){display:none}`);
     rules.push(`${P} .slide:has(.cover) .cover>.tpl-label-above{${bits.join(';')}}`);
     rules.push(`${P} .slide:has(.cover) .cover>.tpl-label-above>.tpl-fixed{position:static;display:inline;font:inherit;color:inherit;white-space:normal;overflow:visible;pointer-events:none}`);
+    // Fixed words above the cover title on a phone card keep their read colour when it holds 4.5:1 on the card, else take its lede colour.
+    if (coverLabel) {
+      const g = hex6(resolveColour(m, f.kinds.cover.ground.value)) ?? '#FFFFFF';
+      const ch = hex6(resolveColour(m, coverLabel.color.value));
+      if (!ch || contrastHex(ch, g) + 1e-9 < TEXT_MIN) {
+        const pc = pairColour(m, 'cover', g);
+        let fg = pc.css;
+        if (contrastHex(pc.hex, g) + 1e-9 < TEXT_MIN) {
+          const cands = [hex6(resolveColour(m, 'ink')), hex6(resolveColour(m, 'paper')), '#000000', '#FFFFFF'].filter((h): h is string => Boolean(h));
+          fg = cands.find((h) => contrastHex(h, g) + 1e-9 >= TEXT_MIN) ?? (contrastHex('#FFFFFF', g) >= contrastHex('#000000', g) ? '#FFFFFF' : '#000000');
+        }
+        rules.push(`${R} .slide[data-zz-kind="cover"] .cover>.tpl-label-above,${R} .slide[data-zz-kind="cover"] .cover>.tpl-label-above>.tpl-fixed{color:${fg}!important}`);
+      }
+    }
   }
   const coverPanel = f.kinds.cover.panel;
   const coverPanelBox = coverPanel?.box.box;
