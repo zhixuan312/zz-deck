@@ -1,5 +1,6 @@
 // A small deterministic PowerPoint writer for the plain input decks: default white ground, black text, Calibri.
 import { zip } from '../../companies/lib/ooxml.mjs';
+import { cleanOoxmlParts } from '../../lib/metadata.mjs';
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -61,5 +62,5 @@ export function makePptx({ title, lang = 'en-US', slides }) {
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${esc(title)}</dc:title><dc:creator>zz-deck inputs</dc:creator><cp:lastModifiedBy>zz-deck inputs</cp:lastModifiedBy><dcterms:created xsi:type="dcterms:W3CDTF">2027-02-01T00:00:00Z</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">2027-02-01T00:00:00Z</dcterms:modified><dc:language>${esc(lang)}</dc:language></cp:coreProperties>`;
   parts['docProps/app.xml'] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>zz-deck inputs</Application><PresentationFormat>On-screen Show (16:9)</PresentationFormat><Slides>${slides.length}</Slides><Company></Company><AppVersion>1.0</AppVersion></Properties>`;
-  return zip(parts);
+  return zip(cleanOoxmlParts(parts));
 }

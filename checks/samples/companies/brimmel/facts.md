@@ -10,9 +10,7 @@ Barista Oat and Choc Oat. The name plays on "to the brim". Strapline: "Oat drink
 
 ## Name check
 
-One web search was run on 2026-12-22 with the query `"Brimmel" oat drink OR oat milk brand`. It returned no oat drink,
-oat milk or other drink brand named Brimmel; the results were other brands only (Oatly, MOMA, Alpro, PureOaty, Rude
-Health, MYOM). The name was kept. This is one search, not a trademark clearance.
+The name is invented; one web search on 2026-12-22 found no company in its trade with this name. This is not a trademark clearance.
 
 ## Palette (theme colour scheme "Brimmel Breakfast", `ppt/theme/theme1.xml`)
 

@@ -5,18 +5,18 @@ export default {
   name: { 'en-US': 'Lumaquill', 'zh-CN': 'Lumaquill' },
   brief: {
     'en-US': [
-      '- Lumaquill · Production Postgres, without the pager · reliability briefing, Q1 2027',
+      '- Lumaquill · Production Lumastor, without the pager · reliability briefing, Q1 2027',
       '- Median failover time fell from 41 seconds in Q1 to 33 seconds in Q2, 19 seconds in Q3 and 9 seconds in Q4, a drop of 78%.',
-      '- The managed Postgres platform ran 1,240 production clusters across 86 customers in Q4.',
+      '- The managed Lumastor platform ran 1,240 production clusters across 86 customers in Q4.',
       '- Automated failover handled 92% of incident recoveries in Q4, up from 48% in Q1.',
       '- Pageable on-call alerts fell from 610 a month in Q1 to 140 a month in Q4.',
       '- Planned maintenance completed without an unplanned failover in 98.6% of cases in Q4.',
       '- Ask: extend automated failover to the remaining 96 production clusters by the end of Q2 2027.',
     ].join('\n'),
     'zh-CN': [
-      '- Lumaquill · 生产环境的 Postgres，不用再带传呼机 · 可靠性简报，2027 年第一季度',
+      '- Lumaquill · 生产环境的 Lumastor，不用再带传呼机 · 可靠性简报，2027 年第一季度',
       '- 故障切换中位时间从第一季度的 41 秒降到第二季度 33 秒、第三季度 19 秒、第四季度 9 秒，下降 78%。',
-      '- 第四季度，托管 Postgres 平台运行着 86 家客户的 1,240 个生产集群。',
+      '- 第四季度，托管 Lumastor 平台运行着 86 家客户的 1,240 个生产集群。',
       '- 第四季度自动故障切换处理了 92% 的事故恢复，第一季度是 48%。',
       '- 可呼叫值班的告警从第一季度每月 610 次降到第四季度每月 140 次。',
       '- 第四季度计划维护中有 98.6% 没有发生非计划故障切换。',
@@ -53,7 +53,7 @@ export default {
   },
   slides: {
     'en-US': [
-      { title: 'Production Postgres, without the pager', subtitle: 'Reliability briefing · Q1 2027 · 1,240 production clusters across 86 customers' },
+      { title: 'Production Lumastor, without the pager', subtitle: 'Reliability briefing · Q1 2027 · 1,240 production clusters across 86 customers' },
       { title: 'Failover in four quarters', bullets: ['Median failover time: 41 s in Q1, 33 s in Q2, 19 s in Q3, 9 s in Q4', 'The Q1 to Q4 drop is 78%', '1,240 production clusters across 86 customers in Q4', 'Availability reached 99.98% in Q4'] },
       { title: 'What automated failover changed', bullets: ['Automated failover handled 92% of recoveries in Q4, up from 48% in Q1', 'Pageable on-call alerts fell from 610 a month to 140 a month', 'Planned maintenance without an unplanned failover: 98.6% in Q4', 'Support tickets fell 34% from Q1 to Q4'] },
       { title: 'How we measure failover', bullets: ['Time from primary loss to client reconnect', 'Median across all recovered incidents in the quarter', 'Planned maintenance excluded from the median', 'Each quarter uses the same 1,240-cluster estate'] },
@@ -64,7 +64,7 @@ export default {
       { title: 'What we ask', bullets: ['Approve extending automated failover to the remaining 96 clusters', 'Target median failover below 10 seconds', 'Target automated recovery above 95%; pageable alerts below 100 a month', 'brand@lumaquill.example.com'] },
     ],
     'zh-CN': [
-      { title: '生产环境的 Postgres，不用再带传呼机', subtitle: '可靠性简报 · 2027 年第一季度 · 86 家客户的 1,240 个生产集群' },
+      { title: '生产环境的 Lumastor，不用再带传呼机', subtitle: '可靠性简报 · 2027 年第一季度 · 86 家客户的 1,240 个生产集群' },
       { title: '四个季度的故障切换', bullets: ['故障切换中位时间：第一季度 41 秒、第二季度 33 秒、第三季度 19 秒、第四季度 9 秒', '第一季度到第四季度下降 78%', '第四季度共 86 家客户、1,240 个生产集群', '第四季度可用性达到 99.98%'] },
       { title: '自动故障切换带来了什么', bullets: ['第四季度自动故障切换处理 92% 的恢复，第一季度为 48%', '可呼叫值班告警从每月 610 次降到 140 次', '第四季度计划维护中 98.6% 没有非计划故障切换', '支持工单比第一季度减少 34%'] },
       { title: '我们怎样衡量故障切换', bullets: ['从主节点失联到客户端重新连接的时间', '取当季所有已恢复事故的中位数', '计划维护不计入中位数', '每个季度统计同一批 1,240 个集群'] },
@@ -77,12 +77,12 @@ export default {
   },
   report: {
     'en-US': {
-      title: 'Production Postgres, without the pager',
+      title: 'Production Lumastor, without the pager',
       subtitle: 'Reliability briefing and 2027 failover plan',
       meta: ['Lumaquill · Internal · lumaquill.example.com', 'Q1 2027', 'All figures are invented.'],
       sections: [
         { heading: '1. Summary and recommendation', paragraphs: [
-          'Median failover time on the Lumaquill managed Postgres platform fell from 41 seconds in Q1 2026 to 33 seconds in Q2, 19 seconds in Q3 and 9 seconds in Q4. The Q1 to Q4 drop is 78%. In Q4 the platform ran 1,240 production clusters across 86 customers.',
+          'Median failover time on the Lumaquill managed Lumastor platform fell from 41 seconds in Q1 2026 to 33 seconds in Q2, 19 seconds in Q3 and 9 seconds in Q4. The Q1 to Q4 drop is 78%. In Q4 the platform ran 1,240 production clusters across 86 customers.',
           'Automated failover handled 92% of incident recoveries in Q4, up from 48% in Q1. Pageable on-call alerts fell from 610 a month to 140 a month. We ask the product board to approve extending automated failover to the remaining 96 production clusters by the end of Q2 2027.',
         ] },
         { heading: '2. How we measure failover', paragraphs: [
@@ -116,17 +116,17 @@ export default {
         ] },
         { heading: '8. Decision requested', paragraphs: [
           'We ask the product board to approve extending automated failover to the remaining 96 production clusters by the end of Q2 2027, with the wave plan above and the three success measures: median failover below 10 seconds, automated recovery above 95%, and pageable alerts below 100 a month.',
-          'The platform is managed Postgres for production, and the goal is plain: production Postgres without the pager. Questions may go to brand@lumaquill.example.com.',
+          'The platform is managed Lumastor for production, and the goal is plain: production Lumastor without the pager. Questions may go to brand@lumaquill.example.com.',
         ] },
       ],
     },
     'zh-CN': {
-      title: '生产环境的 Postgres，不用再带传呼机',
+      title: '生产环境的 Lumastor，不用再带传呼机',
       subtitle: '可靠性简报与 2027 年故障切换计划',
       meta: ['Lumaquill · 内部 · lumaquill.example.com', '2027 年第一季度', '所有数字均为虚构。'],
       sections: [
         { heading: '1. 摘要与建议', paragraphs: [
-          'Lumaquill 托管 Postgres 平台的故障切换中位时间从 2026 年第一季度的 41 秒降到第二季度 33 秒、第三季度 19 秒、第四季度 9 秒，第一季度到第四季度下降 78%。第四季度平台运行着 86 家客户的 1,240 个生产集群。',
+          'Lumaquill 托管 Lumastor 平台的故障切换中位时间从 2026 年第一季度的 41 秒降到第二季度 33 秒、第三季度 19 秒、第四季度 9 秒，第一季度到第四季度下降 78%。第四季度平台运行着 86 家客户的 1,240 个生产集群。',
           '第四季度自动故障切换处理了 92% 的事故恢复，第一季度为 48%。可呼叫值班告警从每月 610 次降到每月 140 次。请产品委员会批准在 2027 年第二季度结束前，把自动故障切换扩展到剩余 96 个生产集群。',
         ] },
         { heading: '2. 我们怎样衡量故障切换', paragraphs: [
@@ -160,7 +160,7 @@ export default {
         ] },
         { heading: '8. 请求决定', paragraphs: [
           '请产品委员会批准在 2027 年第二季度结束前把自动故障切换扩展到剩余 96 个生产集群，采用上述分批计划，并接受三项成功标准：故障切换中位数低于 10 秒、自动恢复高于 95%、可呼叫告警低于每月 100 次。',
-          '平台为生产环境提供托管 Postgres，目标很直接：生产环境的 Postgres，不用再带传呼机。问题请联系 brand@lumaquill.example.com。',
+          '平台为生产环境提供托管 Lumastor，目标很直接：生产环境的 Lumastor，不用再带传呼机。问题请联系 brand@lumaquill.example.com。',
         ] },
       ],
     },

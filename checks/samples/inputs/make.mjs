@@ -7,6 +7,7 @@ import path from 'node:path';
 import { makeDocx } from './lib/docx.mjs';
 import { makePptx } from './lib/pptx.mjs';
 import { findSoffice, exportPdf } from '../companies/export.mjs';
+import { cleanPdfMetadata } from '../lib/metadata.mjs';
 
 const here = import.meta.dirname;
 const root = path.resolve(here, '../..');
@@ -51,6 +52,7 @@ for (const id of ids) {
     fs.writeFileSync(docxPath, docx);
     exportPdf({ soffice, input: docxPath, output: pdfPath, fontDirs });
     normalizePdf(pdfPath);
+    fs.writeFileSync(pdfPath, cleanPdfMetadata(fs.readFileSync(pdfPath)));
     console.log('wrote', path.join(id, lang, 'brief.md'), 'notes.txt', 'plain.pptx', 'long.docx', 'long.pdf');
   }
   console.log('wrote', path.join(id), 'both languages');

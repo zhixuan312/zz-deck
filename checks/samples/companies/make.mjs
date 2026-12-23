@@ -10,6 +10,10 @@ import { pathToFileURL } from 'node:url';
 import { zip, screenshot, printPdf } from './lib/ooxml.mjs';
 import { LOGOS } from './lib/logos.mjs';
 import { findSoffice, exportPdf, WRENHOLT_REPLACEMENTS } from './export.mjs';
+import { cleanOoxmlParts, cleanPdfMetadata, normalizePdfIdentity } from '../lib/metadata.mjs';
+
+// Fixed identity and dates for exported PDFs so the maker writes the same bytes on each run.
+const PDF_IDENTITY = { isoDate: '2026-12-22T00:00:00+00:00', pdfDate: "D:20261222000000+00'00'", id: '20261222000000000000000000000001', checksum: '20261222000000000000000000000001' };
 
 const here = import.meta.dirname;
 const args = process.argv.slice(2);
@@ -33,7 +37,7 @@ async function writePptxLike(id) {
   const dir = path.join(here, id);
   const parts = mod.parts();
   for (const [part, rel] of Object.entries(mod.media)) parts[part] = fs.readFileSync(path.join(dir, rel));
-  fs.writeFileSync(path.join(dir, mod.file), zip(parts));
+  fs.writeFileSync(path.join(dir, mod.file), zip(cleanOoxmlParts(parts)));
   console.log('wrote', path.join(id, mod.file));
   return mod;
 }
@@ -52,6 +56,8 @@ function exportLibreOffice(id, sourceFile) {
     fontDirs: [path.join(here, id, 'fonts')],
     replacements: id === 'wrenholt' ? WRENHOLT_REPLACEMENTS : [],
   });
+  const pdf = path.join(here, id, 'pages.pdf');
+  fs.writeFileSync(pdf, cleanPdfMetadata(normalizePdfIdentity(fs.readFileSync(pdf), PDF_IDENTITY)));
   console.log('exported', pages);
 }
 
@@ -70,7 +76,9 @@ async function writeLumaquill() {
     fs.writeFileSync(page, html);
     const out = path.join(dir, mod.file);
     printPdf(page, out);
-    fs.copyFileSync(out, path.join(dir, 'pages.pdf'));
+    const clean = cleanPdfMetadata(fs.readFileSync(out));
+    fs.writeFileSync(out, clean);
+    fs.writeFileSync(path.join(dir, 'pages.pdf'), clean);
     console.log('wrote', path.join('lumaquill', mod.file), path.join('lumaquill', 'pages.pdf'));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

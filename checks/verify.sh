@@ -1374,6 +1374,51 @@ for s in deep-logo long-path use-chain use-split-chain use-tree many-logo; do
   if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'logo SVG'; then echo "ok    --logo refuses $s.svg by its bound"; else echo "FAIL  --logo $s.svg: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 done
 
+# No sample picture or document, and nothing in the packed tarball, carries camera, person or machine metadata;
+# a fixture made at run time proves the check names the file and the kind, never the value.
+out="$(node "$S/checks/samples/lib/metadata.mjs" scan "$S/checks/samples" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ]; then echo "ok    no sample picture or document carries camera, person or machine metadata"; else echo "FAIL  sample metadata: $(printf '%s' "$out" | head -3 | tr '\n' ';')"; bad=$((bad+1)); fi
+tarball="$(cd "$S/packages/deck" && npm pack --pack-destination "$V" 2>/dev/null | tail -1)"
+if [ -f "$V/$tarball" ]; then
+  rm -rf "$V/tarball"; mkdir -p "$V/tarball"; tar -xzf "$V/$tarball" -C "$V/tarball"
+  out="$(node "$S/checks/samples/lib/metadata.mjs" scan "$V/tarball" 2>&1)"; rc=$?
+  if [ "$rc" -eq 0 ]; then echo "ok    the packed tarball carries no picture or document metadata"; else echo "FAIL  tarball metadata: $(printf '%s' "$out" | head -3 | tr '\n' ';')"; bad=$((bad+1)); fi
+else echo "FAIL  could not pack the tarball for the metadata check"; bad=$((bad+1)); fi
+cat > "$V/mkmeta.mjs" <<'MKEOF'
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+const [S, D] = process.argv.slice(2);
+fs.mkdirSync(D, { recursive: true });
+const { zip } = await import(pathToFileURL(path.join(S, 'checks/samples/companies/lib/ooxml.mjs')).href);
+const seg = (m, body) => { const h = Buffer.alloc(4); h[0] = 0xff; h[1] = m; h.writeUInt16BE(body.length + 2, 2); return Buffer.concat([h, body]); };
+const exifBody = Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), Buffer.from('MM\0*\0\0\0\x08\0\0', 'latin1')]);
+const xmpBody = Buffer.concat([Buffer.from('http://ns.adobe.com/xap/1.0/\0', 'latin1'), Buffer.from('<x:xmpmeta/>', 'latin1')]);
+const iptcBody = Buffer.concat([Buffer.from('Photoshop 3.0\0', 'latin1'), Buffer.from('8BIM', 'latin1')]);
+const jpg = Buffer.concat([Buffer.from([0xff, 0xd8]), seg(0xe1, exifBody), seg(0xe1, xmpBody), seg(0xed, iptcBody), seg(0xfe, Buffer.from('Fixture comment', 'latin1')), seg(0xda, Buffer.from([0, 1, 2, 3])), Buffer.from([0xff, 0xd9])]);
+fs.writeFileSync(path.join(D, 'photo.jpg'), jpg);
+const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); return Buffer.concat([len, Buffer.from(type, 'latin1'), data, Buffer.alloc(4)]); };
+const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', Buffer.alloc(13)), chunk('tEXt', Buffer.from('Author\0Fixture Writer', 'latin1')), chunk('tIME', Buffer.from([0x07, 0xea, 0x0c, 0x16, 0, 0, 0])), chunk('IEND', Buffer.alloc(0))]);
+fs.writeFileSync(path.join(D, 'photo.png'), png);
+const decl = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+const core = `${decl}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Fixture</dc:title><dc:creator>Fixture Author</dc:creator><cp:lastModifiedBy>Fixture Editor</cp:lastModifiedBy></cp:coreProperties>`;
+const app = `${decl}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Template>/Users/fixture/Templates/f.dotx</Template><Company>Fixture Real Company</Company><Manager>Fixture Manager</Manager><Printer>Fixture Printer</Printer><HyperlinkBase>/Users/fixture/docs</HyperlinkBase><Application>Word on Macintosh</Application></Properties>`;
+fs.writeFileSync(path.join(D, 'bad.docx'), zip({ 'docProps/core.xml': core, 'docProps/app.xml': app, 'word/media/photo.jpg': jpg }));
+const xmp = '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator><rdf:Seq><rdf:li>Fixture Author</rdf:li></rdf:Seq></dc:creator></rdf:Description></rdf:RDF></x:xmpmeta>';
+const info = `<< /Title (Fixture title) /Author (Fixture Author) /Creator (Mozilla/5.0 \\(Macintosh; Intel Mac OS X 10_15_7\\) HeadlessChrome) /Producer (Skia/PDF m159) /Company (Fixture Real Company) /Template (/Users/fixture/templates/f.dotx) /Printer (Fixture Printer) /Keywords (Fixture keywords) >>`;
+const pdf = `%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n2 0 obj\n${info}\nendobj\n3 0 obj\n<< /Type/Metadata /Subtype/XML /Length ${Buffer.byteLength(xmp)} >>\nstream\n${xmp}\nendstream\nendobj\ntrailer\n<< /Info 2 0 R >>\n%%EOF\n`;
+fs.writeFileSync(path.join(D, 'bad.pdf'), pdf);
+MKEOF
+node "$V/mkmeta.mjs" "$S" "$V/meta-fixture"
+out="$(node "$S/checks/samples/lib/metadata.mjs" scan "$V/meta-fixture" 2>&1)"; rc=$?
+if [ "$rc" -ne 0 ]; then
+  kinds_ok=1
+  for kind in 'EXIF' 'XMP' 'IPTC' 'JPEG comment' 'PNG tEXt' 'PNG tIME' 'author' 'last editor' 'template path' 'company' 'printer' 'folder path' 'machine name'; do
+    printf '%s' "$out" | grep -q ": .*$kind" || kinds_ok=0
+  done
+  if [ "$kinds_ok" -eq 1 ] && ! printf '%s' "$out" | grep -qE 'Fixture Author|Fixture Editor|Fixture Real Company|Fixture Manager|Fixture Printer|Fixture title|Fixtures? Writer|/Users/fixture|Macintosh|Fixture comment|Fixture keywords'; then echo "ok    metadata check refuses a run-time fixture by file and kind, never printing a value"; else echo "FAIL  metadata fixture: kinds or values wrong: $(printf '%s' "$out" | head -4 | tr '\n' ';')"; bad=$((bad+1)); fi
+else echo "FAIL  metadata fixture was not refused: $(printf '%s' "$out" | head -2 | tr '\n' ';')"; bad=$((bad+1)); fi
+
 # No deck a look builds carries CSS anchor positioning: the cover stack and section lines flow at every size of the window.
 hits="$(find "$V" -type f -name '*.html' -exec grep -lE 'anchor\(|anchor-name|position-anchor|position-try' {} + 2>/dev/null | grep -v '/r-[^/]*/theirs/' | head -3 | tr '\n' ' ')"
 if [ -z "$hits" ]; then echo "ok    no built file carries CSS anchor positioning"; else echo "FAIL  anchor positioning found in built files: $hits"; bad=$((bad+1)); fi

@@ -1,5 +1,6 @@
 // A small deterministic Word document writer for the MAKE input fixtures.
 import { zip } from '../../companies/lib/ooxml.mjs';
+import { cleanOoxmlParts } from '../../lib/metadata.mjs';
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -85,7 +86,7 @@ export function makeDocx({ title, subtitle, meta = [], lang = 'en-US', sections 
   const app = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>zz-deck inputs</Application><DocSecurity>0</DocSecurity><ScaleCrop>false</ScaleCrop><Company></Company><LinksUpToDate>false</LinksUpToDate><SharedDoc>false</SharedDoc><HyperlinksChanged>false</HyperlinksChanged><AppVersion>1.0</AppVersion></Properties>`;
 
-  return zip({
+  return zip(cleanOoxmlParts({
     '[Content_Types].xml': contentTypes,
     '_rels/.rels': rootRels,
     'word/document.xml': document,
@@ -93,5 +94,5 @@ export function makeDocx({ title, subtitle, meta = [], lang = 'en-US', sections 
     'word/_rels/document.xml.rels': documentRels,
     'docProps/core.xml': core,
     'docProps/app.xml': app,
-  });
+  }));
 }

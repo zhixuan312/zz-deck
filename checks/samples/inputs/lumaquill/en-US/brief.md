@@ -1,6 +1,6 @@
-- Lumaquill · Production Postgres, without the pager · reliability briefing, Q1 2027
+- Lumaquill · Production Lumastor, without the pager · reliability briefing, Q1 2027
 - Median failover time fell from 41 seconds in Q1 to 33 seconds in Q2, 19 seconds in Q3 and 9 seconds in Q4, a drop of 78%.
-- The managed Postgres platform ran 1,240 production clusters across 86 customers in Q4.
+- The managed Lumastor platform ran 1,240 production clusters across 86 customers in Q4.
 - Automated failover handled 92% of incident recoveries in Q4, up from 48% in Q1.
 - Pageable on-call alerts fell from 610 a month in Q1 to 140 a month in Q4.
 - Planned maintenance completed without an unplanned failover in 98.6% of cases in Q4.

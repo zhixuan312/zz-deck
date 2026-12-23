@@ -11,7 +11,7 @@ Everything here describes `eskerlune-template.pptx` as built. Positions are frac
 
 ## Name check
 
-One web search was run on 2026-12-22 for the exact string `"Eskerlune"`. It returned no result for that term: only pages about eskers (the glacial landform) and a Norwegian farm called Eskelund. No company in outdoor travel, or in any trade, was found with the name, so it was kept. No second search was run.
+The name is invented; one web search on 2026-12-22 found no company in its trade with this name. This is not a trademark clearance.
 
 ## Slide
 
