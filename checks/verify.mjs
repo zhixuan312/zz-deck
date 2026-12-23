@@ -239,7 +239,7 @@ try {
     m.parts.tableHead = { color: c('ink'), ground: c('white'), rule: c('ink') };
     m.parts.figureMain = { color: c('accent') };
     m.parts.cornerFactor = c(1); m.parts.figureFace = c('figure'); m.parts.emphasis = { color: c('focus') }; m.parts.mark = { color: c('focus') };
-    m.forms.numbers = c('rules'); m.forms.sectionMark = c('rule');
+    m.forms.numbers = c('rules'); m.forms.sectionMark = c('rule'); if (m.forms.table.from === 'chosen') m.forms.table = c('rules');
     m.faces[0].weights[0].licence = c('fonts/OFL.txt');
     fs.mkdirSync(path.join(readSrc, 'theirs'), { recursive: true });
     fs.writeFileSync(path.join(readSrc, 'theirs', page), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAAxB5AAAAAElFTkSuQmCC', 'base64'));
@@ -278,7 +278,7 @@ try {
     m.parts.tableHead = { color: c('ink'), ground: c('white'), rule: c('ink') };
     m.parts.figureMain = { color: c('accent') };
     m.parts.cornerFactor = c(1); m.parts.figureFace = c('figure'); m.parts.emphasis = { color: c('focus') }; m.parts.mark = { color: c('focus') };
-    m.forms.numbers = c('rules'); m.forms.sectionMark = c('rule');
+    m.forms.numbers = c('rules'); m.forms.sectionMark = c('rule'); if (m.forms.table.from === 'chosen') m.forms.table = c('rules');
     m.faces[0].weights[0].licence = c('fonts/OFL.txt');
     fs.mkdirSync(path.join(dir, 'theirs'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'theirs', page), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAAxB5AAAAAElFTkSuQmCC', 'base64'));
