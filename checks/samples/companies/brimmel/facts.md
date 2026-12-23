@@ -309,3 +309,7 @@ number on an orange sticker bottom right.
 - `pages.pdf` is the LibreOffice export (`soffice --headless --convert-to pdf`) made with a temporary font configuration
   that sees only the company's fonts; the PDF embeds Outfit-Bold, Inter-Regular and Inter-Bold.
 - The column values, colours and words are the file's; the file has not been opened in Microsoft PowerPoint.
+
+## Soft palette names (`pale`, `mist`, `whisper`)
+
+These names are soft tints in the engine, so a colour of theirs holds one only when its contrast with the content ground (Oat Cream, #FFF3E0) is 2:1 or less; this requirement changed for this rule. Measured: `pale` keeps Sprout (accent4, #B9D3A8, 1.48:1); `mist` is our tint #FBD5B9 made from accent5 Crust (#C98A4B, 2.65:1) with accent Marmalade at 20%, because Peach (mid, #F9BFA8) is itself soft (1.47:1); `whisper` is our tint #FDE4CC made from accent6 Berry (#D8435A, 3.93:1) at 10%. Both colours stay unchanged in their theme slots.

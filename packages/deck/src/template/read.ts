@@ -7,9 +7,11 @@ import { excludedLayouts } from './fit.ts';
 import { PAYLOAD } from '../config.ts';
 import { isFamilyName, isWeightValue, terminalText } from './writers.ts';
 import { Pptx, CANVAS_H, CANVAS_W, isDarkColour, luminance, type PptxHolder, type PptxShape, type PptxSheet } from './pptx.ts';
-import { attr, child, descendants } from './xml.ts';
+import { attr, child, descendants, nodeText } from './xml.ts';
 import { ZipRefusal } from './zip.ts';
 import { renderPdfPages } from './pages.ts';
+import { softRole, type SoftName } from './soft.ts';
+import { visibleLogoSlot } from './media.ts';
 import { learnDocx } from './docx.ts';
 import { learnPdf } from './pdf.ts';
 import { logoFileIssue } from './check.ts';
@@ -91,7 +93,7 @@ function mergeHolder(base: PptxHolder | undefined, over: PptxHolder | undefined)
     return (v === null || v === undefined || v === '' || v === false) ? base[k] : v;
   };
   return {
-    type: over.type || base.type, idx: over.idx ?? base.idx, box: over.box ?? base.box, anchor: over.anchor !== 'top' ? over.anchor : base.anchor,
+    type: over.type || base.type, name: over.name || base.name, idx: over.idx ?? base.idx, box: over.box ?? base.box, anchor: over.anchor !== 'top' ? over.anchor : base.anchor,
     align: over.align || base.align, sizePx: nonEmpty('sizePx'), bold: Boolean(over.bold || base.bold),
     caps: Boolean(over.caps || base.caps), colour: nonEmpty('colour'), fill: nonEmpty('fill'), geom: nonEmpty('geom'),
     text: over.text || base.text,
@@ -243,6 +245,23 @@ function titleAnchor(a: string | undefined): 'top' | 'middle' | 'bottom' {
   return 'top';
 }
 
+// The words their section slide gives each placeholder, by type and idx, for the chapter number's own text there.
+function slidePlaceholderTexts(deck: Pptx, layoutPart: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const sp of deck.slideParts) {
+    if (!Object.values(deck.rels(sp)).includes(layoutPart)) continue;
+    const root = deck.xml(sp);
+    for (const node of descendants(root, 'sp')) {
+      const ph = descendants(node, 'ph')[0];
+      if (!ph) continue;
+      const type = attr(ph, 'type') ?? 'body', idx = attr(ph, 'idx') ?? '';
+      const text = descendants(node, 't').map(nodeText).join('').trim();
+      if (text) out.set(`${type}|${idx}`, text);
+    }
+  }
+  return out;
+}
+
 function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withMaster: boolean, fallback: KindBuild | null): KindBuild {
   const title = hold(ctx, layout, kindName === 'cover' ? ['ctrTitle', 'title'] : ['title'], withMaster);
   const sub = hold(ctx, layout, kindName === 'cover' ? ['subTitle', 'body'] : ['subTitle', 'body'], withMaster);
@@ -292,9 +311,44 @@ function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withM
       sourceBox = validBox(above[1] + above[3] <= labelBox[1] ? above : [bodyBox[0], labelBox[1], Math.max(80, labelBox[0] - bodyBox[0] - 16), labelBox[3]]);
     }
   }
+  // Each page kind's title alignment is read from its own layout (falling back to the deck's title style).
+  const titleAlignRaw = (title?.align ?? '').toLowerCase();
+  const kindAlign: 'left' | 'center' = /^(ctr|center)$/.test(titleAlignRaw) ? 'center' : /^(l|left)$/.test(titleAlignRaw) ? 'left' : (/^(ctr|center)$/i.test(ctx.deck.titleAlign) ? 'center' : 'left');
+  // On a section page, their chapter number's own box, alignment, anchor and colour are read when the layout has one.
+  let chapterNumber: FrameKind['number'];
+  if (kindName === 'section' && layout) {
+    const layoutPart = ctx.deck.layoutParts[ctx.deck.layouts.indexOf(layout)];
+    const slideText = layoutPart ? slidePlaceholderTexts(ctx.deck, layoutPart) : new Map<string, string>();
+    const chosenBody = hold(ctx, layout, ['body'], withMaster) ?? sub;
+    const candidates: { type: string; h: PptxHolder; digits: boolean; named: boolean; slideDigits: boolean }[] = [];
+    for (const [type, list] of Object.entries(layout.holders)) {
+      if (type === 'sldNum' || type === 'ftr' || type === 'dt' || type === 'title' || type === 'ctrTitle') continue;
+      for (const h of list) {
+        if (h === title || h === chosenBody || h === sub) continue;
+        if (!h.box || h.box[2] <= 0 || h.box[3] <= 0) continue;
+        const onSlide = (slideText.get(`${h.type}|${h.idx ?? ''}`) ?? '').trim();
+        const own = (h.text ?? '').trim();
+        candidates.push({ type, h, digits: /^\d{1,3}$/.test(own), named: /\bnumber\b/i.test(h.name ?? ''), slideDigits: /^\d{1,3}$/.test(onSlide) });
+      }
+    }
+    const pick = candidates.find((c) => c.slideDigits) ?? candidates.find((c) => c.digits) ?? candidates.find((c) => c.named);
+    if (pick) {
+      const h = pick.h;
+      const rawAlign = (h.align ?? '').toLowerCase();
+      const align: 'left' | 'center' | 'right' = /^(ctr|center)$/.test(rawAlign) ? 'center' : /^(r|right)$/.test(rawAlign) ? 'right' : 'left';
+      chapterNumber = {
+        box: { box: validBox(h.box), from: 'read' },
+        align: { value: align, from: 'read' },
+        anchor: { value: titleAnchor(h.anchor), from: 'read' },
+        color: h.colour
+          ? { value: /^#[0-9A-Fa-f]{8}$/.test(h.colour) && h.colour.slice(7).toUpperCase() !== 'FF' ? h.colour : ctx.refOf(h.colour), from: 'read' }
+          : { value: dark ? 'on-deep' : 'ink', from: 'ours' },
+      };
+    }
+  }
   const frame: FrameKind = {
     ground, dark: { value: dark, from: 'read' },
-    title: { box: titleBox, from: 'read', ...(title ? { anchor: { value: titleAnchor(title.anchor), from: 'read' as const } } : {}) },
+    title: { box: titleBox, from: 'read', align: { value: kindAlign, from: 'read' }, ...(title ? { anchor: { value: titleAnchor(title.anchor), from: 'read' as const } } : {}) },
     body: { box: bodyBox, from: 'read' },
     logos: boxes.map((b) => ({ box: b, from: 'read' })),
     label,
@@ -308,6 +362,7 @@ function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withM
     source: { box: sourceBox, from: 'read' },
     shapes, pictures,
     ...(fixed.length ? { fixed } : {}),
+    ...(chapterNumber ? { number: chapterNumber } : {}),
   };
   return { kind: frame, sheets, groundHex, dark, title, body: hold(ctx, layout, ['body'], withMaster) ?? sub, footer, sub };
 }
@@ -387,6 +442,48 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
     slots: Object.fromEntries(Object.entries(deck.theme.slots).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, { value: v, from: 'read' as const }])),
     custom: deck.theme.custom.map((c) => ({ name: { value: c.name, from: 'read' as const }, value: { value: c.hex, from: 'read' as const } })),
   };
+  // The soft names hold only soft colours of theirs; otherwise they take our tint, and their colour stays unchanged.
+  const layouts = deck.layouts;
+  const plain = layouts.find((l) => l.type === 'obj' && !l.own) ?? layouts.find((l) => l.type === 'obj') ?? layouts[0] ?? null;
+  const softNotes: string[] = [];
+  const lostSoftPart = new Map<string, string>();
+  const contentGroundHex = plain ? groundOf(ctx, plain) : (deck.theme.slots['lt1'] ?? '#FFFFFF');
+  for (const name of ['pale', 'mist', 'whisper'] as SoftName[]) {
+    const entry = material.colors[name];
+    if (!entry || entry.from !== 'read') continue;
+    const slot = Object.entries(SLOT_ROLE).find(([, r]) => r === name)?.[0] ?? name;
+    const partRole = ['part-1', 'part-2', 'part-3', 'part-4'].find((r) => material.colors[r]?.value?.slice(0, 7).toUpperCase() === entry.value.slice(0, 7).toUpperCase());
+    const out = softRole({
+      name, theirHex: entry.value, groundHex: contentGroundHex,
+      midHex: material.colors.mid?.value ?? entry.value,
+      accentHex: material.colors.accent?.value ?? material.colors.mid?.value ?? entry.value,
+      inkHex: material.colors.ink?.value ?? '#000000',
+      theirLabel: `${slot} ${entry.value}`,
+      stays: partRole ? `stays as ${partRole}` : `stays in the theme slot ${slot}`,
+    });
+    if (!out.keep) {
+      material.colors[name] = { value: out.value, from: 'ours', measure: { from_colour: entry.value, share: out.share, base: out.base } };
+      if (partRole) lostSoftPart.set(entry.value.slice(0, 7).toUpperCase(), partRole);
+      if (out.note) softNotes.push(out.note);
+    }
+  }
+  // A colour of theirs that lost a soft name is never changed: it stays as its chart slot, or as its own hex and theme slot.
+  const finalRole = (hex: string): string | null => {
+    const up = hex.slice(0, 7).toUpperCase();
+    const lost = lostSoftPart.get(up);
+    if (lost) return lost;
+    for (const role of ROLE_ORDER) {
+      const v = material.colors[role]?.value;
+      if (typeof v === 'string' && v.slice(0, 7).toUpperCase() === up) return role;
+    }
+    for (const role of ['part-1', 'part-2', 'part-3', 'part-4']) {
+      const v = material.colors[role]?.value;
+      if (typeof v === 'string' && v.slice(0, 7).toUpperCase() === up) return role;
+    }
+    return null;
+  };
+  ctx.refName = finalRole;
+  ctx.refOf = (hex: string): string => finalRole(hex) ?? hex;
 
   // Faces and weights from the theme font scheme; a name a writer cannot carry is left out with a line.
   const themeNames = [deck.theme.major, deck.theme.minor, deck.theme.eaMajor, deck.theme.eaMinor];
@@ -430,9 +527,7 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   };
   if (general.material.stacks.mono) material.stacks.mono = JSON.parse(JSON.stringify(general.material.stacks.mono)) as Value<string>;
 
-  // Locate layouts and build the four kinds.
-  const layouts = deck.layouts;
-  const plain = layouts.find((l) => l.type === 'obj' && !l.own) ?? layouts.find((l) => l.type === 'obj') ?? layouts[0] ?? null;
+  // Build the four kinds.
   if (!hold(ctx, plain, ['title'], true) || !bodyOf(ctx, plain, true)) {
     throw new CliExit(`${file}: the master has no title or no body placeholder; this file cannot give a frame.`, 1);
   }
@@ -528,9 +623,12 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   for (const name of layoutNames) notDrawn.push(`their layout ${name}: arranged by our layouts`);
   if (deck.names.some((n) => /^ppt\/fonts\//.test(n))) notDrawn.push('an embedded font file is not extracted');
   const not_drawn = [...new Set(notDrawn)].sort();
+  // A statement page keeps its kind's title alignment but never a section page's chapter number box.
+  const darkKind: FrameKind = JSON.parse(JSON.stringify(darkBuild.kind)) as FrameKind;
+  delete darkKind.number;
   const frame: FrameJson = {
     canvas: [CANVAS_W, CANVAS_H],
-    kinds: { content: content.kind, cover: cover.kind, dark: darkBuild.kind, section: section.kind },
+    kinds: { content: content.kind, cover: cover.kind, dark: darkKind, section: section.kind },
     not_drawn,
   };
   const id = slugName(file);
@@ -552,7 +650,7 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   const summary = summaryLines(deck, frame, material, ctx, not_drawn);
   if (left.length) for (const x of left) summary.push(`Left out for this look: ${x.id} — it needs a body box of at least ${x.need.w} x ${x.need.h}, and this look's body box is ${x.body[2]} x ${x.body[3]}.`);
   else summary.push('Left out for this look: no layout.');
-  const notes = contrastNotes(material);
+  const notes = [...contrastNotes(material), ...softNotes];
   return { look, pictures: ctx.pictures, summary: summary.map(terminalText), notes: notes.map(terminalText), slideCount: deck.slideParts.length };
 }
 
@@ -631,7 +729,8 @@ function summaryLines(deck: Pptx, frame: FrameJson, m: MaterialJson, ctx: Ctx, n
   }
   for (const kind of KIND_NAMES) {
     const k = frame.kinds[kind];
-    out.push(`  ${kind}: ground ${k.ground.value}, title [${k.title.box.join(', ')}], body [${k.body.box.join(', ')}]`);
+    out.push(`  ${kind}: ground ${k.ground.value}, title [${k.title.box.join(', ')}], align ${k.title.align?.value ?? '?'}, body [${k.body.box.join(', ')}]`);
+    if (k.number) out.push(`  section number: box [${k.number.box.box.join(', ')}], align ${k.number.align.value}, anchor ${k.number.anchor.value}, colour ${k.number.color.value}`);
   }
   const faces = m.faces.map((f) => `${f.family.value} (${f.weights.map((w) => w.weight.value).join(', ')})`).join('; ');
   out.push(`Faces: ${faces || '(none)'}`);
@@ -665,10 +764,19 @@ function applyGivenLogo(result: ReadResult, ext: string, bytes: Buffer, sourceKi
   if (!KIND_NAMES.some((k) => frame.kinds[k].logos.length > 0)) {
     for (const kind of KIND_NAMES) {
       const k = frame.kinds[kind];
-      const b = k.body.box, w = Math.min(320, b[2]);
-      const box: [number, number, number, number] = sourceKind !== 'pptx' && kind === 'content'
-        ? [k.title.box[0] + k.title.box[2] - w, k.title.box[1], w, 56]
-        : [b[0], 54, w, 56];
+      const b = k.body.box;
+      if (sourceKind !== 'pptx' && kind === 'content') {
+        const vis = visibleLogoSlot(bytes, ext, 56);
+        if (vis) {
+          k.logos = [{
+            box: [k.title.box[0] + k.title.box[2] - vis.width, k.title.box[1], vis.width, 56], from: 'ours',
+            measure: { slot_height_px: 56, image_width_px: vis.box.imgW, image_height_px: vis.box.imgH, visible_left_px: vis.box.left, visible_top_px: vis.box.top, visible_right_px: vis.box.right, visible_bottom_px: vis.box.bottom },
+          }];
+          continue;
+        }
+      }
+      const w = Math.min(320, b[2]);
+      const box: [number, number, number, number] = [b[0], 54, w, 56];
       k.logos = [{ box, from: 'ours' }];
     }
   }

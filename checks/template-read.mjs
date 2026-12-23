@@ -74,6 +74,17 @@ function paletteOf(text) {
   return out;
 }
 
+function hexLum(hex) {
+  const h = String(hex).replace('#', '').slice(0, 6);
+  const a = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2];
+}
+function contrastRatio(a, b) {
+  if (!/^#[0-9a-fA-F]{6}/.test(String(a)) || !/^#[0-9a-fA-F]{6}/.test(String(b))) return null;
+  const x = hexLum(a), y = hexLum(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
 function boxMatches(box, boxes) {
   for (const b of boxes) if (box.every((v, i) => Math.abs(v - b[i]) <= 1.0001)) return true;
   return false;
@@ -150,6 +161,25 @@ for (const dir of dirs) {
       const got = look.material?.theme?.slots?.[slot]?.value?.toUpperCase();
       if (expected) check(got === expected, `colour ${slot}`, `got ${got ?? 'none'}, facts ${expected}`);
     }
+    // The soft palette names are 2:1 or less against the content ground in every company look.
+    const groundName = look.frame?.kinds?.content?.ground?.value;
+    const groundHex = typeof groundName === 'string' && groundName.startsWith('#') ? groundName : look.material?.colors?.[groundName]?.value;
+    for (const name of ['pale', 'mist', 'whisper']) {
+      const v = look.material?.colors?.[name]?.value;
+      const c = typeof v === 'string' && typeof groundHex === 'string' ? contrastRatio(v, groundHex) : null;
+      check(c !== null && c <= 2 + 1e-9, `soft ${name} is 2:1 or less against the content ground`, `${c === null ? 'missing' : c.toFixed(2) + ':1'} (${v} on ${groundHex})`);
+    }
+    for (const k of KINDS) {
+      const a = look.frame?.kinds?.[k]?.title?.align;
+      check(a && (a.value === 'left' || a.value === 'center') && ['read', 'measured'].includes(a.from), `${k} title alignment read for its own kind`, JSON.stringify(a));
+    }
+    if (id === 'brimmel') {
+      check(look.frame.kinds.content.title.align?.value === 'center' && look.frame.kinds.section.title.align?.value === 'left' && look.frame.kinds.cover.title.align?.value === 'left', 'Brimmel reads title alignment per page kind (content centre, section and cover left)', JSON.stringify(KINDS.map((k) => [k, look.frame.kinds[k].title.align?.value])));
+    }
+    const chapterNo = look.frame?.kinds?.section?.number;
+    if (id === 'brimmel') check(Boolean(chapterNo) && chapterNo.box.box.join(',') === '54,238,389,248' && chapterNo.align.value === 'center' && chapterNo.anchor.value === 'middle' && (chapterNo.color.value === 'accent' || chapterNo.color.value.toUpperCase() === '#E95F1C'), 'Brimmel chapter number read: box, centre, middle, Marmalade', JSON.stringify(chapterNo));
+    if (id === 'tarvenby') check(Boolean(chapterNo) && chapterNo.box.box.join(',') === '65,108,432,259' && chapterNo.align.value === 'left' && chapterNo.anchor.value === 'bottom' && chapterNo.color.value.toUpperCase() === '#FFFFFF66', 'Tarvenby chapter number read: box, left, bottom, #FFFFFF66', JSON.stringify(chapterNo));
+    if (id === 'eskerlune' || id === 'hadrevin') check(!chapterNo, `${id} section layout has no chapter number box`, JSON.stringify(chapterNo));
     if (kind === 'pptx') {
       if (id === 'brimmel') {
         check(/note textPairs\.cover\.body:/.test(out) && /note textPairs\.cover\.footer:/.test(out) && /note textPairs\.dark\.body:/.test(out) && /note textPairs\.dark\.footer:/.test(out) && !/note textPairs\.(cover|dark)\.title:/.test(out), 'read notes: a 60 px title at 3.43:1 is not noted, its body and footer are');

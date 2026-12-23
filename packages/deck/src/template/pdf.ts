@@ -5,6 +5,7 @@ import { CliExit } from '../fail.ts';
 import { OURS_DIR, resolveTemplate, sha256 } from './load.ts';
 import { isFamilyName, isWeightValue } from './writers.ts';
 import { isDarkColour } from './pptx.ts';
+import { contrast, softRole } from './soft.ts';
 import type { Box, FrameJson, FrameKind, KindName, LookJson, MaterialJson, Value } from './types.ts';
 import { KIND_NAMES, TITLE_PX } from './types.ts';
 import type { ReadResult } from './read.ts';
@@ -313,6 +314,7 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
     else candidates.push(f);
   }
   const used = new Set<string>();
+  const softNotes: string[] = [];
   const pick = (role: string, rec: FillRec | undefined): void => {
     if (!rec || used.has(rec.hex)) return;
     used.add(rec.hex); roleByHex.set(rec.hex, role);
@@ -322,6 +324,11 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
     };
     measuredColours.push({ hex: rec.hex, role, rec });
   };
+  // The content page's ground, before the roles are chosen: the soft names are measured against it.
+  const contentGroundHex = contentGround ?? (() => {
+    const v = frameBase.kinds.content.ground.value;
+    return v.startsWith('#') ? v : (general.material.colors[v]?.value ?? '#FFFFFF');
+  })();
   if (candidates.length) {
     const byLumAsc = [...candidates].sort((a, b) => luminance(a.hex) - luminance(b.hex));
     pick('ink', byLumAsc[0]);
@@ -335,8 +342,38 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
     const mid = [...(clearHue.length ? clearHue : rest)].sort((a, b) => b.pages.length - a.pages.length || b.area - a.area || saturation(b.hex) - saturation(a.hex) || luminance(a.hex) - luminance(b.hex) || a.hex.localeCompare(b.hex))[0];
     pick('mid', mid);
     const roleOrder = ['deep', 'quiet', 'pale', 'mist', 'whisper', 'part-1', 'part-2', 'part-3', 'part-4', 'part-line', 'focus', 'press', 'hair', 'shell'];
-    const restLeft = rest.filter((f) => f.hex !== mid?.hex);
-    restLeft.forEach((rec, i) => { if (i < roleOrder.length) pick(roleOrder[i]!, rec); });
+    const queue = rest.filter((f) => f.hex !== mid?.hex);
+    const deferred: FillRec[] = [];
+    const tints: { role: string; src: FillRec; why: string }[] = [];
+    const midHex = material.colors.mid?.value ?? material.colors.ink?.value ?? '#000000';
+    const accentHex = material.colors.accent?.value ?? midHex;
+    const inkHex = material.colors.ink?.value ?? '#000000';
+    for (const role of roleOrder) {
+      if (role === 'pale' || role === 'mist' || role === 'whisper') {
+        const rec = queue.shift();
+        if (!rec) continue;
+        const clear = saturation(rec.hex) >= 0.5;
+        const softEnough = contrast(rec.hex, contentGroundHex) <= 2 + 1e-9;
+        if (!clear && softEnough) { pick(role, rec); continue; }
+        // A colour too strong for a soft name (or a clear hue, which never takes one) is never changed: it goes on for a chart slot.
+        deferred.push(rec);
+        tints.push({ role, src: rec, why: clear ? 'over 2:1, and a colour with a clear hue never takes a soft name' : 'over 2:1' });
+        continue;
+      }
+      // A colour that lost a soft name is not a chart series: it stays a measured colour in a role no figure draws.
+      const rec = role === 'part-1' || role === 'part-2' || role === 'part-3' || role === 'part-4' ? queue.shift() : (queue.shift() ?? ((role === 'focus' || role === 'press') ? deferred.shift() : undefined));
+      if (rec) pick(role, rec);
+    }
+    for (const t of tints) {
+      const slot = roleByHex.get(t.src.hex);
+      const out = softRole({
+        name: t.role as 'pale' | 'mist' | 'whisper', theirHex: t.src.hex, groundHex: contentGroundHex, midHex, accentHex, inkHex,
+        theirLabel: `${t.src.hex} (area ${Math.round(t.src.area * 100) / 100} pt2, pages ${t.src.pages.join(', ')})`,
+        stays: slot ? `is kept as the measured colour ${slot}` : 'keeps its measured colour', why: t.why,
+      });
+      material.colors[t.role] = { value: out.value, from: 'ours', measure: { from_colour: t.src.hex, share: out.share, base: out.base } };
+      if (out.note) softNotes.push(out.note);
+    }
   }
   const refOf = (hex: string): string => roleByHex.get(hex) ?? hex;
   // Stand-in faces: an embedded subset is not a usable font; name our Sora, record what it stands for.
@@ -501,7 +538,7 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
     const bodyBox: Box = [inset, base.body.box[1], CANVAS_W - 2 * inset, base.body.box[3]];
     const frameLeft = bodyBox[0], frameRight = frameLeft + bodyBox[2];
     // Our frame lines up inside their measured margin: title, body, logo, footer and rule share the same edges.
-    k.title = { ...k.title, box: [frameLeft, base.title.box[1], bodyBox[2], base.title.box[3]], from: 'ours' };
+    k.title = { ...k.title, box: [frameLeft, base.title.box[1], bodyBox[2], base.title.box[3]], from: 'ours', align: { value: titleAlign, from: 'measured', measure: { largest_size_pt: Math.round(maxSize * 10) / 10, lines: tier.length } } };
     k.body = { box: bodyBox, from: 'measured', measure: marginMeasure };
     k.logos = [];
     const labelBox: Box = [frameLeft, base.label.box[1], Math.min(base.label.box[2], bodyBox[2]), base.label.box[3]];
@@ -567,7 +604,7 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
   summary.push(`Grounds: cover ${coverGroundValue}${coverGround ? ` (measured, ${Math.round(coverShare * 100)}% of page 1)` : ' (ours)'}, content ${contentGroundValue}${contentGround ? ' (measured)' : ' (ours)'}`);
   summary.push(`Logos: none (a PDF logo picture is not extracted in this version)`);
   summary.push(`Not drawn: ${not_drawn.length ? not_drawn.join('; ') : 'none'}`);
-  const notes = contrastNotesPdf(material);
+  const notes = [...contrastNotesPdf(material), ...softNotes];
   for (const [hex, share] of leftOut) {
     const f = agg.get(hex)!;
     notes.push(`fill ${hex}: seen once, on page ${f.pages[0]}, ${shareText(share)} of the coloured area (area ${Math.round(f.area * 100) / 100} pt2); left out of the named colours`);

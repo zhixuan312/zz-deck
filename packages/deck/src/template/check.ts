@@ -559,7 +559,7 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
     if (!k.ground?.value || (!(k.ground.value in colors) && !isHexColour(String(k.ground.value)))) issues.push({ file: F, item: `${P}.${kindName}.ground`, message: 'the colour is not a hex colour or a name in material' });
     if (k.title) {
       checkBox(`${P}.${kindName}.title`, k.title.box, issues);
-      for (const key of Object.keys(k.title)) if (!['box', 'from', 'page', 'anchor'].includes(key)) issues.push({ file: F, item: `${P}.${kindName}.title.${key}`, message: `the name "${key}" is not in the schema` });
+      for (const key of Object.keys(k.title)) if (!['box', 'from', 'page', 'anchor', 'align'].includes(key)) issues.push({ file: F, item: `${P}.${kindName}.title.${key}`, message: `the name "${key}" is not in the schema` });
       const anchor = (k.title as unknown as { anchor?: { value?: unknown; from?: unknown } }).anchor;
       if (anchor !== undefined) {
         if (!anchor || typeof anchor !== 'object') issues.push({ file: F, item: `${P}.${kindName}.title.anchor`, message: 'the title anchor must be an object with a value and from' });
@@ -569,7 +569,31 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
           if (!['read', 'measured', 'chosen', 'ours', 'given'].includes(String(anchor.from))) issues.push({ file: F, item: `${P}.${kindName}.title.anchor`, message: 'the title anchor must say where it came from' });
         }
       }
+      const talign = (k.title as unknown as { align?: { value?: unknown; from?: unknown } }).align;
+      if (talign !== undefined) {
+        if (!talign || typeof talign !== 'object') issues.push({ file: F, item: `${P}.${kindName}.title.align`, message: 'the title alignment must be an object with a value and from' });
+        else {
+          for (const key of Object.keys(talign)) if (!['value', 'from', 'measure'].includes(key)) issues.push({ file: F, item: `${P}.${kindName}.title.align.${key}`, message: `the name "${key}" is not in the schema` });
+          if (!['left', 'center'].includes(String(talign.value))) issues.push({ file: F, item: `${P}.${kindName}.title.align`, message: 'the title alignment must be left or center' });
+          if (!['read', 'measured', 'chosen', 'ours', 'given'].includes(String(talign.from))) issues.push({ file: F, item: `${P}.${kindName}.title.align`, message: 'the title alignment must say where it came from' });
+        }
+      }
     } else issues.push({ file: F, item: `${P}.${kindName}.title`, message: 'the title is missing' });
+    const num = (k as unknown as { number?: Record<string, unknown> }).number;
+    if (num !== undefined) {
+      if (kindName !== 'section') issues.push({ file: F, item: `${P}.${kindName}.number`, message: 'only a section page has a chapter number' });
+      else if (!num || typeof num !== 'object') issues.push({ file: F, item: `${P}.${kindName}.number`, message: 'the number is an object' });
+      else {
+        for (const key of Object.keys(num)) if (!['box', 'align', 'anchor', 'color'].includes(key)) issues.push({ file: F, item: `${P}.${kindName}.number.${key}`, message: `the name "${key}" is not in the schema` });
+        checkBox(`${P}.${kindName}.number.box`, (num.box as { box?: unknown } | undefined)?.box, issues);
+        const align = num.align as { value?: unknown; from?: unknown } | undefined;
+        const anchor = num.anchor as { value?: unknown; from?: unknown } | undefined;
+        const color = num.color as { value?: unknown; from?: unknown } | undefined;
+        if (!align || !['left', 'center', 'right'].includes(String(align.value)) || !['read', 'measured', 'chosen', 'ours', 'given'].includes(String(align.from))) issues.push({ file: F, item: `${P}.${kindName}.number.align`, message: 'the number alignment must be left, center or right, with a from' });
+        if (!anchor || !['top', 'middle', 'bottom'].includes(String(anchor.value)) || !['read', 'measured', 'chosen', 'ours', 'given'].includes(String(anchor.from))) issues.push({ file: F, item: `${P}.${kindName}.number.anchor`, message: 'the number anchor must be top, middle or bottom, with a from' });
+        if (!color || typeof color.value !== 'string' || !(color.value in colors || isHexColour(color.value)) || !['read', 'measured', 'chosen', 'ours', 'given'].includes(String(color.from))) issues.push({ file: F, item: `${P}.${kindName}.number.color`, message: 'the number colour must be a colour name or hex value, with a from' });
+      }
+    }
     if (k.body) {
       const ok = checkBox(`${P}.${kindName}.body`, k.body.box, issues);
       const [, , w, h] = k.body.box ?? [0, 0, 0, 0];

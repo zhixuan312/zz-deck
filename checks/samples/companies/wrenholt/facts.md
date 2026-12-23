@@ -76,3 +76,7 @@ Deep wren green with bronze hairlines and nothing else loud; a serif headline fa
 
 `../make.mjs` writes the docx from the template data, the logo drawing and deterministic zip entries with fixed
 document dates. The file has not been opened in Microsoft Word.
+
+## Soft palette names (`pale`, `mist`, `whisper`)
+
+These names are soft tints in the engine, so a colour of theirs holds one only when its contrast with the content ground (white, #FFFFFF) is 2:1 or less; this requirement changed for this rule. Measured: `pale` keeps Mist (accent4, #E6ECE8, 1.20:1); `whisper` keeps Sand (accent6, #D9C7A0, 1.66:1); `mist` is our tint #D5DFDC made from accent5 Heather Rust (#8E3B2B, 7.47:1) with Leaf Green (mid, #2E5E4E) at 20%, and Heather Rust stays unchanged in its theme slot.

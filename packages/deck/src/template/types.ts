@@ -109,10 +109,16 @@ export interface PageStyle {
   align: Value<'left' | 'center' | 'right'>;
   weight?: Value<number>;
 }
+export interface FrameNumber {
+  box: BoxValue;
+  align: Value<'left' | 'center' | 'right'>;
+  anchor: Value<'top' | 'middle' | 'bottom'>;
+  color: Value<string>;
+}
 export interface FrameKind {
   ground: Value<string>;
   dark: Value<boolean>;
-  title: { box: Box; from: From; page?: string; anchor?: Value<'top' | 'middle' | 'bottom'> };
+  title: { box: Box; from: From; page?: string; anchor?: Value<'top' | 'middle' | 'bottom'>; align?: Value<'left' | 'center'> };
   body: BoxValue;
   logos: BoxValue[];
   label: { box: Box; text: Value<string>; from: From; page?: string };
@@ -123,6 +129,7 @@ export interface FrameKind {
   shapes: FrameShape[];
   pictures: FramePicture[];
   fixed?: { box: BoxValue; text: Value<string>; color?: Value<string> }[];
+  number?: FrameNumber;
 }
 
 export interface FrameJson {

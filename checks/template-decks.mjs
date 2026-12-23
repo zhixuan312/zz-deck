@@ -234,7 +234,7 @@ async function fontProof() {
         { element: 'title', expected: firstFamily(titleStack), got: en.title, facts: factsLine(typeText, [/heading|title|one face/i, /font|face|\|/i]) || (en.title ? en.title.text : '') },
         { element: 'body line', expected: firstFamily(stacks.sans?.value ?? ''), got: en.body, facts: factsLine(typeText, [/body|text|minor|one face/i, /font|face|\|/i]) || (en.body ? en.body.text : '') },
         { element: 'big number', expected: firstFamily(figureStack), got: en.big, facts: factsLine(typeText, [/number|figure|heading|title|one face/i, /font|face|\||\*\*/i]) || (en.big ? en.big.text : '') },
-        { element: 'zh-CN title', expected: zhFace || firstFamily(zh.title?.family || ''), got: zh.title, facts: factsLine(factsText, [/Chinese face/i]) || zhFace, zh: true },
+        { element: 'zh-CN title', expected: zhFace || firstFamily(zh.title?.family || ''), got: zh.title, facts: (/The [^.]*Chinese face[^.]*\.[^.]*\./.exec(factsText)?.[0] ?? factsLine(factsText, [/Chinese face/i]) ?? zhFace).replace(/\s+/g, ' ').replace(/[*`]/g, '').trim(), zh: true },
       ];
       for (const c of checks) {
         const got = c.got;

@@ -12,7 +12,7 @@ export interface PptxTheme {
   major: string; minor: string; eaMajor: string; eaMinor: string;
 }
 export interface PptxHolder {
-  type: string; idx: number | null; box: [number, number, number, number] | null; anchor: string; align: string;
+  type: string; name: string; idx: number | null; box: [number, number, number, number] | null; anchor: string; align: string;
   sizePx: number | null; bold: boolean; caps: boolean; colour: string | null;
   fill: string | null; geom: string | null; text: string;
 }
@@ -275,8 +275,9 @@ export class Pptx {
       const text = txBody ? descendants(txBody, 't').map((t) => nodeText(t)).join('') : '';
       const fill = spPr ? this.colourNode(spPr) : null;
       const geom = spPr ? descendant(spPr, 'prstGeom') : undefined;
+      const nameNode = descendant(descendant(node, 'nvSpPr') ?? node, 'cNvPr');
       const entry: PptxHolder = {
-        type, idx: attr(ph, 'idx') ? Number(attr(ph, 'idx')) : null, box: at, anchor: bodyPr ? attr(bodyPr, 'anchor') ?? 'top' : 'top',
+        type, name: nameNode ? attr(nameNode, 'name') ?? '' : '', idx: attr(ph, 'idx') ? Number(attr(ph, 'idx')) : null, box: at, anchor: bodyPr ? attr(bodyPr, 'anchor') ?? 'top' : 'top',
         align: para ? attr(para, 'algn') ?? '' : '',
         sizePx: run && attr(run, 'sz') ? Math.round(Number(attr(run, 'sz')) / 100 * this.pxPerPt) : null,
         bold: Boolean(boldTag), caps: Boolean(capTag), colour,

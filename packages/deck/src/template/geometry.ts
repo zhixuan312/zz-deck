@@ -78,6 +78,31 @@ export function textOnFill(m: MaterialJson, fillName: string): { ground: string;
   }
   return null;
 }
+// A marked surface (option, layer, cell, tag, table column) must stand off the ground behind it by 1.25:1,
+// and hold the words: when its own ground is too close to the page ground, the next named ground deep, ink, accent wins.
+const MARK_MIN = 1.25;
+const MARK_ORDER = ['deep', 'ink', 'accent'] as const;
+export function markedOnFill(m: MaterialJson, fillName: string, behindHex: string): { ground: string; fg: string } | null {
+  const ink = hex6(resolveColour(m, INK_NAME)), light = hex6(resolveColour(m, LIGHT_NAME));
+  if (!ink || !light) return null;
+  const pick = (gh: string): string | null => {
+    const ci = contrastHex(ink, gh), cl = contrastHex(light, gh);
+    return ci >= TEXT_MIN || cl >= TEXT_MIN ? (ci >= cl ? INK_NAME : LIGHT_NAME) : null;
+  };
+  const fill = hex6(resolveColour(m, fillName));
+  if (fill && contrastHex(fill, behindHex) + 1e-9 >= MARK_MIN) {
+    const fg = pick(fill);
+    if (fg) return { ground: fillName, fg };
+  }
+  for (const g of MARK_ORDER) {
+    const gh = hex6(resolveColour(m, g));
+    if (!gh || contrastHex(gh, behindHex) + 1e-9 < MARK_MIN) continue;
+    const fg = pick(gh);
+    if (fg) return { ground: g, fg };
+  }
+  if (fill) { const fg = pick(fill); if (fg) return { ground: fillName, fg }; }
+  return null;
+}
 function overlaps(a: Box, b: Box, pad = 2): boolean {
   return a[0] < b[0] + b[2] - pad && a[0] + a[2] > b[0] + pad && a[1] < b[1] + b[3] - pad && a[1] + a[3] > b[1] + pad;
 }
@@ -358,7 +383,10 @@ export function learnedLayout(rt: ResolvedTemplate): RuntimeLayout {
       kinds[kind].ledeFit = { left: k.body.box[0], top: k.body.box[1], width: k.body.box[2], maxH: sourceFitsInBody(k) ? Math.max(18, k.body.box[3] - SOURCE_H - SOURCE_GAP) : k.body.box[3], steps: LEDE_STEPS };
     } else {
       const z = sectionZone(k);
-      kinds[kind].section = { ...z, noSteps: COVER_STEPS.length ? [168, 108, 86, 69, 44, 34, 28, 24, 18] : [], hSteps: SECTION_H_STEPS };
+      // A chapter number in their own box leaves the title its own box; the fit budget holds the number's box and the title's.
+      const titleMax = k.number ? titleMaxH(m, k, ground, k.body.box[1] - 8, 10000) : z.height;
+      const height = k.number ? k.number.box.box[3] + 20 + titleMax : z.height;
+      kinds[kind].section = { ...z, height, noSteps: COVER_STEPS.length ? [168, 108, 86, 69, 44, 34, 28, 24, 18] : [], hSteps: SECTION_H_STEPS };
       kinds[kind].talk = findTalk(m, k, kind, ground, []);
     }
   }
@@ -389,6 +417,11 @@ export function learnedCss(rt: ResolvedTemplate): string {
   // Their figure face draws the big numbers as well as the figures.
   rules.push(`${P} .figure-no{font-family:var(--fig-font)}`);
   const titleAlign = m.parts.title.align?.value === 'center' ? 'center' : 'left';
+  // The title alignment of each page kind is read for that kind; the look's own value stands only where none was read.
+  const alignOf = (kind: KindName): 'left' | 'center' => {
+    const v = f.kinds[kind].title.align?.value;
+    return v === 'center' || v === 'left' ? v : titleAlign;
+  };
   const anchorOf = (k: FrameKind): TitleAnchor => {
     const a = k.title.anchor?.value;
     return a === 'middle' || a === 'bottom' ? a : 'top';
@@ -429,16 +462,39 @@ export function learnedCss(rt: ResolvedTemplate): string {
   rules.push(`${P} .slide .stage .app .line.on{background:var(--key-ground);color:var(--key-ink);--sub:var(--key-ink)}`);
   rules.push(`:where(${P} .slide) .fig text{fill:var(--body)}`);
   // Words on a fill of ours take the look's ink or light colour, or a ground of the look on which one of them holds.
+  // A marked surface also stands off the ground behind it by 1.25:1, taking deep, then ink, then accent when its own ground is too close.
+  const behindHex = hex6(resolveColour(m, f.kinds.content.ground.value)) ?? '#FFFFFF';
   const onMist = textOnFill(m, 'mist');
+  const markedMist = markedOnFill(m, 'mist', behindHex) ?? onMist;
   if (onMist) {
     const bg = `var(--${cssCustomName(onMist.ground)})`, fg = `var(--${cssCustomName(onMist.fg)})`;
-    rules.push(`${NR} .slide .table tbody .on{background:${bg};color:${fg}}`);
-    rules.push(`${NR} .slide .table thead .on{background:${bg};color:${fg}}`);
     rules.push(`${NR} .slide .tag:not(.tag--on):not(.tag--open){background:${bg};color:${fg}}`);
     rules.push(`${NR} .slide .stage .chips span{background:${bg};color:${fg}}`);
     rules.push(`${NR} .slide .stage .cell.on .chips span{background:var(--white);color:var(--ink)}`);
     rules.push(`${NR} .slide .stage .layer:not(.on){background:${bg};color:${fg};--body:${fg};--sub:${fg}}`);
     rules.push(`${NR} .slide .stage .ring.on{background:${bg};color:${fg};--body:${fg};--sub:${fg}}`);
+  }
+  if (markedMist) {
+    const mbg = `var(--${cssCustomName(markedMist.ground)})`, mfg = `var(--${cssCustomName(markedMist.fg)})`;
+    rules.push(`${NR} .slide .table tbody .on{background:${mbg};color:${mfg}}`);
+    rules.push(`${NR} .slide .table thead .on{background:${mbg};color:${mfg}}`);
+  }
+  const keyGroundHex = hex6(resolveColour(m, m.parts.keyCard.ground.value));
+  if (keyGroundHex && contrastHex(keyGroundHex, behindHex) + 1e-9 < MARK_MIN) {
+    const inkHex = hex6(resolveColour(m, INK_NAME)), lightHex = hex6(resolveColour(m, LIGHT_NAME));
+    if (inkHex && lightHex) {
+      for (const g of MARK_ORDER) {
+        const gh = hex6(resolveColour(m, g));
+        if (!gh || contrastHex(gh, behindHex) + 1e-9 < MARK_MIN) continue;
+        const ci = contrastHex(inkHex, gh), cl = contrastHex(lightHex, gh);
+        if (ci < TEXT_MIN && cl < TEXT_MIN) continue;
+        const fg = ci >= cl ? INK_NAME : LIGHT_NAME;
+        const emHex = hex6(resolveColour(m, m.parts.keyCard.em.value));
+        const emVal = emHex && contrastHex(emHex, gh) >= TEXT_MIN ? colourCss(m.parts.keyCard.em.value) : `var(--${cssCustomName(fg)})`;
+        rules.push(`${NR} .slide :is(.option.on,.layer.on,.quad>.cell.on,.tag--on,.app .line.on,.choices [aria-pressed=true],.table tfoot .on){--key-ground:var(--${cssCustomName(g)});--key-ink:var(--${cssCustomName(fg)});--key-em:${emVal};--key-rule:var(--${cssCustomName(fg)})}`);
+        break;
+      }
+    }
   }
   rules.push(`${P} .fig text.g-ink{fill:var(--ink)}`);
   rules.push(`${P} .fig text.g-light{fill:var(--on-deep)}`);
@@ -464,17 +520,33 @@ export function learnedCss(rt: ResolvedTemplate): string {
     if (pick) rules.push(`${tag}{color:var(--${cssCustomName(pick)})!important}`);
     else rules.push(`${tag}{background:linear-gradient(${v},${v}) top/100% 52% no-repeat!important;background-color:transparent!important;color:var(--body)!important;align-content:end}`);
   });
-  // Tighter spacing of our own so every layout fits the smaller placeholder above the source line (type sizes stay the look's steps).
-  rules.push(`${NR} .slide .stage .option{padding:14px 26px 10px}`);
-  rules.push(`${NR} .slide .stage .option>h3{margin:2px 0 10px}`);
-  rules.push(`${NR} .slide .stage .option>div{padding:6px 0;gap:2px}`);
-  rules.push(`${NR} .slide[data-slide-id="type"] .rows{grid-auto-rows:max-content;height:auto;padding-top:12px}`);
+  // Our own spacing is comfortable first and becomes tight only when the look's body is short: spacing grows from the
+  // tight floor to our own look's comfortable space as the content stage grows, and stops there (type sizes stay the look's steps).
+  const kcStage = f.kinds.content, kcGroundHex = hex6(resolveColour(m, kcStage.ground.value)) ?? '#FFFFFF';
+  const sbStage = stageBox(m, kcStage, kcGroundHex);
+  let stageH = layout.boxed ? sbStage[3] : Math.max(80, kcStage.body.box[3] - SOURCE_H - SOURCE_GAP);
+  if (layout.boxed && layout.kinds.content.kickerBody) stageH -= 32;
+  else if (!layout.boxed && layout.kinds.content.kickerBody && (anchorOf(kcStage) !== 'top' || (layout.kinds.content.titleFit?.top ?? 0) < 34)) stageH -= 48;
+  const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
+  const mixPx = (a: number, b: number, t: number): string => `${Math.round((a + (b - a) * t) * 100) / 100}px`;
+  // Options: tight 328.75px at the floor, comfortable 480.75px at our own row space; rows share the height evenly.
+  const rOpt = clamp01((stageH - 328.75) / 152);
+  // The vertical spacing grows to our own row space; the side inset stays at the roomy minimum so a row does not wrap early.
+  rules.push(`${NR} .slide .stage .option{padding:${mixPx(14, 40, rOpt)} 26px ${mixPx(10, 26, rOpt)}}`);
+  rules.push(`${NR} .slide .stage .option>h3{margin:${mixPx(2, 8, rOpt)} 0 ${mixPx(10, 30, rOpt)}}`);
+  rules.push(`${NR} .slide .stage .option>div{padding:${mixPx(6, 18, rOpt)} 0;gap:${mixPx(2, 6, rOpt)}}`);
+  // The type specimen's rows share the stage height evenly without pushing a glyph out of its line.
+  rules.push(`${NR} .slide[data-slide-id="type"] .rows{grid-auto-rows:minmax(min-content,1fr);height:100%;padding-top:12px}`);
   rules.push(`${NR} .slide[data-slide-id="type"] .row:first-child{padding:5px 0}`);
-  rules.push(`${NR} .slide .stage .metric{padding-top:26px;gap:10px}`);
-  rules.push(`${NR} .slide .stage .app>header{height:48px;padding:0 20px}`);
-  rules.push(`${NR} .slide .stage .app>div{padding:16px;gap:6px}`);
-  rules.push(`${NR} .slide .stage .app .line{padding:6px 14px}`);
-  rules.push(`${NR} .slide .stage .app .go{padding:8px 18px}`);
+  // Metrics and the screen mock likewise: comfortable at the look's own space, tighter only where the body is short.
+  const rMet = clamp01((stageH - 375) / 105);
+  rules.push(`${NR} .slide .stage .metric{padding-top:${mixPx(26, 38, rMet)};gap:${mixPx(10, 12, rMet)}}`);
+  rules.push(`${NR} .slide .stage .metrics[data-rows="1"] .metric{padding-top:${mixPx(26, 44, rMet)};gap:${mixPx(10, 20, rMet)}}`);
+  const rApp = clamp01((stageH - 375) / 165);
+  rules.push(`${NR} .slide .stage .app>header{height:${mixPx(48, 64, rApp)};padding:0 ${mixPx(20, 30, rApp)}}`);
+  rules.push(`${NR} .slide .stage .app>div{padding:${mixPx(16, 30, rApp)};gap:${mixPx(6, 18, rApp)}}`);
+  rules.push(`${NR} .slide .stage .app .line{padding:${mixPx(6, 18, rApp)} ${mixPx(14, 22, rApp)}}`);
+  rules.push(`${NR} .slide .stage .app .go{padding:${mixPx(8, 14, rApp)} ${mixPx(18, 28, rApp)}}`);
   rules.push(`@media print{${P} #doc .doc-tile :is(h1,.h){line-height:1.4}}`);
   rules.push(`${P} .slide .head h2,${P} .slide:has(.cover) .cover>h1,${P} .slide:has(.section) .section h1,${P} .slide[data-ground=night] .statement h1{color:var(--fg)}`);
   // Reading column: their words and logo stand in the flow, never wider than the column.
@@ -526,23 +598,23 @@ export function learnedCss(rt: ResolvedTemplate): string {
         if (anchor !== 'top') {
           rules.push(`${S} .head{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};height:${cssPx(k.title.box[3])};display:flex;flex-direction:column;justify-content:${ANCHOR_JUSTIFY[anchor]};gap:0}`);
           rules.push(`${S} .head h2{position:static;left:auto;top:auto;width:100%;max-width:none}`);
-          rules.push(`${S} .head .kicker{position:absolute;left:0;top:${cssPx(k.body.box[1] - t.top)};width:${cssPx(t.width)};z-index:1;text-align:${titleAlign}}`);
+          rules.push(`${S} .head .kicker{position:absolute;left:0;top:${cssPx(k.body.box[1] - t.top)};width:${cssPx(t.width)};z-index:1;text-align:${alignOf('content')}}`);
         } else if (t.top >= 34) {
           // The chapter line goes above the title, as in the other looks, with room between it and the title.
           rules.push(`${S} .head{position:static;display:block}`);
           rules.push(`${S} .head h2{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};max-width:none}`);
-          rules.push(`${S} .head .kicker{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top - 30)};width:${cssPx(t.width)};z-index:1;text-align:${titleAlign}}`);
+          rules.push(`${S} .head .kicker{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top - 30)};width:${cssPx(t.width)};z-index:1;text-align:${alignOf('content')}}`);
         } else {
           rules.push(`${S} .head{position:static;display:block}`);
           rules.push(`${S} .head h2{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};max-width:none}`);
-          rules.push(`${S} .head .kicker{position:absolute;left:${cssPx(t.left)};top:${cssPx(k.body.box[1])};width:${cssPx(t.width)};z-index:1;text-align:${titleAlign}}`);
+          rules.push(`${S} .head .kicker{position:absolute;left:${cssPx(t.left)};top:${cssPx(k.body.box[1])};width:${cssPx(t.width)};z-index:1;text-align:${alignOf('content')}}`);
         }
         if (anchor !== 'top' || t.top < 34) rules.push(`${S}:has(.head .kicker) .stage{top:${cssPx(k.body.box[1] + 48)};height:${cssPx(Math.max(80, k.body.box[3] - 48 - SOURCE_H - SOURCE_GAP))}}`);
       } else {
         const anchored = anchor !== 'top' ? `height:${cssPx(k.title.box[3])};align-content:${ANCHOR_ALIGN[anchor]};` : 'height:auto;';
         rules.push(`${S} .head{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};${anchored}display:grid;gap:10px}`);
         rules.push(`${S} .head h2{max-width:none}`);
-        rules.push(`${S} .head .kicker{text-align:${titleAlign}}`);
+        rules.push(`${S} .head .kicker{text-align:${alignOf('content')}}`);
       }
     }
     for (const kind of KIND_NAMES) {
@@ -572,18 +644,18 @@ export function learnedCss(rt: ResolvedTemplate): string {
       if (anchor !== 'top') {
         rules.push(`${S} .head{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};height:${cssPx(k.title.box[3])};display:flex;flex-direction:column;justify-content:${ANCHOR_JUSTIFY[anchor]};gap:0}`);
         rules.push(`${S} .head h2{position:static;left:auto;top:auto;width:100%;max-width:none}`);
-        rules.push(`${S} .head .kicker{position:absolute;left:0;top:${cssPx(k.body.box[1] - t.top)};width:${cssPx(t.width)};z-index:1;text-align:${titleAlign}}`);
+        rules.push(`${S} .head .kicker{position:absolute;left:0;top:${cssPx(k.body.box[1] - t.top)};width:${cssPx(t.width)};z-index:1;text-align:${alignOf('content')}}`);
       } else {
         rules.push(`${S} .head{position:static;display:block}`);
         rules.push(`${S} .head h2{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};max-width:none}`);
-        rules.push(`${S} .head .kicker{position:absolute;left:${cssPx(t.left)};top:${cssPx(k.body.box[1])};width:${cssPx(t.width)};z-index:1;text-align:${titleAlign}}`);
+        rules.push(`${S} .head .kicker{position:absolute;left:${cssPx(t.left)};top:${cssPx(k.body.box[1])};width:${cssPx(t.width)};z-index:1;text-align:${alignOf('content')}}`);
       }
       rules.push(`${S}:has(.head .kicker) .stage{top:${cssPx(sb[1] + 32)};height:${cssPx(sb[3] - 32)}}`);
     } else {
       const anchored = anchor !== 'top' ? `height:${cssPx(k.title.box[3])};align-content:${ANCHOR_ALIGN[anchor]};` : 'height:auto;';
       rules.push(`${S} .head{position:absolute;left:${cssPx(t.left)};top:${cssPx(t.top)};width:${cssPx(t.width)};${anchored}display:grid;gap:10px}`);
       rules.push(`${S} .head h2{max-width:none}`);
-      rules.push(`${S} .head .kicker{text-align:${titleAlign}}`);
+      rules.push(`${S} .head .kicker{text-align:${alignOf('content')}}`);
     }
   }
   {
@@ -596,7 +668,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
     rules.push(`${S} .cover{display:block;height:auto}`);
     rules.push(`${S} .cover>h1{position:absolute;left:${cssPx(t.left)};top:${cssPx(titleTop)};width:${cssPx(t.width)};max-width:none${titleShift}}`);
-    rules.push(`${S} .cover>.lede{position:absolute;left:${cssPx(l.left)};top:${cssPx(l.top)};width:${cssPx(l.width)};max-width:none;margin:0;text-align:${titleAlign}}`);
+    rules.push(`${S} .cover>.lede{position:absolute;left:${cssPx(l.left)};top:${cssPx(l.top)};width:${cssPx(l.width)};max-width:none;margin:0;text-align:${alignOf('cover')}}`);
     if (spec.meta) {
       const ms = spec.meta;
       rules.push(`${S} .cover>.meta{position:absolute;left:${cssPx(ms.left)};top:${cssPx(ms.top)};width:${cssPx(ms.width)};height:${cssPx(ms.height)};margin:0;display:flex;flex-wrap:wrap;align-content:flex-end;column-gap:40px;row-gap:2px;font-size:var(--t1);line-height:1.3;color:${ms.color}}`);
@@ -621,7 +693,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
     rules.push(`${S} .statement{display:block;max-width:none}`);
     rules.push(`${S} .statement h1{position:absolute;left:${cssPx(t.left)};top:${cssPx(titleTop)};width:${cssPx(t.width)};max-width:none${titleShift}}`);
-    rules.push(`${S} .statement .lede{position:absolute;left:${cssPx(l.left)};top:${cssPx(l.top)};width:${cssPx(l.width)};max-width:none;margin:0;text-align:${titleAlign}}`);
+    rules.push(`${S} .statement .lede{position:absolute;left:${cssPx(l.left)};top:${cssPx(l.top)};width:${cssPx(l.width)};max-width:none;margin:0;text-align:${alignOf('dark')}}`);
   }
   {
     const spec = layout.kinds.section;
@@ -630,10 +702,22 @@ export function learnedCss(rt: ResolvedTemplate): string {
     const anchor = anchorOf(f.kinds.section);
     const kb = f.kinds.section.title.box;
     rules.push(`${S} .stage{position:absolute;inset:0;display:block}`);
-    if (anchor === 'bottom') rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:auto;bottom:${cssPx(810 - (kb[1] + kb[3]))};width:${cssPx(z.width)};height:auto;max-width:none;display:grid;align-content:start;gap:32px}`);
-    else if (anchor === 'middle') rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(kb[1] + kb[3] / 2)};transform:translateY(-50%);width:${cssPx(z.width)};height:auto;max-width:none;display:grid;align-content:start;gap:32px}`);
-    else rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(z.top)};width:${cssPx(z.width)};height:${cssPx(z.height)};max-width:none;display:grid;align-content:start;gap:32px}`);
-    if (titleAlign === 'center') rules.push(`${S} .section .no{text-align:center}`);
+    const num = f.kinds.section.number;
+    if (num) {
+      // Their chapter number stands in its own box, in their colour; the title stands in the title box, aligned as theirs is.
+      const nb = num.box.box;
+      const hTop = anchor === 'bottom' ? 'top:100%;transform:translateY(-100%)' : anchor === 'middle' ? 'top:50%;transform:translateY(-50%)' : 'top:0';
+      const numJustify = num.align.value === 'center' ? 'center' : num.align.value === 'right' ? 'flex-end' : 'flex-start';
+      const numItems = num.anchor.value === 'middle' ? 'center' : num.anchor.value === 'bottom' ? 'flex-end' : 'flex-start';
+      rules.push(`${S} .section{position:absolute;left:${cssPx(kb[0])};top:${cssPx(kb[1])};width:${cssPx(kb[2])};height:${cssPx(kb[3])};max-width:none;display:block}`);
+      rules.push(`${S} .section h1{position:absolute;left:0;${hTop};width:100%;max-width:none;margin:0;text-align:${alignOf('section')}}`);
+      rules.push(`${S} .section .no{position:absolute;left:${cssPx(nb[0] - kb[0])};top:${cssPx(nb[1] - kb[1])};width:${cssPx(nb[2])};height:${cssPx(nb[3])};margin:0;display:flex;align-items:${numItems};justify-content:${numJustify};text-align:${num.align.value};color:${ink(num.color.value)};line-height:1;z-index:1}`);
+    } else {
+      if (anchor === 'bottom') rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:auto;bottom:${cssPx(810 - (kb[1] + kb[3]))};width:${cssPx(z.width)};height:auto;max-width:none;display:grid;align-content:start;gap:32px}`);
+      else if (anchor === 'middle') rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(kb[1] + kb[3] / 2)};transform:translateY(-50%);width:${cssPx(z.width)};height:auto;max-width:none;display:grid;align-content:start;gap:32px}`);
+      else rules.push(`${S} .section{position:absolute;left:${cssPx(z.left)};top:${cssPx(z.top)};width:${cssPx(z.width)};height:${cssPx(z.height)};max-width:none;display:grid;align-content:start;gap:32px}`);
+      if (alignOf('section') === 'center') rules.push(`${S} .section .no{text-align:center}`);
+    }
     if (spec.talk) {
       const ts = spec.talk;
       rules.push(`${S}>.talk{position:absolute;grid-row:auto;left:${cssPx(ts.left)};top:${cssPx(ts.top)};width:${cssPx(ts.width)};height:auto;z-index:1;color:${ts.color};font-size:var(--t1);line-height:1.2}`);

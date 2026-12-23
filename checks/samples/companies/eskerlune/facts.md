@@ -259,3 +259,7 @@ Exact text, in the master, in every layout that has a footer, and in sample slid
 `../make.mjs` writes the pptx from the template data, the logo drawings and deterministic zip entries with fixed
 document dates; the pdf is the LibreOffice export (`soffice --headless --convert-to pdf`). The PDF embeds
 SourceSerif4-Regular and Inter-Regular. The file has not been opened in Microsoft PowerPoint.
+
+## Soft palette names (`pale`, `mist`, `whisper`)
+
+These names are soft tints in the engine, so a colour of theirs holds one only when its contrast with the content ground (Paper, #F2EDEA) is 2:1 or less; this requirement changed for this rule. Measured: `mist` keeps Mist (accent5, #D0C5C2, 1.45:1); `pale` is our tint #CFD4D7 made from accent4 Granite (#847D75, 3.50:1) with Glacier (mid, #8FA5B3) at 35%, and Granite stays unchanged as part-4; `whisper` is our tint #E8E6E5 made from accent6 Lava (#4C463F, 8.02:1) at 10%, and Lava stays unchanged in its theme slot.

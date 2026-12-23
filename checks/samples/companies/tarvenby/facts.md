@@ -80,3 +80,7 @@ Flat navy-and-amber freight look, condensed bold Barlow Condensed headlines, the
 `../make.mjs` writes the pptx from the template data, the logo drawings and deterministic zip entries with fixed
 document dates. The PDF embeds Barlow-Bold, Barlow-Regular, BarlowCondensed-Bold and BarlowCondensed-Regular (plus
 DejaVuMathTeXGyre-Regular for the bullet glyph). The file has not been opened in Microsoft PowerPoint.
+
+## Soft palette names (`pale`, `mist`, `whisper`)
+
+These names are soft tints in the engine, so a colour of theirs holds one only when its contrast with the content ground (white, #FFFFFF) is 2:1 or less; this requirement changed for this rule. Measured: all three become our tints made with Tide Blue (mid, accent3, #6C8EAD): `pale` #CCD7E2 from accent4 Port Red (#C8472D, 4.78:1), which stays unchanged as part-4; `mist` #E2E8EF from accent5 Steel Grey (#5F6F7D, 5.18:1); and `whisper` #F0F4F7 from accent6 Depot Green (#5E8C3A, 3.97:1). Steel Grey and Depot Green stay unchanged in their theme slots.

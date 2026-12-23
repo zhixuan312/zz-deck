@@ -116,3 +116,7 @@ shown through a `p:graphicFrame` in the content placeholder of slide 6. Its data
 - The PDF embeds LiberationSans, LiberationSans-Bold and LiberationSans-Italic.
 - The workbook part is written but never read back: only the chart's own cached values are drawn.
 - The file has not been opened in Microsoft PowerPoint or Keynote, and the workbook has not been opened in Excel.
+
+## Soft palette names (`pale`, `mist`, `whisper`)
+
+These names are soft tints in the engine, so a colour of theirs holds one only when its contrast with the content ground (white, #FFFFFF) is 2:1 or less; this requirement changed for this rule. Measured: all three become our tints made with the green mid (accent3, #9BBB59): `pale` #DCE7C5 from accent4 purple (#8064A2, 4.93:1), which stays unchanged as part-4; `mist` #EBF1DE from accent5 aqua (#4BACC6, 2.62:1); and `whisper` #F5F8EE from accent6 orange (#F79646, 2.23:1). The aqua and orange stay unchanged in their theme slots.

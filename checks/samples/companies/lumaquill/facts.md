@@ -73,3 +73,7 @@ A: cover, "Production Postgres, without the pager." B: content with an SQL code 
 - `facts.md`: this document.
 
 The PDF embeds subsets of SpaceGrotesk-Medium, SpaceGrotesk-Regular, SourceSerif4-Regular, SourceSerif4-Bold, SourceSerif4-It, JetBrainsMono-Regular and JetBrainsMono-Bold. `../make.mjs` writes the PDF and the logos from repository data with fixed dates, so two builds give the same bytes.
+
+## Soft palette names (`pale`, `mist`, `whisper`)
+
+These names are soft tints in the engine, so a colour of theirs holds one only when its contrast with the content ground (Bone, #F3EEE3) is 2:1 or less, and a colour with a clear hue left after `mid` never takes one; this requirement changed for this rule. Measured: `mist` keeps Tide (#8FD0C3, 1.52:1, area 10143 pt2 on page 3); `whisper` keeps Fog (#D9DFD6, 1.17:1, area 10711.69 pt2 on pages 3 and 4); `pale` is our tint #A9CBBE made from Signal Red (#D8472B, 3.74:1, area 12506.06 pt2 on pages 3 and 7) with Lagoon (mid, #1F8A7A) at 35%, and Signal Red stays unchanged as a measured colour (recorded as `focus`, which no figure draws), not a chart series.

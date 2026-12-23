@@ -8,6 +8,8 @@ import { Docx, type RunInfo } from './docx-file.ts';
 import type { Box, FrameJson, FrameKind, KindName, LookJson, MaterialJson, Value } from './types.ts';
 import { KIND_NAMES } from './types.ts';
 import type { ReadResult } from './read.ts';
+import { softRole, type SoftName } from './soft.ts';
+import { visibleLogoSlot } from './media.ts';
 
 const SLOT_ROLE: Record<string, string> = {
   dk1: 'ink', lt1: 'white', dk2: 'quiet', lt2: 'paper', accent1: 'accent', accent2: 'deep',
@@ -87,8 +89,8 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   const frameBase: FrameJson = JSON.parse(JSON.stringify(general.frame)) as FrameJson;
   const notDrawn: string[] = [];
   const pictures = new Map<string, Buffer>();
-  const refName = (hex: string): string | null => refNameFor(doc, hex);
-  const refOf = (hex: string): string => refName(hex) ?? hex;
+  let refName = (hex: string): string | null => refNameFor(doc, hex);
+  let refOf = (hex: string): string => refName(hex) ?? hex;
 
   // The theme's twelve colours.
   for (const [slot, role] of Object.entries(SLOT_ROLE)) {
@@ -103,6 +105,35 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
     slots: Object.fromEntries(Object.entries(doc.theme.slots).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, { value: v, from: 'read' as const }])),
     custom: doc.theme.custom.map((c) => ({ name: { value: c.name, from: 'read' as const }, value: { value: c.hex, from: 'read' as const } })),
   };
+  // The soft names hold only soft colours of theirs; otherwise they take our tint, and their colour stays in its theme slot.
+  const softNotes: string[] = [];
+  for (const name of ['pale', 'mist', 'whisper'] as SoftName[]) {
+    const entry = material.colors[name];
+    if (!entry || entry.from !== 'read') continue;
+    const slot = Object.entries(SLOT_ROLE).find(([, r]) => r === name)?.[0] ?? name;
+    const out = softRole({
+      name, theirHex: entry.value, groundHex: '#FFFFFF',
+      midHex: material.colors.mid?.value ?? entry.value,
+      accentHex: material.colors.accent?.value ?? material.colors.mid?.value ?? entry.value,
+      inkHex: material.colors.ink?.value ?? '#000000',
+      theirLabel: `${slot} ${entry.value}`,
+      stays: `stays in the theme slot ${slot}`,
+    });
+    if (!out.keep) {
+      material.colors[name] = { value: out.value, from: 'ours', measure: { from_colour: entry.value, share: out.share, base: out.base } };
+      if (out.note) softNotes.push(out.note);
+    }
+  }
+  const finalRole = (hex: string): string | null => {
+    const up = hex.slice(0, 7).toUpperCase();
+    for (const role of ROLE_ORDER) {
+      const v = material.colors[role]?.value;
+      if (typeof v === 'string' && v.slice(0, 7).toUpperCase() === up) return role;
+    }
+    return null;
+  };
+  refName = finalRole;
+  refOf = (hex: string): string => finalRole(hex) ?? hex;
 
   // Styles: resolve each style's character, and list the faces the document uses.
   const styleRows: { name: string; id: string; info: RunInfo }[] = [];
@@ -249,6 +280,7 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   const logoPic = headerPics[0] ?? coverPics[0] ?? footerPics[0] ?? null;
   let logoCorner = 'left top';
   let logoSource = 'header';
+  let logoExt = '';
   if (logoPic) {
     const side = (logoPic.jc === 'right' || logoPic.jc === 'end') ? 'right' : 'left';
     const vertical = headerPics[0] ? 'top' : coverPics[0] ? 'top' : 'bottom';
@@ -256,6 +288,7 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
     logoSource = headerPics[0] ? 'header' : coverPics[0] ? 'page 1' : 'footer';
     const ext = path.extname(logoPic.part).toLowerCase();
     const safeExt = ['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(ext) ? ext : '.png';
+    logoExt = safeExt;
     const data = logoPic.bytes;
     if (safeExt === '.png' || safeExt === '.jpg' || safeExt === '.jpeg' || safeExt === '.webp') {
       pictures.set(`pictures/logo${safeExt}`, data);
@@ -370,6 +403,7 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
       fill: { value: refOf(ruleBorder.colour), from: 'read' },
     };
   };
+  const alignOfStyle = (id: string | undefined): 'left' | 'center' => doc.paraInfo(id ?? 'Normal').jc === 'center' ? 'center' : 'left';
   const buildKind = (kindName: KindName): FrameKind => {
     const base = frameBase.kinds[kindName];
     const k: FrameKind = JSON.parse(JSON.stringify(base)) as FrameKind;
@@ -378,16 +412,22 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
     const bodyBox: Box = [insetL, base.body.box[1], CANVAS_W - insetL - insetR, base.body.box[3]];
     const frameLeft = bodyBox[0], frameRight = frameLeft + bodyBox[2];
     // Our frame lines up inside their measured margin: title, body, logo, footer and rule share the same edges.
-    k.title = { ...k.title, box: [frameLeft, base.title.box[1], bodyBox[2], base.title.box[3]], from: 'ours' };
+    const titleAlign = alignOfStyle(kindName === 'cover' || kindName === 'dark' ? (charStyle?.id ?? headingId) : headingId);
+    k.title = { ...k.title, box: [frameLeft, base.title.box[1], bodyBox[2], base.title.box[3]], from: 'ours', align: { value: titleAlign, from: 'read' } };
     k.body = { box: bodyBox, from: 'measured', measure: marginMeasure };
-    const slotW = 320, slotH = 56;
+    const slotH = 56, slotBaseW = 320;
+    // On content pages the logo's slot is its visible picture at the slot's height, so the visible edge stands on the frame's right edge.
+    const vis = kindName === 'content' && logoPic && logoExt ? visibleLogoSlot(logoPic.bytes, logoExt, slotH) : null;
+    const slotW = vis ? vis.width : slotBaseW;
     // On content pages the logo stands at the right end of the title line, so the title starts at the frame's left edge.
     const alignedLogo: Box = kindName === 'content'
       ? [frameRight - slotW, k.title.box[1], slotW, slotH]
       : logoCorner.endsWith('right')
-        ? [frameRight - slotW, logoCorner.includes('bottom') ? CANVAS_H - 54 - slotH : 54, slotW, slotH]
-        : [frameLeft, logoCorner.includes('bottom') ? CANVAS_H - 54 - slotH : 54, slotW, slotH];
-    const logoMeasure: Record<string, string> = kindName === 'content' ? { corner: logoCorner, source: logoSource, place: 'right end of the title line' } : { corner: logoCorner, source: logoSource };
+        ? [frameRight - slotBaseW, logoCorner.includes('bottom') ? CANVAS_H - 54 - slotH : 54, slotBaseW, slotH]
+        : [frameLeft, logoCorner.includes('bottom') ? CANVAS_H - 54 - slotH : 54, slotBaseW, slotH];
+    const logoMeasure: Record<string, number | string> = kindName === 'content'
+      ? { corner: logoCorner, source: logoSource, place: 'right end of the title line', ...(vis ? { slot_height_px: slotH, image_width_px: vis.box.imgW, image_height_px: vis.box.imgH, visible_left_px: vis.box.left, visible_top_px: vis.box.top, visible_right_px: vis.box.right, visible_bottom_px: vis.box.bottom } : {}) }
+      : { corner: logoCorner, source: logoSource };
     k.logos = logoPic && material.logos.light.value.kind === 'img'
       ? [{ box: alignedLogo, from: 'measured', measure: logoMeasure }]
       : [];
@@ -449,7 +489,7 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   summary.push(`Page number side: ${pageSide}`);
   summary.push(`Faces: ${families.map((f) => `${f} (${faceWeights.get(f)!.map((w) => w.weight + (w.style === 'italic' ? ' italic' : '')).join(', ')})`).join('; ') || '(none)'}`);
   summary.push(`Not drawn: ${not_drawn.length ? not_drawn.join('; ') : 'none'}`);
-  const notes = notesFor(material);
+  const notes = [...notesFor(material), ...softNotes];
   return { look, pictures, summary, notes, slideCount: 0 };
 }
 

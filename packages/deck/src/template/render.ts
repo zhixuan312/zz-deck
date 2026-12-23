@@ -210,6 +210,12 @@ function variables(m: MaterialJson, f: FrameJson): string {
   }
   rules.push(`:root{${colorDecl};${stackDecl};--sans:${stackValue(m, 'sans')};--display:${stackValue(m, 'display')};--doc-sans:${stackValue(m, 'doc')};--mono:${stackValue(m, 'mono')};--fig-font:${figFace};${cornerDecl};--card-radius:var(--corner-card);--r1:var(--card-radius);--r2:var(--corner-r2);--r3:var(--corner-r3);${parts};${shell.join(';')}}`);
   if (p.title.align) rules.push(`.slide .head h2,.slide .cover>h1,.slide .section h1,.slide .statement h1{text-align:${p.title.align.value === 'center' ? 'center' : 'left'}}`);
+  // A learned look reads its title alignment for each page kind; that kind's own value stands over the look's.
+  const titleSel = { content: '.slide .head h2', cover: '.slide .cover>h1', section: '.slide .section h1', dark: '.slide .statement h1' } as const;
+  for (const kind of KIND_NAMES) {
+    const a = f.kinds[kind].title.align?.value;
+    if (a === 'left' || a === 'center') rules.push(`${titleSel[kind]}{text-align:${a}}`);
+  }
   if (p.title.caps?.value === true) rules.push(`.slide .head h2,.slide .cover>h1,.slide .section h1,.slide .statement h1{text-transform:uppercase}`);
   if (p.title.tracking) rules.push(`.slide .head h2,.slide .cover>h1,.slide .section h1,.slide .statement h1{letter-spacing:${cssLength(p.title.tracking.value)}}`);
   rules.push(`.tpl-label{position:absolute;margin:0;display:flex;align-items:center;font:var(--label-weight) 18px/1.3 var(--label-face);color:var(--label-color);z-index:1;pointer-events:none;white-space:nowrap;overflow:hidden}`);
@@ -295,7 +301,25 @@ function variables(m: MaterialJson, f: FrameJson): string {
     }
     if (k.titleMark) rules.push(`${sel} .tpl-title-mark{${boxCss(k.titleMark.box)}}`);
     k.logos.forEach((slot, i) => {
-      rules.push(`${sel} .tpl-logo-${kindName}-${i}{${boxCss(slot.box)}}`);
+      // A logo slot at the frame's right edge draws its picture against that edge, in line with the rule and the body.
+      const rightEdge = k.body.box[0] + k.body.box[2];
+      const flushRight = slot.box[0] + slot.box[2] >= rightEdge - 2 && slot.box[0] > k.body.box[0] + k.body.box[2] / 2;
+      rules.push(`${sel} .tpl-logo-${kindName}-${i}{${boxCss(slot.box)}${flushRight ? ';justify-content:flex-end' : ''}}`);
+      // A content logo read with the visible part of its picture sized to the slot: its transparent margins hang outside the box.
+      const lm = slot.measure;
+      if (lm && typeof lm.slot_height_px === 'number' && typeof lm.image_width_px === 'number' && typeof lm.visible_right_px === 'number') {
+        const iw = Number(lm.image_width_px), ih = Number(lm.image_height_px ?? 0);
+        const visW = iw - Number(lm.visible_left_px ?? 0) - Number(lm.visible_right_px ?? 0);
+        const visH = ih - Number(lm.visible_top_px ?? 0) - Number(lm.visible_bottom_px ?? 0);
+        if (visW > 0 && visH > 0) {
+          const sc = Number(lm.slot_height_px) / visH;
+          const px = (v: number): string => `${Math.round(v * 100) / 100}px`;
+          const tw = iw * sc, th = ih * sc;
+          const ml = Number(lm.visible_left_px ?? 0) * sc, mr = Number(lm.visible_right_px ?? 0) * sc;
+          const mt = Number(lm.visible_top_px ?? 0) * sc, mb = Number(lm.visible_bottom_px ?? 0) * sc;
+          rules.push(`html:not(.reading) ${sel} .tpl-logo-${kindName}-${i}>img{width:${px(tw)};height:${px(th)};max-width:none;max-height:none;object-fit:fill;margin:${px(-mt)} ${px(-mr)} ${px(-mb)} ${px(-ml)}}`);
+        }
+      }
     });
     k.shapes.forEach((shape, i) => {
       const radius = shape.ellipse?.value ? 'border-radius:50%;' : shape.radius
@@ -467,11 +491,30 @@ export function templateMetaTags(rt: ResolvedTemplate): string {
     const ps = rt.frame.kinds[kind].pageStyle;
     if (ps) pairs[kind]!.page = { c: hexOf(ps.color.value), g: pageGround(kind), t: ps.color.from === 'read' || ps.color.from === 'measured' };
   }
+  // A read chapter number on the ground under its own box is their pair by the same rule as any read pair.
+  const num = rt.frame.kinds.section.number;
+  if (num) {
+    const fullHex = (name: string): string => { const v = name.startsWith('#') ? name : (rt.material.colors[name]?.value ?? ''); return isHexColour(v) ? v.toLowerCase() : ''; };
+    const fg = fullHex(num.color.value);
+    const fk = rt.frame.kinds.section;
+    let g = resolveHex(fk.ground.value);
+    const [x, y, w, h] = num.box.box;
+    const cx = x + w / 2, cy = y + h / 2;
+    for (const sh of fk.shapes) { const b = sh.rect.box; if (cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3]) { const f = resolveHex(sh.fill.value); if (f) g = f; } }
+    if (fg && g) {
+      const rgb = (v: string): number[] => [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16));
+      const a = fg.length === 9 ? parseInt(fg.slice(7, 9), 16) / 255 : 1;
+      const f = rgb(fg), gr = rgb(g);
+      const comp = '#' + f.map((v, i) => Math.round(v * a + gr[i]! * (1 - a)).toString(16).padStart(2, '0')).join('');
+      pairs.section!.body = { c: comp, g: g.slice(0, 7), t: true };
+    }
+  }
   const json = JSON.stringify(pairs).replace(/</g, '\\u003c');
   const learned = rt.source.learnedFrom !== null;
   const slots = Object.fromEntries(KIND_NAMES.map((kind) => {
     const fk = rt.frame.kinds[kind];
-    const body = (learned && kind === 'content') ? stageBoxOf(rt, kind) : fk.body.box;
+    // A section page's chapter number stands in its own box, which counts as a frame slot for overlap checks.
+    const body = (learned && kind === 'content') ? stageBoxOf(rt, kind) : (kind === 'section' && fk.number ? fk.number.box.box : fk.body.box);
     return [kind, { title: fk.title.box, body, label: fk.label.box, page: fk.page.box, source: learned ? sourceBoxOf(rt, kind) : fk.source.box }];
   }));
   const extra = learned

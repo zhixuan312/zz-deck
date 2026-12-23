@@ -404,6 +404,29 @@
                             }
                           },
                           "description": "Their title box's vertical anchor, read from the PowerPoint placeholder."
+                        },
+                        "align": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "value",
+                            "from"
+                          ],
+                          "properties": {
+                            "value": {
+                              "enum": [
+                                "left",
+                                "center"
+                              ]
+                            },
+                            "from": {
+                              "$ref": "#/$defs/from"
+                            },
+                            "measure": {
+                              "type": "object"
+                            }
+                          },
+                          "description": "The title alignment of this page kind, read from its own layout or style."
                         }
                       }
                     },
@@ -544,6 +567,65 @@
                         }
                       },
                       "description": "Fixed words a layout writes itself, drawn by the engine in the look's body ink and the engine's type scale."
+                    },
+                    "number": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "box",
+                        "align",
+                        "anchor",
+                        "color"
+                      ],
+                      "properties": {
+                        "box": {
+                          "$ref": "#/$defs/boxValue"
+                        },
+                        "align": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "value",
+                            "from"
+                          ],
+                          "properties": {
+                            "value": {
+                              "enum": [
+                                "left",
+                                "center",
+                                "right"
+                              ]
+                            },
+                            "from": {
+                              "$ref": "#/$defs/from"
+                            }
+                          }
+                        },
+                        "anchor": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "value",
+                            "from"
+                          ],
+                          "properties": {
+                            "value": {
+                              "enum": [
+                                "top",
+                                "middle",
+                                "bottom"
+                              ]
+                            },
+                            "from": {
+                              "$ref": "#/$defs/from"
+                            }
+                          }
+                        },
+                        "color": {
+                          "$ref": "#/$defs/value"
+                        }
+                      },
+                      "description": "The chapter number's own box, alignment, anchor and colour on a section page, read from their section layout."
                     }
                   }
                 }
