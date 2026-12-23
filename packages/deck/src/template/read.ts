@@ -187,7 +187,7 @@ function addShape(ctx: Ctx, shape: PptxShape, kind: string, shapes: FrameShape[]
       const b = validBox(shape.box);
       if (b[2] > 0 && b[3] > 0) boxes.push(b);
       const use = ctx.logos.get(part) ?? { light: false, dark: false };
-      if (kind === 'dark' || kind === 'cover') { /* recorded by the caller through kind dark flag */ }
+      if (kind === 'dark' || kind === 'cover' || kind === 'closing') { /* recorded by the caller through kind dark flag */ }
       ctx.logos.set(part, use);
       return;
     }
@@ -195,6 +195,23 @@ function addShape(ctx: Ctx, shape: PptxShape, kind: string, shapes: FrameShape[]
     const name = mediaPictureName(ctx, part);
     const fit: Value<'cover' | 'contain'> = { value: shape.box[2] >= CANVAS_W * 0.3 || shape.box[3] >= CANVAS_H * 0.6 ? 'cover' : 'contain', from: 'read' };
     pictures.push({ file: { value: name, from: 'read' }, box: { box: validBox(clipped), from: 'read' }, fit });
+    return;
+  }
+  if (shape.kind === 'arc') {
+    if (!shape.stroke) { ctx.notDrawn.push('an arc without a colour is not drawn'); return; }
+    const b = validBox(shape.box);
+    if (b[2] <= 0 || b[3] <= 0) return;
+    const round = /^(rnd|round)$/i.test(shape.lineCap ?? '');
+    shapes.push({
+      rect: { box: b, from: 'read' },
+      fill: { value: ctx.refOf(shape.stroke), from: 'read' },
+      arc: {
+        from: { value: Math.round((shape.arc?.[0] ?? 270) * 10) / 10, from: 'read' },
+        to: { value: Math.round((shape.arc?.[1] ?? 0) * 10) / 10, from: 'read' },
+        weight: { value: Math.round(Math.max(1, shape.width ?? 1) * 100) / 100, from: 'read' },
+        round: { value: round, from: 'read' },
+      },
+    });
     return;
   }
   if (shape.kind === 'line') {
@@ -269,8 +286,9 @@ function slidePlaceholderTexts(deck: Pptx, layoutPart: string): Map<string, stri
 }
 
 function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withMaster: boolean, fallback: KindBuild | null): KindBuild {
-  const title = hold(ctx, layout, kindName === 'cover' ? ['ctrTitle', 'title'] : ['title'], withMaster);
-  const sub = hold(ctx, layout, kindName === 'cover' ? ['subTitle', 'body'] : ['subTitle', 'body'], withMaster);
+  const coverLike = kindName === 'cover' || kindName === 'closing';
+  const title = hold(ctx, layout, coverLike ? ['ctrTitle', 'title'] : ['title'], withMaster);
+  const sub = hold(ctx, layout, coverLike ? ['subTitle', 'body'] : ['subTitle', 'body'], withMaster);
   const footer = hold(ctx, layout, ['ftr'], withMaster);
   const number = hold(ctx, layout, ['sldNum'], withMaster);
   const photoDark = Boolean(layout && isFullPhoto(layout) && layout.ground === null && title?.colour && luminance(title.colour) > 0.6 && kindName !== 'cover');
@@ -281,7 +299,7 @@ function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withM
   const titleBox: Box = validBox(title?.box ?? fallback?.kind.title.box ?? ctx.deck.master.holders['title']?.[0]?.box ?? null);
   const bodyBox: Box = validBox(
     kindName === 'content' ? (hold(ctx, layout, ['body'], withMaster)?.box ?? null)
-      : kindName === 'cover' ? (sub?.box ?? title?.box ?? null)
+      : coverLike ? (sub?.box ?? title?.box ?? null)
         : (sub?.box ?? bodyOf(ctx, layout, withMaster)?.box ?? fallback?.kind.body.box ?? title?.box ?? null));
   const footerBox: Box = validBox(footer?.box ?? fallback?.kind.source.box ?? number?.box ?? bodyBox);
   const labelBox: Box = validBox(footer?.box ?? fallback?.kind.label.box ?? [bodyBox[0], Math.min(CANVAS_H, bodyBox[1] + bodyBox[3]), bodyBox[2], 24]);
@@ -308,7 +326,9 @@ function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withM
     }
   }
   const labelText = footer?.text ?? '';
-  const label: FrameKind['label'] = { box: labelBox, text: { value: labelText, from: labelText ? 'read' : 'ours' }, from: 'read' };
+  const footerAlignRaw = (footer?.align ?? '').toLowerCase();
+  const labelAlign: 'left' | 'center' | 'right' = /^(ctr|center)$/.test(footerAlignRaw) ? 'center' : /^(r|right)$/.test(footerAlignRaw) ? 'right' : 'left';
+  const label: FrameKind['label'] = { box: labelBox, text: { value: labelText, from: labelText ? 'read' : 'ours' }, from: 'read', ...(footer ? { align: { value: labelAlign, from: 'read' as const } } : {}) };
   let sourceBox: Box = footerBox;
   if (labelText) {
     const overlap = !(sourceBox[0] + sourceBox[2] <= labelBox[0] || labelBox[0] + labelBox[2] <= sourceBox[0]);
@@ -352,6 +372,41 @@ function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withM
       };
     }
   }
+  let coverLabelAbove: FrameKind['labelAbove'];
+  if (coverLike) {
+    interface LabelCand { box: Box; colour: string; caps: boolean; trackingEm: number | null; text: string }
+    const cands: LabelCand[] = [];
+    const aboveTitle = (b: Box): boolean => b[1] + b[3] <= titleBox[1] + 8 && b[1] >= 0;
+    if (layout) {
+      for (const [type, list] of Object.entries(layout.holders)) {
+        if (type === 'title' || type === 'ctrTitle' || type === 'ftr' || type === 'sldNum' || type === 'dt') continue;
+        for (const h of list) {
+          if (!h.box || !h.colour || !h.text.trim() || !aboveTitle(h.box)) continue;
+          cands.push({ box: h.box, colour: h.colour, caps: Boolean(h.caps), trackingEm: h.trackingEm ?? null, text: h.text });
+        }
+      }
+      for (const sh of layout.shapes) {
+        if (sh.kind === 'text' && sh.colour && sh.text?.trim() && aboveTitle(sh.box)) {
+          cands.push({ box: sh.box, colour: sh.colour, caps: Boolean(sh.caps), trackingEm: sh.trackingEm ?? null, text: sh.text });
+        }
+      }
+    }
+    cands.sort((a, b) => (b.box[1] + b.box[3]) - (a.box[1] + a.box[3]) || b.text.length - a.text.length);
+    const pick = cands[0];
+    if (pick) {
+      const letters = [...pick.text].filter((c) => /\p{L}/u.test(c)).join('');
+      const textCaps = letters.length > 0 && letters === letters.toUpperCase() && letters !== letters.toLowerCase();
+      const em = pick.trackingEm && pick.trackingEm > 0 ? Number(pick.trackingEm.toFixed(3)) : 0;
+      coverLabelAbove = {
+        color: { value: ctx.refOf(pick.colour), from: 'read' },
+        caps: { value: pick.caps || textCaps, from: 'read' },
+        tracking: { value: `${em}em`, from: 'read', measure: { em, text: pick.text.slice(0, 40) } },
+      };
+    }
+  }
+  if (kindName === 'cover' && coverLabelAbove) {
+    fixed.push({ box: { box: [0, 0, 1, 1], from: 'read' }, text: { value: '', from: 'ours' }, color: JSON.parse(JSON.stringify(coverLabelAbove.color)) as Value<string> });
+  }
   const frame: FrameKind = {
     ground, dark: { value: dark, from: 'read' },
     title: { box: titleBox, from: 'read', align: { value: kindAlign, from: 'read' }, ...(title ? { anchor: { value: titleAnchor(title.anchor), from: 'read' as const } } : {}) },
@@ -369,6 +424,7 @@ function buildKind(ctx: Ctx, kindName: KindName, layout: PptxSheet | null, withM
     shapes, pictures,
     ...(fixed.length ? { fixed } : {}),
     ...(chapterNumber ? { number: chapterNumber } : {}),
+    ...(coverLabelAbove ? { labelAbove: coverLabelAbove } : {}),
   };
   return { kind: frame, sheets, groundHex, dark, title, body: hold(ctx, layout, ['body'], withMaster) ?? sub, footer, sub };
 }
@@ -548,6 +604,24 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   if (!openerLayout && !cover.dark && !content.dark) darkBuild = cover;
   if (section.dark && openerLayout && !openerLayout.ground) { /* the photograph gives the ground; dk1 is the dark fallback */ }
 
+  // The closing page: a layout whose type or name says closing or end, or the layout of the last slide when it is not the content layout.
+  const lastSlidePart = deck.slideParts[deck.slideParts.length - 1];
+  const lastLayoutPart = lastSlidePart ? Object.values(deck.rels(lastSlidePart)).find((p) => /slideLayouts\/slideLayout\d+\.xml$/.test(p)) : undefined;
+  const lastLayout = lastLayoutPart ? deck.layouts[deck.layoutParts.indexOf(lastLayoutPart)] ?? null : null;
+  let closingLayout = layouts.find((l) => /closing|end/i.test(`${l.type} ${l.name}`)) ?? null;
+  if (!closingLayout && lastLayout && lastLayout !== plain) closingLayout = lastLayout;
+  let closingDerived = false;
+  let closing: KindBuild;
+  if (closingLayout) closing = buildKind(ctx, 'closing', closingLayout, false, cover);
+  else {
+    closingDerived = true;
+    closing = { ...cover, kind: JSON.parse(JSON.stringify(cover.kind)) as FrameKind };
+    delete closing.kind.panel;
+    delete closing.kind.labelAbove;
+    closing.kind.label = { ...closing.kind.label, text: { value: '', from: 'ours' } };
+    closing.kind.shapes = closing.kind.shapes.filter((sh) => sh.rect.measure?.kind !== 'word-rule' && sh.rect.measure?.place !== 'bottom of cover above footer');
+  }
+
   // Text pairs per kind: a pair is read only when the words' colour and the ground both came from their file.
   const pairForKind = (b: KindBuild, titleE: PptxHolder | undefined, bodyE: PptxHolder | undefined, footerE: PptxHolder | undefined) => {
     const g = (e: PptxHolder | undefined): Value<string> => {
@@ -566,6 +640,7 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
     cover: pairForKind(cover, cover.title, cover.sub ?? cover.body, cover.footer),
     dark: pairForKind(darkBuild, darkBuild.title, darkBuild.body ?? darkBuild.sub, darkBuild.footer),
     section: pairForKind(section, section.title, section.sub ?? section.body, section.footer),
+    closing: pairForKind(closing, closing.title, closing.sub ?? closing.body, closing.footer),
   };
   material.textPairs = pairs;
 
@@ -635,7 +710,7 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   delete darkKind.number;
   const frame: FrameJson = {
     canvas: [CANVAS_W, CANVAS_H],
-    kinds: { content: content.kind, cover: cover.kind, dark: darkKind, section: section.kind },
+    kinds: { content: content.kind, cover: cover.kind, dark: darkKind, section: section.kind, closing: closing.kind },
     not_drawn,
   };
   const id = slugName(file);
@@ -657,7 +732,7 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
   const summary = summaryLines(deck, frame, material, ctx, not_drawn);
   if (left.length) for (const x of left) summary.push(`Left out for this look: ${x.id} — it needs a body box of at least ${x.need.w} x ${x.need.h}, and this look's body box is ${x.body[2]} x ${x.body[3]}.`);
   else summary.push('Left out for this look: no layout.');
-  const notes = [...contrastNotes(material), ...softNotes,
+  const notes = [...contrastNotes(material), ...softNotes, ...(closingDerived ? ['closing: no closing layout in the file, so the closing page is the cover\'s frame without its facts, label and chapter line.'] : []),
     ...systemFaces.map((face) => `Chinese face ${face}: no font file; the system's Chinese face draws it. Keep it in the stacks and out of material.faces; to embed their file: --font "${face}=<file>@400"`)];
   return { look, pictures: ctx.pictures, summary: summary.map(terminalText), notes: notes.map(terminalText), slideCount: deck.slideParts.length };
 }
@@ -746,35 +821,42 @@ function summaryLines(deck: Pptx, frame: FrameJson, m: MaterialJson, ctx: Ctx, n
   return out;
 }
 
-function applyGivenLogo(result: ReadResult, ext: string, bytes: Buffer, sourceKind: 'pptx' | 'word' | 'pdf'): void {
+function applyGivenLogo(result: ReadResult, files: { ext: string; bytes: Buffer }[], sourceKind: 'pptx' | 'word' | 'pdf'): void {
   const look = result.look, m = look.material;
   const frame = look.frame;
-  if (!frame) return;
+  if (!frame || !files.length) return;
   const oldFiles = new Set<string>();
   for (const side of ['light', 'dark'] as const) {
     const v = m.logos?.[side]?.value as { kind?: string; file?: string } | undefined;
     if (v?.kind === 'img' && v.file) oldFiles.add(v.file);
   }
-  const used = new Set<string>();
-  for (const kind of KIND_NAMES) for (const pic of frame.kinds[kind].pictures ?? []) used.add(pic.file.value);
-  for (const f of oldFiles) if (!used.has(f) && result.pictures.has(f)) result.pictures.delete(f);
-  let target = `pictures/logo${ext}`;
-  if (result.pictures.has(target)) {
-    target = `pictures/logo-given${ext}`;
-    let n = 2;
-    while (result.pictures.has(target)) target = `pictures/logo-given-${n++}${ext}`;
+  const usedByPicture = new Set<string>();
+  for (const kind of KIND_NAMES) for (const pic of frame.kinds[kind].pictures ?? []) usedByPicture.add(pic.file.value);
+  for (const f of oldFiles) if (!usedByPicture.has(f) && result.pictures.has(f)) result.pictures.delete(f);
+  const targets: string[] = [];
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i]!;
+    let target = i === 0 ? `pictures/logo${f.ext}` : `pictures/logo-${i + 1}${f.ext}`;
+    if (result.pictures.has(target)) {
+      target = i === 0 ? `pictures/logo-given${f.ext}` : `pictures/logo-given-${i + 1}${f.ext}`;
+      let n = i + 2;
+      while (result.pictures.has(target)) target = `pictures/logo-given-${n++}${f.ext}`;
+    }
+    result.pictures.set(target, f.bytes);
+    targets.push(target);
   }
-  result.pictures.set(target, bytes);
-  const value = { kind: 'img' as const, file: target };
-  m.logos = { light: { value, from: 'given' }, dark: { value, from: 'given' } };
+  const valueOf = (target: string) => ({ kind: 'img' as const, file: target });
+  const lightValue = valueOf(targets[0]!), darkValue = valueOf(targets[targets.length > 1 ? 1 : 0]!);
+  m.logos = { light: { value: lightValue, from: 'given' }, dark: { value: darkValue, from: 'given' } };
   // A look with no logo slot yet takes ours at the frame's left edge, top left, and the cover draws it too;
   // in a Word or PDF look the content page keeps the logo at the right end of the title line.
   if (!KIND_NAMES.some((k) => frame.kinds[k].logos.length > 0)) {
+    const first = files[0]!;
     for (const kind of KIND_NAMES) {
       const k = frame.kinds[kind];
       const b = k.body.box;
       if (sourceKind !== 'pptx' && kind === 'content') {
-        const vis = visibleLogoSlot(bytes, ext, 56);
+        const vis = visibleLogoSlot(first.bytes, first.ext, 56);
         if (vis) {
           k.logos = [{
             box: [k.title.box[0] + k.title.box[2] - vis.width, k.title.box[1], vis.width, 56], from: 'ours',
@@ -789,11 +871,11 @@ function applyGivenLogo(result: ReadResult, ext: string, bytes: Buffer, sourceKi
     }
   }
   result.summary = result.summary.filter((line) => !/^Logos?: /.test(line));
-  result.summary.push(`Logo: given (${target}) from --logo`);
+  result.summary.push(`Logo: given (${targets.join(', ')}) from --logo`);
   if (oldFiles.size) result.notes.push('logo: the given file is used; the logo read from their file is left out.');
 }
 
-export async function readTemplate(file: string, outDir: string, pages: string | undefined, fonts: string[], logo?: string): Promise<void> {
+export async function readTemplate(file: string, outDir: string, pages: string | undefined, fonts: string[], logos: string[] = []): Promise<void> {
   const ext = path.extname(file).toLowerCase();
   const isPptx = ext === '.pptx' || ext === '.potx';
   const isWord = ext === '.docx' || ext === '.dotx';
@@ -803,15 +885,17 @@ export async function readTemplate(file: string, outDir: string, pages: string |
   if (fs.existsSync(absOut)) {
     if (!fs.statSync(absOut).isDirectory() || fs.readdirSync(absOut).length) throw new CliExit(`template read: --out ${outDir} must be new or empty.`, 1);
   }
-  let logoExt = '', logoBytes: Buffer | undefined;
-  if (logo !== undefined) {
+  if (logos.length > 2) throw new CliExit(terminalText('template read: --logo may be given at most twice (one for light grounds, one for dark).'), 1);
+  const givenLogos: { ext: string; bytes: Buffer }[] = [];
+  for (const logo of logos) {
     const src = path.resolve(logo), base = path.basename(src);
     if (!fs.existsSync(src) || !fs.statSync(src).isFile()) throw new CliExit(terminalText(`template read: refused --logo ${base}: the file does not exist.`), 1);
-    logoExt = path.extname(src).toLowerCase();
+    const logoExt = path.extname(src).toLowerCase();
     if (logoExt !== '.svg' && logoExt !== '.png') throw new CliExit(terminalText(`template read: refused --logo ${base}: --logo takes an SVG or a PNG file.`), 1);
-    logoBytes = fs.readFileSync(src);
+    const logoBytes = fs.readFileSync(src);
     const issue = logoFileIssue(src, logoBytes, { given: true });
     if (issue) throw new CliExit(terminalText(`template read: refused --logo ${base}: ${issue}.`), 1);
+    givenLogos.push({ ext: logoExt, bytes: logoBytes });
   }
   let result: ReadResult;
   try {
@@ -879,7 +963,7 @@ export async function readTemplate(file: string, outDir: string, pages: string |
       else result.summary.push(facesLine);
     }
   }
-  if (logoBytes && logoExt) applyGivenLogo(result, logoExt, logoBytes, isPptx ? 'pptx' : isWord ? 'word' : 'pdf');
+  if (givenLogos.length) applyGivenLogo(result, givenLogos, isPptx ? 'pptx' : isWord ? 'word' : 'pdf');
   let pageBuffers: Map<string, Buffer> | undefined;
   let pageNote: string | undefined;
   const notDrawnNote = (stderrLine: string): string => `note theirs/: the pages were not drawn because Chrome has no usable sandbox here (${stderrLine}); allow user namespaces for this Chrome, or set DECK_BROWSER to a browser that runs; template proof says what is missing and template seal refuses.`;

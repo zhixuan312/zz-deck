@@ -78,6 +78,10 @@ Ground: Oat Cream (FFF3E0). The master has no date placeholder.
 | Peach bubble | `Oval 2` | circle | -0.064 | -0.107 | 0.142 | 0.253 | Peach (F9BFA8), 1.90 in across |
 | Marmalade dot | `Oval 3` | circle | 0.090 | 0.083 | 0.019 | 0.035 | Marmalade (E95F1C), 0.26 in across |
 | Title smile | `Arc 4` | arc | 0.455 | 0.069 | 0.090 | 0.160 | 3 pt Marmalade line with round ends, the lower arc from 50 to 130 degrees of a 1.2 in circle; what shows is a smile about 0.77 in wide centred under the title, between y 0.211 and 0.229 |
+
+Read by `template read`: shape Arc 4 arc, colour #E95F1C, weight 4.5 px, angles 50 to 130, round ends.
+Read by `template read`: footer words align center; closing page from the Goodbye layout (the last slide's layout).
+
 | Brimmel logo | `Picture 5` | picture `logo.png` | 0.052 | 0.896 | 0.137 | 0.061 | 1.82 x 0.46 in |
 | Title Placeholder 1 | `Title Placeholder 1` | placeholder `title` | 0.142 | 0.067 | 0.715 | 0.133 | 32 pt bold Outfit (heading font), Cocoa (3A2618), centred, anchored middle, no bullets |
 | Text Placeholder 2 | `Text Placeholder 2` | placeholder `body` idx 1 | 0.075 | 0.273 | 0.850 | 0.567 | 20 pt regular Inter (body font), Cocoa (3A2618), left, anchored top, bullets |

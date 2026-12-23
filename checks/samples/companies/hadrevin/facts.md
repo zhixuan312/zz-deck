@@ -27,6 +27,8 @@ Colours written directly, outside the theme: footer grey 898989; footer rule BFB
 status cells 00B050 (green), FFC000 (amber), FF0000 (red); note text 595959 and 7F7F7F; chart axes and gridlines 868686.
 
 ## Faces and sizes
+Read by `template read`: footer words align center; closing page from the Closing layout.
+
 
 - One face: Liberation Sans, open-licence and shipped in `fonts/` with its licence (Regular, Bold and Italic). The theme's major and minor font are both `Liberation Sans`; nothing is embedded in the pptx. The theme also names the Chinese face **Noto Sans SC** (east Asian font); its one shared copy is `../fonts-han/NotoSansSC.ttf`.
 - Title: 28 pt bold, white, left, centred vertically in the band.

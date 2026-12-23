@@ -78,7 +78,7 @@ export interface MaterialJson {
     table: Value<'rules' | 'fill' | 'grid' | 'zebra'>;
     sectionMark: Value<'bar' | 'rule'>;
   };
-  textPairs: Record<'content' | 'cover' | 'dark' | 'section', KindTextPairs>;
+  textPairs: Record<KindName, KindTextPairs>;
   corners: Record<string, Value<string>>;
   shell: {
     bar: Record<string, Value<string>>;
@@ -99,6 +99,7 @@ export interface FrameShape {
   fill: Value<string>;
   radius?: Value<string>;
   ellipse?: Value<boolean>;
+  arc?: { from: Value<number>; to: Value<number>; weight: Value<number>; round?: Value<boolean> };
 }
 
 export interface FramePicture {
@@ -118,13 +119,24 @@ export interface FrameNumber {
   anchor: Value<'top' | 'middle' | 'bottom'>;
   color: Value<string>;
 }
+export interface CoverLabelStyle {
+  color: Value<string>;
+  caps: Value<boolean>;
+  tracking: Value<string>;
+}
+export interface CoverPanel {
+  box: BoxValue;
+  fill: Value<string>;
+  label: Value<string>;
+  value: Value<string>;
+}
 export interface FrameKind {
   ground: Value<string>;
   dark: Value<boolean>;
   title: { box: Box; from: From; page?: string; anchor?: Value<'top' | 'middle' | 'bottom'>; align?: Value<'left' | 'center'> };
   body: BoxValue;
   logos: BoxValue[];
-  label: { box: Box; text: Value<string>; from: From; page?: string };
+  label: { box: Box; text: Value<string>; from: From; page?: string; align?: Value<'left' | 'center' | 'right'> };
   titleMark: BoxValue | null;
   page: BoxValue;
   pageStyle?: PageStyle;
@@ -133,11 +145,13 @@ export interface FrameKind {
   pictures: FramePicture[];
   fixed?: { box: BoxValue; text: Value<string>; color?: Value<string> }[];
   number?: FrameNumber;
+  labelAbove?: CoverLabelStyle;
+  panel?: CoverPanel;
 }
 
 export interface FrameJson {
   canvas: [number, number];
-  kinds: Record<'content' | 'cover' | 'dark' | 'section', FrameKind>;
+  kinds: Record<KindName, FrameKind>;
   not_drawn: string[];
 }
 
@@ -169,7 +183,8 @@ export interface ResolvedTemplate {
 }
 
 export const KIND_NAMES = ['content', 'cover', 'dark', 'section'] as const;
-export type KindName = typeof KIND_NAMES[number];
+export const ALL_KIND_NAMES = [...KIND_NAMES, 'closing'] as const;
+export type KindName = typeof ALL_KIND_NAMES[number];
 
 // The engine's own type scale is fixed; these are the title sizes each kind draws, used only for the 60 px contrast rule.
-export const TITLE_PX: Record<string, number> = { content: 44, cover: 108, dark: 86, section: 69 };
+export const TITLE_PX: Record<string, number> = { content: 44, cover: 108, dark: 86, section: 69, closing: 69 };

@@ -16,13 +16,13 @@ export interface PptxTheme {
 export interface PptxHolder {
   type: string; name: string; idx: number | null; box: [number, number, number, number] | null; anchor: string; align: string;
   sizePx: number | null; bold: boolean; caps: boolean; colour: string | null;
-  fill: string | null; geom: string | null; text: string;
+  fill: string | null; geom: string | null; text: string; trackingEm?: number | null;
 }
 export interface PptxShape {
-  kind: 'rect' | 'ellipse' | 'line' | 'picture' | 'gradient' | 'text';
+  kind: 'rect' | 'ellipse' | 'line' | 'arc' | 'picture' | 'gradient' | 'text';
   box: [number, number, number, number];
   fill?: string; stroke?: string; width?: number; radius?: number;
-  part?: string; text?: string; colour?: string | null; align?: string; sizePx?: number | null;
+  part?: string; text?: string; colour?: string | null; align?: string; sizePx?: number | null; caps?: boolean; trackingEm?: number | null; arc?: [number, number]; lineCap?: string;
   stops?: { pos: number; colour: string; alpha: number }[]; angle?: number;
 }
 export interface PptxSheet {
@@ -280,6 +280,9 @@ export class Pptx {
       const para = txBody ? [...descendants(txBody, 'pPr'), ...descendants(txBody, 'lvl1pPr')].find((p) => attr(p, 'algn')) : undefined;
       const boldTag = [...runs, ...defRuns].find((r) => attr(r, 'b') === '1');
       const capTag = [...runs, ...defRuns].find((r) => attr(r, 'cap') === 'all');
+      const spcTag = [...runs, ...defRuns].find((r) => attr(r, 'spc') && attr(r, 'sz'));
+      const spcVal = spcTag ? Number(attr(spcTag, 'spc')) : NaN, szVal = spcTag ? Number(attr(spcTag, 'sz')) : NaN;
+      const trackingEm = Number.isFinite(spcVal) && Number.isFinite(szVal) && szVal > 0 ? spcVal / szVal : null;
       const explicit = (txBody ? this.firstColourIn(txBody) : null) ?? this.firstColourIn(run) ?? null;
       const styleCol = type === 'title' || type === 'ctrTitle' ? this.titleColour : type === 'body' || type === 'subTitle' ? this.bodyColour : null;
       const colour = explicit ?? styleCol;
@@ -293,7 +296,7 @@ export class Pptx {
         sizePx: run && attr(run, 'sz') ? Math.round(Number(attr(run, 'sz')) / 100 * this.pxPerPt) : null,
         bold: Boolean(boldTag), caps: Boolean(capTag), colour,
         fill: fill && fill.toUpperCase() !== (sheet.ground ?? '').toUpperCase() ? fill : null,
-        geom: geom ? attr(geom, 'prst') ?? null : null, text,
+        geom: geom ? attr(geom, 'prst') ?? null : null, text, trackingEm,
       };
       (sheet.holders[type] ??= []).push(entry);
       if (entry.fill && at) {
@@ -320,9 +323,24 @@ export class Pptx {
       if (stops.length) { sheet.shapes.push({ kind: 'gradient', box: at, stops, angle: lin ? Number(attr(lin, 'ang') ?? '0') / 60000 : 90 }); return; }
     }
     if (text && !fill && !stroke) {
-      const run = descendants(node, 'rPr').find((r) => attr(r, 'sz'));
+      const rPrs = descendants(node, 'rPr');
+      const run = rPrs.find((r) => attr(r, 'sz'));
       const para = descendants(node, 'pPr').find((p) => attr(p, 'algn'));
-      sheet.shapes.push({ kind: 'text', box: at, text, colour: this.firstColourIn(node), align: para ? attr(para, 'algn') : 'left', sizePx: run ? Math.round(Number(attr(run, 'sz')) / 100 * this.pxPerPt) : null });
+      const capTag = rPrs.find((r) => attr(r, 'cap') === 'all');
+      const spcTag = rPrs.find((r) => attr(r, 'spc') && attr(r, 'sz'));
+      const spcVal = spcTag ? Number(attr(spcTag, 'spc')) : NaN, szVal = spcTag ? Number(attr(spcTag, 'sz')) : NaN;
+      sheet.shapes.push({ kind: 'text', box: at, text, colour: this.firstColourIn(node), align: para ? attr(para, 'algn') : 'left', sizePx: run ? Math.round(Number(attr(run, 'sz')) / 100 * this.pxPerPt) : null, caps: Boolean(capTag), trackingEm: Number.isFinite(spcVal) && Number.isFinite(szVal) && szVal > 0 ? spcVal / szVal : null });
+      return;
+    }
+    if (geom === 'arc' && stroke) {
+      const av = geomNode ? descendant(geomNode, 'avLst') : undefined;
+      const angleOf = (name: string, fallback: number): number => {
+        const gd = av ? kids(av, 'gd').find((g) => attr(g, 'name') === name) : undefined;
+        const m = gd ? /val\s+(-?[0-9.]+)/.exec(attr(gd, 'fmla') ?? '') : null;
+        return m ? Number(m[1]) / 60000 : fallback;
+      };
+      const ln = spPr ? child(spPr, 'ln') : undefined;
+      sheet.shapes.push({ kind: 'arc', box: at, stroke, width, arc: [angleOf('adj1', 270), angleOf('adj2', 0)], lineCap: ln ? attr(ln, 'cap') : undefined });
       return;
     }
     if (kind === 'cxnSp' || geom === 'line' || (!fill && stroke && (at[2] === 0 || at[3] === 0))) {

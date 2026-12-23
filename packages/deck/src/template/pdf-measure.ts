@@ -13,7 +13,7 @@ export interface FaceInfo { family: string; weight: string; style: string; posts
 export interface RunState { fill: string | null; alpha: number; fontId: string; size: number }
 export interface Run {
   page: number; str: string; raw: string; x: number; y: number; width: number; size: number;
-  colour: string | null; alpha: number; fontId: string; face: FaceInfo | null;
+  colour: string | null; alpha: number; fontId: string; face: FaceInfo | null; trackingEm?: number | null;
   mark?: boolean; garbled?: boolean; words?: string; repeat?: boolean;
 }
 export interface FillRec { hex: string; alpha: number; area: number; pages: number[]; transform: Mat; text?: boolean }

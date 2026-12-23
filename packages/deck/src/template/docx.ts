@@ -228,6 +228,91 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   const border = titleStyle ? doc.borderOf(titleStyle.id) : null;
   const ruleBorder = border ?? (headingStyle ? doc.borderOf(headingStyle.id) : null);
 
+  // The cover region of the document: paragraphs and the first table before the first heading.
+  const paraText = (p: XmlNode): string => descendants(p, 't').map(nodeText).join('');
+  const paraStyleId = (p: XmlNode): string => {
+    const pPr = child(p, 'pPr');
+    return attr(pPr ? child(pPr, 'pStyle') : undefined, 'val') ?? 'Normal';
+  };
+  const isHeading = (id: string): boolean => {
+    const st = doc.styles.get(id);
+    if (!st) return false;
+    if (/^heading\s+[1-9]$/i.test(st.name)) return true;
+    const pPr = child(st.node, 'pPr');
+    return Boolean(pPr && child(pPr, 'outlineLvl'));
+  };
+  const coverParas: { node: XmlNode; styleId: string; text: string }[] = [];
+  let coverTable: XmlNode | undefined;
+  for (const node of body.children) {
+    const tag = node.tag.replace(/^.*:/, '');
+    if (tag === 'sectPr') break;
+    if (tag === 'p') {
+      const styleId = paraStyleId(node);
+      if (isHeading(styleId)) break;
+      coverParas.push({ node, styleId, text: paraText(node) });
+    } else if (tag === 'tbl' && !coverTable) coverTable = node;
+  }
+  const titleParaIdx = coverParas.findIndex((p) => p.styleId === titleStyle?.id || /^title$/i.test(doc.styles.get(p.styleId)?.name ?? ''));
+  const labelPara = (titleParaIdx > 0 ? coverParas.slice(0, titleParaIdx) : coverParas.slice(0, Math.max(0, titleParaIdx))).reverse().find((p) => p.text.trim());
+  let coverLabelAbove: FrameKind['labelAbove'];
+  if (labelPara) {
+    const r = descendant(labelPara.node, 'r');
+    const rPr = r ? child(r, 'rPr') : undefined;
+    const info = doc.runInfo(labelPara.styleId, rPr);
+    if (info.colour) {
+      const size = info.sizePt && info.sizePt > 0 ? info.sizePt : 10;
+      const em = Number(((info.trackingPt ?? 0) / size).toFixed(3));
+      const letters = [...labelPara.text].filter((c) => /\p{L}/u.test(c)).join('');
+      const textCaps = letters.length > 0 && letters === letters.toUpperCase() && letters !== letters.toLowerCase();
+      coverLabelAbove = {
+        color: { value: refOf(info.colour), from: 'read', measure: { hex: info.colour, style: labelPara.styleId } },
+        caps: { value: info.caps || textCaps, from: 'read', measure: { style: labelPara.styleId, size_pt: size } },
+        tracking: { value: `${em}em`, from: 'read', measure: { em, tracking_pt: info.trackingPt ?? 0, size_pt: size, style: labelPara.styleId } },
+      };
+    }
+  }
+  let coverRule: { side: string; colour: string; pt: number; styleId: string } | null = null;
+  for (const p of coverParas) {
+    const b = doc.paragraphBorder(p.styleId, child(p.node, 'pPr'));
+    if (b) { coverRule = b; break; }
+  }
+  // A shaded table on the cover page becomes one panel: its fill, label colour and value colour are read.
+  let coverPanel: { fill: string; label: string; value: string; rows: number; widthTwips: number } | null = null;
+  if (coverTable) {
+    const rows = kids(coverTable, 'tr');
+    let fill: string | null = null, label: string | null = null, value: string | null = null;
+    for (const row of rows) for (const tc of kids(row, 'tc')) {
+      const tcPr = child(tc, 'tcPr');
+      const shd = tcPr ? child(tcPr, 'shd') : undefined;
+      if (!fill && shd) {
+        const tf = attr(shd, 'themeFill');
+        if (tf && THEME_COLOR[tf] && doc.theme.slots[THEME_COLOR[tf]!]) fill = doc.theme.slots[THEME_COLOR[tf]!]!;
+        else { const raw = attr(shd, 'fill'); if (raw && /^[0-9a-fA-F]{6}$/.test(raw)) fill = '#' + raw.toUpperCase(); }
+      }
+      const p = child(tc, 'p');
+      if (p) {
+        const styleId = paraStyleId(p);
+        const r = descendant(tc, 'r');
+        const info = doc.runInfo(styleId, r ? child(r, 'rPr') : undefined);
+        if (info.colour) {
+          if (!label) label = info.colour;
+          else if (!value) value = info.colour;
+        }
+      }
+    }
+    const tblPr = child(coverTable, 'tblPr');
+    const tblW = tblPr ? child(tblPr, 'tblW') : undefined;
+    let widthTwips = Number(attr(tblW, 'w') ?? 0) || 0;
+    if (!widthTwips && rows[0]) {
+      for (const tc of kids(rows[0]!, 'tc')) {
+        const tcPr = child(tc, 'tcPr');
+        const tcW = tcPr ? child(tcPr, 'tcW') : undefined;
+        widthTwips += Number(attr(tcW, 'w') ?? 0) || 0;
+      }
+    }
+    if (fill && rows.length) coverPanel = { fill, label: label ?? fill, value: value ?? label ?? '#FFFFFF', rows: rows.length, widthTwips };
+  }
+
   // Header and footer parts from the section references.
   const rels = doc.rels('word/document.xml');
   const refsOf = (name: string): { type: string; part: string }[] => {
@@ -396,6 +481,7 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
     cover: { title: pairOf(titleInfo.colour), body: pairOf(subtitleInfo.colour), footer: pairOf(footerInfo.colour) },
     section: { title: pairOf(headingInfo.colour), body: pairOf(bodyStyleInfo.colour), footer: pairOf(footerInfo.colour) },
     dark: { title: pairOf(titleInfo.colour), body: pairOf(subtitleInfo.colour), footer: pairOf(footerInfo.colour) },
+    closing: { title: pairOf(titleInfo.colour), body: pairOf(subtitleInfo.colour), footer: pairOf(footerInfo.colour) },
   };
   material.textPairs = pairs;
 
@@ -415,7 +501,7 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   const buildKind = (kindName: KindName): FrameKind => {
     const base = frameBase.kinds[kindName];
     const k: FrameKind = JSON.parse(JSON.stringify(base)) as FrameKind;
-    k.ground = { value: 'white', from: 'ours' };
+    k.ground = { value: 'white', from: 'read' };
     k.dark = { value: false, from: 'ours' };
     const bodyBox: Box = [insetL, base.body.box[1], CANVAS_W - insetL - insetR, base.body.box[3]];
     const frameLeft = bodyBox[0], frameRight = frameLeft + bodyBox[2];
@@ -448,19 +534,58 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
         sourceBox = above[1] + above[3] <= labelBox[1] ? above : [bodyBox[0], labelBox[1], Math.max(80, labelBox[0] - bodyBox[0] - 16), labelBox[3]];
       }
     }
-    k.label = { box: labelBox, text: { value: labelText, from: labelText ? 'read' : 'ours' }, from: 'ours' };
+    const fjc = footerParas.find((p) => p.text.trim())?.jc ?? 'left';
+    const footerAlign: 'left' | 'center' | 'right' = /^(center|ctr)$/i.test(fjc) ? 'center' : /^(right|end)$/i.test(fjc) ? 'right' : 'left';
+    k.label = { box: labelBox, text: { value: labelText, from: labelText ? 'read' : 'ours' }, from: 'ours', align: { value: footerAlign, from: 'read' } };
     k.page = {
       box: pageSide === 'left' ? [frameLeft, base.page.box[1], base.page.box[2], base.page.box[3]] : [frameRight - base.page.box[2], base.page.box[1], base.page.box[2], base.page.box[3]],
       from: 'measured', measure: { side: pageSide },
     };
     k.source = { box: sourceBox, from: 'ours' };
     k.pictures = [];
-    const shape = ruleShape(kindName, k);
-    k.shapes = shape ? [shape] : [];
-    delete k.fixed;
+    const shapes: FrameKind['shapes'] = [];
+    if (kindName === 'cover') {
+      if (coverLabelAbove) {
+        k.labelAbove = JSON.parse(JSON.stringify(coverLabelAbove)) as FrameKind['labelAbove'];
+        k.fixed = [...(k.fixed ?? []), { box: { box: [0, 0, 1, 1], from: 'read' }, text: { value: '', from: 'ours' }, color: JSON.parse(JSON.stringify(coverLabelAbove.color)) as Value<string> }];
+      }
+      if (coverRule) {
+        const px = Math.max(1, Math.min(4, Math.round(coverRule.pt * 96 / 72)));
+        shapes.push({
+          rect: { box: [bodyBox[0], Math.max(0, k.title.box[1] - px), bodyBox[2], px], from: 'read', measure: { border_pt: coverRule.pt, border_px: px, side: coverRule.side, style: coverRule.styleId, kind: 'word-rule' } },
+          fill: { value: refOf(coverRule.colour), from: 'read' },
+        });
+      }
+      if (coverPanel) {
+        const panelH = 148;
+        const panelTop = Math.max(bodyBox[1], k.label.box[1] - 48 - panelH);
+        const pbox: Box = [bodyBox[0], panelTop, bodyBox[2], panelH];
+        const boxVal = { box: pbox, from: 'measured' as const, measure: { table_rows: coverPanel.rows, table_width_twips: coverPanel.widthTwips, place: 'bottom of cover above footer' } };
+        const fillVal = { value: refOf(coverPanel.fill), from: 'read' as const, measure: { hex: coverPanel.fill } };
+        k.panel = {
+          box: boxVal,
+          fill: fillVal,
+          label: { value: refOf(coverPanel.label), from: 'read', measure: { hex: coverPanel.label } },
+          value: { value: refOf(coverPanel.value), from: 'read', measure: { hex: coverPanel.value } },
+        };
+        shapes.push({ rect: { box: pbox, from: 'measured', measure: boxVal.measure }, fill: { ...fillVal } });
+      }
+    } else {
+      const shape = ruleShape(kindName, k);
+      if (shape) shapes.push(shape);
+    }
+    k.shapes = shapes;
+    if (!(kindName === 'cover' && coverLabelAbove)) delete k.fixed;
     return k;
   };
   const kinds = Object.fromEntries(KIND_NAMES.map((k) => [k, buildKind(k)])) as FrameJson['kinds'];
+  // No closing page in a Word file: the closing is the cover's frame without its facts, label and chapter line.
+  const closingDoc = JSON.parse(JSON.stringify(kinds.cover)) as FrameKind;
+  delete closingDoc.panel;
+  delete closingDoc.labelAbove;
+  closingDoc.label = { ...closingDoc.label, text: { value: '', from: 'ours' } };
+  closingDoc.shapes = closingDoc.shapes.filter((sh) => sh.rect.measure?.kind !== 'word-rule' && sh.rect.measure?.place !== 'bottom of cover above footer');
+  kinds.closing = closingDoc;
 
   // Styles and header/footer lines, for the summary.
   for (const name of doc.names) {
@@ -497,7 +622,7 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
   summary.push(`Page number side: ${pageSide}`);
   summary.push(`Faces: ${families.map((f) => `${f} (${faceWeights.get(f)!.map((w) => w.weight + (w.style === 'italic' ? ' italic' : '')).join(', ')})`).join('; ') || '(none)'}`);
   summary.push(`Not drawn: ${not_drawn.length ? not_drawn.join('; ') : 'none'}`);
-  const notes = [...notesFor(material), ...softNotes,
+  const notes = [...notesFor(material), ...softNotes, 'closing: no closing page in the file, so the closing page is the cover\'s frame without its facts, label and chapter line.',
     ...systemFaces.map((face) => `Chinese face ${face}: no font file; the system's Chinese face draws it. Keep it in the stacks and out of material.faces; to embed their file: --font "${face}=<file>@400"`)];
   return { look, pictures, summary, notes, slideCount: 0 };
 }

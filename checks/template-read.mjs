@@ -173,6 +173,45 @@ for (const dir of dirs) {
       const a = look.frame?.kinds?.[k]?.title?.align;
       check(a && (a.value === 'left' || a.value === 'center') && ['read', 'measured'].includes(a.from), `${k} title alignment read for its own kind`, JSON.stringify(a));
     }
+    const colHex = (name) => {
+      const v = typeof name === 'string' && name.startsWith('#') ? name : look.material?.colors?.[name]?.value;
+      return typeof v === 'string' && /^#[0-9A-Fa-f]{6}/.test(v) ? v.slice(0, 7).toUpperCase() : '';
+    };
+    const coverLabelM = /cover label above title colour #([0-9A-Fa-f]{6}), caps (yes|no), tracking ([0-9.]+) em/i.exec(factsText);
+    if (coverLabelM) {
+      const la = look.frame?.kinds?.cover?.labelAbove;
+      check(Boolean(la) && colHex(la.color?.value) === '#' + coverLabelM[1].toUpperCase() && la.caps?.value === (coverLabelM[2].toLowerCase() === 'yes') && Math.abs(parseFloat(la.tracking?.value) - Number(coverLabelM[3])) < 0.002, 'cover label colour, capitals and tracking match facts', JSON.stringify(la));
+    }
+    const shapesM = /cover shapes (\d+) edge bar \(#([0-9A-Fa-f]{6})\)/i.exec(factsText);
+    if (shapesM) {
+      const cs = look.frame?.kinds?.cover?.shapes ?? [];
+      const edges = cs.filter((x) => x.rect?.measure?.kind === 'edge' && colHex(x.fill?.value) === '#' + shapesM[2].toUpperCase());
+      check(edges.length === Number(shapesM[1]), 'cover edge shapes match facts', JSON.stringify(cs.map((x) => [x.rect?.measure?.kind, x.fill?.value])));
+    }
+    const ruleM = /cover rule top border ([0-9.]+) pt #([0-9A-Fa-f]{6}) under style (\w+)/i.exec(factsText);
+    if (ruleM) {
+      const sh = (look.frame?.kinds?.cover?.shapes ?? []).find((x) => x.rect?.measure?.kind === 'word-rule');
+      check(Boolean(sh) && Math.abs(Number(sh.rect.measure.border_pt) - Number(ruleM[1])) < 0.01 && colHex(sh.fill?.value) === '#' + ruleM[2].toUpperCase() && sh.rect.measure.style === ruleM[3], 'cover rule border weight, colour and style match facts', JSON.stringify(sh));
+    }
+    const panelM = /cover panel fill #([0-9A-Fa-f]{6}), label #([0-9A-Fa-f]{6}), value #([0-9A-Fa-f]{6}), (\d+) rows/i.exec(factsText);
+    if (panelM) {
+      const pn = look.frame?.kinds?.cover?.panel;
+      check(Boolean(pn) && colHex(pn.fill?.value) === '#' + panelM[1].toUpperCase() && colHex(pn.label?.value) === '#' + panelM[2].toUpperCase() && colHex(pn.value?.value) === '#' + panelM[3].toUpperCase() && pn.box?.measure?.table_rows === Number(panelM[4]), 'cover panel fill, label and value colours match facts', JSON.stringify(pn));
+    }
+    const arcM = /shape Arc 4 arc, colour #([0-9A-Fa-f]{6}), weight ([0-9.]+) px, angles (\d+) to (\d+), round ends/i.exec(factsText);
+    if (arcM) {
+      const arcs = [];
+      for (const k of KINDS) for (const sh of look.frame?.kinds?.[k]?.shapes ?? []) if (sh.arc) arcs.push(sh);
+      const a = arcs[0];
+      check(Boolean(a) && colHex(a.fill?.value) === '#' + arcM[1].toUpperCase() && Math.abs(Number(a.arc.weight.value) - Number(arcM[2])) < 0.01 && Number(a.arc.from.value) === Number(arcM[3]) && Number(a.arc.to.value) === Number(arcM[4]) && a.arc.round?.value === true, 'PowerPoint arc colour, weight, angles and round ends match facts', JSON.stringify(a));
+    }
+    const alignM = /footer words align (left|center|right)/i.exec(factsText);
+    if (alignM) check(look.frame?.kinds?.content?.label?.align?.value === alignM[1].toLowerCase(), 'footer words alignment matches facts', JSON.stringify(KINDS.map((k) => [k, look.frame?.kinds?.[k]?.label?.align?.value])));
+    const closingM = /closing page (?:from the ([^;.]+) layout|derived from the cover)/i.exec(factsText);
+    if (closingM) {
+      check(Boolean(look.frame?.kinds?.closing), 'closing page kind is present', JSON.stringify(Object.keys(look.frame?.kinds ?? {})));
+      if (/derived from the cover/i.test(closingM[0])) check(/note closing: .*cover's frame without its facts, label and chapter line/.test(out), 'derived closing says so in a note', out.split('\n').filter((l) => /closing/.test(l)).join(' | '));
+    }
     if (id === 'brimmel') {
       check(look.frame.kinds.content.title.align?.value === 'center' && look.frame.kinds.section.title.align?.value === 'left' && look.frame.kinds.cover.title.align?.value === 'left', 'Brimmel reads title alignment per page kind (content centre, section and cover left)', JSON.stringify(KINDS.map((k) => [k, look.frame.kinds[k].title.align?.value])));
     }
@@ -397,6 +436,37 @@ if (fs.existsSync(logoPdf) && fs.existsSync(path.join(logoDir, 'facts.md'))) {
       check(/Logo: given \(pictures\//.test(out), 'read says the logo is given');
       const pass = agentPass(a);
       check(pass.ok, 'given logo look passes template check after the stand-in agent pass', pass.out.trim().split('\n').slice(0, 2).join(' | '));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  }
+  // Lumaquill's logo SVG carries outlines, no live text; an SVG with text is refused with the reason and what to do.
+  {
+    const svgText = fs.existsSync(path.join(logoDir, 'logo.svg')) ? fs.readFileSync(path.join(logoDir, 'logo.svg'), 'utf8') : '';
+    if (svgText) {
+      if (!/<\s*text\b/i.test(svgText)) { console.log('  match lumaquill logo SVG is outlined with no text element'); totalMatch++; }
+      else { console.log('  MISMATCH lumaquill logo SVG holds a text element'); totalMismatch++; }
+    }
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-read-logo2-'));
+    try {
+      const bad = path.join(tmp, 'text-logo.svg');
+      fs.writeFileSync(bad, '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40"><text x="4" y="28" font-size="24">Luma</text></svg>', 'utf8');
+      const outDir = path.join(tmp, 'bad');
+      const r = spawnSync(process.execPath, [CLI, 'template', 'read', logoPdf, '--logo', bad, '--out', outDir], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+      const out = `${r.stdout || ''}${r.stderr || ''}`;
+      const ok = r.status !== 0 && /does not have the face/.test(out) && /outline the words as paths/.test(out) && !fs.existsSync(path.join(outDir, 'look.json'));
+      console.log(`${ok ? '  match' : '  MISMATCH'} an SVG logo with text is refused, naming the face and the way out${ok ? '' : ' (' + out.trim().split('\n')[0] + ')'}`);
+      if (ok) totalMatch++; else totalMismatch++;
+      const a = path.join(tmp, 'a'), b = path.join(tmp, 'b');
+      const run = (outp) => spawnSync(process.execPath, [CLI, 'template', 'read', logoPdf, '--logo', path.join(logoDir, 'logo.svg'), '--logo', path.join(logoDir, 'logo-light.svg'), '--out', outp], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      const ra = run(a), rb = run(b);
+      const look = ra.status === 0 ? JSON.parse(fs.readFileSync(path.join(a, 'look.json'), 'utf8')) : null;
+      const light = look?.material?.logos?.light, dark = look?.material?.logos?.dark;
+      const twoOk = Boolean(look && ra.status === 0 && rb.status === 0 && light?.value?.file !== dark?.value?.file
+        && fs.readFileSync(path.join(a, light.value.file)).equals(fs.readFileSync(path.join(logoDir, 'logo.svg')))
+        && fs.readFileSync(path.join(a, dark.value.file)).equals(fs.readFileSync(path.join(logoDir, 'logo-light.svg'))));
+      console.log(`${twoOk ? '  match' : '  MISMATCH'} --logo given twice keeps both variants in the look`);
+      if (twoOk) totalMatch++; else totalMismatch++;
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }

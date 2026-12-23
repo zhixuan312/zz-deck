@@ -9,7 +9,7 @@ import {
   COLOR_NAMES, CORNER_NAMES, FORM_MARK, FORM_NUMBERS, FORM_TABLE, FRAME_KEYS, KIND_KEYS, LOOK_KEYS, MIN_BODY, PART_NAMES,
   SHELL_BAR_NAMES, SHELL_DOC_NAMES, SHELL_DOOR_NAMES, SOURCE_KEYS, STACK_NAMES,
 } from './schema.ts';
-import { KIND_NAMES, TITLE_PX } from './types.ts';
+import { ALL_KIND_NAMES, KIND_NAMES, TITLE_PX } from './types.ts';
 import { excludedLayouts, layoutOfSection } from './fit.ts';
 import { learnedFitNotes } from './geometry.ts';
 import { build, guide } from '../assemble.ts';
@@ -92,6 +92,7 @@ export function logoFileIssue(file: string, bytes: Buffer, options: { given?: bo
   if (ext === '.svg') {
     const text = bytes.toString('utf8');
     if (!wellFormedSvg(text)) return 'the logo is not a well-formed SVG';
+    if (options.given && /<\s*(?:text|tspan)\b/i.test(text)) return "the logo SVG contains text, and a reader's machine does not have the face to draw it; outline the words as paths, or give a PNG";
     if (options.given && svgHasScript(text)) return 'the given logo SVG contains a script';
   }
   return null;
@@ -402,10 +403,10 @@ function checkMaterial(m: MaterialJson, raw: Raw, issues: Issue[], notes: string
   // Text pairs: each kind's title, body and footer, with the words' colour and their ground.
   const pairs: { kind: string; part: string; pair: { color?: { value?: string; from?: string }; ground?: { value?: string; from?: string }; from?: string; page?: string } }[] = [];
   const tp = m.textPairs as unknown as Record<string, Record<string, { color?: { value?: string; from?: string }; ground?: { value?: string; from?: string }; from?: string; page?: string }>> | undefined;
-  for (const k of Object.keys(tp ?? {})) if (!(KIND_NAMES as readonly string[]).includes(k)) issues.push({ file: F, item: `${P}.textPairs.${k}`, message: `the name "${k}" is not in the schema` });
-  for (const kindName of KIND_NAMES) {
+  for (const k of Object.keys(tp ?? {})) if (!(ALL_KIND_NAMES as readonly string[]).includes(k)) issues.push({ file: F, item: `${P}.textPairs.${k}`, message: `the name "${k}" is not in the schema` });
+  for (const kindName of ALL_KIND_NAMES) {
     const k = tp?.[kindName];
-    if (!k) { issues.push({ file: F, item: `${P}.textPairs.${kindName}`, message: 'the text pairs for this kind are missing' }); continue; }
+    if (!k) { if (kindName === 'closing') continue; issues.push({ file: F, item: `${P}.textPairs.${kindName}`, message: 'the text pairs for this kind are missing' }); continue; }
     for (const key of Object.keys(k)) if (!['title', 'body', 'footer'].includes(key)) issues.push({ file: F, item: `${P}.textPairs.${kindName}.${key}`, message: `the name "${key}" is not in the schema` });
     for (const part of ['title', 'body', 'footer']) {
       const pair = k[part];
@@ -559,11 +560,11 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
   for (const k of Object.keys(fileFrame as unknown as Record<string, unknown>)) if (!(FRAME_KEYS as readonly string[]).includes(k)) issues.push({ file: F, item: `${P}.${k}`, message: `the name "${k}" is not in the schema` });
   if (!Array.isArray(fileFrame.canvas) || fileFrame.canvas[0] !== 1440 || fileFrame.canvas[1] !== 810) issues.push({ file: F, item: `${P}.canvas`, message: 'canvas must be [1440, 810]' });
   const kinds = fileFrame.kinds ?? ({} as FrameJson['kinds']);
-  for (const k of Object.keys(kinds)) if (!(KIND_NAMES as readonly string[]).includes(k)) issues.push({ file: F, item: `${P}.kinds.${k}`, message: `the name "${k}" is not in the schema` });
+  for (const k of Object.keys(kinds)) if (!(ALL_KIND_NAMES as readonly string[]).includes(k)) issues.push({ file: F, item: `${P}.kinds.${k}`, message: `the name "${k}" is not in the schema` });
   const colors = raw.material?.colors ?? {};
-  for (const kindName of KIND_NAMES) {
+  for (const kindName of ALL_KIND_NAMES) {
     const k = kinds[kindName];
-    if (!k) { issues.push({ file: F, item: `${P}.kinds.${kindName}`, message: 'the kind is missing' }); continue; }
+    if (!k) { if (kindName === 'closing') continue; issues.push({ file: F, item: `${P}.kinds.${kindName}`, message: 'the kind is missing' }); continue; }
     for (const key of Object.keys(k)) if (!(KIND_KEYS as readonly string[]).includes(key)) issues.push({ file: F, item: `${P}.${kindName}.${key}`, message: `the name "${key}" is not in the schema` });
     if (!k.ground?.value || (!(k.ground.value in colors) && !isHexColour(String(k.ground.value)))) issues.push({ file: F, item: `${P}.${kindName}.ground`, message: 'the colour is not a hex colour or a name in material' });
     if (k.title) {

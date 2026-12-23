@@ -56,6 +56,9 @@ Every slide and every document page carries "LUMAQUILL · INTERNAL · lumaquill.
 - A mono, letter-spaced amber kicker with a section number ("02 / FAILOVER") above a sentence-case sans title.
 - A serif body face on slides, which is unusual for a tech brand.
 - An 8 px amber bar on the cover's left edge.
+- Read by `template read`: cover label above title colour #FFB020, caps yes, tracking 0.16 em; cover shapes 1 edge bar (#FFB020).
+- Read by `template read`: footer words align left; closing page derived from the cover.
+
 - Square, flat, hairline-ruled shapes.
 - Plain voice that states numbers; banned words include "blazing fast", "seamless" and "revolutionary".
 

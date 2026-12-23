@@ -22,6 +22,8 @@ Company (fictional): freight and warehousing operator moving pallets between por
 Additional literal colour (logo files only, not in the theme): 24476B, the logo tile on dark grounds (`logo-light`, embedded in the pptx for the cover, section and closing layouts).
 
 ## Typefaces (theme font scheme "Tarvenby Type")
+Read by `template read`: footer words align left; closing page from the Closing layout.
+
 
 - Headings (major font): **Barlow Condensed**, bold. Slide titles, section number, big cover and closing titles.
 - Body (minor font): **Barlow**, regular. Bullets, takeaways, table text, footer.

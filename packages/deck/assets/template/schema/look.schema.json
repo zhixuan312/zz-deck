@@ -49,6 +49,9 @@
         "page": {
           "type": "string",
           "description": "Required when from is chosen: a picture in theirs/."
+        },
+        "measure": {
+          "type": "object"
         }
       }
     },
@@ -85,6 +88,9 @@
         },
         "page": {
           "type": "string"
+        },
+        "measure": {
+          "type": "object"
         }
       }
     },
@@ -343,7 +349,7 @@
                 "section"
               ],
               "patternProperties": {
-                "^(content|cover|dark|section)$": {
+                "^(content|cover|dark|section|closing)$": {
                   "type": "object",
                   "additionalProperties": false,
                   "required": [
@@ -459,6 +465,10 @@
                         },
                         "page": {
                           "type": "string"
+                        },
+                        "align": {
+                          "$ref": "#/$defs/value",
+                          "description": "The alignment of the footer words, read from their file."
                         }
                       }
                     },
@@ -519,6 +529,30 @@
                           },
                           "ellipse": {
                             "$ref": "#/$defs/value"
+                          },
+                          "arc": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "from",
+                              "to",
+                              "weight"
+                            ],
+                            "properties": {
+                              "from": {
+                                "$ref": "#/$defs/value"
+                              },
+                              "to": {
+                                "$ref": "#/$defs/value"
+                              },
+                              "weight": {
+                                "$ref": "#/$defs/value"
+                              },
+                              "round": {
+                                "$ref": "#/$defs/value"
+                              }
+                            },
+                            "description": "A PowerPoint arc: its start and end angles in degrees, line weight in px and round ends."
                           }
                         }
                       }
@@ -626,6 +660,52 @@
                         }
                       },
                       "description": "The chapter number's own box, alignment, anchor and colour on a section page, read from their section layout."
+                    },
+                    "labelAbove": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "color",
+                        "caps",
+                        "tracking"
+                      ],
+                      "properties": {
+                        "color": {
+                          "$ref": "#/$defs/value"
+                        },
+                        "caps": {
+                          "$ref": "#/$defs/value"
+                        },
+                        "tracking": {
+                          "$ref": "#/$defs/stringValue"
+                        }
+                      },
+                      "description": "The label above the cover title: colour, capitals and tracking read from their file."
+                    },
+                    "panel": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "box",
+                        "fill",
+                        "label",
+                        "value"
+                      ],
+                      "properties": {
+                        "box": {
+                          "$ref": "#/$defs/boxValue"
+                        },
+                        "fill": {
+                          "$ref": "#/$defs/value"
+                        },
+                        "label": {
+                          "$ref": "#/$defs/value"
+                        },
+                        "value": {
+                          "$ref": "#/$defs/value"
+                        }
+                      },
+                      "description": "A shaded panel on the cover where our facts stand, with its fill, label colour and value colour read."
                     }
                   }
                 }
@@ -1120,7 +1200,7 @@
             "section"
           ],
           "patternProperties": {
-            "^(content|cover|dark|section)$": {
+            "^(content|cover|dark|section|closing)$": {
               "type": "object",
               "additionalProperties": false,
               "required": [

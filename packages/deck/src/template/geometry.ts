@@ -404,12 +404,14 @@ export function learnedCss(rt: ResolvedTemplate): string {
     cover: `${P} .slide:has(.cover)`,
     dark: `${P} .slide[data-ground=night]:not(:has(.cover)):not(:has(.section))`,
     section: `${P} .slide:has(.section):not(:has(.cover))`,
+    closing: `${P} .slide:has(.cover)`,
   };
   const nsel: Record<KindName, string> = {
     content: `${NR} .slide:not(:has(.cover)):not(:has(.section)):not([data-ground=night])`,
     cover: `${NR} .slide:has(.cover)`,
     dark: `${NR} .slide[data-ground=night]:not(:has(.cover)):not(:has(.section))`,
     section: `${NR} .slide:has(.section):not(:has(.cover))`,
+    closing: `${NR} .slide:has(.cover)`,
   };
   const ink = (name: string): string => name.startsWith('#') ? cssColor(name) : colourCss(name);
   // Their title face draws every title: the slides, the opening page, the document, the phone column and the chapter number.
@@ -442,6 +444,7 @@ export function learnedCss(rt: ResolvedTemplate): string {
     cover: `${R} .slide:has(.cover)`,
     dark: `${R} .slide[data-ground=night]:not(:has(.cover)):not(:has(.section))`,
     section: `${R} .slide:has(.section):not(:has(.cover))`,
+    closing: `${R} .slide:has(.cover)`,
   };
   for (const kind of KIND_NAMES) {
     const k = f.kinds[kind];

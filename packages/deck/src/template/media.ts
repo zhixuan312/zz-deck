@@ -1,5 +1,6 @@
 // The proportions of a logo picture (PNG, SVG, JPEG or WebP), so its slot can be the size its picture actually fills.
 import zlib from 'node:zlib';
+import { contrast } from './soft.ts';
 export function imageAspect(bytes: Buffer, ext: string): number | null {
   const e = ext.toLowerCase();
   if (e === '.png') {
@@ -67,8 +68,8 @@ const FULL = (w: number, h: number): VisibleBox => ({ imgW: w, imgH: h, left: 0,
 export const MAX_PNG_PIXELS = 4_000_000;
 export const MAX_PNG_DIM = 8192;
 const MAX_PNG_NEEDED = 32 * 1024 * 1024;
-type PngDecode = { box: VisibleBox } | { full: VisibleBox } | { issue: string };
-function decodePng(bytes: Buffer): PngDecode {
+type PngDecode = { box: VisibleBox; colours?: string[] } | { full: VisibleBox; colours?: string[] } | { issue: string };
+function decodePng(bytes: Buffer, wantColours = false): PngDecode {
   if (bytes.length < 8 || bytes.readUInt32BE(0) !== 0x89504e47 || bytes.readUInt32BE(4) !== 0x0d0a1a0a) return { issue: 'the file is not a PNG' };
   if (bytes.length < 33 || bytes.readUInt32BE(8) !== 13 || bytes.toString('ascii', 12, 16) !== 'IHDR') return { issue: 'the PNG has no readable header' };
   const w = bytes.readUInt32BE(16), h = bytes.readUInt32BE(20), depth = bytes[24]!, ctype = bytes[25]!, interlace = bytes[28]!;
@@ -104,6 +105,7 @@ function decodePng(bytes: Buffer): PngDecode {
   const bpp = ch;
   let prev = Buffer.alloc(stride), p = 0;
   let minx = w, miny = h, maxx = -1, maxy = -1;
+  const rows: Buffer[] | null = wantColours ? [] : null;
   for (let y = 0; y < h; y++) {
     if (p + 1 + stride > raw.length) return { issue: 'the PNG data cannot be decoded (short image data)' };
     const f = raw[p++]!;
@@ -125,10 +127,35 @@ function decodePng(bytes: Buffer): PngDecode {
         if (alpha > 0) { if (x < minx) minx = x; if (x > maxx) maxx = x; if (y < miny) miny = y; if (y > maxy) maxy = y; }
       }
     }
+    if (rows) rows.push(Buffer.from(line));
     prev = line;
   }
-  if (maxx < 0) return { full: FULL(w, h) };
-  return { box: { imgW: w, imgH: h, left: minx, top: miny, right: w - 1 - maxx, bottom: h - 1 - maxy } };
+  let colours: string[] | undefined;
+  if (rows && ctype !== 3) {
+    const set = new Set<string>();
+    const hex2 = (n: number): string => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+    const rgbAt = (line: Buffer, x: number): string => {
+      if (ctype === 6 || ctype === 2) return `#${hex2(line[x * bpp]!)}${hex2(line[x * bpp + 1]!)}${hex2(line[x * bpp + 2]!)}`.toUpperCase();
+      const g = line[x * bpp]!;
+      return `#${hex2(g)}${hex2(g)}${hex2(g)}`.toUpperCase();
+    };
+    const hasAlpha = ctype === 4 || ctype === 6;
+    const alphaAt = (line: Buffer, x: number): number => hasAlpha ? line[x * bpp + bpp - 1]! : 255;
+    for (let y = 0; y < h; y++) {
+      const line = rows[y]!;
+      for (let x = 0; x < w; x++) {
+        if (alphaAt(line, x) === 0) continue;
+        const edge = x === 0 || y === 0 || x === w - 1 || y === h - 1;
+        const exposed = hasAlpha
+          ? edge || alphaAt(rows[y - 1]!, x) === 0 || alphaAt(rows[y + 1]!, x) === 0 || alphaAt(line, x - 1) === 0 || alphaAt(line, x + 1) === 0
+          : edge;
+        if (exposed) set.add(rgbAt(line, x));
+      }
+    }
+    colours = [...set].sort();
+  }
+  if (maxx < 0) return { full: FULL(w, h), ...(colours ? { colours } : {}) };
+  return { box: { imgW: w, imgH: h, left: minx, top: miny, right: w - 1 - maxx, bottom: h - 1 - maxy }, ...(colours ? { colours } : {}) };
 }
 /** Why a PNG cannot be decoded safely (too large or broken), or null when it can be drawn (or is a format the browser draws but we do not decode). */
 export function pngIssue(bytes: Buffer): string | null {
@@ -148,6 +175,171 @@ export function imageVisibleBox(bytes: Buffer, ext: string): VisibleBox | null {
   const r = decodePng(bytes);
   if ('issue' in r) return null;
   return 'full' in r ? r.full : r.box;
+}
+
+// The colours a logo shows against the page: SVG shapes not enclosed by another coloured shape; PNG opaque pixels on the silhouette.
+const HEX6 = /^#[0-9a-fA-F]{6}$/;
+function normColour(v: string | undefined | null, inherited: string): string | null {
+  const raw = (v ?? '').trim();
+  const value = raw === '' ? inherited : raw;
+  if (!value || value === 'none' || value === 'transparent' || value.startsWith('url(') || value === 'currentColor') return null;
+  if (/^#[0-9a-fA-F]{3}$/.test(value)) return ('#' + value[1]! + value[1]! + value[2]! + value[2]! + value[3]! + value[3]!).toUpperCase();
+  if (/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(value)) {
+    if (value.length === 9 && value.slice(7).toUpperCase() === '00') return null;
+    return value.slice(0, 7).toUpperCase();
+  }
+  return null;
+}
+type Mat6 = [number, number, number, number, number, number];
+const ID: Mat6 = [1, 0, 0, 1, 0, 0];
+function matMul(m: Mat6, n: Mat6): Mat6 {
+  return [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+}
+function parseTransform(text: string | undefined): Mat6 {
+  let m: Mat6 = [...ID] as Mat6;
+  if (!text) return m;
+  for (const hit of text.matchAll(/([a-zA-Z]+)\s*\(([^)]*)\)/g)) {
+    const fn = hit[1]!.toLowerCase();
+    const a = hit[2]!.split(/[\s,]+/).filter(Boolean).map(Number);
+    if (a.some((v) => !Number.isFinite(v))) continue;
+    let t: Mat6 = [...ID] as Mat6;
+    if (fn === 'translate') t = [1, 0, 0, 1, a[0] ?? 0, a[1] ?? 0];
+    else if (fn === 'scale') t = [a[0] ?? 1, 0, 0, a[1] ?? a[0] ?? 1, 0, 0];
+    else if (fn === 'matrix' && a.length >= 6) t = [a[0]!, a[1]!, a[2]!, a[3]!, a[4]!, a[5]!];
+    else if (fn === 'rotate' && a.length >= 1) {
+      const rad = (a[0]! * Math.PI) / 180, c = Math.cos(rad), s = Math.sin(rad);
+      const cx = a[1] ?? 0, cy = a[2] ?? 0;
+      t = matMul(matMul([1, 0, 0, 1, cx, cy], [c, s, -s, c, 0, 0]), [1, 0, 0, 1, -cx, -cy]);
+    }
+    m = matMul(m, t);
+  }
+  return m;
+}
+function attrOf(attrs: string, name: string): string | undefined {
+  const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(attrs);
+  return m ? (m[1] ?? m[2] ?? m[3] ?? '') : undefined;
+}
+function pathBBox(d: string): [number, number, number, number] | null {
+  let i = 0, cx = 0, cy = 0, sx = 0, sy = 0;
+  let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+  const add = (x: number, y: number): void => { if (x < minx) minx = x; if (x > maxx) maxx = x; if (y < miny) miny = y; if (y > maxy) maxy = y; };
+  const skip = (): void => { while (i < d.length && /[\s,]/.test(d[i]!)) i++; };
+  const num = (): number | null => {
+    skip();
+    const m = /^[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/.exec(d.slice(i));
+    if (!m) return null;
+    i += m[0].length;
+    return Number(m[0]);
+  };
+  while (i < d.length) {
+    skip();
+    if (i >= d.length) break;
+    const c = d[i]!;
+    if (!/[A-Za-z]/.test(c)) { i++; continue; }
+    i++;
+    const rel = c === c.toLowerCase(), up = c.toUpperCase();
+    if (up === 'Z') { cx = sx; cy = sy; add(cx, cy); continue; }
+    if (up === 'M' || up === 'L' || up === 'T') {
+      let first = true;
+      for (;;) {
+        const x = num(); if (x === null) break; const y = num(); if (y === null) break;
+        const nx = rel ? cx + x : x, ny = rel ? cy + y : y;
+        if (up === 'M' && first) { sx = nx; sy = ny; }
+        cx = nx; cy = ny; add(cx, cy); first = false;
+      }
+    } else if (up === 'H' || up === 'V') {
+      for (;;) {
+        const v = num(); if (v === null) break;
+        if (up === 'H') cx = rel ? cx + v : v; else cy = rel ? cy + v : v;
+        add(cx, cy);
+      }
+    } else if (up === 'C') {
+      for (;;) {
+        const x1 = num(); if (x1 === null) break; const y1 = num(); if (y1 === null) break;
+        const x2 = num(); if (x2 === null) break; const y2 = num(); if (y2 === null) break;
+        const x = num(); if (x === null) break; const y = num(); if (y === null) break;
+        add(rel ? cx + x1 : x1, rel ? cy + y1 : y1); add(rel ? cx + x2 : x2, rel ? cy + y2 : y2);
+        cx = rel ? cx + x : x; cy = rel ? cy + y : y; add(cx, cy);
+      }
+    } else if (up === 'S' || up === 'Q') {
+      for (;;) {
+        const x1 = num(); if (x1 === null) break; const y1 = num(); if (y1 === null) break;
+        const x = num(); if (x === null) break; const y = num(); if (y === null) break;
+        add(rel ? cx + x1 : x1, rel ? cy + y1 : y1);
+        cx = rel ? cx + x : x; cy = rel ? cy + y : y; add(cx, cy);
+      }
+    } else if (up === 'A') {
+      for (;;) {
+        for (let k = 0; k < 5; k++) if (num() === null) return minx < Infinity ? [minx, miny, maxx, maxy] : null;
+        const x = num(); if (x === null) break; const y = num(); if (y === null) break;
+        cx = rel ? cx + x : x; cy = rel ? cy + y : y; add(cx, cy);
+      }
+    }
+  }
+  return minx < Infinity ? [minx, miny, maxx, maxy] : null;
+}
+function svgExposedColours(text: string): string[] | null {
+  const clean = text.replace(/<!--[\s\S]*?-->/g, '');
+  const shapes: { colour: string; bbox: [number, number, number, number] }[] = [];
+  type State = { name: string; matrix: Mat6; fill: string; stroke: string; skip: boolean };
+  const stack: State[] = [{ name: '', matrix: [...ID] as Mat6, fill: '#000000', stroke: 'none', skip: false }];
+  const skipTags = new Set(['defs', 'mask', 'clipPath', 'symbol', 'pattern', 'marker']);
+  const re = /<(\/?)([A-Za-z][\w:-]*)([^>]*?)(\/?)>/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(clean))) {
+    const closing = m[1] === '/', rawName = m[2]!, name = rawName.toLowerCase(), attrs = m[3]!, self = m[4] === '/';
+    if (closing) { if (stack.length > 1) stack.pop(); continue; }
+    const parent = stack[stack.length - 1]!;
+    const matrix = matMul(parent.matrix, parseTransform(attrOf(attrs, 'transform')));
+    const style = attrOf(attrs, 'style') ?? '';
+    const styleAttr = (key: string): string | undefined => new RegExp(`(?:^|;)\\s*${key}\\s*:\\s*([^;]+)`).exec(style)?.[1];
+    const fillRaw = attrOf(attrs, 'fill') ?? styleAttr('fill') ?? parent.fill;
+    const strokeRaw = attrOf(attrs, 'stroke') ?? styleAttr('stroke') ?? parent.stroke;
+    const fill = fillRaw === 'none' || fillRaw === 'transparent' ? fillRaw : (normColour(fillRaw, '#000000') ?? fillRaw);
+    const stroke = strokeRaw === 'none' || strokeRaw === 'transparent' ? strokeRaw : (normColour(strokeRaw, 'none') ?? strokeRaw);
+    const state: State = { name, matrix, fill, stroke, skip: parent.skip || skipTags.has(name) };
+    if (!state.skip && (name === 'rect' || name === 'circle' || name === 'ellipse' || name === 'polygon' || name === 'polyline' || name === 'path' || name === 'line')) {
+      let local: [number, number, number, number] | null = null;
+      const n = (a: string): number => Number(attrOf(attrs, a) ?? 0);
+      if (name === 'rect') { const x = n('x'), y = n('y'), w = n('width'), h = n('height'); local = w > 0 && h > 0 ? [x, y, x + w, y + h] : null; }
+      else if (name === 'circle') { const cx = n('cx'), cy = n('cy'), r = n('r'); local = r > 0 ? [cx - r, cy - r, cx + r, cy + r] : null; }
+      else if (name === 'ellipse') { const cx = n('cx'), cy = n('cy'), rx = n('rx'), ry = n('ry'); local = rx > 0 && ry > 0 ? [cx - rx, cy - ry, cx + rx, cy + ry] : null; }
+      else if (name === 'line') { const x1 = n('x1'), y1 = n('y1'), x2 = n('x2'), y2 = n('y2'); local = [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)]; }
+      else if (name === 'polygon' || name === 'polyline') {
+        const nums = (attrOf(attrs, 'points') ?? '').match(/[-+]?(?:\d*\.\d+|\d+\.?)/g)?.map(Number) ?? [];
+        if (nums.length >= 4) { let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity; for (let k = 0; k + 1 < nums.length; k += 2) { x1 = Math.min(x1, nums[k]!); x2 = Math.max(x2, nums[k]!); y1 = Math.min(y1, nums[k + 1]!); y2 = Math.max(y2, nums[k + 1]!); } local = [x1, y1, x2, y2]; }
+      } else if (name === 'path') { local = pathBBox(attrOf(attrs, 'd') ?? ''); }
+      if (local) {
+        const pts: [number, number][] = [[local[0], local[1]], [local[2], local[1]], [local[0], local[3]], [local[2], local[3]]];
+        const tr = pts.map(([x, y]) => [matrix[0] * x + matrix[2] * y + matrix[4], matrix[1] * x + matrix[3] * y + matrix[5]] as [number, number]);
+        const bbox: [number, number, number, number] = [Math.min(...tr.map((p) => p[0])), Math.min(...tr.map((p) => p[1])), Math.max(...tr.map((p) => p[0])), Math.max(...tr.map((p) => p[1]))];
+        const fillC = normColour(fill, '#000000'), strokeC = normColour(stroke, 'none');
+        if (fillC) shapes.push({ colour: fillC, bbox });
+        if (strokeC) shapes.push({ colour: strokeC, bbox });
+      }
+    }
+    if (!self) stack.push(state);
+  }
+  if (!shapes.length) return null;
+  const area = (b: [number, number, number, number]): number => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
+  const exposed = new Set<string>();
+  for (const s of shapes) {
+    const contained = shapes.some((o) => o !== s && o.colour !== s.colour && area(o.bbox) > area(s.bbox) + 1e-6
+      && o.bbox[0] <= s.bbox[0] + 1e-6 && o.bbox[1] <= s.bbox[1] + 1e-6 && o.bbox[2] >= s.bbox[2] - 1e-6 && o.bbox[3] >= s.bbox[3] - 1e-6);
+    if (!contained) exposed.add(s.colour);
+  }
+  return [...exposed].sort();
+}
+/** The least contrast any exposed part of a logo has against a ground; null when it has no readable parts. */
+export function logoMinContrast(bytes: Buffer, ext: string, groundHex: string): number | null {
+  const e = ext.toLowerCase();
+  let colours: string[] | null = null;
+  if (e === '.svg') colours = svgExposedColours(bytes.toString('utf8'));
+  else if (e === '.png') { const r = decodePng(bytes, true); if (!('issue' in r)) colours = r.colours ?? null; }
+  if (!colours || !colours.length) return null;
+  let min = Infinity;
+  for (const c of colours) if (HEX6.test(c)) min = Math.min(min, contrast(c, groundHex));
+  return min === Infinity ? null : min;
 }
 // A content-page logo slot: the visible logo stands on the frame's right edge at the slot's height, transparent margins hang outside.
 export function visibleLogoSlot(bytes: Buffer, ext: string, height: number): { width: number; box: VisibleBox } | null {

@@ -377,10 +377,10 @@ async function main(argv: string[]): Promise<void> {
   if (command === 'template') {
     const sub = rest[0];
     if (sub === 'read') {
-      const a = parseArgs(rest.slice(1), { '--out': 'value', '--pages': 'value', '--font': 'list', '--logo': 'value' });
-      if (a.help) { cliLog('usage: zz-deck template read [-h] [--pages PDF] [--font "FACE=FILE@WEIGHT"]... [--logo FILE] --out DIR their.pptx|their.docx|their.pdf\n  Reads PowerPoint (.pptx, .potx), Word (.docx, .dotx) or PDF (.pdf) files.\n  --pages PDF: a PDF exported from the same PowerPoint or Word file (one page per slide for PowerPoint); a PDF is its own pages and needs none.\n  --logo FILE: their logo as an SVG or PNG; it replaces any logo read from the file.'); return; }
+      const a = parseArgs(rest.slice(1), { '--out': 'value', '--pages': 'value', '--font': 'list', '--logo': 'list' });
+      if (a.help) { cliLog('usage: zz-deck template read [-h] [--pages PDF] [--font "FACE=FILE@WEIGHT"]... [--logo FILE] --out DIR their.pptx|their.docx|their.pdf\n  Reads PowerPoint (.pptx, .potx), Word (.docx, .dotx) or PDF (.pdf) files.\n  --pages PDF: a PDF exported from the same PowerPoint or Word file (one page per slide for PowerPoint); a PDF is its own pages and needs none.\n  --logo FILE: their logo as an SVG or PNG; it may be given twice (two variants chosen by the ground of each page) and replaces any logo read from the file.'); return; }
       requirePos(a.pos, 1, 'their.pptx|their.docx|their.pdf'); required(a.values, ['--out']);
-      await readTemplate(a.pos[0]!, a.values['--out'] as string, a.values['--pages'] as string | undefined, a.lists['--font'] ?? [], a.values['--logo'] as string | undefined);
+      await readTemplate(a.pos[0]!, a.values['--out'] as string, a.values['--pages'] as string | undefined, a.lists['--font'] ?? [], a.lists['--logo'] ?? []);
       return;
     }
     if (sub === 'proof') {

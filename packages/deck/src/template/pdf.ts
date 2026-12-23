@@ -8,7 +8,7 @@ import { isFamilyName, isWeightValue } from './writers.ts';
 import { isDarkColour } from './pptx.ts';
 import { contrast, softRole } from './soft.ts';
 import { STAND_INS } from './standins.ts';
-import type { Box, FaceClass, FrameJson, FrameKind, KindName, LookJson, MaterialJson, Value } from './types.ts';
+import type { Box, FaceClass, FrameJson, FrameKind, FrameShape, KindName, LookJson, MaterialJson, Value } from './types.ts';
 import { KIND_NAMES, TITLE_PX } from './types.ts';
 import type { ReadResult } from './read.ts';
 import {
@@ -17,6 +17,26 @@ import {
 } from './pdf-measure.ts';
 
 const CANVAS_W = 1440, CANVAS_H = 810;
+function round2(v: number): number { return Math.round(v * 100) / 100; }
+function pathBounds(data: ArrayLike<number>, ctm: Mat): { minx: number; miny: number; maxx: number; maxy: number } | null {
+  let i = 0, sx = 0, sy = 0;
+  let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+  const add = (x: number, y: number): void => {
+    const p = apply(ctm, x, y);
+    if (p[0] < minx) minx = p[0]; if (p[0] > maxx) maxx = p[0];
+    if (p[1] < miny) miny = p[1]; if (p[1] > maxy) maxy = p[1];
+  };
+  while (i < data.length) {
+    const op = data[i++]!;
+    if (op === 0 || op === 1) { const x = data[i++]!, y = data[i++]!; if (op === 0) { sx = x; sy = y; } add(x, y); }
+    else if (op === 2) {
+      const x1 = data[i++]!, y1 = data[i++]!, x2 = data[i++]!, y2 = data[i++]!, x3 = data[i++]!, y3 = data[i++]!;
+      add(x1, y1); add(x2, y2); add(x3, y3);
+    } else if (op === 3) { const x1 = data[i++]!, y1 = data[i++]!, x2 = data[i++]!, y2 = data[i++]!; add(x1, y1); add(x2, y2); }
+    else if (op === 4) { void sx; void sy; }
+  }
+  return minx < Infinity ? { minx, miny, maxx, maxy } : null;
+}
 function nearest8(v: number): number { return Math.max(56, Math.min(144, Math.round(v / 8) * 8)); }
 function slugName(file: string): string {
   let base = path.basename(file).replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -53,6 +73,8 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
   const runs: Run[] = [];
   const allFills: FillRec[] = [];
   const faces = new Map<string, FaceInfo>();
+  const fontMetrics = new Map<string, { widths?: number[]; defaultWidth: number }>();
+  const shapeCandidates: { hex: string; alpha: number; box: [number, number, number, number]; area: number }[] = [];
   const pageSizes: { w: number; h: number }[] = [];
   let gradientCover1 = false, pictureCover1 = false;
   const pageDominant: { [page: number]: string | null } = {};
@@ -105,6 +127,10 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
             const rec = pageFills.get(key) ?? { hex: key, alpha: state.alpha, area: 0 };
             rec.area += ar; pageFills.set(key, rec);
             allFills.push({ hex: key, alpha: state.alpha, area: ar, pages: [n], transform: [...state.ctm] as Mat });
+            if (n === 1 && state.alpha >= 0.9) {
+              const b = pathBounds(a[1][0] as ArrayLike<number>, state.ctm);
+              if (b) shapeCandidates.push({ hex: key, alpha: state.alpha, box: [b.minx, b.miny, b.maxx, b.maxy], area: ar });
+            }
           }
         } else if (fillOps.has(op) && state.fill === null && n === 1) {
           const ar = pathArea(a[1][0] as ArrayLike<number>, state.ctm, W, H);
@@ -125,7 +151,13 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
       let fo: any = null;
       try { fo = page.commonObjs.get(ev.fontId); } catch { /* font not loaded */ }
       const face = faceFromFont(ev.fontId, fo);
-      if (!faces.has(ev.fontId)) faces.set(ev.fontId, face);
+      if (!faces.has(ev.fontId)) {
+        faces.set(ev.fontId, face);
+        if (fo) fontMetrics.set(ev.fontId, {
+          widths: Array.isArray(fo.widths) && fo.widths.length ? fo.widths as number[] : undefined,
+          defaultWidth: Number(fo.defaultWidth ?? 0) || 600,
+        });
+      }
       if (!isFamilyName(face.family)) notDrawn.push('a typeface name with characters a look cannot carry was left out');
     }
     // Text runs: getTextContent items, with colour, alpha, font and size from the operator walk.
@@ -164,10 +196,23 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
       lastState = got;
       const str = String(item.str);
       const tr = item.transform as number[];
+      const size = Number(item.height) > 0 ? Number(item.height) : got.size;
+      let trackingEm: number | null = null;
+      const fm = fontMetrics.get(got.fontId);
+      if (fm && size > 0) {
+        let letters = 0, natural = 0;
+        for (const ch of str) {
+          if (ch === ' ') continue;
+          letters++;
+          const code = ch.codePointAt(0) ?? 0;
+          const w = fm.widths ? (fm.widths[code] ?? fm.defaultWidth) : fm.defaultWidth;
+          natural += w / 1000 * size;
+        }
+        if (letters > 1) trackingEm = (Number(item.width ?? 0) - natural) / (letters - 1) / size;
+      }
       runs.push({
         page: n, str, raw: str, x: Number(tr[4]), y: Number(tr[5]), width: Number(item.width ?? 0),
-        size: Number(item.height) > 0 ? Number(item.height) : got.size,
-        colour: got.fill, alpha: got.alpha, fontId: got.fontId, face: faces.get(got.fontId) ?? null,
+        size, colour: got.fill, alpha: got.alpha, fontId: got.fontId, face: faces.get(got.fontId) ?? null, trackingEm,
       });
     }
     // Dominant ground fill on this page.
@@ -378,6 +423,73 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
     }
   }
   const refOf = (hex: string): string => roleByHex.get(hex) ?? hex;
+
+  // The label above the cover title: a letter-spaced or capitalised short line above the largest type on page 1.
+  const coverLabelAbove = (() => {
+    const page1 = runs.filter((r) => r.page === 1 && !r.mark && !r.garbled && r.words && !r.repeat && r.face);
+    if (!page1.length) return undefined;
+    const page1Tier = tier.filter((r) => r.page === 1);
+    const maxTitleY = page1Tier.length ? Math.max(...page1Tier.map((r) => r.y)) : Math.max(...page1.map((r) => r.y));
+    const eligible = page1.filter((r) => r.size < maxSize * 0.6 && r.y > maxTitleY + maxSize * 0.15);
+    const groups: { y: number; size: number; runs: Run[] }[] = [];
+    for (const r of [...eligible].sort((a, b) => b.y - a.y || a.x - b.x)) {
+      const g = groups.find((x) => Math.abs(x.y - r.y) <= 2 && Math.abs(x.size - r.size) <= 0.6);
+      if (g) g.runs.push(r); else groups.push({ y: r.y, size: r.size, runs: [r] });
+    }
+    const scored = groups.map((g) => {
+      const text = g.runs.map((r) => r.raw ?? r.str).join(' ');
+      const letters = [...text].filter((c) => /\p{L}/u.test(c)).join('');
+      const caps = letters.length > 0 && letters === letters.toUpperCase() && letters !== letters.toLowerCase();
+      const tracks = g.runs.map((r) => r.trackingEm).filter((v): v is number => typeof v === 'number' && Number.isFinite(v)).sort((a, b) => a - b);
+      const tracking = tracks.length ? tracks[Math.floor(tracks.length / 2)]! : 0;
+      const colour = [...g.runs].reverse().find((r) => r.colour)?.colour ?? null;
+      return { g, caps, tracking, colour, letters: letters.length };
+    }).filter((x) => x.colour && x.letters > 0 && (x.caps || x.tracking >= 0.05));
+    scored.sort((a, b) => a.g.y - b.g.y || b.g.runs.length - a.g.runs.length);
+    const pick = scored[0];
+    if (!pick) return undefined;
+    const track = Math.max(0, pick.tracking);
+    const em = Number(track.toFixed(3));
+    return {
+      color: { value: refOf(pick.colour!), from: 'measured' as const, measure: { hex: pick.colour! } },
+      caps: { value: pick.caps, from: 'measured' as const, measure: { letters: pick.letters, line_y_pt: round2(pick.g.y) } },
+      tracking: { value: `${em}em`, from: 'measured' as const, measure: { em, size_pt: round2(pick.g.size), runs: pick.g.runs.length } },
+    };
+  })();
+
+  // Page 1's filled rectangles that touch an edge and run 60% of it, or are a rule (4 pt or less thick, 40% of the page wide).
+  const coverShapes: FrameShape[] = [];
+  {
+    const W = pageSizes[0]?.w ?? 1, H = pageSizes[0]?.h ?? 1;
+    const seen = new Set<string>();
+    for (const c of shapeCandidates) {
+      const hex = c.hex.toUpperCase();
+      if (hex === (coverGround ?? '').toUpperCase() || hex === '#FFFFFF') continue;
+      const x0 = Math.max(0, c.box[0]), y0 = Math.max(0, c.box[1]), x1 = Math.min(W, c.box[2]), y1 = Math.min(H, c.box[3]);
+      const w = x1 - x0, h = y1 - y0;
+      if (w <= 0 || h <= 0) continue;
+      if (c.area < w * h * 0.9) continue;
+      const eps = 0.75;
+      const touchL = x0 <= eps, touchR = x1 >= W - eps, touchB = y0 <= eps, touchT = y1 >= H - eps;
+      const edge = ((touchL || touchR) && h >= H * 0.6) || ((touchB || touchT) && w >= W * 0.6);
+      const rule = Math.min(w, h) <= 4 + 1e-6 && Math.max(w, h) >= W * 0.4;
+      if (!edge && !rule) continue;
+      const key = `${hex}|${round2(x0)}|${round2(y0)}|${round2(w)}|${round2(h)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const box: Box = [
+        round2(x0 / W * CANVAS_W), round2((H - y1) / H * CANVAS_H),
+        round2(w / W * CANVAS_W), round2(h / H * CANVAS_H),
+      ];
+      coverShapes.push({
+        rect: {
+          box, from: 'measured',
+          measure: { page_pt: `${round2(x0)} ${round2(y0)} ${round2(w)} ${round2(h)}`, page_width_pt: round2(W), page_height_pt: round2(H), kind: edge ? 'edge' : 'rule' },
+        },
+        fill: { value: refOf(c.hex), from: 'measured' },
+      });
+    }
+  }
   // Stand-in faces: an embedded subset is not a usable font; the package carries one stand-in per class
   // (sans Sora, serif Source Serif 4, mono JetBrains Mono), chosen from the descriptor flags, and a look
   // receives only the stand-in files its faces use.
@@ -567,6 +679,7 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
     cover: { title: pairFor('cover', 'title'), body: pairFor('cover', 'body'), footer: pairFor('cover', 'footer') },
     dark: { title: pairFor('dark', 'title'), body: pairFor('dark', 'body'), footer: pairFor('dark', 'footer') },
     section: { title: pairFor('section', 'title'), body: pairFor('section', 'body'), footer: pairFor('section', 'footer') },
+    closing: { title: pairFor('cover', 'title'), body: pairFor('cover', 'body'), footer: pairFor('cover', 'footer') },
   };
   // Logos: a picture in a header, footer or page 1 is not extracted when its bytes are not given to us as an image.
   material.logos = { light: { value: { kind: 'none' }, from: 'ours' }, dark: { value: { kind: 'none' }, from: 'ours' } };
@@ -592,18 +705,38 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
         sourceBox = above[1] + above[3] <= labelBox[1] ? above : [bodyBox[0], labelBox[1], Math.max(80, labelBox[0] - bodyBox[0] - 16), labelBox[3]];
       }
     }
-    k.label = { box: labelBox, text: { value: labelText, from: labelText ? 'measured' : 'ours' }, from: 'ours' };
+    let footerAlign: 'left' | 'center' | 'right' = 'left';
+    if (footerLine && footerLine.length) {
+      const fmin = Math.min(...footerLine.map((r) => r.x));
+      const fmax = Math.max(...footerLine.map((r) => r.x + r.width));
+      const W0 = pageSizes[0]?.w ?? 1;
+      if (fmin <= W0 * 0.12) footerAlign = 'left';
+      else if (fmax >= W0 * 0.88 && fmin >= W0 * 0.4) footerAlign = 'right';
+      else footerAlign = 'center';
+    }
+    k.label = { box: labelBox, text: { value: labelText, from: labelText ? 'measured' : 'ours' }, from: 'ours', align: { value: footerAlign, from: 'measured' } };
     k.page = {
       box: pageSide === 'left' ? [frameLeft, base.page.box[1], base.page.box[2], base.page.box[3]] : [frameRight - base.page.box[2], base.page.box[1], base.page.box[2], base.page.box[3]],
       from: 'measured', measure: { side: pageSide },
     };
     k.source = { box: sourceBox, from: 'ours' };
-    k.shapes = [];
+    k.shapes = kindName === 'cover' ? JSON.parse(JSON.stringify(coverShapes)) as FrameShape[] : [];
     k.pictures = [];
     delete k.fixed;
+    if (kindName === 'cover' && coverLabelAbove) {
+      k.labelAbove = JSON.parse(JSON.stringify(coverLabelAbove)) as FrameKind['labelAbove'];
+      k.fixed = [{ box: { box: [0, 0, 1, 1], from: 'read' }, text: { value: '', from: 'ours' }, color: JSON.parse(JSON.stringify(coverLabelAbove.color)) as Value<string> }];
+    }
     return k;
   };
   const kinds = Object.fromEntries(KIND_NAMES.map((k) => [k, buildKind(k)])) as FrameJson['kinds'];
+  // No closing page in a PDF: the closing is the cover's frame without its facts, label and chapter line.
+  const closingPdf = JSON.parse(JSON.stringify(kinds.cover)) as FrameKind;
+  delete closingPdf.panel;
+  delete closingPdf.labelAbove;
+  closingPdf.label = { ...closingPdf.label, text: { value: '', from: 'ours' } };
+  closingPdf.shapes = closingPdf.shapes.filter((sh) => sh.rect.measure?.kind !== 'word-rule');
+  kinds.closing = closingPdf;
   const not_drawn = [...new Set(notDrawn)].sort();
   const frame: FrameJson = { canvas: [CANVAS_W, CANVAS_H], kinds, not_drawn };
   const id = slugName(file);
@@ -650,7 +783,7 @@ export async function learnPdf(file: string, bytes: Buffer): Promise<ReadResult>
   summary.push(`Grounds: cover ${coverGroundValue}${coverGround ? ` (measured, ${Math.round(coverShare * 100)}% of page 1)` : ' (ours)'}, content ${contentGroundValue}${contentGround ? ' (measured)' : ' (ours)'}`);
   summary.push(`Logos: none (a PDF logo picture is not extracted in this version)`);
   summary.push(`Not drawn: ${not_drawn.length ? not_drawn.join('; ') : 'none'}`);
-  const notes = [...contrastNotesPdf(material), ...softNotes];
+  const notes = [...contrastNotesPdf(material), ...softNotes, 'closing: no closing page in the file, so the closing page is the cover\'s frame without its facts, label and chapter line.'];
   for (const [hex, share] of leftOut) {
     const f = agg.get(hex)!;
     notes.push(`fill ${hex}: seen once, on page ${f.pages[0]}, ${shareText(share)} of the coloured area (area ${Math.round(f.area * 100) / 100} pt2); left out of the named colours`);

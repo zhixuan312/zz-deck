@@ -285,6 +285,32 @@ export class Docx {
     return null;
   }
 
+  paragraphBorder(styleId: string, pPr?: XmlNode): { side: string; colour: string; pt: number; styleId: string } | null {
+    const nodes = [...this.pPrNodes(styleId)];
+    if (pPr) nodes.push(pPr);
+    let out: { side: string; colour: string; pt: number; styleId: string } | null = null;
+    for (const n of nodes) {
+      const pBdr = child(n, 'pBdr');
+      if (!pBdr) continue;
+      for (const side of ['top', 'bottom', 'left', 'right']) {
+        const b = child(pBdr, side);
+        if (!b) continue;
+        const val = attr(b, 'val') ?? 'single';
+        if (val === 'none' || val === 'nil') continue;
+        const sz = Number(attr(b, 'sz') ?? '4');
+        const tc = attr(b, 'themeColor');
+        let colour: string | null = null;
+        if (tc && THEME_COLOR[tc]) colour = this.theme.slots[THEME_COLOR[tc]!] ?? null;
+        if (!colour) {
+          const raw = attr(b, 'color');
+          if (raw && /^[0-9a-fA-F]{6}$/.test(raw)) colour = '#' + raw.toUpperCase();
+        }
+        if (colour) out = { side, colour, pt: (Number.isFinite(sz) ? sz : 4) / 8, styleId };
+      }
+    }
+    return out;
+  }
+
   paragraphs(root: XmlNode): ParaText[] {
     const out: ParaText[] = [];
     for (const p of descendants(root, 'p')) {
