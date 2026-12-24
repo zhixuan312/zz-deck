@@ -62,21 +62,35 @@ function writeDefault(name: string): void {
   fs.mkdirSync(deckHomeDir(), { recursive: true });
   const tmp = path.join(deckHomeDir(), `.default-${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
   fs.writeFileSync(tmp, name + '\n', 'utf8');
+  // A folder can sit at the default path by mistake; clear it so the rename holds and every way on the failure line works.
+  try {
+    if (fs.lstatSync(defaultFilePath()).isDirectory()) fs.rmSync(defaultFilePath(), { recursive: true, force: true });
+  } catch { /* missing, or a file the rename replaces */ }
   fs.renameSync(tmp, defaultFilePath());
 }
 
+// Whether the process named in a copy folder's tag is still running. ESRCH means it is gone; any other answer
+// (including EPERM) means it may be alive, so the folder is left alone.
+function processAlive(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; }
+  catch (e) { return (e as NodeJS.ErrnoException)?.code !== 'ESRCH'; }
+}
+
 // A stopped template use may leave the old kept copy under .<name>.old-* while <name> is missing. Put it back before
-// any command reads the kept templates, and clear leftover copy folders.
+// any command reads the kept templates, and clear leftover copy folders, but only when the process that made the
+// folder is no longer running: a live template use in another thread still owns its copy.
 function recoverOrphans(): void {
   const root = templatesRoot();
   if (!fs.existsSync(root)) return;
   let entries: string[];
   try { entries = fs.readdirSync(root).sort(); } catch { return; }
   for (const entry of entries) {
-    const m = /^\.([a-z0-9][a-z0-9-]{0,39})\.(new|old)-(\d+-[0-9a-f]{8})$/.exec(entry);
+    const m = /^\.([a-z0-9][a-z0-9-]{0,39})\.(new|old)-(\d+)-([0-9a-f]{8})$/.exec(entry);
     if (!m) continue;
-    const name = m[1]!, kind = m[2]!;
+    const name = m[1]!, kind = m[2]!, pid = Number(m[3]);
     if (!validTemplateName(name)) continue;
+    if (processAlive(pid)) continue;
     const pathName = path.join(root, entry);
     const dest = path.join(root, name);
     try {
@@ -218,7 +232,8 @@ export function useTemplate(target: string, nameOption?: string): void {
   recoverOrphans();
   if (target === RESERVED) {
     if (nameOption !== undefined) fail('--name cannot be used with ours: it clears the default and keeps every kept template.');
-    fs.rmSync(defaultFilePath(), { force: true });
+    // A folder can sit at the default path by mistake; remove it too so this way on from the failure line works.
+    fs.rmSync(defaultFilePath(), { recursive: true, force: true });
     console.log(terminalText('Default template: ours (our own look).'));
     return;
   }

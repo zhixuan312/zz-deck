@@ -1566,9 +1566,15 @@ if [ "$rc" -eq 0 ] && [ -d "$TD/home-a/templates/x" ] && [ ! -e "$TD/home-a/x" ]
 out="$(DECK_HOME="$TD/home-a" zz-deck template use "$TD/look-a" --name "../../x" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'not valid' && [ ! -e "$TD/home-a/x" ]; then echo "ok    template use refuses an explicit bad name such as ../../x"; else echo "FAIL  explicit bad name: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-200)"; bad=$((bad+1)); fi
 # A stop between the two renames of template use leaves the old copy under .<name>.old-*: the next command puts it back.
-OH="$TD/home-orph"; mkdir -p "$OH/templates"; cp -R "$TD/home-a/templates/read-sample" "$OH/templates/read-sample"; mv "$OH/templates/read-sample" "$OH/templates/.read-sample.old-123-abcd1234"; mkdir "$OH/templates/.read-sample.new-456-12345678"; printf 'read-sample\n' > "$OH/default"
+DEADPID="$(sh -c 'echo $$')"
+OH="$TD/home-orph"; mkdir -p "$OH/templates"; cp -R "$TD/home-a/templates/read-sample" "$OH/templates/read-sample"; mv "$OH/templates/read-sample" "$OH/templates/.read-sample.old-$DEADPID-abcd1234"; mkdir "$OH/templates/.read-sample.new-$DEADPID-12345678"; printf 'read-sample\n' > "$OH/default"
 out="$(DECK_HOME="$OH" zz-deck template 2>&1)"; rc=$?; keep "$out"
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Default template: read-sample (kept in' && [ -f "$OH/templates/read-sample/look.json" ] && [ ! -e "$OH/templates/.read-sample.old-123-abcd1234" ] && [ ! -e "$OH/templates/.read-sample.new-456-12345678" ]; then echo "ok    an old kept copy left under .<name>.old-* is put back and a leftover new copy is cleared"; else echo "FAIL  orphan recovery: exit $rc, $(ls -a "$OH/templates" 2>/dev/null | tr '\n' ' ')"; bad=$((bad+1)); fi
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Default template: read-sample (kept in' && [ -f "$OH/templates/read-sample/look.json" ] && [ ! -e "$OH/templates/.read-sample.old-$DEADPID-abcd1234" ] && [ ! -e "$OH/templates/.read-sample.new-$DEADPID-12345678" ]; then echo "ok    an old kept copy left under .<name>.old-* by a process no longer running is put back and a leftover new copy is cleared"; else echo "FAIL  orphan recovery: exit $rc, $(ls -a "$OH/templates" 2>/dev/null | tr '\n' ' ')"; bad=$((bad+1)); fi
+# A copy folder made by a process still running is left alone: another thread's template use still owns it.
+LIVE="$$"
+LH="$TD/home-orph-live"; mkdir -p "$LH/templates/.read-sample.new-$LIVE-abcd1234" "$LH/templates/.read-sample.old-$LIVE-cafe1234"; printf 'x\n' > "$LH/templates/.read-sample.new-$LIVE-abcd1234/part"; printf 'x\n' > "$LH/templates/.read-sample.old-$LIVE-cafe1234/part"; printf 'read-sample\n' > "$LH/default"
+out="$(DECK_HOME="$LH" zz-deck template 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && [ -f "$LH/templates/.read-sample.new-$LIVE-abcd1234/part" ] && [ -f "$LH/templates/.read-sample.old-$LIVE-cafe1234/part" ] && [ ! -e "$LH/templates/read-sample" ]; then echo "ok    a copy folder made by a process still running is left alone"; else echo "FAIL  live copy kept: exit $rc, $(ls -a "$LH/templates" 2>/dev/null | tr '\n' ' ')"; bad=$((bad+1)); fi
 # A damaged default stops the command with one line: its name, the reason and the two ways on. It never falls back to our look in silence.
 out="$(DECK_HOME="$TD/home-a" zz-deck template use read-sample 2>&1)"; keep "$out"
 node -e 'const fs=require("fs"),p=process.argv[1]+"/look.json"; const l=JSON.parse(fs.readFileSync(p)); l.source.name="Broken"; fs.writeFileSync(p,JSON.stringify(l,null,2)+"\n")' "$TD/home-a/templates/read-sample"
@@ -1587,4 +1593,10 @@ mkdir -p "$TD/home-dir/default"
 out="$(DECK_HOME="$TD/home-dir" zz-deck template 2>&1)"; rc=$?; keep "$out"
 lines="$(printf '%s\n' "$out" | grep -c .)"
 if [ "$rc" -ne 0 ] && [ "$lines" -eq 1 ] && printf '%s' "$out" | grep -q "default template file $TD/home-dir/default cannot be used: it is a folder" && printf '%s' "$out" | grep -q 'npx zz-deck template use ours'; then echo "ok    an unreadable default file stops template with one line naming it, the reason and both ways on"; else echo "FAIL  unreadable default: exit $rc, lines $lines, got: $(printf '%s' "$out" | head -2 | cut -c1-400)"; bad=$((bad+1)); fi
+# Both ways on that line work when the default path is a folder: template use ours clears it, and template use <folder> writes over it.
+out="$(DECK_HOME="$TD/home-dir" zz-deck template use ours 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Default template: ours (our own look).' && [ ! -e "$TD/home-dir/default" ]; then echo "ok    template use ours clears a folder at the default path"; else echo "FAIL  use ours over folder: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+mkdir -p "$TD/home-dir2/default/sub"
+out="$(DECK_HOME="$TD/home-dir2" zz-deck template use "$TD/look-a" --name acme 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && [ -f "$TD/home-dir2/default" ] && [ "$(cat "$TD/home-dir2/default")" = "acme" ] && [ -d "$TD/home-dir2/templates/acme" ]; then echo "ok    template use <folder> writes over a folder at the default path"; else echo "FAIL  use folder over folder: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 if [ "$bad" -eq 0 ]; then echo 'commands: all pass'; else echo "commands: $bad FAILED"; exit 1; fi
