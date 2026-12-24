@@ -317,14 +317,24 @@ if(doc){
     const r=/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i.exec(v);
     return r?'#'+[r[1],r[2],r[3]].map(n=>(+n).toString(16).padStart(2,'0')).join(''):null;
   })();
+  // The ground a figure stands on is the nearest opaque background, its own or an ancestor's; none means no test.
+  const opaqueColour=s=>{
+    const m=/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+%?))?\s*\)$/i.exec(s||'');if(!m)return null;
+    const a=m[4]===undefined?1:m[4].endsWith('%')?parseFloat(m[4])/100:parseFloat(m[4]);
+    if(!(a>=1))return null;
+    return '#'+[m[1],m[2],m[3]].map(n=>(+n).toString(16).padStart(2,'0')).join('');
+  };
+  const figGround=el=>{
+    for(let p=el;p;p=p.parentElement){const h=opaqueColour(getComputedStyle(p).backgroundColor);if(h)return h}
+    return null;
+  };
   function figures(paper){
     for(const g of $$('.doc-fig',doc)){
       const c=getComputedStyle(g),place=g.clientWidth-parseFloat(c.paddingLeft)-parseFloat(c.paddingRight);if(!(place>0))continue;
       if(figMark){
-        const bg=/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i.exec(c.backgroundColor);
-        const sheet=bg?'#'+[bg[1],bg[2],bg[3]].map(n=>(+n).toString(16).padStart(2,'0')).join(''):'#ffffff';
-        const a=doorLuminance(figMark),b=doorLuminance(sheet);
-        if((Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=3)g.style.setProperty('--fig-main',figMark);
+        const sheet=figGround(g);
+        if(sheet){const a=doorLuminance(figMark),b=doorLuminance(sheet);
+          if((Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=3)g.style.setProperty('--fig-main',figMark)}
       }
       const down=!paper&&place<560,w=paper?1024:Math.round(place*1.6),key=(down?'d':'s')+w;if(g._key===key)continue;g._key=key;
       Fig.draw(g,down?{down:true,w}:{screen:true,w,h:Math.round(w*.48)});

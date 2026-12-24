@@ -96,7 +96,7 @@ html.doc #doc{display:block}
 #doc .sec.intro{display:block;padding:32px 0}
 /* It opens on one tile, as the opening page does. */
 #doc .doc-tile{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px 64px;align-items:end;margin:0 -40px;padding:36px 40px 40px;border-radius:var(--corner-sheet-top);corner-shape:squircle;background:var(--doc-tile-ground);color:var(--doc-tile-ink)}
-#doc .doc-tile :is(h1,.h){font-size:var(--s7);line-height:52px;letter-spacing:-.03em;font-weight:600;margin:12px 0 0;text-wrap:balance}
+#doc .doc-tile :is(h1,.h){font-size:var(--s7);line-height:52px;letter-spacing:-.03em;font-weight:var(--title-weight);margin:12px 0 0;text-wrap:balance}
 #doc .doc-tile .lede{font-size:var(--s3);line-height:28px;color:var(--doc-tile-lede);max-width:760px;margin:16px 0 0}
 #doc .doc-tile .doc-kicker,#doc .doc-tile .doc-meta dt{color:var(--doc-tile-muted)}
 #doc .doc-tile .doc-kicker b,#doc .doc-tile a{color:var(--doc-tile-ink)}

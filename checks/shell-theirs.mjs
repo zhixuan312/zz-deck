@@ -363,7 +363,8 @@ function shellChecks(id, look, templateDir) {
   const sectionPageTheirs = look.frame?.kinds?.section?.title?.from === 'read' || (look.frame?.slides?.panels ?? []).some((p) => p.kind === 'section');
   const sectionNumberExpected = Boolean(look.frame?.kinds?.section?.number) || !sectionPageTheirs;
   return { ground, plateGround, onDark, expectedVariant, expectedPlate, expectedHeight, sameLogos, readingLogos, holdsDrawn, fixedExpected, labelExpected, sectionNumberExpected,
-    lit: hex6(sh.door?.lit?.value), cornerFactor: Number(look.material.parts?.cornerFactor?.value ?? 1) };
+    lit: hex6(sh.door?.lit?.value), cornerFactor: Number(look.material.parts?.cornerFactor?.value ?? 1),
+    titleWeight: Number(look.material.parts?.title?.weight?.value ?? 400) };
 }
 
 async function audit(page, selectors, opts) {
@@ -1110,17 +1111,32 @@ async function auditDeck(browser, id, lang, deck, info, shots) {
     return { doorBg: norm(door.backgroundColor), tileBg: norm(tile.backgroundColor), doorInk: norm(door.color), tileInk: norm(tile.color) };
   });
   ok(head.doorBg && head.doorBg === head.tileBg && head.doorInk === head.tileInk, `${tag}: document head wears the opening ground and words`, JSON.stringify(head));
+  {
+    const docTitle = await page.evaluate(() => {
+      const el = document.querySelector('#doc .doc-tile :is(h1,.h)'), tile = document.querySelector('#doc .doc-tile');
+      if (!el || !tile) return null;
+      const er = el.getBoundingClientRect(), tr = tile.getBoundingClientRect();
+      return { weight: getComputedStyle(el).fontWeight, text: el.textContent.trim(),
+        fits: el.scrollWidth <= el.clientWidth + 1 && er.right <= tr.right + 1 && er.left >= tr.left - 1 };
+    });
+    ok(docTitle && Number(docTitle.weight) === Number(info.titleWeight) && docTitle.text.length > 0,
+      `${tag}: document title is drawn at the look's title weight`, JSON.stringify({ ...docTitle, want: info.titleWeight }));
+    ok(docTitle && docTitle.fits, `${tag}: document title fits its tile`, JSON.stringify(docTitle));
+  }
   if (shots && lang === 'en-US') {
     await page.evaluate(() => scrollTo(0, 0));
     await page.waitForTimeout(100);
     await page.screenshot({ path: shots.desktopDoc });
   }
-  if (shots && lang === 'zh-CN') {
+  if (shots) {
     await page.evaluate(() => scrollTo(0, 0));
     await page.waitForTimeout(80);
-    await page.locator('#doc .doc-tile').screenshot({ path: shots.docHeadZh }).catch(() => {});
-    const note = page.locator('#doc .callout').first();
-    if (await note.count()) await note.screenshot({ path: shots.docNoteZh }).catch(() => {});
+    const headShot = lang === 'zh-CN' ? shots.docHeadZh : shots.docHeadEn;
+    if (headShot) await page.locator('#doc .doc-tile').screenshot({ path: headShot }).catch(() => {});
+    if (lang === 'zh-CN') {
+      const note = page.locator('#doc .callout').first();
+      if (await note.count()) await note.screenshot({ path: shots.docNoteZh }).catch(() => {});
+    }
   }
   // Slides on a computer: every slide, its words and its source-link underline.
   const slideList = await page.evaluate(() => window.deck.slides.map((s, i) => ({ i, id: s.dataset.slideId })));
@@ -1439,6 +1455,16 @@ async function auditOurs(browser, decks) {
       const bad = Object.entries(r).filter(([, x]) => x && !round(x)).map(([n, x]) => `${n} ${JSON.stringify(x)}`);
       ok(!bad.length, `${tag} ${lang}: document keeps its rounded corners and the viewer's bar its own`, bad.join('; '));
     }
+    {
+      const title = await page.evaluate(() => {
+        const el = document.querySelector('#doc .doc-tile :is(h1,.h)'), tile = document.querySelector('#doc .doc-tile');
+        if (!el || !tile) return null;
+        const er = el.getBoundingClientRect(), tr = tile.getBoundingClientRect();
+        return { weight: getComputedStyle(el).fontWeight, fits: el.scrollWidth <= el.clientWidth + 1 && er.right <= tr.right + 1 && er.left >= tr.left - 1 };
+      });
+      ok(title && Number(title.weight) === 600, `${tag} ${lang}: document title keeps weight 600`, JSON.stringify(title));
+      ok(title && title.fits, `${tag} ${lang}: document title fits its tile`, JSON.stringify(title));
+    }
     ok(errors.length === 0, `${tag} ${lang}: no script error`, errors.join('; '));
     await page.close();
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
@@ -1483,6 +1509,10 @@ async function makeSheet(shots) {
     const docs = COMPANIES.map((id) => `<section class="row"><figure><img src="${img(path.join(shots.dir, `${id}-doc-head-zh.png`))}"><figcaption>${id} · document head</figcaption></figure><figure><img src="${img(path.join(shots.dir, `${id}-doc-note-zh.png`))}"><figcaption>${id} · first note</figcaption></figure></section>`).join('');
     await sheetPage.p.setContent(`<style>body{margin:0;background:#6f7177;color:#fff;font:500 20px/1.3 system-ui,sans-serif;padding:16px}.row{display:grid;grid-template-columns:1.5fr 1fr;gap:16px;margin:0 0 22px;align-items:start}figure{margin:0}img{width:100%;display:block;border-radius:12px}figcaption{padding:7px 2px 0}</style>${docs}`, { waitUntil: 'load' });
     await sheetPage.p.screenshot({ path: path.join(shots.dir, 'document-heads.png'), fullPage: true });
+    // The six document heads in both languages.
+    const both = COMPANIES.map((id) => `<section class="row"><figure><img src="${img(path.join(shots.dir, `${id}-doc-head-zh.png`))}"><figcaption>${id} · document head · zh-CN</figcaption></figure><figure><img src="${img(path.join(shots.dir, `${id}-doc-head-en.png`))}"><figcaption>${id} · document head · en-US</figcaption></figure></section>`).join('');
+    await sheetPage.p.setContent(`<style>body{margin:0;background:#6f7177;color:#fff;font:500 20px/1.3 system-ui,sans-serif;padding:16px}.row{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:0 0 22px;align-items:start}figure{margin:0}img{width:100%;display:block;border-radius:12px}figcaption{padding:7px 2px 0}</style>${both}`, { waitUntil: 'load' });
+    await sheetPage.p.screenshot({ path: path.join(shots.dir, 'document-heads-both.png'), fullPage: true });
   } finally { await sheetPage.b.close(); }
 }
 
@@ -1506,6 +1536,7 @@ try {
           phoneContent: path.join(shotsDir, `${id}-phone-content.png`),
           phoneCover: path.join(shotsDir, `${id}-phone-cover.png`),
           phoneSection: path.join(shotsDir, `${id}-phone-section.png`),
+          docHeadEn: path.join(shotsDir, `${id}-doc-head-en.png`),
         } : {
           phoneOpenZh: path.join(shotsDir, `${id}-phone-zh.png`),
           docHeadZh: path.join(shotsDir, `${id}-doc-head-zh.png`),
@@ -1524,5 +1555,5 @@ try {
   await browser.close();
 }
 await makeSheet({ dir: shotsDir });
-console.log(`shell-theirs: ${bad ? `${bad} FAIL` : 'all pass'} · sheets ${path.join(shotsDir, 'sheet.png')}, ${path.join(shotsDir, 'phone-openings-zh.png')}, ${path.join(shotsDir, 'document-heads.png')}`);
+console.log(`shell-theirs: ${bad ? `${bad} FAIL` : 'all pass'} · sheets ${path.join(shotsDir, 'sheet.png')}, ${path.join(shotsDir, 'phone-openings-zh.png')}, ${path.join(shotsDir, 'document-heads.png')}, ${path.join(shotsDir, 'document-heads-both.png')}`);
 process.exit(bad ? 1 : 0);
