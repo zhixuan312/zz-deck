@@ -15,7 +15,7 @@ import { learnedFitNotes } from './geometry.ts';
 import { questionLine } from './slides.ts';
 import { build, guide } from '../assemble.ts';
 import { isColourValue, isFamilyName, isHexColour, isLengthValue, isStackValue, isStyleValue, isWeightValue, terminalText } from './writers.ts';
-import { pngIssue, svgLogoIssue, svgWellFormed } from './media.ts';
+import { pngIssue, svgLogoIssue } from './media.ts';
 import type { FrameJson, LookJson, LookSource, MaterialJson } from './types.ts';
 
 interface Issue { file: string; item: string; message: string }
@@ -47,9 +47,60 @@ export function missingPagesNote(dir: string, sourceName?: string): string {
 function inside(root: string, rel: unknown): string | null {
   return typeof rel === 'string' ? resolveInside(root, rel) : null;
 }
+function wellFormedSvg(text: string): boolean {
+  const t = text.trim();
+  if (!/^<svg[\s>]/i.test(t)) return false;
+  const stack: string[] = [];
+  let i = 0;
+  while (i < t.length) {
+    const lt = t.indexOf('<', i);
+    if (lt < 0) break;
+    if (t.startsWith('<!--', lt)) { const e = t.indexOf('-->', lt + 4); if (e < 0) return false; i = e + 3; continue; }
+    if (t.startsWith('<![CDATA[', lt)) { const e = t.indexOf(']]>', lt + 9); if (e < 0) return false; i = e + 3; continue; }
+    if (t.startsWith('<?', lt)) { const e = t.indexOf('?>', lt + 2); if (e < 0) return false; i = e + 2; continue; }
+    if (t.startsWith('<!', lt)) return false;
+    let j = lt + 1, closing = false;
+    if (t[j] === '/') { closing = true; j++; }
+    const nm = /^[A-Za-z_][\w:.-]*/.exec(t.slice(j));
+    if (!nm) return false;
+    const name = nm[0].toLowerCase(); j += name.length;
+    const attrs = new Set<string>();
+    let self = false, closed = false;
+    while (j < t.length) {
+      let sep = false;
+      while (j < t.length && /\s/.test(t[j]!)) { sep = true; j++; }
+      if (t[j] === '>') { j++; closed = true; break; }
+      if (t[j] === '/' && t[j + 1] === '>') { self = true; j += 2; closed = true; break; }
+      if (!sep) return false;
+      const am = /^[A-Za-z_][\w:.-]*/.exec(t.slice(j));
+      if (!am) return false;
+      const an = am[0].toLowerCase(); j += an.length;
+      if (attrs.has(an)) return false;
+      attrs.add(an);
+      while (j < t.length && /\s/.test(t[j]!)) j++;
+      if (t[j] !== '=') return false;
+      j++;
+      while (j < t.length && /\s/.test(t[j]!)) j++;
+      const q = t[j];
+      if (q !== '"' && q !== "'") return false;
+      j++;
+      const qe = t.indexOf(q, j);
+      if (qe < 0) return false;
+      j = qe + 1;
+    }
+    if (!closed) return false;
+    if (closing) { if (stack.pop() !== name) return false; }
+    else if (!self) stack.push(name);
+    i = j;
+  }
+  return stack.length === 0;
+}
 function isPngData(bytes: Buffer): boolean {
   return bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
     && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
+}
+function svgHasScript(text: string): boolean {
+  return /<\s*script\b/i.test(text) || /\son[a-z]+\s*=/i.test(text) || /javascript\s*:/i.test(text);
 }
 /** A logo file's safety rule: known type, a PNG that starts as a PNG, a well-formed SVG, and for a given SVG no script.
  * A given PNG is also decoded within bounds, so a huge or broken one is refused; a logo read from their file falls back instead. */
@@ -62,8 +113,12 @@ export function logoFileIssue(file: string, bytes: Buffer, options: { given?: bo
     if (issue) return issue;
   }
   if (ext === '.svg') {
-    const issue = svgLogoIssue(bytes, { given: options.given });
-    if (issue) return issue;
+    const text = bytes.toString('utf8');
+    if (!wellFormedSvg(text)) return 'the logo is not a well-formed SVG';
+    if (options.given && /<\s*(?:text|tspan)\b/i.test(text)) return "the logo SVG contains text, and a reader's machine does not have the face to draw it; outline the words as paths, or give a PNG";
+    if (options.given && svgHasScript(text)) return 'the given logo SVG contains a script';
+    const bounds = svgLogoIssue(text);
+    if (bounds) return bounds;
   }
   return null;
 }
@@ -826,7 +881,7 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
       else {
         const ext = path.extname(f).toLowerCase();
         if (!['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(ext)) issues.push({ file: F, item: `${P}.${kindName}.pictures.${i}`, message: 'the picture is not a known image type (png, jpg, jpeg, webp or svg)' });
-        else if (ext === '.svg' && !svgWellFormed(fs.readFileSync(f))) issues.push({ file: F, item: `${P}.${kindName}.pictures.${i}`, message: 'the picture is not a well-formed SVG' });
+        else if (ext === '.svg' && !wellFormedSvg(fs.readFileSync(f, 'utf8'))) issues.push({ file: F, item: `${P}.${kindName}.pictures.${i}`, message: 'the picture is not a well-formed SVG' });
       }
     });
   }

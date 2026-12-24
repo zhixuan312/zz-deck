@@ -9,7 +9,7 @@ import { templateLogoPath, TEMPLATES_DIR } from './load.ts';
 import type { MaterialJson, ResolvedTemplate } from './types.ts';
 import { isHexColour } from './writers.ts';
 import { contrast } from './soft.ts';
-import { pngRgba, svgRaster, type Raster, type RgbaImage, type SvgDocument, type SvgNode } from './media.ts';
+import { pngRgba, svgRaster, type Raster, type RgbaImage, type SvgDocument, type SvgNode } from './raster.ts';
 
 const SVG_URI = 'data:image/svg+xml;base64,';
 const PNG_URI = 'data:image/png;base64,';
