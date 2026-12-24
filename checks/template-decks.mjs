@@ -5,6 +5,7 @@ useEmptyDeckHome();
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { fontArgsFor, attachCompanyFonts } from './company-fonts.mjs';
 import * as pw from '@playwright/test';
@@ -2702,6 +2703,14 @@ async function tabIconProof() {
     tarvenby: { tile: false, rgb: [14, 31, 51] },
     wrenholt: { tile: false, rgb: [23, 56, 47] },
   };
+  const unchangedIconHashes = {
+    brimmel: 'ff6e9c03defd3b04a99152aeb55dbd1da2a49e5d8179881d0817aabe203c6669',
+    eskerlune: '6443dcf9c5ebf33d2eb048f641fb444d5585ef94f2c2a6a43226f0a6a90c658e',
+    hadrevin: 'ed06fda3785f82df50ff0a89a5bd18d2acdb8d90e4430ef6fc6c3dfdd6dd03e9',
+    lumaquill: '8f0511288ce36ee650b09178571724df0d80a96dadfb5c9f18ce7950c43fc713',
+    tarvenby: '32d6d9eedab5e21aeb9af471c6d3fb2df6e52131009fc27cd47d22f1bf8af09c',
+    wrenholt: '5c3ceadd3d9883e3464b840b56e93c092ae3fbfd5c569dfa44102cc09b519843',
+  };
   for (const info of lookInfos) {
     const exp = expected[info.id];
     const deck = buildDeck(`icon-${info.id}`, info.template);
@@ -2709,6 +2718,10 @@ async function tabIconProof() {
     const links = iconLinks(html);
     const got = links.length === 1 ? decodeHref(links[0].href) : null;
     ok(links.length === 1 && !!got, `${info.id} deck carries one tab icon`, links.length);
+    if (links.length === 1 && unchangedIconHashes[info.id]) {
+      const hash = crypto.createHash('sha256').update(links[0].href).digest('hex');
+      ok(hash === unchangedIconHashes[info.id], `${info.id} icon is unchanged byte for byte`, hash);
+    }
     ok(links.length === 1 && links[0].tag.length <= 20 * 1024, `${info.id} icon adds at most 20 KB`, links[0]?.tag.length);
     ok(noNetwork(html), `${info.id} deck asks nothing of the network`, (html.match(/(?:src|href)\s*=\s*["'](?:https?:)?\/\/[^"']*/i) || [''])[0]);
     if (got && exp) {
@@ -3103,9 +3116,11 @@ process.stdout.write(JSON.stringify({ kind, bytes: raw.length }));
         }
         tail += c; p++;
       }
-      if (closing) out += `</s:${name}${tail}>`;
+      const qname = name.includes(':') ? name : `s:${name}`;
+      if (closing) out += `</${qname}${tail}>`;
       else {
-        out += `<s:${name}${firstOpen ? ' xmlns:s="http://www.w3.org/2000/svg"' : ''}${tail}>`;
+        const addS = firstOpen && !/\bxmlns:s\s*=/.test(tag);
+        out += `<${qname}${addS ? ' xmlns:s="http://www.w3.org/2000/svg"' : ''}${tail}>`;
         firstOpen = false;
       }
       i = end;
@@ -3113,16 +3128,32 @@ process.stdout.write(JSON.stringify({ kind, bytes: raw.length }));
     return out;
   };
   const injectInsideRoot = (svg, before, after = '') => {
-    const lt = svg.indexOf('<');
-    let j = lt + 1, q = '';
-    while (j < svg.length) { const c = svg[j]; if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '>') break; j++; }
-    const openEnd = j + 1, closeAt = svg.lastIndexOf('</');
+    let i = 0, openStart = -1, openEnd = -1;
+    while (i < svg.length) {
+      const lt = svg.indexOf('<', i);
+      if (lt < 0) break;
+      if (svg.startsWith('<!--', lt)) { const e = svg.indexOf('-->', lt + 4); if (e < 0) break; i = e + 3; continue; }
+      if (svg.startsWith('<![CDATA[', lt)) { const e = svg.indexOf(']]>', lt + 9); if (e < 0) break; i = e + 3; continue; }
+      if (svg.startsWith('<?', lt)) { const e = svg.indexOf('?>', lt + 2); if (e < 0) break; i = e + 2; continue; }
+      if (svg.startsWith('<!', lt)) { const e = svg.indexOf('>', lt + 2); if (e < 0) break; i = e + 1; continue; }
+      let j = lt + 1, q = '';
+      while (j < svg.length) { const c = svg[j]; if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '>') break; j++; }
+      if (j >= svg.length) break;
+      if (svg[lt + 1] !== '/') { openStart = lt; openEnd = j + 1; break; }
+      i = j + 1;
+    }
+    if (openStart < 0) return svg;
+    const closeAt = svg.lastIndexOf('</');
     return svg.slice(0, openEnd) + before + svg.slice(openEnd, closeAt) + after + svg.slice(closeAt);
   };
   const useChain12 = '<svg xmlns="http://www.w3.org/2000/svg">' + Array.from({ length: 12 }, (_, i) => `<g id="g${i}"><use href="#g${i + 1}"/></g>`).join('') + '<g id="g12"/></svg>';
   const useCycleSvg = '<svg xmlns="http://www.w3.org/2000/svg"><use href="#top"/><defs><g id="s"><use href="#s"/></g><g id="l0"><rect/></g>' + Array.from({ length: 10 }, (_, i) => `<g id="l${i + 1}">` + `<use href="#l${i}"/>`.repeat(12) + '</g>').join('') + '<g id="top"><use href="#s"/><use href="#l10"/></g></defs></svg>';
   const useSplitChainSvg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><g id="leaf"><rect width="2" height="2"/></g>' + Array.from({ length: 20 }, (_, i) => `<g id="g${i}"><use href="#leaf"/><use href="#g${i + 1}"/></g>`).join('') + '<g id="g20"><use href="#leaf"/></g></defs><use href="#g0"/></svg>';
   const useTreeSvg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><g id="l0"><rect width="2" height="2"/></g>' + Array.from({ length: 7 }, (_, i) => `<g id="l${i + 1}">` + Array.from({ length: 12 }, () => `<use href="#l${i}"/>`).join('') + '</g>').join('') + '</defs><use href="#l7"/></svg>';
+  const decoyUseChain = (nsDecl, attr) => '<svg xmlns="http://www.w3.org/2000/svg" ' + nsDecl + '>' + Array.from({ length: 12 }, (_, i) => `<g id="g${i}"><use ${attr}="#nothing" href="#g${i + 1}"/></g>`).join('') + '<g id="g12"/></svg>';
+  const decoyIdChain = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:z="urn:z">' + Array.from({ length: 12 }, (_, i) => `<g z:id="q${i}" id="g${i}"><use href="#g${i + 1}"/></g>`).join('') + '<g id="g12"/></svg>';
+  const hrefRuleMessage = 'the logo SVG has an href that is not a plain fragment or an embedded raster';
+  const pathRefMessage = 'the logo SVG has a character reference in path data, points or transform';
   const refusalSamples = [
     { name: 'text element', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40"><text x="4" y="28">Logo</text></svg>', want: 'the logo SVG contains text' },
     { name: 'script element', svg: '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', want: 'the given logo SVG contains a script' },
@@ -3138,6 +3169,21 @@ process.stdout.write(JSON.stringify({ kind, bytes: raw.length }));
     { name: 'use chain cycle', svg: useCycleSvg, want: 'the logo SVG has a use chain that refers to itself' },
     { name: 'expanded use tree', svg: useTreeSvg, want: 'the logo SVG expands to more than 2000 elements' },
     { name: 'element count bound', svg: '<svg xmlns="http://www.w3.org/2000/svg">' + '<rect width="1" height="1"/>'.repeat(2100) + '</svg>', want: 'the logo SVG has more than 2000 elements' },
+    { name: 'decoy xlink:href before href in a use chain', svg: decoyUseChain('xmlns:xlink="http://www.w3.org/1999/xlink"', 'xlink:href'), want: 'the logo SVG has a use chain longer than 8' },
+    { name: 'decoy z:href before href in a use chain', svg: decoyUseChain('xmlns:z="urn:z"', 'z:href'), want: 'the logo SVG has a use chain longer than 8' },
+    { name: 'decoy z:id before id on a use chain', svg: decoyIdChain, want: 'the logo SVG has a use chain longer than 8' },
+    { name: 'decoy z:d before a long d', svg: '<svg xmlns="http://www.w3.org/2000/svg" xmlns:z="urn:z"><path z:d="M0 0" d="M0 0 ' + 'L1 1 '.repeat(6000) + '"/></svg>', want: 'the logo SVG has a path longer than 20000 characters' },
+    { name: 'XML declaration with another encoding', svg: '<?xml version="1.0" encoding="ISO-2022-JP"?><svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>', want: 'the logo SVG has an XML declaration with an encoding other than UTF-8 or US-ASCII' },
+    { name: 'XML declaration after a comment', svg: '<!-- lead --><?xml version="1.0" encoding="ISO-2022-JP"?><svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>', want: 'the logo is not a well-formed SVG' },
+    { name: 'href percent sign', svg: '<svg xmlns="http://www.w3.org/2000/svg"><use href="#%61N"/><g id="aN"/></svg>', want: hrefRuleMessage },
+    { name: 'href character reference', svg: '<svg xmlns="http://www.w3.org/2000/svg"><use href="&#35;aN"/><g id="aN"/></svg>', want: hrefRuleMessage },
+    { name: 'href line end', svg: '<svg xmlns="http://www.w3.org/2000/svg"><use href="#aN\n"/><g id="aN"/></svg>', want: hrefRuleMessage },
+    { name: 'href leading space', svg: '<svg xmlns="http://www.w3.org/2000/svg"><use href=" #aN"/><g id="aN"/></svg>', want: hrefRuleMessage },
+    { name: 'javascript href with character reference', svg: '<svg xmlns="http://www.w3.org/2000/svg"><a href="&#106;avascript:alert(1)"><rect width="10" height="10"/></a></svg>', want: 'the given logo SVG contains a script' },
+    { name: 'javascript href with tab reference', svg: '<svg xmlns="http://www.w3.org/2000/svg"><a href="java&#9;script:alert(1)"><rect width="10" height="10"/></a></svg>', want: 'the given logo SVG contains a script' },
+    { name: 'path character reference', svg: '<svg xmlns="http://www.w3.org/2000/svg"><path d="M&#48; 0"/></svg>', want: pathRefMessage },
+    { name: 'points character reference', svg: '<svg xmlns="http://www.w3.org/2000/svg"><polygon points="0,&#48; 1,1"/></svg>', want: pathRefMessage },
+    { name: 'transform character reference', svg: '<svg xmlns="http://www.w3.org/2000/svg"><g transform="translate(&#49;)"><rect width="1" height="1"/></g></svg>', want: pathRefMessage },
   ];
   for (const s of refusalSamples) {
     const plain = logoFileIssue('logo.svg', Buffer.from(s.svg, 'utf8'), { given: true });
@@ -3150,6 +3196,40 @@ process.stdout.write(JSON.stringify({ kind, bytes: raw.length }));
     for (const [label, svg] of variants) {
       const got = logoFileIssue('logo.svg', Buffer.from(svg, 'utf8'), { given: true });
       ok(got === plain, `${s.name} ${label} gives the same refusal`, `${got} vs ${plain}`);
+    }
+  }
+  const invalidUtf8 = Buffer.concat([
+    Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" fill="#', 'utf8'),
+    Buffer.from([0xff, 0xfe]),
+    Buffer.from('"/></svg>', 'utf8'),
+  ]);
+  const badUtf8 = logoFileIssue('logo.svg', invalidUtf8, { given: true });
+  ok(!!badUtf8 && badUtf8.includes('not valid UTF-8'), 'bytes that are not valid UTF-8 are refused', badUtf8);
+  const acceptedSamples = [
+    { name: 'href with xlink:href', svg: '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><defs><rect id="a" width="10" height="10"/></defs><use xlink:href="#a" href="#a"/></svg>' },
+    { name: 'sodipodi:type attribute', svg: '<svg xmlns="http://www.w3.org/2000/svg" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"><rect sodipodi:type="arc" width="10" height="10" fill="#1d6f42"/></svg>' },
+    { name: '&quot; in a style', svg: '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" style="fill:#1d6f42;font-family:&quot;Foo&quot;"/></svg>' },
+    { name: 'XML declaration with UTF-8', svg: '<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>' },
+    { name: 'XML declaration with US-ASCII', svg: '<?xml version="1.0" encoding="US-ASCII"?><svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>' },
+    { name: 'XML declaration with no encoding', svg: '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>' },
+    { name: 'leading comment before the root', svg: '<!-- lead --><svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>' },
+    { name: 'prefixed root', svg: '<s:svg xmlns:s="http://www.w3.org/2000/svg"><s:rect width="10" height="10"/></s:svg>' },
+    { name: 'valid UTF-8 comment', svg: '<svg xmlns="http://www.w3.org/2000/svg"><!-- café --><rect width="10" height="10"/></svg>' },
+    { name: 'id character reference decoded', svg: '<svg xmlns="http://www.w3.org/2000/svg"><use href="#aN"/><g id="&#97;N"/></svg>' },
+    { name: 'embedded raster href', svg: '<svg xmlns="http://www.w3.org/2000/svg"><image width="10" height="10" href="data:image/png;base64,AAAA"/></svg>' },
+    { name: 'xmlns:one declaration', svg: '<svg xmlns="http://www.w3.org/2000/svg" xmlns:one="urn:one"><rect width="10" height="10"/></svg>' },
+  ];
+  for (const s of acceptedSamples) {
+    const plain = logoFileIssue('logo.svg', Buffer.from(s.svg, 'utf8'), { given: true });
+    ok(plain === null, `${s.name} is accepted`, plain);
+    const variants = [
+      ['prefixed', prefixSvg(s.svg)],
+      ['behind a processing instruction', injectInsideRoot(s.svg, '<?x ><!-- ?>', '<!-- -->')],
+      ['behind a comment that looks like an open tag', injectInsideRoot(s.svg, '<!-- <g> -->')],
+    ];
+    for (const [label, svg] of variants) {
+      const got = logoFileIssue('logo.svg', Buffer.from(svg, 'utf8'), { given: true });
+      ok(got === null, `${s.name} ${label} is accepted`, got);
     }
   }
 

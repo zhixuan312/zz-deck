@@ -62,7 +62,7 @@ export function logoFileIssue(file: string, bytes: Buffer, options: { given?: bo
     if (issue) return issue;
   }
   if (ext === '.svg') {
-    const issue = svgLogoIssue(bytes.toString('utf8'), { given: options.given });
+    const issue = svgLogoIssue(bytes, { given: options.given });
     if (issue) return issue;
   }
   return null;
@@ -826,7 +826,7 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
       else {
         const ext = path.extname(f).toLowerCase();
         if (!['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(ext)) issues.push({ file: F, item: `${P}.${kindName}.pictures.${i}`, message: 'the picture is not a known image type (png, jpg, jpeg, webp or svg)' });
-        else if (ext === '.svg' && !svgWellFormed(fs.readFileSync(f, 'utf8'))) issues.push({ file: F, item: `${P}.${kindName}.pictures.${i}`, message: 'the picture is not a well-formed SVG' });
+        else if (ext === '.svg' && !svgWellFormed(fs.readFileSync(f))) issues.push({ file: F, item: `${P}.${kindName}.pictures.${i}`, message: 'the picture is not a well-formed SVG' });
       }
     });
   }
