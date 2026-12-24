@@ -321,7 +321,7 @@ function fitBoxFindings(s){
   const add=(el,label)=>{const tx=clean(el.textContent);if(tx)out.push(['Fit',`${label} does not fit its box: "${tx}". Cut words.`])};
   for(const el of $$('[data-tpl-fit]',s)){
     if(el.matches('.section'))add($('h1',el)||el,'The section opener');
-    else if(el.matches('.section .no'))add(el,'The section number');
+    else if(el.matches('.section .no'))add($('h1',el.closest('.section'))||el,'The section opener');
     else if(el.matches('.section h1'))add(el,'The section opener');
     else if(el.matches('.statement'))add($('h1',el)||el,'The statement');
     else if(el.matches('.cover>h1'))add(el,'The cover title');
@@ -1423,7 +1423,13 @@ function fitTpl(isPrint=false){
           const sT=th>lim,sL=!!l&&lh>lim;
           if(sT)t.dataset.tplFit='smallest';
           if(sL)l.dataset.tplFit='smallest';
-          if(!sT&&!sL){t.dataset.tplFit='smallest';if(l)l.dataset.tplFit='smallest'}
+          if(!sT&&!sL){
+            // Neither part alone overfills the box, but the pair does: name each part that takes more than half the room.
+            const half=(H+1-gap)/2;
+            if(th>half)t.dataset.tplFit='smallest';
+            if(l&&lh>half)l.dataset.tplFit='smallest';
+            if(!t.dataset.tplFit&&!(l&&l.dataset.tplFit)){if(!l||th>=lh)t.dataset.tplFit='smallest';else l.dataset.tplFit='smallest'}
+          }
         }
       }
     }else if(kind==='content'&&spec.titleFit){
@@ -1469,13 +1475,8 @@ function fitTpl(isPrint=false){
       let done=false;
       outer:for(const ns of spec.section.noSteps){if(no)no.style.fontSize=ns+'px';for(const hs of spec.section.hSteps){if(h1)h1.style.fontSize=hs+'px';if(fits()){done=true;break outer}}}
       delete sec.dataset.tplFit;if(no)delete no.dataset.tplFit;if(h1)delete h1.dataset.tplFit;
-      if(!done){
-        const lim=spec.section.height+1,nh=no?no.offsetHeight:0,hh=h1?h1.offsetHeight:0;
-        const sN=!!no&&nh>lim,sH=!!h1&&hh>lim;
-        if(sN)no.dataset.tplFit='smallest';
-        if(sH)h1.dataset.tplFit='smallest';
-        if(!sN&&!sH){if(no)no.dataset.tplFit='smallest';if(h1)h1.dataset.tplFit='smallest'}
-      }
+      // The number is fixed, so the opener's title is the part to name whenever the page does not fit.
+      if(!done&&h1)h1.dataset.tplFit='smallest';
     }
     // A section page with no chapter row names its chapter under the title. The line follows the title it is measured against.
     if(mark==='section'){

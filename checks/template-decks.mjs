@@ -133,6 +133,17 @@ function overfullTitleSlides(lang) {
 <section class="slide" data-slide-id="section" data-chapter="Say" data-ground="paper" aria-label="section"><div class="stage"><div class="section"><span class="no">02</span><h1>${T}</h1></div></div></section>
 <section class="slide" data-slide-id="close" data-chapter="Close" data-ground="night" aria-label="close"><div class="stage"><div class="statement"><h1>${T}</h1><p class="lede">Short subtitle.</p></div></div><p class="source">${source}</p></section>`;
 }
+// Near the limit: section openers whose titles run from 8 to 22 lines, and statement-sections whose short title and
+// long subtitle only fail together (the line counts where each look's pair just passes the box height).
+const NEAR_SECTION_LINES = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22];
+const NEAR_STATEMENT_LINES = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 32, 33, 34, 35, 36, 37, 38, 39, 40, 45];
+function overfullNearSectionSlides(lang) {
+  return NEAR_SECTION_LINES.map((n) => `<section class="slide" data-slide-id="s${n}" data-chapter="Say ${n}" data-ground="paper" aria-label="section ${n}"><div class="stage"><div class="section"><span class="no">02</span><h1>${Array(n).fill('title').join('<br>')}</h1></div></div></section>`).join('\n');
+}
+function overfullNearStatementSlides(lang) {
+  const body = NEAR_STATEMENT_LINES.map((n) => `<section class="slide" data-slide-id="st${n}" data-chapter="Say ${n}" data-ground="night" aria-label="statement ${n}"><div class="stage"><div class="statement"><h1>Short statement</h1><p class="lede">${Array(n).fill('line').join('<br>')}</p></div></div></section>`).join('\n');
+  return `${body}\n<section class="slide" data-slide-id="content" data-chapter="Close" data-ground="paper" aria-label="content"><header class="head"><h2>A content title</h2></header><div class="stage"><div class="copy"><p>One sentence.</p></div></div></section>`;
+}
 // One slide of each kind that no fixed box can hold: cover title and lede, content title, a night statement's title and
 // lede, a section opener's number and title, and a closing title and lede.
 function overfullSlides(lang) {
@@ -2467,6 +2478,51 @@ async function overfullProof() {
           ok(!!line && /Cut words\./.test(line), `${info.id} ${lang} ${what} alone does not fit its box is flagged by name with its own words`, lines.filter((l) => /does not fit its box/.test(l)).slice(0, 8).join(' | '));
         }
         if (tag === 'subtitle-only') ok(!/does not fit its box: "Short /.test(r.out), `${info.id} ${lang} subtitle-only names no short title as what does not fit`, lines.filter((l) => /does not fit its box/.test(l)).slice(0, 6).join(' | '));
+      }
+      // Near the limit: a section opener about 15 lines names its title, never its number; a statement-section whose
+      // short title and long subtitle only fail together names the subtitle only, never the short title.
+      for (const [tag, build] of [
+        ['near-section', overfullNearSectionSlides],
+        ['near-statement', overfullNearStatementSlides],
+      ]) {
+        const src = path.join(tmp, `overfull-${tag}-${info.id}-${lang}.html`);
+        fs.writeFileSync(src, build(lang), 'utf8');
+        const dk = path.join(tmp, `overfull-${tag}-${info.id}-${lang}-deck.html`);
+        must(['deck', 'build', src, '--lang', lang, '--template', info.template, '--out', dk]);
+        const r = cli(['deck', 'check', dk]);
+        const c = countOf(r.out);
+        ok(c && c.flagged >= 1, `${info.id} ${lang} overfull ${tag} flags its overflowing slides`,
+          r.out.trim().split('\n').filter((l) => /flagged|All \d+ pass|does not fit its box/.test(l)).slice(0, 8).join(' | '));
+        const fit = new Map();
+        for (const l of r.out.split('\n')) {
+          const m = /^\s+\d+\s+(\S+)\s+Fit: (.*)$/.exec(l);
+          if (m) fit.set(m[1], [...(fit.get(m[1]) || []), m[2]]);
+        }
+        if (tag === 'near-section') {
+          ok(!/The section number does not fit its box/.test(r.out), `${info.id} ${lang} near-section never names the section number`,
+            r.out.split('\n').filter((l) => /does not fit its box/.test(l)).slice(0, 6).join(' | '));
+          let named = 0;
+          for (const [id, arr] of fit) {
+            const box = arr.filter((t) => /does not fit its box/.test(t));
+            if (!box.length) continue;
+            const opener = box.some((t) => /^The section opener does not fit its box: "titletitle.*Cut words\.$/.test(t));
+            ok(opener && box.every((t) => /^The section opener does not fit its box: /.test(t)), `${info.id} ${lang} near-section ${id} names the section opener with its title words`, box.join(' | '));
+            if (opener) named++;
+          }
+          ok(named >= 1, `${info.id} ${lang} near-section names the opener on its overflowing slides`, r.out.split('\n').filter((l) => /flagged|does not fit its box/.test(l)).slice(0, 8).join(' | '));
+        } else {
+          ok(!/does not fit its box: "Short statement"/.test(r.out) && !/The statement title does not fit its box/.test(r.out), `${info.id} ${lang} near-statement never names the short title`,
+            r.out.split('\n').filter((l) => /does not fit its box/.test(l)).slice(0, 6).join(' | '));
+          let named = 0;
+          for (const [id, arr] of fit) {
+            const box = arr.filter((t) => /does not fit its box/.test(t));
+            if (!box.length) continue;
+            const sub = box.some((t) => /^The statement subtitle does not fit its box: "linelineline.*Cut words\.$/.test(t));
+            ok(sub && box.every((t) => /^The statement subtitle does not fit its box: /.test(t)), `${info.id} ${lang} near-statement ${id} names the subtitle with its own words`, box.join(' | '));
+            if (sub) named++;
+          }
+          ok(named >= 1, `${info.id} ${lang} near-statement names the subtitle on its overflowing slides`, r.out.split('\n').filter((l) => /flagged|does not fit its box/.test(l)).slice(0, 8).join(' | '));
+        }
       }
     }
   }
