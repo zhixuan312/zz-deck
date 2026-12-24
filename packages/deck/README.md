@@ -1,12 +1,34 @@
 # zz-deck
 
-Create a standalone offline HTML presentation for any product, company or topic, with the full document behind it in the same file. Use it for product demos, launches, proposals, reviews, spec walkthroughs, pitches and talks, with a template that sets its look, speaker notes, reader remarks, a separate audience copy and print-to-PDF support.
+Hand over your company's template and your content, and get back a professional deck that is unmistakably yours.
 
-An agent makes a deck through the skill's commands, one step feeding the next: article, brief, draft, edit, build, check and hand over. The built deck needs no repository or network.
+zz-deck is a skill for coding agents such as Claude Code and Codex. It learns the look of a PowerPoint, Word or PDF file (the colours, the typefaces, the logo and the frame of each page) and makes a presentation in that look. The result is one HTML file that works offline.
 
-Run directly, without an agent, the commands give you a first draft: fill the brief's lines yourself; `deck draft` leaves a TO DO slide for each section no layout fits, and `deck build` refuses those until they are settled in the HTML. Turning each slide into one claim is the agent's work.
+See it: [deck.zz.place](https://deck.zz.place)
 
-Requires Node 22.18 or newer.
+## Start
+
+Give your agent this line:
+
+```text
+Run npx zz-deck@latest skill --global, then follow the zz-deck skill it installs to: [in your own words: which template to learn, and which document to make into a deck].
+```
+
+You need Node 22.18 or newer. `deck check` also needs a Chrome, Chromium, Edge or Brave on your computer. Everything runs on your computer: zz-deck sends your files nowhere.
+
+## What you get
+
+- **Your look.** Colours, typefaces, logo and page frames read from your own file. Without a template, the deck wears our own look.
+- **The whole document behind the slides.** Content slides link to the section they came from.
+- **Measured slides.** `deck check` measures type size, contrast, overflow and overlap, and `deck build` checks that each number on a slide stands in the document.
+- **One file.** It presents offline, prints as a handout, and is laid out again for a phone.
+- **Remarks.** A reader selects words, writes a line and hands all remarks over to the presenter in one press.
+
+zz-deck can start from anything your agent can read: a document, a short brief, notes, or a plain deck to make presentable.
+
+## Without an agent
+
+The commands also run by themselves and give a first draft: fill the brief's lines yourself; `deck draft` leaves a TO DO slide for each section that no layout fits, and `deck build` refuses the file until each one is settled in the HTML. In the commands below, `$W` is your working folder.
 
 ## Commands
 
@@ -32,10 +54,10 @@ npx zz-deck template
 
 `deck outline` prints every heading with its address and says whether the document can be included. `deck start` writes `$W/brief.md`, its lines to fill (including which template to build with; empty means ours). `deck draft` writes one slide for each section. `layouts` gives every layout and its markup. `deck build` puts the document whole into the file, and with `--doc` checks that every number on a slide is found in the sections its source line cites. `deck check` opens the built file without a window in a Chrome, Chromium, Edge or Brave already on the machine (`DECK_BROWSER` names one), and prints what the file's own checks found. `example` writes a finished example of all of it: two stories, `talk` and `product`, each in `zh-CN` and `en-US`. They are fictional; read one for the standard and copy none of its names, facts or figures.
 
-`skill` installs the agent skill into `.agents/skills/zz-deck` and `.claude/skills/zz-deck` in the current folder, or with `--global` in the home folder. `template read` learns a look from a company's PowerPoint (`.pptx`, `.potx`), Word (`.docx`, `.dotx`) or PDF (`.pdf`) file into a new folder. A PowerPoint or Word file takes `--pages <their.pdf>`, a PDF exported from the same file by their software (one page per slide for PowerPoint), for their page pictures in `theirs/`; without it no page pictures are written. A PDF is its own pages and needs no `--pages`. PowerPoint gives theme colours and slots, faces and weights, title, body and footer boxes, logos, pictures, text pairs and table form; Word gives the theme's 12 colours, styles (face, size, colour, weight, capitals, tracking), page margins, title border, header and footer words, logo and table style; a PDF gives measured fill colours, their areas and the pages they appear on, with transforms, type sizes, embedded face names and page size (a colour seen once in a small area is left out of the named colours with a note). `--logo <file>` gives a logo as an SVG or PNG for any input; it is checked like any other logo in a look, copied into the look folder, recorded `from: given`, replaces a logo read from the file, and is used wherever the look places a logo. Word and PDF turn the page into slide positions by one fixed rule and record each measurement. Embedded font files are not extracted from any file (a PDF names a stand-in face unless `--font` supplies one; a Chinese theme face with no file stays in the stacks as the system's Chinese face, is left out of `material.faces` and is named in a note with its `--font` line; given that file with `--font`, the face joins the faces line and the note is not printed), and a PDF does not extract logos (pass one with `--logo`) or guess garbled words; a scanned PDF leaves almost every value ours. Pages are drawn with pdf.js in the browser the package already finds for `deck check`. `template check` checks a template folder, `template proof` writes their pages beside ours in one HTML file in either language, and `template seal` writes the fingerprints, frame hash, seal and a sample deck showing every layout. `template` alone is reserved and comes in a later version. `layouts --template <folder>` leaves out a layout that does not fit the look's body box and names it. `deck build --template <folder>` draws the deck in a template's look; left out, it uses our own. The package ships our look `general` (Azurite) and nine pigment looks, `cinnabar`, `malachite`, `viridian`, `verdigris`, `green-earth`, `indigo`, `cobalt-violet`, `tyrian-purple` and `ink`; other looks are learned from a company's file with `template read`. It names no family app and carries no family app mark.
+`skill` installs the agent skill into `.agents/skills/zz-deck` and `.claude/skills/zz-deck` in the current folder, or with `--global` in the home folder. `template read` learns a look from a company's PowerPoint (`.pptx`, `.potx`), Word (`.docx`, `.dotx`) or PDF (`.pdf`) file into a new folder. A PowerPoint or Word file takes `--pages <their.pdf>`, a PDF exported from the same file by their software (one page per slide for PowerPoint), for their page pictures in `theirs/`; without it no page pictures are written. A PDF is its own pages and needs no `--pages`. PowerPoint gives theme colours and slots, faces and weights, title, body and footer boxes, logos, pictures, text pairs and table form; Word gives the theme's 12 colours, styles (face, size, colour, weight, capitals, tracking), page margins, title border, header and footer words, logo and table style; a PDF gives measured fill colours, their areas and the pages they appear on, with transforms, type sizes, embedded face names and page size (a colour seen once in a small area is left out of the named colours with a note). `--logo <file>` gives a logo as an SVG or PNG for any input; it is checked like any other logo in a look, copied into the look folder, recorded `from: given`, replaces a logo read from the file, and is used wherever the look places a logo. Word and PDF turn the page into slide positions by one fixed rule and record each measurement. Embedded font files are not extracted from any file (a PDF names a stand-in face unless `--font` supplies one; a Chinese theme face with no file stays in the stacks as the system's Chinese face, is left out of `material.faces` and is named in a note with its `--font` line; given that file with `--font`, the face joins the faces line and the note is not printed), and a PDF does not extract logos (pass one with `--logo`) or guess garbled words; a scanned PDF leaves almost every value ours. Pages are drawn with pdf.js in the browser the package already finds for `deck check`. `template check` checks a template folder, `template proof` writes their pages beside ours in one HTML file in either language, and `template seal` writes the fingerprints, frame hash, seal and a sample deck showing every layout. `template` alone is reserved and comes in a later version. `layouts --template <folder>` leaves out a layout that does not fit the look's body box and names it. `deck build --template <folder>` draws the deck in a template's look; left out, it uses our own. The package ships our look `general` (Azurite) and nine pigment looks, `cinnabar`, `malachite`, `viridian`, `verdigris`, `green-earth`, `indigo`, `cobalt-violet`, `tyrian-purple` and `ink`; other looks are learned from a company's file with `template read`.
 
 `npx zz-deck --help` lists the commands, `npx zz-deck deck --help` the five deck steps, and `npx zz-deck --version` prints the version.
 
 ## License
 
-MIT.
+MIT. The bundled fonts and HarfBuzz keep their own licences, listed in `NOTICE` and beside each font.

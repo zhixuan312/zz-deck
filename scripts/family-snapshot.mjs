@@ -1,5 +1,4 @@
-// node family-snapshot.mjs <brand checkout>  Rewrites packages/deck/assets/family.json from a brand checkout's built client package.
-// The snapshot holds exactly what build.mjs takes from the family: pigments, icons, light and base.
+// Reads our private brand package; only we run it. Its result, packages/deck/assets/family.json, is in the repository.
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';

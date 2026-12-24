@@ -1,8 +1,26 @@
 {
   "name": "zz-deck",
   "version": "3.0.0",
-  "description": "Create a standalone offline HTML presentation with its whole document behind it.",
+  "description": "Turn your content into a professional deck in your company's own look: one offline HTML file, made by your coding agent.",
   "license": "MIT",
+  "homepage": "https://deck.zz.place",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zhixuan312/zz-deck.git",
+    "directory": "packages/deck"
+  },
+  "bugs": "https://github.com/zhixuan312/zz-deck/issues",
+  "keywords": [
+    "presentation",
+    "slides",
+    "deck",
+    "agent-skill",
+    "claude-code",
+    "codex",
+    "powerpoint",
+    "html",
+    "offline"
+  ],
   "type": "module",
   "bin": {
     "zz-deck": "dist/cli.js"

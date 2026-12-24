@@ -62,6 +62,7 @@ jobs:
     environment: npm
     permissions:
       contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -106,10 +107,10 @@ jobs:
 
       - name: Publish the tarball under next
         if: steps.published.outputs.exists != 'true'
-        # Provenance stays off while the repository is private; add --provenance when it goes public.
+        # Provenance is on: it needs the public repository and the package's repository field.
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish "$TGZ" --tag next --access public
+        run: npm publish "$TGZ" --tag next --access public --provenance
 
       - name: Create the GitHub Release
         shell: bash
