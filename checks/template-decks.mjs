@@ -9,6 +9,7 @@ import zlib from 'node:zlib';
 import { fontArgsFor, attachCompanyFonts } from './company-fonts.mjs';
 import * as pw from '@playwright/test';
 import { logoMinContrast, pngRgba, svgRaster } from '../packages/deck/dist/template/media.js';
+import { logoFileIssue } from '../packages/deck/dist/template/check.js';
 import { tabIcon } from '../packages/deck/dist/template/icon.js';
 import { contrast } from '../packages/deck/dist/template/soft.js';
 
@@ -2951,6 +2952,10 @@ async function tabIconProof() {
     { name: 'unknown style property', expect: 'slide', svg: S('<rect width="100" height="100" style="fill:#1d6f42;mix-blend-mode:multiply"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
     { name: 'non-scaling stroke', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" vector-effect="non-scaling-stroke"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
     { name: 'xml-stylesheet instruction', expect: 'slide', svg: '<?xml-stylesheet type="text/css" href="x.css"?>' + S(greenSquare) },
+    { name: 'processing instruction containing comment open', expect: 'slide', svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><rect width="100" height="100" fill="#1d6f42"/><rect x="30" y="30" width="40" height="40" fill="#f2c200"/><?x ><!-- ?><rect width="100" height="100" fill="#ff0000"/><!-- --></svg>' },
+    { name: 'xml declaration before root', expect: 'symbol', svg: '<?xml version="1.0" encoding="UTF-8"?>' + S(greenSquare) },
+    { name: 'comment containing processing instruction open', expect: 'symbol', svg: S('<!-- <? -->' + greenSquare) },
+    { name: 'CDATA containing comment open', expect: 'symbol', svg: S('<![CDATA[ <!-- ]]>' + greenSquare) },
     { name: 'viewBox with units', expect: 'slide', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100px 100"><rect width="100" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/></svg>' },
     { name: 'transform with units', expect: 'slide', svg: S('<g transform="translate(10px)"><rect width="100" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/></g>') },
     { name: 'bad rgb colour', expect: 'slide', svg: S('<rect width="100" height="100" fill="rgb(10,20)"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
@@ -3061,6 +3066,93 @@ process.stdout.write(JSON.stringify({ kind, bytes: raw.length }));
     ok(r.status === 0 && !!parsed && (parsed.kind === 'symbol' || parsed.kind === 'slide') && parsed.bytes > 0 && ms < 2000, `${c.name} ends under 2 s with a symbol or the small slide`, detail);
     if (c.expect !== 'any') ok(!!parsed && parsed.kind === c.expect, `${c.name} gives the ${c.expect === 'slide' ? 'small slide' : 'symbol'}`, detail);
   }
+  // One reader: every SVG refusal sample we hold, plain, with a namespace prefix on its elements and attributes,
+  // and behind a processing instruction or a comment that looks like an open tag, gives the same refusal. A
+  // processing instruction ends at ?>, so it cannot hide an element from the check.
+  const prefixSvg = (svg) => {
+    let out = '', i = 0, firstOpen = true;
+    while (i < svg.length) {
+      const lt = svg.indexOf('<', i);
+      if (lt < 0) { out += svg.slice(i); break; }
+      out += svg.slice(i, lt);
+      if (svg.startsWith('<!--', lt)) { const e = svg.indexOf('-->', lt + 4); const end = e < 0 ? svg.length : e + 3; out += svg.slice(lt, end); i = end; continue; }
+      if (svg.startsWith('<![CDATA[', lt)) { const e = svg.indexOf(']]>', lt + 9); const end = e < 0 ? svg.length : e + 3; out += svg.slice(lt, end); i = end; continue; }
+      if (svg.startsWith('<?', lt)) { const e = svg.indexOf('?>', lt + 2); const end = e < 0 ? svg.length : e + 2; out += svg.slice(lt, end); i = end; continue; }
+      let j = lt + 1, q = '';
+      while (j < svg.length) { const c = svg[j]; if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '>') break; j++; }
+      const end = j >= svg.length ? svg.length : j + 1;
+      const tag = svg.slice(lt, end);
+      const inner = tag.slice(1, -1);
+      let k = 0, closing = false;
+      if (inner[k] === '/') { closing = true; k++; }
+      const ns = k;
+      while (k < inner.length && /[A-Za-z0-9_.:-]/.test(inner[k])) k++;
+      const name = inner.slice(ns, k);
+      const rest = inner.slice(k);
+      let tail = '', p = 0;
+      while (p < rest.length) {
+        const c = rest[p];
+        if (c === '"' || c === "'") { const e = rest.indexOf(c, p + 1); const endq = e < 0 ? rest.length : e + 1; tail += rest.slice(p, endq); p = endq; continue; }
+        if (/[A-Za-z_]/.test(c)) {
+          let e = p + 1; while (e < rest.length && /[A-Za-z0-9_.:-]/.test(rest[e])) e++;
+          const an = rest.slice(p, e);
+          let z = e; while (z < rest.length && /\s/.test(rest[z])) z++;
+          if (rest[z] === '=' && !an.toLowerCase().startsWith('xmlns') && !an.includes(':')) tail += 's:' + an;
+          else tail += an;
+          p = e; continue;
+        }
+        tail += c; p++;
+      }
+      if (closing) out += `</s:${name}${tail}>`;
+      else {
+        out += `<s:${name}${firstOpen ? ' xmlns:s="http://www.w3.org/2000/svg"' : ''}${tail}>`;
+        firstOpen = false;
+      }
+      i = end;
+    }
+    return out;
+  };
+  const injectInsideRoot = (svg, before, after = '') => {
+    const lt = svg.indexOf('<');
+    let j = lt + 1, q = '';
+    while (j < svg.length) { const c = svg[j]; if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '>') break; j++; }
+    const openEnd = j + 1, closeAt = svg.lastIndexOf('</');
+    return svg.slice(0, openEnd) + before + svg.slice(openEnd, closeAt) + after + svg.slice(closeAt);
+  };
+  const useChain12 = '<svg xmlns="http://www.w3.org/2000/svg">' + Array.from({ length: 12 }, (_, i) => `<g id="g${i}"><use href="#g${i + 1}"/></g>`).join('') + '<g id="g12"/></svg>';
+  const useCycleSvg = '<svg xmlns="http://www.w3.org/2000/svg"><use href="#top"/><defs><g id="s"><use href="#s"/></g><g id="l0"><rect/></g>' + Array.from({ length: 10 }, (_, i) => `<g id="l${i + 1}">` + `<use href="#l${i}"/>`.repeat(12) + '</g>').join('') + '<g id="top"><use href="#s"/><use href="#l10"/></g></defs></svg>';
+  const useSplitChainSvg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><g id="leaf"><rect width="2" height="2"/></g>' + Array.from({ length: 20 }, (_, i) => `<g id="g${i}"><use href="#leaf"/><use href="#g${i + 1}"/></g>`).join('') + '<g id="g20"><use href="#leaf"/></g></defs><use href="#g0"/></svg>';
+  const useTreeSvg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><g id="l0"><rect width="2" height="2"/></g>' + Array.from({ length: 7 }, (_, i) => `<g id="l${i + 1}">` + Array.from({ length: 12 }, () => `<use href="#l${i}"/>`).join('') + '</g>').join('') + '</defs><use href="#l7"/></svg>';
+  const refusalSamples = [
+    { name: 'text element', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40"><text x="4" y="28">Logo</text></svg>', want: 'the logo SVG contains text' },
+    { name: 'script element', svg: '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', want: 'the given logo SVG contains a script' },
+    { name: 'event attribute', svg: '<svg xmlns="http://www.w3.org/2000/svg" onload="window.x=1"><rect width="10" height="10"/></svg>', want: 'the given logo SVG contains a script' },
+    { name: 'javascript href', svg: '<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)"><rect width="10" height="10"/></a></svg>', want: 'the given logo SVG contains a script' },
+    { name: 'malformed tag', svg: '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"></svg>', want: 'the logo is not a well-formed SVG' },
+    { name: 'quoted attribute followed by onload', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="56"a=">"onload="window.x=1"><rect width="40" height="40" fill="#e0a84a"/></svg>', want: 'the logo is not a well-formed SVG' },
+    { name: 'size bound', svg: '<svg xmlns="http://www.w3.org/2000/svg"><!--' + 'a'.repeat(600000) + '--><rect width="10" height="10"/></svg>', want: 'the logo SVG is larger than 524288 bytes' },
+    { name: 'nesting bound', svg: '<svg xmlns="http://www.w3.org/2000/svg">' + '<g>'.repeat(70) + '<rect width="1" height="1"/>' + '</g>'.repeat(70) + '</svg>', want: 'the logo SVG nests deeper than 64 levels' },
+    { name: 'path bound', svg: '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0 ' + 'L1 1 '.repeat(6000) + '"/></svg>', want: 'the logo SVG has a path longer than 20000 characters' },
+    { name: 'use chain bound', svg: useChain12, want: 'the logo SVG has a use chain longer than 8' },
+    { name: 'use split chain bound', svg: useSplitChainSvg, want: 'the logo SVG has a use chain longer than 8' },
+    { name: 'use chain cycle', svg: useCycleSvg, want: 'the logo SVG has a use chain that refers to itself' },
+    { name: 'expanded use tree', svg: useTreeSvg, want: 'the logo SVG expands to more than 2000 elements' },
+    { name: 'element count bound', svg: '<svg xmlns="http://www.w3.org/2000/svg">' + '<rect width="1" height="1"/>'.repeat(2100) + '</svg>', want: 'the logo SVG has more than 2000 elements' },
+  ];
+  for (const s of refusalSamples) {
+    const plain = logoFileIssue('logo.svg', Buffer.from(s.svg, 'utf8'), { given: true });
+    ok(!!plain && plain.includes(s.want), `${s.name} gives its refusal`, plain);
+    const variants = [
+      ['prefixed', prefixSvg(s.svg)],
+      ['behind a processing instruction', injectInsideRoot(s.svg, '<?x ><!-- ?>', '<!-- -->')],
+      ['behind a comment that looks like an open tag', injectInsideRoot(s.svg, '<!-- <g> -->')],
+    ];
+    for (const [label, svg] of variants) {
+      const got = logoFileIssue('logo.svg', Buffer.from(svg, 'utf8'), { given: true });
+      ok(got === plain, `${s.name} ${label} gives the same refusal`, `${got} vs ${plain}`);
+    }
+  }
+
   const browser = await pw.chromium.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 860, height: 695 } });
@@ -3115,6 +3207,19 @@ process.stdout.write(JSON.stringify({ kind, bytes: raw.length }));
         return { ok: true, iou: uni ? both / uni : 0, colorMean: cn ? csum / cn : 0, badFrac: cn ? bad / cn : 0, cn };
       }, { href: c.href, ownB64: c.ownB64, W: c.W, H: c.H });
       ok(r.ok && r.iou >= 0.8 && r.colorMean <= 45 && r.badFrac <= 0.12, `${c.name} drawing matches Chromium within tolerance`, JSON.stringify(r));
+    }
+    const piForm = svgForms.find((c) => c.name === 'processing instruction containing comment open');
+    if (piForm) {
+      const b64 = Buffer.from(piForm.svg, 'utf8').toString('base64');
+      const px = await page.evaluate(async (b64) => {
+        const img = new Image(); img.src = 'data:image/svg+xml;base64,' + b64;
+        try { await img.decode(); } catch { return null; }
+        const cv = document.createElement('canvas'); cv.width = 64; cv.height = 64;
+        const ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0, 64, 64);
+        const d = ctx.getImageData(32, 32, 1, 1).data;
+        return [d[0], d[1], d[2], d[3]];
+      }, b64);
+      ok(!!px && px[0] > 200 && px[1] < 60 && px[2] < 60 && px[3] > 200, 'Chromium draws the processing instruction form as solid red, so its icon takes the small slide', JSON.stringify(px));
     }
   } finally { await browser.close(); }
   console.log('\nTab icon: Deck\'s own, the symbol cut from their logo, or a small slide in their main colour');

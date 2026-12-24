@@ -9,15 +9,16 @@ export function imageAspect(bytes: Buffer, ext: string): number | null {
     return w > 0 && h > 0 ? w / h : null;
   }
   if (e === '.svg') {
-    const text = bytes.toString('utf8');
-    const tag = /<svg\b[^>]*>/i.exec(text)?.[0] ?? '';
-    const dim = (name: string): number | null => {
-      const m = new RegExp(`\\b${name}\\s*=\\s*["']\\s*([0-9.]+)\\s*(?:px)?\\s*["']`, 'i').exec(tag);
-      return m ? Number(m[1]) : null;
-    };
-    const vb = /\bviewBox\s*=\s*["']\s*[-0-9.]+(?:[\s,]+[-0-9.]+){2}[\s,]+([0-9.]+)[\s,]+([0-9.]+)\s*["']/i.exec(tag);
-    if (vb && Number(vb[1]) > 0 && Number(vb[2]) > 0) return Number(vb[1]) / Number(vb[2]);
-    const w = dim('width'), h = dim('height');
+    const scan = scanSvg(bytes.toString('utf8'));
+    if (!scan.ok || !scan.svg) return null;
+    const attrs = scan.svg.attrs;
+    const vbRaw = attrOf(attrs, 'viewBox');
+    if (vbRaw !== undefined) {
+      const nums = parseNumberList(vbRaw);
+      if (nums && nums.length === 4 && nums[2]! > 0 && nums[3]! > 0) return nums[2]! / nums[3]!;
+    }
+    const wRaw = attrOf(attrs, 'width'), hRaw = attrOf(attrs, 'height');
+    const w = wRaw === undefined ? null : svgLength(wRaw), h = hRaw === undefined ? null : svgLength(hRaw);
     return w && h && w > 0 && h > 0 ? w / h : null;
   }
   if (e === '.jpg' || e === '.jpeg') {
@@ -284,113 +285,249 @@ function hasBlockedFn(s: string): boolean {
   }
   return false;
 }
-function hasXmlStylesheet(text: string): boolean {
-  let i = 0;
-  while (i < text.length) {
-    const p = text.indexOf('<?', i);
-    if (p < 0) return false;
-    if (startsCI(text, p + 2, 'xml-stylesheet')) {
-      const after = text[p + 16];
-      if (after === undefined || !((after.charCodeAt(0) >= 48 && after.charCodeAt(0) <= 57) || (after.charCodeAt(0) >= 65 && after.charCodeAt(0) <= 90) || (after.charCodeAt(0) >= 97 && after.charCodeAt(0) <= 122) || after.charCodeAt(0) === 95)) return true;
-    }
-    i = p + 2;
-  }
-  return false;
-}
-interface TagParts { closing: boolean; name: string; attrs: string; self: boolean }
-function parseTag(tag: string, budget?: RasterBudget): TagParts | null {
+export interface SvgAttr { name: string; value: string }
+export interface SvgNode { name: string; attrs: string; pairs: SvgAttr[]; open: string; close: string; inner: string; self: boolean; children: SvgNode[]; bbox?: [number, number, number, number]; foreign?: boolean }
+export interface SvgDocument { vb: [number, number, number, number]; root: SvgNode; raster: Raster }
+// The local part of an SVG name: svg:path is path, its prefix a namespace detail.
+const localName = (name: string): string => { const i = name.indexOf(':'); return (i < 0 ? name : name.slice(i + 1)).toLowerCase(); };
+interface SvgScan { top: SvgNode; svg: SvgNode | null; ok: boolean; hasInstruction: boolean; hasDoctype: boolean }
+interface SvgTagParts { closing: boolean; name: string; attrs: string; pairs: SvgAttr[]; self: boolean }
+const isSvgNameStart = (ch: string | undefined): boolean => ch !== undefined && (isAsciiLetter(ch) || ch === '_');
+const isSvgNameChar = (ch: string | undefined): boolean => {
+  if (ch === undefined) return false;
+  const c = ch.charCodeAt(0);
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 58 || c === 45 || c === 46;
+};
+// One XML tag, read forward once: a closing tag has only a name, an open tag has quoted attributes, no duplicates.
+function parseTagXml(tag: string, budget?: RasterBudget): SvgTagParts | null {
   spendRead(budget, tag.length);
   const L = tag.length;
   if (L < 3 || tag[0] !== '<' || tag[L - 1] !== '>') return null;
   let i = 1;
-  while (i < L - 1 && isWsChar(tag[i])) i++;
   let closing = false;
-  if (tag[i] === '/') { closing = true; i++; while (i < L - 1 && isWsChar(tag[i])) i++; }
+  if (tag[i] === '/') { closing = true; i++; }
+  if (!isSvgNameStart(tag[i])) return null;
   const nameStart = i;
-  if (!isAsciiLetter(tag[i])) return null;
   i++;
-  const isNameChar = (ch: string | undefined): boolean => {
-    if (ch === undefined) return false;
-    const c = ch.charCodeAt(0);
-    return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 58 || c === 45;
-  };
-  while (i < L - 1 && isNameChar(tag[i])) i++;
+  while (i < L - 1 && isSvgNameChar(tag[i])) i++;
   const name = tag.slice(nameStart, i).toLowerCase();
-  let rest = tag.slice(i, L - 1);
-  let self = false;
-  if (!closing) {
-    let e = rest.length;
-    while (e > 0 && isWsChar(rest[e - 1])) e--;
-    if (e > 0 && rest[e - 1] === '/') { self = true; rest = rest.slice(0, e - 1); }
+  if (closing) {
+    while (i < L - 1 && isWsChar(tag[i])) i++;
+    if (i !== L - 1) return null;
+    return { closing: true, name, attrs: '', pairs: [], self: false };
   }
-  return { closing, name, attrs: rest.trim(), self };
+  const nameEnd = i;
+  const pairs: SvgAttr[] = [];
+  const seen = new Set<string>();
+  let self = false;
+  let closed = false;
+  while (i < L) {
+    let sawWs = false;
+    while (i < L && isWsChar(tag[i])) { i++; sawWs = true; }
+    if (i >= L) return null;
+    const c = tag[i]!;
+    if (c === '>') { i++; closed = true; break; }
+    if (c === '/') {
+      if (tag[i + 1] !== '>') return null;
+      self = true; i += 2; closed = true; break;
+    }
+    if (!sawWs) return null;
+    if (!isSvgNameStart(tag[i])) return null;
+    const as = i;
+    i++;
+    while (i < L && isSvgNameChar(tag[i])) i++;
+    const aname = tag.slice(as, i);
+    while (i < L && isWsChar(tag[i])) i++;
+    if (tag[i] !== '=') return null;
+    i++;
+    while (i < L && isWsChar(tag[i])) i++;
+    const q = tag[i];
+    if (q !== '"' && q !== "'") return null;
+    i++;
+    const vs = i;
+    while (i < L && tag[i] !== q) i++;
+    if (i >= L) return null;
+    const value = tag.slice(vs, i);
+    i++;
+    const key = aname.toLowerCase();
+    if (seen.has(key)) return null;
+    seen.add(key);
+    pairs.push({ name: aname, value });
+  }
+  if (!closed) return null;
+  const contentEnd = self ? L - 2 : L - 1;
+  const attrs = tag.slice(nameEnd, contentEnd).trim();
+  return { closing: false, name, attrs, pairs, self };
 }
-interface SvgTag { name: string; id: string; href: string | null; children: SvgTag[] }
-export function svgLogoIssue(text: string): string | null {
-  if (Buffer.byteLength(text, 'utf8') > MAX_SVG_BYTES) return `the logo SVG is larger than ${MAX_SVG_BYTES} bytes`;
-  const budget: RasterBudget = { points: 0, ops: 0, pathChars: 0, read: 0, over: false };
-  let elements = 0, uses = 0;
-  const root: SvgTag = { name: '#root', id: '', href: null, children: [] };
-  const stack: SvgTag[] = [root];
-  const ids = new Map<string, SvgTag>();
-  const useNodes: SvgTag[] = [];
-  let i = 0; const n = text.length;
+// The one reader of an SVG file. Comments, CDATA and processing instructions end where an XML parser ends them
+// (a processing instruction at ?>, not at its first >), so what the safety check sees and what the icon measures
+// is the same tree of elements and attributes. A DOCTYPE or entity declaration is not a well-formed logo SVG.
+function scanSvg(text: string, budget?: RasterBudget): SvgScan {
+  const top: SvgNode = { name: '#root', attrs: '', pairs: [], open: '', close: '', inner: '', self: false, children: [] };
+  const n = text.length;
+  const stack: SvgNode[] = [top];
+  const starts: number[] = [0];
+  let i = 0, svg: SvgNode | null = null, rootClosed = false;
+  let ok = true, hasInstruction = false, hasDoctype = false, prologOnlyWs = true;
   while (i < n) {
-    if (budget.over) return 'the logo SVG is too complex to read';
+    if (budget && budget.over) { ok = false; break; }
     const lt = text.indexOf('<', i);
+    const end = lt < 0 ? n : lt;
+    if (stack.length === 1) {
+      for (let k = i; k < end; k++) {
+        const c = text[k]!;
+        if (!isWsChar(c) && c !== '\uFEFF') { ok = false; break; }
+      }
+      if (!ok) break;
+    }
     if (lt < 0) break;
-    spendRead(budget, lt - i + 1);
-    if (text.startsWith('<!--', lt)) { const end = text.indexOf('-->', lt + 4); i = end < 0 ? n : end + 3; continue; }
-    if (text.startsWith('<![CDATA[', lt)) { const end = text.indexOf(']]>', lt + 9); i = end < 0 ? n : end + 3; continue; }
-    if (text.startsWith('<!', lt) || text.startsWith('<?', lt)) { const end = text.indexOf('>', lt + 2); i = end < 0 ? n : end + 1; continue; }
-    let j = lt + 1, quote = '';
+    spendRead(budget, end - i + 1);
+    if (text.startsWith('<!--', lt)) {
+      const e = text.indexOf('-->', lt + 4);
+      if (e < 0) { ok = false; break; }
+      spendRead(budget, e + 3 - lt);
+      i = e + 3; prologOnlyWs = false; continue;
+    }
+    if (text.startsWith('<![CDATA[', lt)) {
+      const e = text.indexOf(']]>', lt + 9);
+      if (e < 0) { ok = false; break; }
+      spendRead(budget, e + 3 - lt);
+      i = e + 3; prologOnlyWs = false; continue;
+    }
+    if (text.startsWith('<?', lt)) {
+      const e = text.indexOf('?>', lt + 2);
+      if (e < 0) { ok = false; break; }
+      spendRead(budget, e + 2 - lt);
+      let te = lt + 2;
+      if (isSvgNameStart(text[te])) {
+        te++;
+        while (te < e && isSvgNameChar(text[te])) te++;
+      }
+      const target = text.slice(lt + 2, te).toLowerCase();
+      const isDecl = target === 'xml' && prologOnlyWs && svg === null && !rootClosed && !hasInstruction && !hasDoctype && top.children.length === 0;
+      if (!isDecl) hasInstruction = true;
+      i = e + 2; prologOnlyWs = false; continue;
+    }
+    if (text.startsWith('<!', lt)) {
+      hasDoctype = true; ok = false; break;
+    }
+    let j = lt + 1, q = '';
     while (j < n) {
       const c = text[j]!;
       spendRead(budget, 1);
-      if (quote) { if (c === quote) quote = ''; }
-      else if (c === '"' || c === "'") quote = c;
+      if (q) { if (c === q) q = ''; }
+      else if (c === '"' || c === "'") q = c;
       else if (c === '>') break;
       j++;
     }
-    if (j >= n) break;
-    const tag = text.slice(lt, j + 1);
-    i = j + 1;
-    const tp = parseTag(tag, budget);
-    if (!tp || tp.closing) { if (tp && tp.closing && stack.length > 1) stack.pop(); continue; }
-    const name = tp.name, attrs = tp.attrs, self = tp.self;
+    if (j >= n) { ok = false; break; }
+    const rawTag = text.slice(lt, j + 1);
+    const tp = parseTagXml(rawTag, budget);
+    if (!tp) { ok = false; break; }
+    const after = j + 1;
+    if (tp.closing) {
+      if (stack.length <= 1) { ok = false; break; }
+      const node = stack[stack.length - 1]!;
+      if (node.name !== tp.name) { ok = false; break; }
+      const startPos = starts[starts.length - 1]!;
+      stack.pop(); starts.pop();
+      node.close = rawTag;
+      if (!node.children.length) node.inner = text.slice(startPos, lt);
+      if (stack.length === 1) rootClosed = true;
+      i = after; prologOnlyWs = false; continue;
+    }
+    if (stack.length === 1) {
+      if (rootClosed || svg !== null || localName(tp.name) !== 'svg') { ok = false; break; }
+    }
+    const node: SvgNode = { name: tp.name, attrs: tp.attrs, pairs: tp.pairs, open: rawTag, close: '', inner: '', self: tp.self, children: [] };
+    stack[stack.length - 1]!.children.push(node);
+    if (stack.length === 1) svg = node;
+    if (!tp.self) { stack.push(node); starts.push(after); }
+    i = after; prologOnlyWs = false;
+  }
+  if (stack.length !== 1) ok = false;
+  if (!svg) ok = false;
+  if (budget && budget.over) ok = false;
+  return { top, svg, ok, hasInstruction, hasDoctype };
+}
+function isEventAttrName(name: string): boolean {
+  return name.length > 2 && name.charCodeAt(0) === 111 && name.charCodeAt(1) === 110 && isAsciiLetter(name[2]);
+}
+function hasJavascriptScheme(value: string): boolean {
+  const s = value.toLowerCase();
+  let i = 0;
+  while (i < s.length) {
+    const p = s.indexOf('javascript', i);
+    if (p < 0) return false;
+    let j = p + 10;
+    while (j < s.length && isWsChar(s[j])) j++;
+    if (s[j] === ':') return true;
+    i = p + 1;
+  }
+  return false;
+}
+function attrLocal(node: SvgNode, lname: string): string | undefined {
+  const target = lname.toLowerCase();
+  for (const p of node.pairs) if (localName(p.name) === target) return p.value;
+  return undefined;
+}
+function givenSvgSafetyIssue(root: SvgNode): string | null {
+  let hasText = false, hasScript = false;
+  const stack: SvgNode[] = [root];
+  while (stack.length) {
+    const node = stack.pop()!;
+    const ln = localName(node.name);
+    if (ln === 'text' || ln === 'tspan') hasText = true;
+    if (ln === 'script') hasScript = true;
+    for (const p of node.pairs) {
+      if (isEventAttrName(localName(p.name))) hasScript = true;
+      if (hasJavascriptScheme(p.value)) hasScript = true;
+    }
+    for (const c of node.children) stack.push(c);
+  }
+  if (hasText) return "the logo SVG contains text, and a reader's machine does not have the face to draw it; outline the words as paths, or give a PNG";
+  if (hasScript) return 'the given logo SVG contains a script';
+  return null;
+}
+function logoBoundsIssue(root: SvgNode): string | null {
+  let elements = 0, uses = 0;
+  const ids = new Map<string, SvgNode>();
+  const useNodes: SvgNode[] = [];
+  const useHref = new Map<SvgNode, string>();
+  const walk = (node: SvgNode, depth: number): string | null => {
     elements++;
     if (elements > MAX_SVG_ELEMENTS) return `the logo SVG has more than ${MAX_SVG_ELEMENTS} elements`;
-    if (!self) { if (stack.length > MAX_SVG_DEPTH) return `the logo SVG nests deeper than ${MAX_SVG_DEPTH} levels`; }
-    if (name === 'path') {
-      const d = attrOf(attrs, 'd', budget) ?? '';
+    if (!node.self && depth > MAX_SVG_DEPTH) return `the logo SVG nests deeper than ${MAX_SVG_DEPTH} levels`;
+    const ln = localName(node.name);
+    if (ln === 'path') {
+      const d = attrLocal(node, 'd') ?? '';
       if (d.length > MAX_SVG_PATH_CHARS) return `the logo SVG has a path longer than ${MAX_SVG_PATH_CHARS} characters`;
     }
-    const id = attrOf(attrs, 'id', budget) ?? '';
-    const node: SvgTag = { name, id, href: null, children: [] };
-    if (name === 'use') {
+    const id = attrLocal(node, 'id') ?? '';
+    if (id && !ids.has(id)) ids.set(id, node);
+    if (ln === 'use') {
       uses++;
-      if (uses > MAX_SVG_ELEMENTS) return `the logo SVG has too many use elements`;
-      const href = attrOf(attrs, 'href', budget) ?? attrOf(attrs, 'xlink:href', budget) ?? '';
-      if (href.startsWith('#') && href.length > 1) node.href = href.slice(1);
+      if (uses > MAX_SVG_ELEMENTS) return 'the logo SVG has too many use elements';
+      const href = attrLocal(node, 'href') ?? '';
+      if (href.startsWith('#') && href.length > 1) useHref.set(node, href.slice(1));
       useNodes.push(node);
     }
-    stack[stack.length - 1]!.children.push(node);
-    if (id && !ids.has(id)) ids.set(id, node);
-    if (!self) stack.push(node);
-    if (budget.over) return 'the logo SVG is too complex to read';
-  }
-  if (budget.over) return 'the logo SVG is too complex to read';
+    for (const c of node.children) { const r = walk(c, depth + 1); if (r) return r; }
+    return null;
+  };
+  for (const c of root.children) { const r = walk(c, 1); if (r) return r; }
   // Every use chain is followed through its target's whole subtree, with a shared memo so repeated branches stay linear.
-  const chainMemo = new Map<SvgTag, number>();
-  const chainStack = new Set<SvgTag>();
+  const chainMemo = new Map<SvgNode, number>();
+  const chainStack = new Set<SvgNode>();
   let cycle = false;
-  const chainOf = (node: SvgTag): number => {
+  const chainOf = (node: SvgNode): number => {
     if (chainMemo.has(node)) return chainMemo.get(node)!;
     if (chainStack.has(node)) { cycle = true; return MAX_SVG_USE_CHAIN + 1; }
     chainStack.add(node);
     let best = 0;
-    if (node.name === 'use' && node.href) {
-      const target = ids.get(node.href);
+    if (localName(node.name) === 'use') {
+      const href = useHref.get(node);
+      const target = href === undefined ? undefined : ids.get(href);
       if (target) best = 1 + chainOf(target);
     }
     for (const c of node.children) { const d = chainOf(c); if (d > best) best = d; }
@@ -406,17 +543,18 @@ export function svgLogoIssue(text: string): string | null {
   }
   if (cycle) return 'the logo SVG has a use chain that refers to itself';
   // A use expands its target, whose own uses expand too: the element count is summed over the expanded tree, not the text.
-  const sizeMemo = new Map<SvgTag, number>();
-  const sizeStack = new Set<SvgTag>();
+  const sizeMemo = new Map<SvgNode, number>();
+  const sizeStack = new Set<SvgNode>();
   let sizeCycle = false;
-  const expanded = (node: SvgTag): number => {
+  const expanded = (node: SvgNode): number => {
     if (sizeMemo.has(node)) return sizeMemo.get(node)!;
     if (sizeStack.has(node)) { sizeCycle = true; return MAX_SVG_ELEMENTS + 1; }
     sizeStack.add(node);
     let n = 1;
     for (const c of node.children) { n += expanded(c); if (n > MAX_SVG_ELEMENTS) break; }
-    if (n <= MAX_SVG_ELEMENTS && node.name === 'use' && node.href) {
-      const target = ids.get(node.href);
+    if (n <= MAX_SVG_ELEMENTS && localName(node.name) === 'use') {
+      const href = useHref.get(node);
+      const target = href === undefined ? undefined : ids.get(href);
       if (target) n += expanded(target);
     }
     sizeStack.delete(node);
@@ -429,6 +567,14 @@ export function svgLogoIssue(text: string): string | null {
   if (sizeCycle) return 'the logo SVG has a use chain that refers to itself';
   if (total > MAX_SVG_ELEMENTS) return `the logo SVG expands to more than ${MAX_SVG_ELEMENTS} elements`;
   return null;
+}
+export function svgWellFormed(text: string): boolean { return scanSvg(text).ok; }
+export function svgLogoIssue(text: string, options: { given?: boolean } = {}): string | null {
+  const scan = scanSvg(text);
+  if (!scan.ok) return 'the logo is not a well-formed SVG';
+  if (options.given) { const issue = givenSvgSafetyIssue(scan.top); if (issue) return issue; }
+  if (Buffer.byteLength(text, 'utf8') > MAX_SVG_BYTES) return `the logo SVG is larger than ${MAX_SVG_BYTES} bytes`;
+  return logoBoundsIssue(scan.top);
 }
 type Mat6 = [number, number, number, number, number, number];
 const ID: Mat6 = [1, 0, 0, 1, 0, 0];
@@ -603,14 +749,13 @@ function pathBBox(d: string): [number, number, number, number] | null {
   return minx < Infinity ? [minx, miny, maxx, maxy] : null;
 }
 function svgExposedColours(text: string): string[] | null {
-  if (svgLogoIssue(text)) return null;
-  const budget: RasterBudget = { points: 0, ops: 0, pathChars: 0, read: 0, over: false };
+  if (Buffer.byteLength(text, 'utf8') > MAX_SVG_BYTES) return null;
+  const scan = scanSvg(text);
+  if (!scan.ok || logoBoundsIssue(scan.top)) return null;
   const shapes: { colour: string; bbox: [number, number, number, number] }[] = [];
-  type State = { name: string; matrix: Mat6; fill: string; stroke: string; skip: boolean };
-  const stack: State[] = [{ name: '', matrix: [...ID] as Mat6, fill: '#000000', stroke: 'none', skip: false }];
+  type State = { matrix: Mat6; fill: string; stroke: string; skip: boolean };
   const skipTags = new Set(['defs', 'mask', 'clipPath', 'symbol', 'pattern', 'marker']);
   const styleAttr = (style: string, key: string): string | undefined => {
-    spendRead(budget, style.length);
     let i = 0; const L = style.length;
     while (i < L) {
       let e = style.indexOf(';', i);
@@ -622,58 +767,35 @@ function svgExposedColours(text: string): string[] | null {
     }
     return undefined;
   };
-  let i = 0; const n = text.length;
-  while (i < n) {
-    if (budget.over) return null;
-    const lt = text.indexOf('<', i);
-    if (lt < 0) break;
-    spendRead(budget, lt - i + 1);
-    if (text.startsWith('<!--', lt)) { const de = text.indexOf('-->', lt + 4); i = de < 0 ? n : de + 3; continue; }
-    if (text.startsWith('<![CDATA[', lt)) { const de = text.indexOf(']]>', lt + 9); i = de < 0 ? n : de + 3; continue; }
-    if (text.startsWith('<!', lt) || text.startsWith('<?', lt)) { const de = text.indexOf('>', lt + 2); i = de < 0 ? n : de + 1; continue; }
-    let j = lt + 1, quote = '';
-    while (j < n) {
-      const c = text[j]!;
-      spendRead(budget, 1);
-      if (quote) { if (c === quote) quote = ''; }
-      else if (c === '"' || c === "'") quote = c;
-      else if (c === '>') break;
-      j++;
-    }
-    if (j >= n) break;
-    const tag = text.slice(lt, j + 1);
-    i = j + 1;
-    const tp = parseTag(tag, budget);
-    if (!tp) continue;
-    if (tp.closing) { if (stack.length > 1) stack.pop(); continue; }
-    const rawName = tp.name, name = rawName, attrs = tp.attrs, self = tp.self;
-    const parent = stack[stack.length - 1]!;
-    const matrix = matMul(parent.matrix, parseTransform(attrOf(attrs, 'transform', budget)));
-    const style = attrOf(attrs, 'style', budget) ?? '';
-    const fillRaw = attrOf(attrs, 'fill', budget) ?? styleAttr(style, 'fill') ?? parent.fill;
-    const strokeRaw = attrOf(attrs, 'stroke', budget) ?? styleAttr(style, 'stroke') ?? parent.stroke;
+  let tooMany = false;
+  const visit = (node: SvgNode, parent: State): void => {
+    if (tooMany) return;
+    const name = node.name, attrs = node.attrs;
+    const matrix = matMul(parent.matrix, parseTransform(attrOf(attrs, 'transform')));
+    const style = attrOf(attrs, 'style') ?? '';
+    const fillRaw = attrOf(attrs, 'fill') ?? styleAttr(style, 'fill') ?? parent.fill;
+    const strokeRaw = attrOf(attrs, 'stroke') ?? styleAttr(style, 'stroke') ?? parent.stroke;
     const fill = fillRaw === 'none' || fillRaw === 'transparent' ? fillRaw : (normColour(fillRaw, '#000000') ?? fillRaw);
     const stroke = strokeRaw === 'none' || strokeRaw === 'transparent' ? strokeRaw : (normColour(strokeRaw, 'none') ?? strokeRaw);
-    const state: State = { name, matrix, fill, stroke, skip: parent.skip || skipTags.has(name) };
+    const state: State = { matrix, fill, stroke, skip: parent.skip || skipTags.has(name) };
     if (!state.skip && (name === 'rect' || name === 'circle' || name === 'ellipse' || name === 'polygon' || name === 'polyline' || name === 'path' || name === 'line')) {
       let local: [number, number, number, number] | null = null;
-      const n = (a: string): number => Number(attrOf(attrs, a, budget) ?? 0);
+      const n = (a: string): number => Number(attrOf(attrs, a) ?? 0);
       if (name === 'rect') { const x = n('x'), y = n('y'), w = n('width'), h = n('height'); local = w > 0 && h > 0 ? [x, y, x + w, y + h] : null; }
       else if (name === 'circle') { const cx = n('cx'), cy = n('cy'), r = n('r'); local = r > 0 ? [cx - r, cy - r, cx + r, cy + r] : null; }
       else if (name === 'ellipse') { const cx = n('cx'), cy = n('cy'), rx = n('rx'), ry = n('ry'); local = rx > 0 && ry > 0 ? [cx - rx, cy - ry, cx + rx, cy + ry] : null; }
       else if (name === 'line') { const x1 = n('x1'), y1 = n('y1'), x2 = n('x2'), y2 = n('y2'); local = [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)]; }
       else if (name === 'polygon' || name === 'polyline') {
-        const raw = attrOf(attrs, 'points', budget) ?? '';
-        spendRead(budget, raw.length);
+        const raw = attrOf(attrs, 'points') ?? '';
         const nums: number[] = [];
         let k = 0;
         while (k < raw.length) {
-          const e = scanNumberAt(raw, k, budget);
+          const e = scanNumberAt(raw, k);
           if (e > k) { nums.push(Number(raw.slice(k, e))); k = e; }
           else k++;
         }
         if (nums.length >= 4) { let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity; for (let q = 0; q + 1 < nums.length; q += 2) { x1 = Math.min(x1, nums[q]!); x2 = Math.max(x2, nums[q]!); y1 = Math.min(y1, nums[q + 1]!); y2 = Math.max(y2, nums[q + 1]!); } local = [x1, y1, x2, y2]; }
-      } else if (name === 'path') { local = pathBBox(attrOf(attrs, 'd', budget) ?? ''); }
+      } else if (name === 'path') { local = pathBBox(attrOf(attrs, 'd') ?? ''); }
       if (local) {
         const pts: [number, number][] = [[local[0], local[1]], [local[2], local[1]], [local[0], local[3]], [local[2], local[3]]];
         const tr = pts.map(([x, y]) => [matrix[0] * x + matrix[2] * y + matrix[4], matrix[1] * x + matrix[3] * y + matrix[5]] as [number, number]);
@@ -681,12 +803,14 @@ function svgExposedColours(text: string): string[] | null {
         const fillC = normColour(fill, '#000000'), strokeC = normColour(stroke, 'none');
         if (fillC) shapes.push({ colour: fillC, bbox });
         if (strokeC) shapes.push({ colour: strokeC, bbox });
-        if (shapes.length > MAX_SVG_SHAPES) return null;
+        if (shapes.length > MAX_SVG_SHAPES) { tooMany = true; return; }
       }
     }
-    if (!self) stack.push(state);
-    if (budget.over) return null;
-  }
+    for (const c of node.children) visit(c, state);
+  };
+  const initial: State = { matrix: [...ID] as Mat6, fill: '#000000', stroke: 'none', skip: false };
+  for (const c of scan.top.children) visit(c, initial);
+  if (tooMany) return null;
   if (!shapes.length) return null;
   const area = (b: [number, number, number, number]): number => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
   const exposed = new Set<string>();
@@ -721,10 +845,6 @@ export function visibleLogoSlot(bytes: Buffer, ext: string, height: number): { w
 // sampled on a bounded grid), so a symbol can be cut and checked on what is drawn, not on file proportions.
 export interface RgbaImage { w: number; h: number; rgba: Uint8Array }
 export interface Raster { w: number; h: number; alpha: Uint8Array; rgba?: Uint8Array }
-export interface SvgNode { name: string; attrs: string; open: string; close: string; inner: string; self: boolean; children: SvgNode[]; bbox?: [number, number, number, number]; foreign?: boolean }
-export interface SvgDocument { vb: [number, number, number, number]; root: SvgNode; raster: Raster }
-// The local part of an SVG name: svg:path is path, its prefix a namespace detail.
-const localName = (name: string): string => { const i = name.indexOf(':'); return (i < 0 ? name : name.slice(i + 1)).toLowerCase(); };
 export function pngRgba(bytes: Buffer): RgbaImage | null {
   if (bytes.length < 33 || bytes.readUInt32BE(0) !== 0x89504e47 || bytes.readUInt32BE(4) !== 0x0d0a1a0a) return null;
   if (bytes.readUInt32BE(8) !== 13 || bytes.toString('ascii', 12, 16) !== 'IHDR') return null;
@@ -788,61 +908,9 @@ export function pngAlpha(bytes: Buffer): Raster | null {
 
 export function parseSvgTree(text: string, budget?: RasterBudget): SvgNode | null {
   if (text.length > MAX_SVG_BYTES) return null;
-  const root: SvgNode = { name: '#root', attrs: '', open: '', close: '', inner: '', self: false, children: [] };
-  const stack: SvgNode[] = [root];
-  const starts: number[] = [0];
-  let i = 0;
-  const n = text.length;
-  while (i < n) {
-    if (budget && budget.over) return null;
-    const lt = text.indexOf('<', i);
-    if (lt < 0) break;
-    spendRead(budget, lt - i + 1);
-    if (text.startsWith('<!--', lt)) { const end = text.indexOf('-->', lt + 4); i = end < 0 ? n : end + 3; continue; }
-    if (text.startsWith('<![CDATA[', lt)) { const end = text.indexOf(']]>', lt + 9); i = end < 0 ? n : end + 3; continue; }
-    if (text.startsWith('<!', lt) || text.startsWith('<?', lt)) { const end = text.indexOf('>', lt + 2); i = end < 0 ? n : end + 1; continue; }
-    let j = lt + 1, quote = '';
-    while (j < n) {
-      const c = text[j]!;
-      spendRead(budget, 1);
-      if (quote) { if (c === quote) quote = ''; }
-      else if (c === '"' || c === "'") quote = c;
-      else if (c === '>') break;
-      j++;
-    }
-    if (j >= n) break;
-    const tag = text.slice(lt, j + 1);
-    i = j + 1;
-    const tp = parseTag(tag, budget);
-    if (!tp) continue;
-    const closing = tp.closing, name = tp.name, attrs = tp.attrs, self = tp.self;
-    if (closing) {
-      if (!spendRead(budget, stack.length)) return null;
-      for (let k = stack.length - 1; k > 0; k--) {
-        if (stack[k]!.name === name) {
-          const node = stack[k]!;
-          node.close = tag;
-          if (!node.children.length) node.inner = text.slice(starts[k]!, lt);
-          stack.length = k; starts.length = k; break;
-        }
-      }
-      if (budget && budget.over) return null;
-      continue;
-    }
-    const node: SvgNode = { name, attrs, open: tag, close: '', inner: '', self, children: [] };
-    stack[stack.length - 1]!.children.push(node);
-    if (!self) { stack.push(node); starts.push(i); }
-    if (budget && budget.over) return null;
-  }
-  const svg = root.children.find((c) => localName(c.name) === 'svg') ?? null;
-  if (!svg) return null;
-  const fixStack: SvgNode[] = [svg];
-  while (fixStack.length) {
-    const node = fixStack.pop()!;
-    if (!node.self && !node.close) node.close = `</${node.name}>`;
-    for (const c of node.children) fixStack.push(c);
-  }
-  return svg;
+  const scan = scanSvg(text, budget);
+  if (!scan.ok || !scan.svg) return null;
+  return scan.svg;
 }
 type Pt = [number, number];
 interface SubPath { pts: Pt[]; closed: boolean; box: [number, number, number, number] }
@@ -1381,50 +1449,6 @@ function parsePreserveAspectRatio(v: string, budget?: RasterBudget): boolean {
   const tokens = splitWsTokens(trimCounted(v, budget), budget).map((s) => s.toLowerCase());
   return (tokens.length === 1 && tokens[0] === 'xmidymid') || (tokens.length === 2 && tokens[0] === 'xmidymid' && tokens[1] === 'meet');
 }
-function attrPairs(attrs: string, budget?: RasterBudget): { name: string; value: string }[] | null {
-  spendRead(budget, attrs.length);
-  const out: { name: string; value: string }[] = [];
-  const seen = new Set<string>();
-  let i = 0; const L = attrs.length;
-  while (i < L) {
-    while (i < L && isWsChar(attrs[i])) i++;
-    if (i >= L) break;
-    const c0 = attrs.charCodeAt(i);
-    if (!((c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122) || c0 === 95 || c0 === 58)) return null;
-    const nameStart = i;
-    i++;
-    while (i < L) {
-      const c = attrs.charCodeAt(i);
-      if ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 58 || c === 45 || c === 46) i++;
-      else break;
-    }
-    const name = attrs.slice(nameStart, i);
-    while (i < L && isWsChar(attrs[i])) i++;
-    if (attrs[i] !== '=') return null;
-    i++;
-    while (i < L && isWsChar(attrs[i])) i++;
-    let value: string;
-    const q = attrs[i];
-    if (q === '"' || q === "'") {
-      i++;
-      const vs = i;
-      while (i < L && attrs[i] !== q) i++;
-      if (i >= L) return null;
-      value = attrs.slice(vs, i);
-      i++;
-    } else {
-      const vs = i;
-      while (i < L && !isWsChar(attrs[i]) && attrs[i] !== '"' && attrs[i] !== "'" && attrs[i] !== '=' && attrs[i] !== '<' && attrs[i] !== '>' && attrs[i] !== '`') i++;
-      if (i === vs) return null;
-      value = attrs.slice(vs, i);
-    }
-    const key = name.toLowerCase();
-    if (seen.has(key)) return null;
-    seen.add(key);
-    out.push({ name, value });
-  }
-  return out;
-}
 function validateStyleValue(prop: string, value: string, budget?: RasterBudget): boolean {
   spendRead(budget, value.length);
   const v = value.trim();
@@ -1478,8 +1502,7 @@ function validateSvgForRaster(root: SvgNode, budget: RasterBudget): boolean {
     if (budget.over) return false;
     if (++nodes > MAX_RASTER_NODES) return bad();
     const rawName = node.name, ln = localName(rawName);
-    const pairs = attrPairs(node.attrs, budget);
-    if (!pairs) return bad();
+    const pairs = node.pairs;
     const ns = nsOf(pairs, parentNs);
     const colon = rawName.indexOf(':');
     if (colon >= 0) {
@@ -1497,17 +1520,30 @@ function validateSvgForRaster(root: SvgNode, budget: RasterBudget): boolean {
         continue;
       }
       if (lname.startsWith('xmlns:') || lname.startsWith('xml:')) continue;
+      const aln = localName(name);
+      if (isEventAttrName(aln)) return bad();
       if (name.includes(':')) {
         const prefix = name.slice(0, name.indexOf(':')).toLowerCase();
-        if (!ns.get(prefix)) return bad();
+        const uri = ns.get(prefix);
+        if (!uri) return bad();
+        if (aln === 'href') {
+          if (hasJavascriptScheme(value) || (uri === NS_SVG && ln !== 'a')) return bad();
+          continue;
+        }
+        if (aln === 'style') {
+          const map = parseStyleAttr(value, budget);
+          if (!map) return bad();
+          for (const [p, v] of map) { if (!validateStyleValue(p, v, budget)) return bad(); styleMap.set(p, v); }
+          continue;
+        }
+        continue;
+      }
+      if (aln === 'href') {
+        if (ln !== 'a' || hasJavascriptScheme(value)) return bad();
         continue;
       }
       if (lname.startsWith('aria-') || lname.startsWith('data-')) continue;
       if (SVG_INERT_ATTRS.has(lname)) continue;
-      if (lname === 'href') {
-        if (ln !== 'a') return bad();
-        continue;
-      }
       if (!SVG_DRAW_ATTRS.has(lname)) return bad();
       if (value.includes('&')) return bad();
       switch (lname) {
@@ -1587,9 +1623,9 @@ function validateSvgForRaster(root: SvgNode, budget: RasterBudget): boolean {
 function svgMatrixScale(m: Mat6): number { return Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])); }
 function svgPaint(text: string, maxSide: number, budget: RasterBudget): { root: SvgNode; vb: [number, number, number, number]; shapes: RasterShape[] } | null {
   if (text.length > MAX_SVG_BYTES) return null;
-  if (hasXmlStylesheet(text)) return null;
-  const root = parseSvgTree(text, budget);
-  if (!root) return null;
+  const scan = scanSvg(text, budget);
+  if (!scan.ok || !scan.svg || scan.hasInstruction) return null;
+  const root = scan.svg;
   if (!validateSvgForRaster(root, budget)) return null;
   let vb: [number, number, number, number] | null = null;
   const vbRaw = attrOf(root.attrs, 'viewBox', budget);
