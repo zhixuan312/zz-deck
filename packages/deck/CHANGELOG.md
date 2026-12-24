@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **A cover names the words to cut.** When a cover's subtitle makes the stack too tall, `deck check` names the subtitle with its first words and never blames a short title; when the title alone is too long it names the title, and when both are too long it names each.
+
 ## [3.0.1] · 2026-12-24
 
 - **Fit findings name the part.** When words on a section page, night statement or closing page do not fit their box in a company's look, `deck check` names the part that does not fit (title, subtitle, label or source) with its first words, and names each when two parts do not fit, so you cut the right words.
