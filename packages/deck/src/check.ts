@@ -164,6 +164,17 @@ async function picture(exe: string, profile: string, url: string, size: [number,
   try { await headless(exe, profile, url, size, state, ...flags); } catch { /* a picture is extra */ }
 }
 
+// Take one picture, and when it was not written take it once more. The launch limit and the profile cleanup belong to
+// headless, so both attempts respect the same limit and end every browser they start.
+async function takePicture(exe: string, profile: string, url: string, size: [number, number], state: { noSandbox: boolean; retried: boolean }, target: string, ...flags: string[]): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    fs.rmSync(target, { force: true });
+    await picture(exe, profile, url, size, state, ...flags, `--screenshot=${target}`);
+    if (isFile(target)) return true;
+  }
+  return false;
+}
+
 function notRun(reason: string): never {
   console.log(`Not run: ${reason}\nNothing was checked, so do not report the slides as checked. Open the file with ?qa in a browser and read its Check tab instead.`);
   throw new CliExit('', 2);
@@ -451,39 +462,43 @@ export async function check(args: { file: string; shots?: string }): Promise<voi
     if (args.shots) {
       const out = args.shots;
       const shots: string[] = [];
+      const missingSlides: { n: number; id: string }[] = [];
       for (const s of slides) {
         const safe = s.id.replace(/[^A-Za-z0-9_-]/g, '') || 'slide';
         const shot = path.join(out, `${String(s.n).padStart(2, '0')}-${safe}.png`);
-        fs.rmSync(shot, { force: true });
-        await picture(exe, profile, base + `?shot=${s.n}`, [1440, 810], state, `--screenshot=${shot}`);
-        if (isFile(shot)) shots.push(shot);
+        if (await takePicture(exe, profile, base + `?shot=${s.n}`, [1440, 810], state, shot)) shots.push(shot);
+        else missingSlides.push({ n: s.n, id: s.id });
       }
       const sheets: string[] = [];
+      const missingSheets: string[] = [];
       for (let k = 0; k < shots.length; k += 9) {
         const group = shots.slice(k, k + 9);
-        const sheet = path.join(out, `sheet-${Math.floor(k / 9) + 1}.png`);
+        const sheetName = `sheet-${Math.floor(k / 9) + 1}.png`;
+        const sheet = path.join(out, sheetName);
         const page = path.join(tmp, 'sheet.html');
         fs.writeFileSync(page, '<body style="margin:0;background:#777;display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:10px">'
           + group.map((x) => `<img style="width:100%;display:block" src="${pathToFileURL(pyResolve(x)).href}">`).join('') + '</body>', 'utf8');
         const rows = Math.ceil(group.length / 3);
-        fs.rmSync(sheet, { force: true });
-        await picture(exe, profile, pathToFileURL(page).href, [2000, 10 + rows * 383], state, `--screenshot=${sheet}`);
-        if (isFile(sheet)) sheets.push(sheet);
+        if (await takePicture(exe, profile, pathToFileURL(page).href, [2000, 10 + rows * 383], state, sheet)) sheets.push(sheet);
+        else missingSheets.push(sheetName);
       }
       const extra: string[] = [];
+      const missingExtra: string[] = [];
       if (report.document) {
         for (const [name, what, size] of [['opening.png', 'door', [1440, 810]], ['document.png', 'doc', [1440, 2600]]] as [string, string, [number, number]][]) {
-          fs.rmSync(path.join(out, name), { force: true });
-          await picture(exe, profile, base + `?shot=${what}`, size, state, `--screenshot=${path.join(out, name)}`);
-          if (isFile(path.join(out, name))) extra.push(name);
+          if (await takePicture(exe, profile, base + `?shot=${what}`, size, state, path.join(out, name))) extra.push(name);
+          else missingExtra.push(name);
         }
       }
       if (handoutAt && path.resolve(handoutAt) === path.resolve(path.join(out, 'handout.pdf'))) extra.push('handout.pdf');
       if (shots.length < slides.length) {
-        console.log(`Pictures: only ${shots.length} of ${slides.length} could be taken. Open the file and look at the others yourself.`);
+        const named = missingSlides.map((s) => `${String(s.n).padStart(2, '0')} ${s.id}`).join(', ');
+        console.log(`Pictures: only ${shots.length} of ${slides.length} could be taken. Missing: ${named}. Open the file and look at the others yourself.`);
       } else {
         console.log(`Pictures: ${pyResolve(out)}  one for each slide, and ${sheets.map((x) => path.basename(x)).join(', ')} with nine on each.`);
       }
+      const missingOther = [...missingSheets, ...missingExtra];
+      if (missingOther.length) console.log(`Pictures missing: ${missingOther.join(', ')}.`);
       if (extra.length) {
         console.log(`Also: ${extra.join(', ')}. The opening page, the top of the document view, and the whole handout as it prints: slides, document, remarks.`);
       }

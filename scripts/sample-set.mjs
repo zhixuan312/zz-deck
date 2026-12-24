@@ -312,7 +312,54 @@ try {
     return out;
   };
 
-  function checkResult(out, status) {
+  // Every slide picture and the opening-page picture must be there. deck check itself does not fail for a missing
+  // picture, so a deck passes the sample set only when it took them all; each missing picture is named.
+  function missingPictures(out, shotsDir) {
+    const flags = [];
+    const add = (name) => {
+      const flag = `Missing picture: ${name}`;
+      if (!flags.includes(flag)) flags.push(flag);
+    };
+    const lines = out.split(/\r?\n/).map((l) => l.trim());
+    const only = lines.find((l) => /^Pictures: only \d+ of \d+ could be taken\./.test(l));
+    const onlyMatch = only && /^Pictures: only \d+ of \d+ could be taken\. Missing: (.+?)\. Open the file/.exec(only);
+    const parsed = [];
+    if (onlyMatch) for (const item of onlyMatch[1].split(/,\s*/)) if (item.trim()) parsed.push(item.trim());
+    const other = lines.find((l) => /^Pictures missing: .+\.$/.test(l));
+    if (other) for (const item of other.slice('Pictures missing: '.length, -1).split(/,\s*/)) if (item.trim()) parsed.push(item.trim());
+    const measured = /^(\d+) slides measured at /m.exec(out);
+    const slideCount = measured ? Number(measured[1]) : 0;
+    const present = new Set();
+    if (shotsDir && fs.existsSync(shotsDir)) {
+      for (const e of fs.readdirSync(shotsDir, { withFileTypes: true })) {
+        if (!e.isFile()) continue;
+        const m = /^(\d+)-[A-Za-z0-9_-]+\.png$/.exec(e.name);
+        if (m) present.add(Number(m[1]));
+      }
+    }
+    const namedMissing = new Set();
+    for (let n = 1; n <= slideCount; n++) {
+      if (present.has(n)) continue;
+      const label = `${String(n).padStart(2, '0')} `;
+      const named = parsed.find((p) => p.startsWith(label));
+      add(named || String(n).padStart(2, '0'));
+      namedMissing.add(named || String(n).padStart(2, '0'));
+      namedMissing.add(label.trim());
+    }
+    for (const item of parsed) {
+      if (/^\d+ /.test(item)) {
+        if (namedMissing.has(item)) continue;
+        const num = Number(item.slice(0, item.indexOf(' ')));
+        if (num >= 1 && num <= slideCount && !present.has(num)) continue;
+      }
+      add(item);
+    }
+    const docDeck = !/^Handout: this deck has no document/m.test(out);
+    if (docDeck && shotsDir && !fs.existsSync(path.join(shotsDir, 'opening.png'))) add('opening.png');
+    return flags;
+  }
+
+  function checkResult(out, status, shotsDir) {
     const lines = out.split(/\r?\n/);
     const flags = [];
     const notRunLine = lines.find((l) => /^Not run:/.test(l.trim()));
@@ -336,6 +383,7 @@ try {
       }
     }
     const ran = !notRunLine && /^\d+ slides measured at /m.test(out);
+    if (ran) flags.push(...missingPictures(out, shotsDir));
     const pass = status === 0 && ran && flags.length === 0;
     return { result: pass ? 'pass' : (ran ? 'flagged' : 'not run'), flags: [...new Set(flags)] };
   }
@@ -461,7 +509,7 @@ try {
         result = { result: 'not run', flags: lines.length ? lines : ['the deck did not build'] };
       } else {
         const checked = zz(['deck', 'check', talk, '--shots', shotsDir], { timeout: 600000 });
-        result = checkResult(checked.out, checked.status);
+        result = checkResult(checked.out, checked.status, shotsDir);
       }
       decks++;
       if (result.result === 'pass') pass++;

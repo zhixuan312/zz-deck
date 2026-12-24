@@ -915,6 +915,43 @@ if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'Chrome gave no report the f
 rm -f "$V/fake-flaky-chrome.log"
 out="$(ZZ_TEST_REAL_BROWSER="$REAL_BROWSER" DECK_BROWSER="$V/fake-flaky-chrome" zz-deck deck check "$V/talk.zh-CN/talk.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'Chrome 第一次没有给出结果，所以检查又运行了一次。' && [ "$(grep -c . "$V/fake-flaky-chrome.log")" -eq 3 ]; then echo "ok    deck check prints the zh-CN no-report retry line for a zh-CN deck"; else echo "FAIL  deck check zh no-report retry: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+# A picture that was not written is taken once more; one still missing after that is named, a slide by number and id
+# and a sheet, opening.png or document.png by file name. The findings and the exit code are unchanged.
+cat > "$V/fake-shots-chrome" <<'EOF'
+#!/bin/sh
+set -f
+echo "$*" >> "$0.log"
+shot=""
+for a in "$@"; do
+  case "$a" in --screenshot=*) shot="${a#--screenshot=}" ;; esac
+done
+base="${shot##*/}"
+if [ -n "$base" ]; then
+  hit=0
+  for pat in $ZZ_TEST_SHOT_PATTERNS; do
+    case "$base" in $pat) hit=1 ;; esac
+  done
+  if [ "$hit" -eq 1 ]; then
+    f="$0.count-$base"
+    n=0
+    if [ -f "$f" ]; then n=$(cat "$f"); fi
+    n=$((n + 1))
+    printf '%s\n' "$n" > "$f"
+    if [ "$n" -le "${ZZ_TEST_SHOT_FAILS:-1}" ]; then exit 0; fi
+  fi
+fi
+exec "$ZZ_TEST_REAL_BROWSER" "$@"
+EOF
+chmod +x "$V/fake-shots-chrome"
+rm -f "$V/fake-shots-chrome.log" "$V/fake-shots-chrome.count-"*; rm -rf "$V/shots-once"
+out="$(ZZ_TEST_REAL_BROWSER="$REAL_BROWSER" ZZ_TEST_SHOT_PATTERNS='01-*.png' ZZ_TEST_SHOT_FAILS=1 DECK_BROWSER="$V/fake-shots-chrome" zz-deck deck check "$V/talk.en-US/talk.html" --shots "$V/shots-once" 2>&1)"; rc=$?; keep "$out"
+shot1="$(grep -o -- '--screenshot=[^ ]*01-[^ ]*\.png' "$V/fake-shots-chrome.log" | head -1 | sed 's/^--screenshot=//')"
+shotb="$(basename "$shot1" 2>/dev/null)"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'All [0-9]* pass' && printf '%s' "$out" | grep -q '^Pictures: .* one for each slide, and ' && ! printf '%s' "$out" | grep -q 'could be taken\|Pictures missing' && [ -n "$shotb" ] && [ -f "$V/shots-once/$shotb" ] && [ -f "$V/shots-once/opening.png" ] && [ "$(grep -cF -- "--screenshot=$shot1" "$V/fake-shots-chrome.log")" -eq 2 ]; then echo "ok    a picture that was not written is taken once more and a normal run prints its usual lines"; else echo "FAIL  shot retry once: exit $rc, shot '$shotb', got: $(printf '%s' "$out" | grep '^Pictures\|All ' | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+rm -f "$V/fake-shots-chrome.log" "$V/fake-shots-chrome.count-"*; rm -rf "$V/shots-twice"
+out="$(ZZ_TEST_REAL_BROWSER="$REAL_BROWSER" ZZ_TEST_SHOT_PATTERNS='01-*.png sheet-1.png opening.png document.png' ZZ_TEST_SHOT_FAILS=2 DECK_BROWSER="$V/fake-shots-chrome" zz-deck deck check "$V/talk.en-US/talk.html" --shots "$V/shots-twice" 2>&1)"; rc=$?; keep "$out"
+id1="$(grep -o 'data-slide-id="[^"]*"' "$V/talk.en-US/talk.html" | head -1 | sed 's/.*="//; s/"$//')"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'All [0-9]* pass' && printf '%s' "$out" | grep -qF "Pictures: only " && printf '%s' "$out" | grep -qF "Missing: 01 $id1. Open the file and look at the others yourself." && printf '%s' "$out" | grep -qF 'Pictures missing: sheet-1.png, opening.png, document.png.' && [ ! -e "$V/shots-twice/sheet-1.png" ] && [ ! -e "$V/shots-twice/opening.png" ] && [ ! -e "$V/shots-twice/document.png" ] && [ "$(grep -cF -- "--screenshot=$V/shots-twice/sheet-1.png" "$V/fake-shots-chrome.log")" -eq 2 ] && [ "$(grep -cF -- "--screenshot=$V/shots-twice/opening.png" "$V/fake-shots-chrome.log")" -eq 2 ] && [ "$(grep -cF -- "--screenshot=$V/shots-twice/document.png" "$V/fake-shots-chrome.log")" -eq 2 ] && [ "$(grep -cF -- "01-$id1.png" "$V/fake-shots-chrome.log")" -eq 2 ]; then echo "ok    a picture still missing after one retry is named by slide number and id or by file name, with the exit code unchanged"; else echo "FAIL  shot missing named: exit $rc, log: $(grep -c . "$V/fake-shots-chrome.log" 2>/dev/null), got: $(printf '%s' "$out" | grep '^Pictures\|All ' | head -4 | cut -c1-400)"; bad=$((bad+1)); fi
 # A page that never writes its report and a page whose script never yields each end at the launch limit as Not run, after one retry.
 cat > "$V/log-browser" <<'EOF'
 #!/bin/sh
