@@ -4,7 +4,7 @@ import { CORNER_NAMES } from './schema.ts';
 import { KIND_NAMES, ALL_KIND_NAMES, type Box, type FrameJson, type FrameKind, type KindName, type MaterialJson, type ResolvedTemplate } from './types.ts';
 
 export interface FitSpec { left: number; top: number; width: number; maxH: number; maxLines: number; steps: number[] }
-export interface LedeFit { left: number; top: number; width: number; maxH: number; steps: number[] }
+export interface LedeFit { left: number; top: number; width: number; maxH: number; sourceMaxH?: number; steps: number[] }
 export interface SlotSpec { left: number; top: number; width: number; height: number; color: string; ground?: string }
 export interface SectionFit { left: number; top: number; width: number; height: number; noSteps: number[]; hSteps: number[] }
 export interface RuntimeKind {
@@ -480,7 +480,8 @@ export function learnedLayout(rt: ResolvedTemplate): RuntimeLayout {
     } else if (kind === 'cover') {
       const maxH = titleMaxH(m, k, ground, k.body.box[1] - 8, 8);
       kinds[kind].titleFit = { left: k.title.box[0], top: k.title.box[1], width: k.title.box[2], maxH, maxLines: 3, steps: COVER_STEPS };
-      kinds[kind].ledeFit = { left: k.body.box[0], top: k.body.box[1], width: k.body.box[2], maxH: sourceFitsInBody(k) ? Math.max(18, k.body.box[3] - SOURCE_H - SOURCE_GAP) : k.body.box[3], steps: LEDE_STEPS };
+      // A cover keeps the room for a source line only when that cover shows one; the deck reads sourceMaxH when it does.
+      kinds[kind].ledeFit = { left: k.body.box[0], top: k.body.box[1], width: k.body.box[2], maxH: k.body.box[3], sourceMaxH: sourceFitsInBody(k) ? Math.max(18, k.body.box[3] - SOURCE_H - SOURCE_GAP) : k.body.box[3], steps: LEDE_STEPS };
       const meta = findMeta(m, k, ground, []);
       kinds[kind].meta = meta;
       kinds[kind].talk = findTalk(m, k, kind, ground, meta ? [[meta.left, meta.top, meta.width, meta.height]] : []);

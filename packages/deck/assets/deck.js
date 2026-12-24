@@ -314,6 +314,30 @@ function nightMarkFinding(root,prefix){
   const pre=prefix?prefix+', ':'';
   return ['Overlap',`${pre}A figure or marked layout stands on their statement page: put it on a content slide.`];
 }
+// A learned look's fixed box could not hold the author's words at any size of our scale: they stay drawn at the smallest
+// step and the check flags them by name.
+function fitBoxFindings(s){
+  const out=[],clean=t=>String(t||'').replace(/\s+/g,' ').trim().slice(0,50);
+  const add=(el,label)=>{const tx=clean(el.textContent);if(tx)out.push(['Fit',`${label} does not fit its box: "${tx}". Cut words.`])};
+  for(const el of $$('[data-tpl-fit]',s)){
+    if(el.matches('.section'))add($('h1',el)||el,'The section opener');
+    else if(el.matches('.statement'))add($('h1',el)||el,'The statement');
+    else if(el.matches('.cover>h1'))add(el,'The cover title');
+    else if(el.matches('.cover>.lede'))add(el,'The cover subtitle');
+    else if(el.matches('.head h2'))add(el,'The slide title');
+    else if(el.matches('.statement h1'))add(el,slideKind(s)==='closing'?'The closing title':'The statement title');
+    else if(el.matches('.statement .lede'))add(el,slideKind(s)==='closing'?'The closing subtitle':'The statement subtitle');
+    else add(el,'The text');
+  }
+  // A flow cover's subtitle and a flow section opener have no frame box to step into: running past the slide is flagged the same way.
+  const box=s.getBoundingClientRect(),k=box.width/1440;
+  const flow=(el,label)=>{if(!el||el.dataset.tplFit)return;const cs=getComputedStyle(el);if(cs.display==='none'||cs.visibility==='hidden'||parseFloat(cs.opacity)===0)return;
+    const b=el.getBoundingClientRect();if(!(b.width>0&&b.height>0))return;
+    if(b.left<box.left-0.5*k||b.right>box.right+0.5*k||b.top<box.top-0.5*k||b.bottom>box.bottom+0.5*k)add(el,label)};
+  flow($('.cover>.lede',s),'The cover subtitle');
+  const sec=$('.section',s);if(sec&&!sec.dataset.tplFit)flow($('h1',sec)||sec,'The section opener');
+  return out;
+}
 function check(s){
   // A slide off screen inherits visibility:hidden from the stage; show it for measuring so only its own hidden parts stay hidden.
   const sVis=s.style.visibility,sTrans=s.style.transition;if(getComputedStyle(s).visibility!=='visible'){s.style.transition='none';s.style.visibility='visible';}
@@ -330,6 +354,7 @@ function check(s){
   const tall=(e,n)=>{const c=getComputedStyle(e);return e.getBoundingClientRect().height/k>(parseFloat(c.lineHeight)||parseFloat(c.fontSize)*1.2)*n};
   const big=$$('.figure-no',s).find(e=>tall(e,1.5));if(big)bad.push(['Fit','A large number runs past one line: "'+big.textContent.trim().slice(0,30)+'". Shorten it, or set its unit in <small>.']);
   const say=$('.statement h1',s);if(say&&tall(say,4.4))bad.push(['Fit','The statement runs past four lines. Keep it to 14 words.']);
+  for(const f of fitBoxFindings(s))bad.push(f);
   const out=texts.filter(([e,b])=>{const c=e.closest('.panel,.app,.cell,.layer,.core,.step,td,th')?.getBoundingClientRect()||box;return b.left<c.left-2*k||b.right>c.right+2*k||b.top<c.top-2*k||b.bottom>c.bottom+2*k||b.bottom>box.bottom-12*k});
   // A cover label above the title stands above the body box in some looks, so it is measured against the slide instead:
   // it fails where it leaves the slide's edge margin, or stands closer than 12 px to their logo or plate, or to any fixed shape or words.
@@ -1340,7 +1365,30 @@ function layoutFacts(){
 function fitTpl(isPrint=false){
   if(!tplLayout)return;
   const wasReading=root.classList.contains('reading');if(wasReading)root.classList.remove('reading');
-  const pick=(el,steps,ok)=>{if(!el)return;for(const px of steps){el.style.fontSize=px+'px';if(ok(el,px))return;}el.style.display='none';el.dataset.tplFit='smallest'};
+  // No word the author wrote is hidden for room: when no step fits it stays drawn at the smallest step and the check flags it.
+  const pick=(el,steps,ok)=>{if(!el)return;let fit=false;for(const px of steps){el.style.fontSize=px+'px';if(ok(el,px)){fit=true;break}}if(fit)delete el.dataset.tplFit;else{el.style.fontSize=(steps[steps.length-1]??18)+'px';el.dataset.tplFit='smallest'}};
+  // A closing page flows its stack, so its title and lede fit the page (card, slide, logo, footer words) rather than a fixed box.
+  const closingFits=(s,el)=>{
+    if(!el)return false;
+    const cs=getComputedStyle(el);if(cs.display==='none'||parseFloat(cs.opacity)===0)return false;
+    const b=el.getBoundingClientRect();if(!(b.width>0&&b.height>0))return false;
+    const sr=s.getBoundingClientRect(),k=(sr.width||1440)/1440;
+    if(b.left<sr.left+0.5*k||b.right>sr.right-0.5*k||b.top<sr.top+0.5*k||b.bottom>sr.bottom-0.5*k)return false;
+    const card=closingCard(s);if(card&&b.bottom>card.bottom-24*k+0.5*k)return false;
+    for(const lg of $$(':scope>.tpl-logo',s)){
+      const lcs=getComputedStyle(lg);if(lcs.display==='none'||lcs.position!=='absolute')continue;
+      const inner=$(':scope>img,:scope>svg,:scope>span',lg)||lg,lb=inner.getBoundingClientRect();if(!lb.width||!lb.height)continue;
+      const dx=Math.max(0,b.left-lb.right,lb.left-b.right),dy=Math.max(0,b.top-lb.bottom,lb.top-b.bottom);
+      if(Math.hypot(dx,dy)/k<12-0.5)return false;
+    }
+    for(const fw of $$(':scope>.tpl-label,:scope>.tpl-fixed',s)){
+      const fcs=getComputedStyle(fw);if(fcs.display==='none'||fcs.opacity==='0'||!(fw.textContent||'').trim())continue;
+      const fb=fw.getBoundingClientRect();if(!fb.width||!fb.height)continue;
+      if(Math.min(b.right,fb.right)-Math.max(b.left,fb.left)>2.5&&Math.min(b.bottom,fb.bottom)-Math.max(b.top,fb.top)>2.5)return false;
+    }
+    return true;
+  };
+  const overRects=(a,b)=>{if(!a||!b)return false;const w=Math.min(a.right,b.right)-Math.max(a.left,b.left),h=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);return w>2.5&&h>2.5};
   for(const s of slides){
     const mark=s.getAttribute('data-zz-kind'),kind=mark==='closing'?'closing':mark==='statement-section'?'section':$('.cover',s)?'cover':$('.section',s)?'section':s.getAttribute('data-ground')==='night'?'dark':'content';
     const spec=tplLayout.kinds[kind];if(!spec)continue;
@@ -1357,7 +1405,7 @@ function fitTpl(isPrint=false){
             for(const ls of lSteps){l.style.fontSize=ls+'px';if(t.offsetHeight+gap+l.offsetHeight<=H+1){done=true;break outer}}
           }else if(t.offsetHeight<=H+1){done=true;break}
         }
-        if(!done&&tSteps.length){t.style.fontSize=tSteps[tSteps.length-1]+'px';if(l)l.style.fontSize='12px'}
+        if(!done&&tSteps.length){t.style.fontSize=tSteps[tSteps.length-1]+'px';if(l)l.style.fontSize='12px';st.dataset.tplFit='smallest'}else if(st)delete st.dataset.tplFit
       }
     }else if(kind==='content'&&spec.titleFit){
       const head=$('.head',s),t=$('.head h2',s);
@@ -1367,11 +1415,10 @@ function fitTpl(isPrint=false){
         pick(t,spec.titleFit.steps,el=>{const lh=parseFloat(getComputedStyle(el).lineHeight)||parseFloat(el.style.fontSize)*1.2;const h=el.offsetHeight;return h<=maxH+1&&h<=lh*spec.titleFit.maxLines+1});
       }
     }else if(kind==='closing'&&spec.titleFit){
-      const t=$('.statement h1',s);
+      const t=$('.statement h1',s),l=$('.statement .lede',s);
       let titleSize=null;
-      if(t){for(const px of spec.titleFit.steps){t.style.fontSize=px+'px';const lh=parseFloat(getComputedStyle(t).lineHeight)||px*1.2;const h=t.offsetHeight;if(h<=spec.titleFit.maxH+1&&h<=lh*spec.titleFit.maxLines+1){titleSize=px;break}}if(titleSize===null){t.style.display='none';t.dataset.tplFit='smallest'}}
-      const l=$('.statement .lede',s);
-      if(l&&spec.ledeFit){const maxH=spec.ledeFit.maxH;const base=titleSize??18;const cap=Math.min(28,Math.max(18,Math.floor(base*0.6)));const steps=spec.ledeFit.steps.filter(v=>v>=18&&v<=cap);const list=steps.length?steps:[18];let done=false;for(const px of list){l.style.fontSize=px+'px';if(l.offsetHeight<=maxH+1){done=true;break}}if(!done)l.style.fontSize=list[list.length-1]+'px'}
+      if(t){for(const px of spec.titleFit.steps){t.style.fontSize=px+'px';const lh=parseFloat(getComputedStyle(t).lineHeight)||px*1.2;const h=t.offsetHeight;if(h<=spec.titleFit.maxH+1&&h<=lh*spec.titleFit.maxLines+1){titleSize=px;break}}if(titleSize===null){titleSize=spec.titleFit.steps[spec.titleFit.steps.length-1]??18;t.style.fontSize=titleSize+'px';const lb=l?.getBoundingClientRect();if(!closingFits(s,t)||overRects(t.getBoundingClientRect(),lb))t.dataset.tplFit='smallest';else delete t.dataset.tplFit}else delete t.dataset.tplFit}
+      if(l&&spec.ledeFit){const maxH=spec.ledeFit.maxH;const base=titleSize??18;const cap=Math.min(28,Math.max(18,Math.floor(base*0.6)));const steps=spec.ledeFit.steps.filter(v=>v>=18&&v<=cap);const list=steps.length?steps:[18];let done=false;for(const px of list){l.style.fontSize=px+'px';if(l.offsetHeight<=maxH+1){done=true;break}}if(!done){l.style.fontSize=list[list.length-1]+'px';const tb=t?.getBoundingClientRect();if(!closingFits(s,l)||overRects(tb,l.getBoundingClientRect()))l.dataset.tplFit='smallest';else delete l.dataset.tplFit}else delete l.dataset.tplFit}
       // A closing page's chapter line (no source of its own) is left out first when the stack leaves the room
       // (24 px above the look's closing card, or the slide when the look has no card); a source line stays in the
       // stack, and the check flags it where it cannot fit.
@@ -1389,7 +1436,12 @@ function fitTpl(isPrint=false){
       const t=kind==='cover'?$('.cover>h1',s):$('.statement h1',s);
       if(t&&spec.titleFit){const {maxH,maxLines}=spec.titleFit;pick(t,spec.titleFit.steps,el=>{const lh=parseFloat(getComputedStyle(el).lineHeight)||parseFloat(el.style.fontSize)*1.2;const h=el.offsetHeight;return h<=maxH+1&&h<=lh*maxLines+1})}
       const l=kind==='cover'?$('.cover>.lede',s):$('.statement .lede',s);
-      if(l&&spec.ledeFit){const maxH=spec.ledeFit.maxH;pick(l,spec.ledeFit.steps,el=>el.offsetHeight<=maxH+1)}
+      if(l&&spec.ledeFit){
+        // A cover keeps the room for a source line only when that cover shows one.
+        const src=kind==='cover'?$(':scope>.foot>.source:not([data-foot-chapter])',s):null,srcShown=!!(src&&src.textContent.trim()&&getComputedStyle(src).display!=='none'&&getComputedStyle(src).visibility!=='hidden');
+        const maxH=kind==='cover'&&!srcShown?spec.ledeFit.maxH:(spec.ledeFit.sourceMaxH??spec.ledeFit.maxH);
+        pick(l,spec.ledeFit.steps,el=>el.offsetHeight<=maxH+1)
+      }
     }else if(kind==='section'&&spec.section){
       const sec=$('.section',s);if(!sec)continue;
       const no=$('.no',sec),h1=$('h1',sec);
@@ -1397,7 +1449,7 @@ function fitTpl(isPrint=false){
       const fits=()=>((no?no.offsetHeight:0)+(no&&h1?gap:0)+(h1?h1.offsetHeight:0))<=spec.section.height+1;
       let done=false;
       outer:for(const ns of spec.section.noSteps){if(no)no.style.fontSize=ns+'px';for(const hs of spec.section.hSteps){if(h1)h1.style.fontSize=hs+'px';if(fits()){done=true;break outer}}}
-      if(!done){sec.style.display='none';sec.dataset.tplFit='smallest'}
+      if(!done)sec.dataset.tplFit='smallest';else delete sec.dataset.tplFit
     }
     // A section page with no chapter row names its chapter under the title. The line follows the title it is measured against.
     if(mark==='section'){

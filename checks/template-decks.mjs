@@ -111,6 +111,22 @@ function eyebrowCoverSlides(lang, opts = {}) {
 <section class="slide" data-slide-id="s2" data-chapter="${esc(c.ch2)}" data-ground="paper" aria-label="${esc(c.t2)}"><header class="head"><h2>${esc(c.t2)}</h2></header><div class="stage"><div class="copy"><p>${esc(c.p2)}</p></div></div></section>
 `;
 }
+// A title of 200 characters and a lede of 300, broken into short lines so no look's box can hold them at its smallest step.
+function longText(ch, n) {
+  return ch.repeat(n).match(/.{1,6}/g).join('<br>');
+}
+// One slide of each kind that no fixed box can hold: cover title and lede, content title, a night statement's title and
+// lede, a section opener's number and title, and a closing title and lede.
+function overfullSlides(lang) {
+  const T = longText('M', 200), L = longText('N', 300);
+  const copy = lang === 'zh-CN' ? '一张图说明一件事。' : 'One sentence.';
+  const source = lang === 'zh-CN' ? 'Source: 虚构示例。' : 'Source: fictional example.';
+  return `<section class="slide" data-slide-id="cover" data-chapter="Open" data-ground="paper" aria-label="cover"><div class="stage"><div class="cover"><h1>${T}</h1><p class="lede">${L}</p></div></div></section>
+<section class="slide" data-slide-id="content" data-chapter="Open" data-ground="paper" aria-label="content"><header class="head"><h2>${T}</h2></header><div class="stage"><div class="copy"><p>${copy}</p></div></div></section>
+<section class="slide" data-slide-id="statement" data-chapter="Say" data-ground="night" aria-label="statement"><div class="stage"><div class="statement"><h1>${T}</h1><p class="lede">${L}</p></div></div></section>
+<section class="slide" data-slide-id="section" data-chapter="Say" data-ground="paper" aria-label="section"><div class="stage"><div class="section"><span class="no">02</span><h1>${T}</h1></div></div></section>
+<section class="slide" data-slide-id="close" data-chapter="Close" data-ground="night" aria-label="close"><div class="stage"><div class="statement"><h1>${T}</h1><p class="lede">${L}</p></div></div><p class="source">${source}</p></section>`;
+}
 function flagsOf(out) {
   const lines = out.split('\n');
   const flagLines = [];
@@ -2273,8 +2289,10 @@ async function lumaquillSlidesProof() {
   console.log(`lumaquill slides proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}`);
   if (fail.length) failures.push('lumaquill slides proof');
 }
-// A cover with eyebrow words, a two-line title, a two-line lede and the chapter row passes deck check in every look;
-// a cover whose label is pushed onto the logo or off the slide is still flagged by name.
+// A cover with eyebrow words, a two-line title, a two-line lede and the chapter row passes deck check in every look:
+// its title and lede are drawn with a box, a display and a colour, its label is drawn where the look draws it or named
+// by the check where their logo replaces it, and its lede keeps clear of the chapter row, footer words and logo.
+// A cover whose label is pushed onto the logo or off the slide is still flagged by name.
 async function eyebrowCoverProof() {
   if (!lookInfos.length) return;
   const tmp = path.join(OUT, 'eyebrow'); fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
@@ -2282,7 +2300,7 @@ async function eyebrowCoverProof() {
   const fail = [];
   let checks = 0;
   const ok = (cond, label, extra) => { checks++; if (!cond) fail.push(label + (extra !== undefined ? ` (${extra})` : '')); };
-  const decks = {};
+  const decks = {}, checkOut = {};
   for (const info of lookInfos) {
     for (const lang of ['en-US', 'zh-CN']) {
       const slides = path.join(tmp, `eyebrow-${info.id}-${lang}.html`);
@@ -2291,6 +2309,7 @@ async function eyebrowCoverProof() {
       must(['deck', 'build', slides, '--lang', lang, '--template', info.template, '--out', deck]);
       decks[`${info.id}|${lang}`] = deck;
       const r = cli(['deck', 'check', deck]);
+      checkOut[`${info.id}|${lang}`] = r.out;
       const c = countOf(r.out);
       ok(r.status === 0 && c && c.flagged === 0 && c.pass > 0, `${info.id} ${lang} eyebrow cover with two-line title, two-line lede and chapter row passes deck check`,
         r.out.trim().split('\n').filter((l) => /flagged|All \d+ pass|^\s+\d+/.test(l)).slice(0, 4).join(' | '));
@@ -2318,12 +2337,40 @@ async function eyebrowCoverProof() {
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 810 } });
     for (const info of lookInfos) {
-      const deck = decks[`${info.id}|en-US`];
-      await page.goto('file://' + path.resolve(deck) + '?shot=1');
-      await page.evaluate(() => window.deck?.ready);
-      await page.evaluate(() => document.fonts.ready);
-      await page.waitForTimeout(140);
-      await page.screenshot({ path: path.join(shotsDir, `eyebrow-${info.id}.png`) });
+      for (const lang of ['en-US', 'zh-CN']) {
+        const key = `${info.id}|${lang}`, deck = decks[key];
+        await page.goto('file://' + path.resolve(deck) + '?shot=1');
+        await page.evaluate(() => window.deck?.ready);
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForTimeout(lang === 'en-US' ? 140 : 80);
+        const v = await page.evaluate(() => {
+          const s = document.querySelector('#stage .slide.active') || document.querySelector('.slide');
+          const info = (sel) => { const el = s.querySelector(sel); if (!el) return null; const cs = getComputedStyle(el), b = el.getBoundingClientRect(); return { display: cs.display, visibility: cs.visibility, opacity: +cs.opacity, color: cs.color, fontSize: parseFloat(cs.fontSize), x: b.x, y: b.y, w: b.width, h: b.height, right: b.right, bottom: b.bottom, text: (el.innerText || el.textContent).replace(/\s+/g, ' ').trim() }; };
+          return { title: info('.cover>h1'), lede: info('.cover>.lede'), labelAbove: info('.cover>.tpl-label-above'), eyebrow: info('.cover>.eyebrow'), footLabel: info(':scope>.tpl-label'), talk: info(':scope>.talk'), logo: info(':scope>.tpl-logo-cover-0') };
+        });
+        const vis = (r) => !!r && r.display !== 'none' && r.visibility === 'visible' && r.opacity > 0.9 && r.w > 10 && r.h > 8 && r.x >= -0.5 && r.y >= -0.5 && r.right <= 1440.5 && r.bottom <= 810.5;
+        const opaque = (c) => /^rgb\(/.test(c);
+        const ex = lang === 'zh-CN'
+          ? { label: '客户服务', title: ['让一位 AI agent', '先接一线工单'], lede: ['六周试点', '由一支团队在前线接单'] }
+          : { label: 'Customer Support', title: ['Let an AI agent', 'answer first'], lede: ['A six-week pilot', 'on the front line'] };
+        ok(vis(v.title) && ex.title.every((t) => v.title.text.includes(t)) && opaque(v.title.color), `${info.id} ${lang} eyebrow cover draws its title visibly with its colour`, JSON.stringify(v.title));
+        ok(vis(v.lede) && ex.lede.every((t) => v.lede.text.includes(t)) && opaque(v.lede.color), `${info.id} ${lang} eyebrow cover draws its lede visibly with its colour`, JSON.stringify(v.lede));
+        ok([28, 24, 18].includes(Math.round(v.lede.fontSize)), `${info.id} ${lang} eyebrow cover lede stands at a step of the list`, v.lede.fontSize);
+        ok(v.title && v.lede && v.lede.y + 0.5 >= v.title.y + v.title.h, `${info.id} ${lang} eyebrow cover lede stands under the title`, v.title && v.lede ? `${(v.lede.y - (v.title.y + v.title.h)).toFixed(1)}` : '');
+        const shown = vis(v.labelAbove) ? v.labelAbove : vis(v.eyebrow) ? v.eyebrow : null;
+        if (shown) ok(shown.text.toLowerCase().includes(ex.label.toLowerCase()) && opaque(shown.color), `${info.id} ${lang} eyebrow cover draws its label visibly in its colour`, JSON.stringify(shown));
+        else ok(new RegExp(`Not drawn in this look: "${ex.label}" \\(the logo stands in its place\\)`).test(checkOut[key] || ''), `${info.id} ${lang} eyebrow cover label hidden by their logo is named by deck check`, (checkOut[key] || '').split('\n').filter((l) => l.includes('Not drawn')).join(' | '));
+        if (v.labelAbove && vis(v.labelAbove)) ok(v.labelAbove.bottom <= v.title.y + 2, `${info.id} ${lang} eyebrow cover label above the title stands above it`, `${(v.labelAbove.bottom - v.title.y).toFixed(1)}`);
+        if (v.footLabel) ok(vis(v.footLabel) && opaque(v.footLabel.color), `${info.id} ${lang} eyebrow cover footer words are drawn with their colour`, JSON.stringify(v.footLabel));
+        if (v.talk && vis(v.talk)) ok(v.talk.y - v.lede.bottom >= 23.5, `${info.id} ${lang} eyebrow cover lede keeps 24 px clear of the chapter row`, `${(v.talk.y - v.lede.bottom).toFixed(1)} px`);
+        if (v.footLabel && vis(v.footLabel)) ok(v.footLabel.y - v.lede.bottom >= 23.5, `${info.id} ${lang} eyebrow cover lede keeps 24 px clear of the footer words`, `${(v.footLabel.y - v.lede.bottom).toFixed(1)} px`);
+        if (v.logo && vis(v.logo)) {
+          const d = Math.hypot(Math.max(0, v.lede.x - v.logo.right, v.logo.x - v.lede.right), Math.max(0, v.lede.y - v.logo.bottom, v.logo.y - v.lede.bottom));
+          ok(d >= 11.5, `${info.id} ${lang} eyebrow cover lede keeps 12 px clear of their logo`, `${d.toFixed(1)} px`);
+        }
+        ok(!/^\s+01\s+cover\s+Contrast:/m.test(checkOut[key] || ''), `${info.id} ${lang} eyebrow cover words hold contrast against the ground`, (checkOut[key] || '').split('\n').filter((l) => /Contrast:/.test(l)).slice(0, 2).join(' | '));
+        if (lang === 'en-US') await page.screenshot({ path: path.join(shotsDir, `eyebrow-${info.id}.png`) });
+      }
     }
     const sheet = await browser.newPage({ viewport: { width: 1900, height: 1000 } });
     const img = (f) => `data:image/png;base64,${fs.readFileSync(f).toString('base64')}`;
@@ -2331,12 +2378,97 @@ async function eyebrowCoverProof() {
     await sheet.setContent(`<style>body{margin:0;background:#6f7177;color:#fff;font:500 20px/1.3 system-ui,sans-serif;padding:16px}.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}figure{margin:0}img{width:100%;display:block;border-radius:10px}figcaption{padding:7px 2px 14px}</style><section class="row">${cells}</section>`, { waitUntil: 'load' });
     await sheet.screenshot({ path: path.join(shotsDir, 'eyebrow-covers.png'), fullPage: true });
   } finally { await browser.close(); }
-  console.log('\nEyebrow covers: a label above the title is measured against the slide, and a pushed label is still flagged');
+  console.log('\nEyebrow covers: title, lede and label drawn or named, clear of the chapter row, footer words and logo; a pushed label is still flagged');
   console.log(`eyebrow cover proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}; sheet ${path.join(shotsDir, 'eyebrow-covers.png')}`);
   if (fail.length) failures.push('eyebrow cover proof');
 }
+
+// With a title of 200 characters and a lede of 300, every look draws the words at the smallest step and `deck check`
+// flags each slide by name with the first words and what to do; a sheet shows the overfull slides of the six looks.
+async function overfullProof() {
+  if (!lookInfos.length) return;
+  const tmp = path.join(OUT, 'overfull'); fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
+  const shotsDir = path.join(OUT, 'shots'); fs.mkdirSync(shotsDir, { recursive: true });
+  const fail = [];
+  let checks = 0;
+  const ok = (cond, label, extra) => { checks++; if (!cond) fail.push(label + (extra !== undefined ? ` (${extra})` : '')); };
+  const decks = {}, numberNamed = {};
+  const want = [
+    ['cover', /Fit: The cover title does not fit its box: "M{10}/, 'cover title'],
+    ['cover', /Fit: The cover subtitle does not fit its box: "N{10}/, 'cover subtitle'],
+    ['content', /Fit: The slide title does not fit its box: "M{10}/, 'slide title'],
+    ['statement', /Fit: The statement does not fit its box: "M{10}/, 'statement title and lede'],
+    ['section', /Fit: The section opener does not fit its box: "M{10}/, 'section number and title'],
+    ['close', /Fit: The closing title does not fit its box: "M{10}/, 'closing title'],
+    ['close', /Fit: The closing subtitle does not fit its box: "N{10}/, 'closing subtitle'],
+  ];
+  for (const info of lookInfos) {
+    for (const lang of ['en-US', 'zh-CN']) {
+      const slides = path.join(tmp, `overfull-${info.id}-${lang}.html`);
+      fs.writeFileSync(slides, overfullSlides(lang), 'utf8');
+      const deck = path.join(tmp, `overfull-${info.id}-${lang}-deck.html`);
+      must(['deck', 'build', slides, '--lang', lang, '--template', info.template, '--out', deck]);
+      decks[`${info.id}|${lang}`] = deck;
+      const r = cli(['deck', 'check', deck]);
+      const c = countOf(r.out);
+      ok(c && c.flagged === 5 && c.pass === 0, `${info.id} ${lang} overfull title and lede flags all five slides`,
+        r.out.trim().split('\n').filter((l) => /flagged|All \d+ pass|does not fit its box/.test(l)).slice(0, 8).join(' | '));
+      const lines = r.out.split('\n');
+      numberNamed[`${info.id}|${lang}`] = /Not drawn in this look: "02" \(this look does not draw the section number\)/.test(r.out);
+      for (const [id, re, what] of want) {
+        const line = lines.find((l) => new RegExp(`^\\s+\\d+\\s+${id}\\s+`).test(l) && re.test(l));
+        ok(!!line && /Cut words\./.test(line), `${info.id} ${lang} ${what} does not fit its box is flagged by name with what to do`, lines.filter((l) => /does not fit its box/.test(l)).slice(0, 8).join(' | '));
+      }
+    }
+  }
+  const browser = await pw.chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 810 } });
+    for (const info of lookInfos) {
+      for (const lang of ['en-US', 'zh-CN']) {
+        const key = `${info.id}|${lang}`, deck = decks[key], isNumberNamed = numberNamed[key];
+        for (const n of [1, 2, 3, 4, 5]) {
+          await page.goto('file://' + path.resolve(deck) + '?shot=' + n);
+          await page.evaluate(() => window.deck?.ready);
+          await page.evaluate(() => document.fonts.ready);
+          await page.waitForTimeout(60);
+          const v = await page.evaluate((which) => {
+            const s = document.querySelector('#stage .slide.active') || document.querySelector('.slide');
+            const info = (el) => { if (!el) return null; const cs = getComputedStyle(el), b = el.getBoundingClientRect(); return { display: cs.display, visibility: cs.visibility, opacity: +cs.opacity, w: b.width, h: b.height, text: (el.textContent || '').replace(/\s+/g, '') }; };
+            const mS = (el) => info(el);
+            if (which === 1) return { title: mS(s.querySelector('.cover>h1')), lede: mS(s.querySelector('.cover>.lede')) };
+            if (which === 2) return { title: mS(s.querySelector('.head h2')) };
+            if (which === 3 || which === 5) return { title: mS(s.querySelector('.statement h1')), lede: mS(s.querySelector('.statement .lede')) };
+            return { title: mS(s.querySelector('.section h1')), number: mS(s.querySelector('.section .no')) };
+          }, n);
+          const vis = (r) => !!r && r.display !== 'none' && r.visibility === 'visible' && r.opacity > 0.9 && r.w > 5 && r.h > 5;
+          const len = (r) => (r?.text || '').length;
+          if (n === 1) ok(vis(v.title) && vis(v.lede) && len(v.title) === 200 && len(v.lede) === 300, `${info.id} ${lang} overfull cover draws its 200-character title and 300-character lede`, JSON.stringify([v.title, v.lede]));
+          if (n === 2) ok(vis(v.title) && len(v.title) === 200, `${info.id} ${lang} overfull content draws its 200-character title`, JSON.stringify(v.title));
+          if (n === 3) ok(vis(v.title) && vis(v.lede) && len(v.title) === 200 && len(v.lede) === 300, `${info.id} ${lang} overfull night statement draws its 200-character title and 300-character lede`, JSON.stringify([v.title, v.lede]));
+          if (n === 4) {
+            const numberOk = isNumberNamed ? (!vis(v.number) && /^02$/.test(v.number?.text || '')) : (vis(v.number) && /^02$/.test(v.number?.text || ''));
+            ok(vis(v.title) && numberOk && len(v.title) === 200, `${info.id} ${lang} overfull section draws its 200-character title and its number or the check names it not drawn`, JSON.stringify([v.title, v.number]));
+          }
+          if (n === 5) ok(vis(v.title) && vis(v.lede) && len(v.title) === 200 && len(v.lede) === 300, `${info.id} ${lang} overfull closing draws its 200-character title and 300-character lede`, JSON.stringify([v.title, v.lede]));
+          if (lang === 'en-US') await page.screenshot({ path: path.join(shotsDir, `overfull-${info.id}-${n}.png`) });
+        }
+      }
+    }
+    const sheet = await browser.newPage({ viewport: { width: 2000, height: 1200 } });
+    const img = (f) => `data:image/png;base64,${fs.readFileSync(f).toString('base64')}`;
+    const kinds = ['cover', 'content', 'night statement', 'section', 'closing'];
+    const cells = kinds.map((kind, i) => `<div class="row">${lookInfos.map((info) => `<figure><img src="${img(path.join(shotsDir, `overfull-${info.id}-${i + 1}.png`))}"><figcaption>${esc(info.id)} · ${esc(kind)}</figcaption></figure>`).join('')}</div>`).join('');
+    await sheet.setContent(`<style>body{margin:0;background:#6f7177;color:#fff;font:500 18px/1.3 system-ui,sans-serif;padding:16px}.row{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-bottom:12px}figure{margin:0}img{width:100%;display:block;border-radius:8px}figcaption{padding:5px 2px 0}</style>${cells}`, { waitUntil: 'load' });
+    await sheet.screenshot({ path: path.join(shotsDir, 'overfull-cases.png'), fullPage: true });
+  } finally { await browser.close(); }
+  console.log('\nOverfull: a 200-character title and a 300-character lede stay drawn at the smallest step, flagged by name with what to do');
+  console.log(`overfull proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}; sheet ${path.join(shotsDir, 'overfull-cases.png')}`);
+  if (fail.length) failures.push('overfull proof');
+}
 await lumaquillSlidesProof();
 await eyebrowCoverProof();
+await overfullProof();
 await faithProof();
 await closingProof();
 await coverRowProof();
