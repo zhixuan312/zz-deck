@@ -197,39 +197,189 @@ export const MAX_SVG_DEPTH = 64;
 export const MAX_SVG_PATH_CHARS = 20000;
 export const MAX_SVG_USE_CHAIN = 8;
 export const MAX_SVG_SHAPES = 1000;
+interface RasterBudget { points: number; ops: number; pathChars: number; read: number; over: boolean }
+const MAX_RASTER_READ_STEPS = 16_000_000;
+function spendRead(b: RasterBudget | undefined, n: number): boolean {
+  if (!b) return true;
+  b.read += n;
+  if (b.read > MAX_RASTER_READ_STEPS) { b.over = true; return false; }
+  return true;
+}
+function isWsChar(ch: string | undefined): boolean {
+  if (ch === undefined) return false;
+  const c = ch.charCodeAt(0);
+  return c === 32 || c === 9 || c === 10 || c === 13 || c === 12 || c === 11 || c === 0xa0 || c === 0x1680
+    || (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000 || c === 0xfeff;
+}
+function isDigit(ch: string | undefined): boolean {
+  if (ch === undefined) return false;
+  const c = ch.charCodeAt(0);
+  return c >= 48 && c <= 57;
+}
+function isAsciiLetter(ch: string | undefined): boolean {
+  if (ch === undefined) return false;
+  const c = ch.charCodeAt(0);
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+// Forward-only SVG number scanner: sign, digits with optional decimal, or leading decimal; optional exponent with digits.
+function scanNumberAt(s: string, start: number, budget?: RasterBudget): number {
+  let i = start; const L = s.length;
+  if (i < L && (s[i] === '+' || s[i] === '-')) i++;
+  let digits = 0;
+  while (i < L && isDigit(s[i])) { i++; digits++; }
+  if (i < L && s[i] === '.') {
+    i++;
+    while (i < L && isDigit(s[i])) { i++; digits++; }
+  }
+  if (digits === 0) { spendRead(budget, i - start); return -1; }
+  if (i < L && (s[i] === 'e' || s[i] === 'E')) {
+    let j = i + 1;
+    if (j < L && (s[j] === '+' || s[j] === '-')) j++;
+    let ed = 0;
+    while (j < L && isDigit(s[j])) { j++; ed++; }
+    if (ed > 0) i = j;
+  }
+  spendRead(budget, i - start);
+  return i;
+}
+function trimCounted(raw: string, budget?: RasterBudget): string {
+  spendRead(budget, raw.length);
+  return raw.trim();
+}
+function parseNumberToken(raw: string, budget?: RasterBudget): number | null {
+  const t = trimCounted(raw, budget);
+  if (!t) return null;
+  const end = scanNumberAt(t, 0, budget);
+  if (end !== t.length) return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+}
+function isInheritValue(v: string, budget?: RasterBudget): boolean {
+  const t = trimCounted(v, budget).toLowerCase();
+  return t === 'inherit';
+}
+function startsCI(s: string, i: number, w: string): boolean {
+  if (i + w.length > s.length) return false;
+  for (let k = 0; k < w.length; k++) {
+    let c = s.charCodeAt(i + k);
+    if (c >= 65 && c <= 90) c += 32;
+    if (c !== w.charCodeAt(k)) return false;
+  }
+  return true;
+}
+// The SVG functions this measurer does not read (url, var, calc), found in one forward pass.
+function hasBlockedFn(s: string): boolean {
+  const L = s.length;
+  for (let i = 0; i < L; i++) {
+    const c = s.charCodeAt(i);
+    let len = 0;
+    if ((c === 117 || c === 85) && startsCI(s, i, 'url')) len = 3;
+    else if ((c === 118 || c === 86) && startsCI(s, i, 'var')) len = 3;
+    else if ((c === 99 || c === 67) && startsCI(s, i, 'calc')) len = 4;
+    if (len) {
+      let j = i + len;
+      while (j < L && isWsChar(s[j])) j++;
+      if (s[j] === '(') return true;
+    }
+  }
+  return false;
+}
+function hasXmlStylesheet(text: string): boolean {
+  let i = 0;
+  while (i < text.length) {
+    const p = text.indexOf('<?', i);
+    if (p < 0) return false;
+    if (startsCI(text, p + 2, 'xml-stylesheet')) {
+      const after = text[p + 16];
+      if (after === undefined || !((after.charCodeAt(0) >= 48 && after.charCodeAt(0) <= 57) || (after.charCodeAt(0) >= 65 && after.charCodeAt(0) <= 90) || (after.charCodeAt(0) >= 97 && after.charCodeAt(0) <= 122) || after.charCodeAt(0) === 95)) return true;
+    }
+    i = p + 2;
+  }
+  return false;
+}
+interface TagParts { closing: boolean; name: string; attrs: string; self: boolean }
+function parseTag(tag: string, budget?: RasterBudget): TagParts | null {
+  spendRead(budget, tag.length);
+  const L = tag.length;
+  if (L < 3 || tag[0] !== '<' || tag[L - 1] !== '>') return null;
+  let i = 1;
+  while (i < L - 1 && isWsChar(tag[i])) i++;
+  let closing = false;
+  if (tag[i] === '/') { closing = true; i++; while (i < L - 1 && isWsChar(tag[i])) i++; }
+  const nameStart = i;
+  if (!isAsciiLetter(tag[i])) return null;
+  i++;
+  const isNameChar = (ch: string | undefined): boolean => {
+    if (ch === undefined) return false;
+    const c = ch.charCodeAt(0);
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 58 || c === 45;
+  };
+  while (i < L - 1 && isNameChar(tag[i])) i++;
+  const name = tag.slice(nameStart, i).toLowerCase();
+  let rest = tag.slice(i, L - 1);
+  let self = false;
+  if (!closing) {
+    let e = rest.length;
+    while (e > 0 && isWsChar(rest[e - 1])) e--;
+    if (e > 0 && rest[e - 1] === '/') { self = true; rest = rest.slice(0, e - 1); }
+  }
+  return { closing, name, attrs: rest.trim(), self };
+}
 interface SvgTag { name: string; id: string; href: string | null; children: SvgTag[] }
 export function svgLogoIssue(text: string): string | null {
   if (Buffer.byteLength(text, 'utf8') > MAX_SVG_BYTES) return `the logo SVG is larger than ${MAX_SVG_BYTES} bytes`;
-  const re = /<(\/?)([A-Za-z][\w:-]*)([^>]*?)(\/?)>/g;
+  const budget: RasterBudget = { points: 0, ops: 0, pathChars: 0, read: 0, over: false };
   let elements = 0, uses = 0;
   const root: SvgTag = { name: '#root', id: '', href: null, children: [] };
   const stack: SvgTag[] = [root];
   const ids = new Map<string, SvgTag>();
   const useNodes: SvgTag[] = [];
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) {
-    const closing = m[1] === '/', name = m[2]!.toLowerCase(), attrs = m[3]!, self = m[4] === '/';
-    if (closing) { if (stack.length > 1) stack.pop(); continue; }
+  let i = 0; const n = text.length;
+  while (i < n) {
+    if (budget.over) return 'the logo SVG is too complex to read';
+    const lt = text.indexOf('<', i);
+    if (lt < 0) break;
+    spendRead(budget, lt - i + 1);
+    if (text.startsWith('<!--', lt)) { const end = text.indexOf('-->', lt + 4); i = end < 0 ? n : end + 3; continue; }
+    if (text.startsWith('<![CDATA[', lt)) { const end = text.indexOf(']]>', lt + 9); i = end < 0 ? n : end + 3; continue; }
+    if (text.startsWith('<!', lt) || text.startsWith('<?', lt)) { const end = text.indexOf('>', lt + 2); i = end < 0 ? n : end + 1; continue; }
+    let j = lt + 1, quote = '';
+    while (j < n) {
+      const c = text[j]!;
+      spendRead(budget, 1);
+      if (quote) { if (c === quote) quote = ''; }
+      else if (c === '"' || c === "'") quote = c;
+      else if (c === '>') break;
+      j++;
+    }
+    if (j >= n) break;
+    const tag = text.slice(lt, j + 1);
+    i = j + 1;
+    const tp = parseTag(tag, budget);
+    if (!tp || tp.closing) { if (tp && tp.closing && stack.length > 1) stack.pop(); continue; }
+    const name = tp.name, attrs = tp.attrs, self = tp.self;
     elements++;
     if (elements > MAX_SVG_ELEMENTS) return `the logo SVG has more than ${MAX_SVG_ELEMENTS} elements`;
     if (!self) { if (stack.length > MAX_SVG_DEPTH) return `the logo SVG nests deeper than ${MAX_SVG_DEPTH} levels`; }
     if (name === 'path') {
-      const d = attrOf(attrs, 'd') ?? '';
+      const d = attrOf(attrs, 'd', budget) ?? '';
       if (d.length > MAX_SVG_PATH_CHARS) return `the logo SVG has a path longer than ${MAX_SVG_PATH_CHARS} characters`;
     }
-    const id = attrOf(attrs, 'id') ?? '';
+    const id = attrOf(attrs, 'id', budget) ?? '';
     const node: SvgTag = { name, id, href: null, children: [] };
     if (name === 'use') {
       uses++;
       if (uses > MAX_SVG_ELEMENTS) return `the logo SVG has too many use elements`;
-      const href = attrOf(attrs, 'href') ?? attrOf(attrs, 'xlink:href') ?? '';
+      const href = attrOf(attrs, 'href', budget) ?? attrOf(attrs, 'xlink:href', budget) ?? '';
       if (href.startsWith('#') && href.length > 1) node.href = href.slice(1);
       useNodes.push(node);
     }
     stack[stack.length - 1]!.children.push(node);
     if (id && !ids.has(id)) ids.set(id, node);
     if (!self) stack.push(node);
+    if (budget.over) return 'the logo SVG is too complex to read';
   }
+  if (budget.over) return 'the logo SVG is too complex to read';
   // Every use chain is followed through its target's whole subtree, with a shared memo so repeated branches stay linear.
   const chainMemo = new Map<SvgTag, number>();
   const chainStack = new Set<SvgTag>();
@@ -297,7 +447,7 @@ function parseTransform(text: string | undefined): Mat6 {
     const start = i;
     while (i < L && isAlpha(text[i]!)) i++;
     const fn = text.slice(start, i).toLowerCase();
-    while (i < L && /\s/.test(text[i]!)) i++;
+    while (i < L && isWsChar(text[i])) i++;
     if (text[i] !== '(') continue;
     i++;
     const end = text.indexOf(')', i);
@@ -306,7 +456,16 @@ function parseTransform(text: string | undefined): Mat6 {
     i = end + 1;
     if (args.length > 512) continue;
     count++;
-    const a = args.split(/[\s,]+/).filter(Boolean).slice(0, 8).map(Number);
+    const rawTokens: string[] = [];
+    let k = 0;
+    while (k < args.length) {
+      while (k < args.length && (isWsChar(args[k]) || args[k] === ',')) k++;
+      if (k >= args.length) break;
+      const ts = k;
+      while (k < args.length && !isWsChar(args[k]) && args[k] !== ',') k++;
+      if (rawTokens.length < 8) rawTokens.push(args.slice(ts, k));
+    }
+    const a = rawTokens.map(Number);
     if (a.some((v) => !Number.isFinite(v))) continue;
     let t: Mat6 = [...ID] as Mat6;
     if (fn === 'translate') t = [1, 0, 0, 1, a[0] ?? 0, a[1] ?? 0];
@@ -323,27 +482,82 @@ function parseTransform(text: string | undefined): Mat6 {
   }
   return m;
 }
-function attrOf(attrs: string, name: string): string | undefined {
-  const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(attrs);
-  return m ? (m[1] ?? m[2] ?? m[3] ?? '') : undefined;
+function attrOf(attrs: string, name: string, budget?: RasterBudget): string | undefined {
+  const target = name.toLowerCase();
+  let i = 0; const L = attrs.length;
+  const skipValue = (j: number): number => {
+    const q = attrs[j];
+    if (q === '"' || q === "'") { j++; while (j < L && attrs[j] !== q) j++; return j < L ? j + 1 : j; }
+    while (j < L && !isWsChar(attrs[j]) && attrs[j] !== '>') j++;
+    return j;
+  };
+  while (i < L) {
+    const from = i;
+    while (i < L && isWsChar(attrs[i])) i++;
+    if (i >= L) { spendRead(budget, i - from); return undefined; }
+    const c0 = attrs.charCodeAt(i);
+    const startOk = (c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122) || c0 === 95 || c0 === 58;
+    if (!startOk) {
+      if (attrs[i] === '"' || attrs[i] === "'") { const q = attrs[i++]!; while (i < L && attrs[i] !== q) i++; if (i < L) i++; }
+      else if (attrs[i] === '=') {
+        i++;
+        while (i < L && isWsChar(attrs[i])) i++;
+        i = skipValue(i);
+      } else i++;
+      spendRead(budget, i - from);
+      continue;
+    }
+    const ns = i;
+    i++;
+    while (i < L) {
+      const c = attrs.charCodeAt(i);
+      if ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 58 || c === 45 || c === 46) i++;
+      else break;
+    }
+    const aname = attrs.slice(ns, i).toLowerCase();
+    let j = i;
+    while (j < L && isWsChar(attrs[j])) j++;
+    if (attrs[j] !== '=') { i = j > i ? j : i + 1; spendRead(budget, i - from); continue; }
+    j++;
+    while (j < L && isWsChar(attrs[j])) j++;
+    let value: string;
+    const q = attrs[j];
+    if (q === '"' || q === "'") {
+      j++;
+      const vs = j;
+      while (j < L && attrs[j] !== q) j++;
+      if (j >= L) { spendRead(budget, j - from); return undefined; }
+      value = attrs.slice(vs, j);
+      j++;
+    } else {
+      const vs = j;
+      while (j < L && !isWsChar(attrs[j]) && attrs[j] !== '>') j++;
+      value = attrs.slice(vs, j);
+    }
+    spendRead(budget, j - from);
+    if (aname === target) return value;
+    i = j;
+  }
+  return undefined;
 }
 function pathBBox(d: string): [number, number, number, number] | null {
   let i = 0, cx = 0, cy = 0, sx = 0, sy = 0;
   let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
   const add = (x: number, y: number): void => { if (x < minx) minx = x; if (x > maxx) maxx = x; if (y < miny) miny = y; if (y > maxy) maxy = y; };
-  const skip = (): void => { while (i < d.length && /[\s,]/.test(d[i]!)) i++; };
+  const skip = (): void => { while (i < d.length && (isWsChar(d[i]) || d[i] === ',')) i++; };
   const num = (): number | null => {
     skip();
-    const m = /^[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/.exec(d.slice(i));
-    if (!m) return null;
-    i += m[0].length;
-    return Number(m[0]);
+    const end = scanNumberAt(d, i);
+    if (end < 0) return null;
+    const v = Number(d.slice(i, end));
+    i = end;
+    return v;
   };
   while (i < d.length) {
     skip();
     if (i >= d.length) break;
     const c = d[i]!;
-    if (!/[A-Za-z]/.test(c)) { i++; continue; }
+    if (!isAsciiLetter(c)) { i++; continue; }
     i++;
     const rel = c === c.toLowerCase(), up = c.toUpperCase();
     if (up === 'Z') { cx = sx; cy = sy; add(cx, cy); continue; }
@@ -390,36 +604,76 @@ function pathBBox(d: string): [number, number, number, number] | null {
 }
 function svgExposedColours(text: string): string[] | null {
   if (svgLogoIssue(text)) return null;
-  const clean = text.replace(/<!--[\s\S]*?-->/g, '');
+  const budget: RasterBudget = { points: 0, ops: 0, pathChars: 0, read: 0, over: false };
   const shapes: { colour: string; bbox: [number, number, number, number] }[] = [];
   type State = { name: string; matrix: Mat6; fill: string; stroke: string; skip: boolean };
   const stack: State[] = [{ name: '', matrix: [...ID] as Mat6, fill: '#000000', stroke: 'none', skip: false }];
   const skipTags = new Set(['defs', 'mask', 'clipPath', 'symbol', 'pattern', 'marker']);
-  const re = /<(\/?)([A-Za-z][\w:-]*)([^>]*?)(\/?)>/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(clean))) {
-    const closing = m[1] === '/', rawName = m[2]!, name = rawName.toLowerCase(), attrs = m[3]!, self = m[4] === '/';
-    if (closing) { if (stack.length > 1) stack.pop(); continue; }
+  const styleAttr = (style: string, key: string): string | undefined => {
+    spendRead(budget, style.length);
+    let i = 0; const L = style.length;
+    while (i < L) {
+      let e = style.indexOf(';', i);
+      if (e < 0) e = L;
+      const part = style.slice(i, e).trim();
+      const c = part.indexOf(':');
+      if (c >= 0 && part.slice(0, c).trim().toLowerCase() === key) return part.slice(c + 1).trim();
+      i = e + 1;
+    }
+    return undefined;
+  };
+  let i = 0; const n = text.length;
+  while (i < n) {
+    if (budget.over) return null;
+    const lt = text.indexOf('<', i);
+    if (lt < 0) break;
+    spendRead(budget, lt - i + 1);
+    if (text.startsWith('<!--', lt)) { const de = text.indexOf('-->', lt + 4); i = de < 0 ? n : de + 3; continue; }
+    if (text.startsWith('<![CDATA[', lt)) { const de = text.indexOf(']]>', lt + 9); i = de < 0 ? n : de + 3; continue; }
+    if (text.startsWith('<!', lt) || text.startsWith('<?', lt)) { const de = text.indexOf('>', lt + 2); i = de < 0 ? n : de + 1; continue; }
+    let j = lt + 1, quote = '';
+    while (j < n) {
+      const c = text[j]!;
+      spendRead(budget, 1);
+      if (quote) { if (c === quote) quote = ''; }
+      else if (c === '"' || c === "'") quote = c;
+      else if (c === '>') break;
+      j++;
+    }
+    if (j >= n) break;
+    const tag = text.slice(lt, j + 1);
+    i = j + 1;
+    const tp = parseTag(tag, budget);
+    if (!tp) continue;
+    if (tp.closing) { if (stack.length > 1) stack.pop(); continue; }
+    const rawName = tp.name, name = rawName, attrs = tp.attrs, self = tp.self;
     const parent = stack[stack.length - 1]!;
-    const matrix = matMul(parent.matrix, parseTransform(attrOf(attrs, 'transform')));
-    const style = attrOf(attrs, 'style') ?? '';
-    const styleAttr = (key: string): string | undefined => new RegExp(`(?:^|;)\\s*${key}\\s*:\\s*([^;]+)`).exec(style)?.[1];
-    const fillRaw = attrOf(attrs, 'fill') ?? styleAttr('fill') ?? parent.fill;
-    const strokeRaw = attrOf(attrs, 'stroke') ?? styleAttr('stroke') ?? parent.stroke;
+    const matrix = matMul(parent.matrix, parseTransform(attrOf(attrs, 'transform', budget)));
+    const style = attrOf(attrs, 'style', budget) ?? '';
+    const fillRaw = attrOf(attrs, 'fill', budget) ?? styleAttr(style, 'fill') ?? parent.fill;
+    const strokeRaw = attrOf(attrs, 'stroke', budget) ?? styleAttr(style, 'stroke') ?? parent.stroke;
     const fill = fillRaw === 'none' || fillRaw === 'transparent' ? fillRaw : (normColour(fillRaw, '#000000') ?? fillRaw);
     const stroke = strokeRaw === 'none' || strokeRaw === 'transparent' ? strokeRaw : (normColour(strokeRaw, 'none') ?? strokeRaw);
     const state: State = { name, matrix, fill, stroke, skip: parent.skip || skipTags.has(name) };
     if (!state.skip && (name === 'rect' || name === 'circle' || name === 'ellipse' || name === 'polygon' || name === 'polyline' || name === 'path' || name === 'line')) {
       let local: [number, number, number, number] | null = null;
-      const n = (a: string): number => Number(attrOf(attrs, a) ?? 0);
+      const n = (a: string): number => Number(attrOf(attrs, a, budget) ?? 0);
       if (name === 'rect') { const x = n('x'), y = n('y'), w = n('width'), h = n('height'); local = w > 0 && h > 0 ? [x, y, x + w, y + h] : null; }
       else if (name === 'circle') { const cx = n('cx'), cy = n('cy'), r = n('r'); local = r > 0 ? [cx - r, cy - r, cx + r, cy + r] : null; }
       else if (name === 'ellipse') { const cx = n('cx'), cy = n('cy'), rx = n('rx'), ry = n('ry'); local = rx > 0 && ry > 0 ? [cx - rx, cy - ry, cx + rx, cy + ry] : null; }
       else if (name === 'line') { const x1 = n('x1'), y1 = n('y1'), x2 = n('x2'), y2 = n('y2'); local = [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)]; }
       else if (name === 'polygon' || name === 'polyline') {
-        const nums = (attrOf(attrs, 'points') ?? '').match(/[-+]?(?:\d*\.\d+|\d+\.?)/g)?.map(Number) ?? [];
-        if (nums.length >= 4) { let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity; for (let k = 0; k + 1 < nums.length; k += 2) { x1 = Math.min(x1, nums[k]!); x2 = Math.max(x2, nums[k]!); y1 = Math.min(y1, nums[k + 1]!); y2 = Math.max(y2, nums[k + 1]!); } local = [x1, y1, x2, y2]; }
-      } else if (name === 'path') { local = pathBBox(attrOf(attrs, 'd') ?? ''); }
+        const raw = attrOf(attrs, 'points', budget) ?? '';
+        spendRead(budget, raw.length);
+        const nums: number[] = [];
+        let k = 0;
+        while (k < raw.length) {
+          const e = scanNumberAt(raw, k, budget);
+          if (e > k) { nums.push(Number(raw.slice(k, e))); k = e; }
+          else k++;
+        }
+        if (nums.length >= 4) { let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity; for (let q = 0; q + 1 < nums.length; q += 2) { x1 = Math.min(x1, nums[q]!); x2 = Math.max(x2, nums[q]!); y1 = Math.min(y1, nums[q + 1]!); y2 = Math.max(y2, nums[q + 1]!); } local = [x1, y1, x2, y2]; }
+      } else if (name === 'path') { local = pathBBox(attrOf(attrs, 'd', budget) ?? ''); }
       if (local) {
         const pts: [number, number][] = [[local[0], local[1]], [local[2], local[1]], [local[0], local[3]], [local[2], local[3]]];
         const tr = pts.map(([x, y]) => [matrix[0] * x + matrix[2] * y + matrix[4], matrix[1] * x + matrix[3] * y + matrix[5]] as [number, number]);
@@ -431,6 +685,7 @@ function svgExposedColours(text: string): string[] | null {
       }
     }
     if (!self) stack.push(state);
+    if (budget.over) return null;
   }
   if (!shapes.length) return null;
   const area = (b: [number, number, number, number]): number => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
@@ -531,21 +786,25 @@ export function pngAlpha(bytes: Buffer): Raster | null {
   return { w: img.w, h: img.h, alpha };
 }
 
-export function parseSvgTree(text: string): SvgNode | null {
+export function parseSvgTree(text: string, budget?: RasterBudget): SvgNode | null {
+  if (text.length > MAX_SVG_BYTES) return null;
   const root: SvgNode = { name: '#root', attrs: '', open: '', close: '', inner: '', self: false, children: [] };
   const stack: SvgNode[] = [root];
   const starts: number[] = [0];
   let i = 0;
   const n = text.length;
   while (i < n) {
+    if (budget && budget.over) return null;
     const lt = text.indexOf('<', i);
     if (lt < 0) break;
+    spendRead(budget, lt - i + 1);
     if (text.startsWith('<!--', lt)) { const end = text.indexOf('-->', lt + 4); i = end < 0 ? n : end + 3; continue; }
     if (text.startsWith('<![CDATA[', lt)) { const end = text.indexOf(']]>', lt + 9); i = end < 0 ? n : end + 3; continue; }
     if (text.startsWith('<!', lt) || text.startsWith('<?', lt)) { const end = text.indexOf('>', lt + 2); i = end < 0 ? n : end + 1; continue; }
     let j = lt + 1, quote = '';
     while (j < n) {
       const c = text[j]!;
+      spendRead(budget, 1);
       if (quote) { if (c === quote) quote = ''; }
       else if (c === '"' || c === "'") quote = c;
       else if (c === '>') break;
@@ -554,23 +813,35 @@ export function parseSvgTree(text: string): SvgNode | null {
     if (j >= n) break;
     const tag = text.slice(lt, j + 1);
     i = j + 1;
-    const m = /^<\s*(\/?)\s*([A-Za-z][\w:-]*)([\s\S]*?)(\/?)\s*>$/.exec(tag);
-    if (!m) continue;
-    const closing = m[1] === '/', name = m[2]!.toLowerCase(), attrs = (m[3] ?? '').trim(), self = /\/\s*>$/.test(tag);
+    const tp = parseTag(tag, budget);
+    if (!tp) continue;
+    const closing = tp.closing, name = tp.name, attrs = tp.attrs, self = tp.self;
     if (closing) {
+      if (!spendRead(budget, stack.length)) return null;
       for (let k = stack.length - 1; k > 0; k--) {
-        if (stack[k]!.name === name) { stack[k]!.close = tag; stack[k]!.inner = text.slice(starts[k]!, lt); stack.length = k; starts.length = k; break; }
+        if (stack[k]!.name === name) {
+          const node = stack[k]!;
+          node.close = tag;
+          if (!node.children.length) node.inner = text.slice(starts[k]!, lt);
+          stack.length = k; starts.length = k; break;
+        }
       }
+      if (budget && budget.over) return null;
       continue;
     }
     const node: SvgNode = { name, attrs, open: tag, close: '', inner: '', self, children: [] };
     stack[stack.length - 1]!.children.push(node);
     if (!self) { stack.push(node); starts.push(i); }
+    if (budget && budget.over) return null;
   }
   const svg = root.children.find((c) => localName(c.name) === 'svg') ?? null;
   if (!svg) return null;
-  const fix = (node: SvgNode): void => { if (!node.self && !node.close) node.close = `</${node.name}>`; for (const c of node.children) fix(c); };
-  fix(svg);
+  const fixStack: SvgNode[] = [svg];
+  while (fixStack.length) {
+    const node = fixStack.pop()!;
+    if (!node.self && !node.close) node.close = `</${node.name}>`;
+    for (const c of node.children) fixStack.push(c);
+  }
   return svg;
 }
 type Pt = [number, number];
@@ -602,113 +873,146 @@ const NAMED_COLOURS: Record<string, string> = {
   lightgrey: '#d3d3d3', lightblue: '#add8e6', lightgreen: '#90ee90', dodgerblue: '#1e90ff', steelblue: '#4682b4',
   royalblue: '#4169e1', skyblue: '#87ceeb', forestgreen: '#228b22', seagreen: '#2e8b57', midnightblue: '#191970',
 };
-const LENGTH_RE = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(px)?$/i;
-function svgLength(raw: string | undefined): number | null {
+function isHexDigit(ch: string | undefined): boolean {
+  if (ch === undefined) return false;
+  const c = ch.charCodeAt(0);
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+}
+function stripUnit(t: string, unit: string): string | null {
+  if (t.length <= unit.length) return null;
+  if (t.slice(-unit.length).toLowerCase() !== unit) return null;
+  const body = t.slice(0, -unit.length);
+  if (!body || isWsChar(body[body.length - 1])) return null;
+  return body;
+}
+function svgLength(raw: string | undefined, budget?: RasterBudget): number | null {
   if (raw === undefined) return null;
-  const m = LENGTH_RE.exec(raw.trim());
-  if (!m) return null;
-  const n = Number(m[1]);
-  return Number.isFinite(n) ? n : null;
+  const t = trimCounted(raw, budget);
+  const body = t.length >= 2 && t.slice(-2).toLowerCase() === 'px' ? stripUnit(t, 'px') : t;
+  if (body === null) return null;
+  return parseNumberToken(body, budget);
 }
-const PLAIN_NUM_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
-const PCT_NUM_RE = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)%$/;
-function parseAlpha(raw: string): number | null {
-  const t = raw.trim();
-  const pm = PCT_NUM_RE.exec(t);
-  let n: number | null = null;
-  if (pm) n = Number(pm[1]) / 100;
-  else if (PLAIN_NUM_RE.test(t)) n = Number(t);
-  if (n === null || !Number.isFinite(n)) return null;
-  return Math.max(0, Math.min(1, n));
+function parseAlpha(raw: string, budget?: RasterBudget): number | null {
+  const t = trimCounted(raw, budget);
+  const pct = t.endsWith('%');
+  const body = pct ? stripUnit(t, '%') : t;
+  if (body === null) return null;
+  const n = parseNumberToken(body, budget);
+  if (n === null) return null;
+  const v = pct ? n / 100 : n;
+  return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : null;
 }
-const STRICT_NUM = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
-function parseNumberList(text: string): number[] | null {
+function parseNumberList(text: string, budget?: RasterBudget): number[] | null {
+  spendRead(budget, text.length);
   const out: number[] = [];
   let i = 0; const L = text.length;
   while (i < L) {
-    while (i < L && /\s/.test(text[i]!)) i++;
+    while (i < L && isWsChar(text[i])) i++;
     if (i < L && text[i] === ',') {
       if (!out.length) return null;
       i++;
-      while (i < L && /\s/.test(text[i]!)) i++;
+      while (i < L && isWsChar(text[i])) i++;
       if (i >= L) return null;
     }
     if (i >= L) break;
-    STRICT_NUM.lastIndex = i;
-    const m = STRICT_NUM.exec(text);
-    if (!m) return null;
-    const v = Number(m[0]);
+    const end = scanNumberAt(text, i, budget);
+    if (end < 0) return null;
+    const v = Number(text.slice(i, end));
     if (!Number.isFinite(v)) return null;
     out.push(v);
-    i = STRICT_NUM.lastIndex;
-    if (i < L && !/[\s,]/.test(text[i]!)) return null;
+    i = end;
+    if (i < L && !isWsChar(text[i]) && text[i] !== ',') return null;
   }
   return out;
 }
-function parseHexColour(hex: string): SvgPaint | null {
+function parseHexColour(hex: string, budget?: RasterBudget): SvgPaint | null {
+  spendRead(budget, hex.length);
   const h = hex.slice(1);
+  for (let i = 0; i < h.length; i++) if (!isHexDigit(h[i])) return null;
   const two = (s: string): number => parseInt(s, 16);
   if (h.length === 3 || h.length === 4) {
-    if (!/^[0-9a-fA-F]+$/.test(h)) return null;
     return { r: two(h[0]! + h[0]!), g: two(h[1]! + h[1]!), b: two(h[2]! + h[2]!), a: h.length === 4 ? two(h[3]! + h[3]!) / 255 : 1 };
   }
   if (h.length === 6 || h.length === 8) {
-    if (!/^[0-9a-fA-F]+$/.test(h)) return null;
     return { r: two(h.slice(0, 2)), g: two(h.slice(2, 4)), b: two(h.slice(4, 6)), a: h.length === 8 ? two(h.slice(6, 8)) / 255 : 1 };
   }
   return null;
 }
-function parseChannel(raw: string): number | null {
-  const t = raw.trim();
-  const pm = PCT_NUM_RE.exec(t);
-  let n: number | null = null;
-  if (pm) n = (Number(pm[1]) / 100) * 255;
-  else if (PLAIN_NUM_RE.test(t)) n = Number(t);
-  if (n === null || !Number.isFinite(n)) return null;
-  return Math.max(0, Math.min(255, Math.round(n)));
+function parseChannel(raw: string, budget?: RasterBudget): number | null {
+  const t = trimCounted(raw, budget);
+  const pct = t.endsWith('%');
+  const body = pct ? stripUnit(t, '%') : t;
+  if (body === null) return null;
+  const v = parseNumberToken(body, budget);
+  if (v === null) return null;
+  const n = pct ? (v / 100) * 255 : v;
+  return Number.isFinite(n) ? Math.max(0, Math.min(255, Math.round(n))) : null;
 }
-function parseColour(raw: string): SvgPaint | null {
-  const t = raw.trim();
+function splitWsTokens(s: string, budget?: RasterBudget): string[] {
+  spendRead(budget, s.length);
+  const out: string[] = [];
+  let i = 0; const L = s.length;
+  while (i < L) {
+    while (i < L && isWsChar(s[i])) i++;
+    if (i >= L) break;
+    const start = i;
+    while (i < L && !isWsChar(s[i])) i++;
+    out.push(s.slice(start, i));
+  }
+  return out;
+}
+function parseColour(raw: string, budget?: RasterBudget): SvgPaint | null {
+  const t = trimCounted(raw, budget);
   if (!t) return null;
-  if (t[0] === '#') return parseHexColour(t);
-  const fn = /^(rgba?|RGBa?)\(\s*([\s\S]*?)\s*\)$/i.exec(t);
-  if (fn) {
-    const inner = fn[2]!.trim();
+  if (t[0] === '#') return parseHexColour(t, budget);
+  let open = 0;
+  if (t.endsWith(')')) {
+    if (t.length >= 4 && startsCI(t, 0, 'rgb') && t[3] === '(') open = 4;
+    else if (t.length >= 5 && startsCI(t, 0, 'rgba') && t[4] === '(') open = 5;
+  }
+  if (open) {
+    const inner = t.slice(open, t.length - 1).trim();
+    spendRead(budget, t.length);
     if (!inner) return null;
     if (inner.includes(',')) {
       if (inner.includes('/')) return null;
-      const parts = inner.split(',').map((s) => s.trim());
-      if (parts.length !== 3 && parts.length !== 4) return null;
+      const rawParts = inner.split(',');
+      if (rawParts.length !== 3 && rawParts.length !== 4) return null;
+      const parts = rawParts.map((s) => s.trim());
       if (parts.some((s) => !s)) return null;
-      const r = parseChannel(parts[0]!), g = parseChannel(parts[1]!), b = parseChannel(parts[2]!);
-      const a = parts.length === 4 ? parseAlpha(parts[3]!) : 1;
+      const r = parseChannel(parts[0]!, budget), g = parseChannel(parts[1]!, budget), b = parseChannel(parts[2]!, budget);
+      const a = parts.length === 4 ? parseAlpha(parts[3]!, budget) : 1;
       if (r === null || g === null || b === null || a === null) return null;
       return { r, g, b, a };
     }
     const slash = inner.split('/');
     if (slash.length > 2) return null;
-    const channels = slash[0]!.trim().split(/\s+/);
+    const channels = splitWsTokens(slash[0]!.trim(), budget);
     if (channels.length !== 3) return null;
-    const r = parseChannel(channels[0]!), g = parseChannel(channels[1]!), b = parseChannel(channels[2]!);
+    const r = parseChannel(channels[0]!, budget), g = parseChannel(channels[1]!, budget), b = parseChannel(channels[2]!, budget);
     let a: number | null = 1;
-    if (slash.length === 2) a = parseAlpha(slash[1]!.trim());
+    if (slash.length === 2) a = parseAlpha(slash[1]!.trim(), budget);
     if (r === null || g === null || b === null || a === null) return null;
     return { r, g, b, a };
   }
-  const named = NAMED_COLOURS[t.toLowerCase()];
-  if (named) return parseHexColour(named);
+  if (t.length <= 20) {
+    const lower = t.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(NAMED_COLOURS, lower)) {
+      const named = NAMED_COLOURS[lower]!;
+      return parseHexColour(named, budget);
+    }
+  }
   return null;
 }
 type PaintToken = { kind: 'none' } | { kind: 'colour'; c: SvgPaint } | { kind: 'inherit' } | { kind: 'current' };
-function parsePaintToken(raw: string): PaintToken | null {
-  const t = raw.trim();
-  if (!t || /url\s*\(|var\s*\(|calc\s*\(/i.test(t)) return null;
-  const l = t.toLowerCase();
-  if (l === 'none') return { kind: 'none' };
-  if (l === 'transparent') return { kind: 'none' };
-  if (l === 'inherit') return { kind: 'inherit' };
-  if (l === 'currentcolor') return { kind: 'current' };
-  const c = parseColour(t);
+function parsePaintToken(raw: string, budget?: RasterBudget): PaintToken | null {
+  const t = trimCounted(raw, budget);
+  if (!t || hasBlockedFn(t)) return null;
+  if (startsCI(t, 0, 'none') && t.length === 4) return { kind: 'none' };
+  if (startsCI(t, 0, 'transparent') && t.length === 11) return { kind: 'none' };
+  if (startsCI(t, 0, 'inherit') && t.length === 7) return { kind: 'inherit' };
+  if (startsCI(t, 0, 'currentcolor') && t.length === 12) return { kind: 'current' };
+  const c = parseColour(t, budget);
   if (!c) return null;
   return c.a <= 0 ? { kind: 'none' } : { kind: 'colour', c };
 }
@@ -719,45 +1023,57 @@ function resolvePaint(tok: PaintToken | null | undefined, parent: Paint, current
   if (tok.kind === 'current') return current.a <= 0 ? null : current;
   return tok.c.a <= 0 ? null : tok.c;
 }
-function parseColourToken(raw: string): { kind: 'inherit' } | { kind: 'current' } | { kind: 'colour'; c: SvgPaint } | null {
-  const t = raw.trim();
-  if (!t || /url\s*\(|var\s*\(|calc\s*\(/i.test(t)) return null;
-  const l = t.toLowerCase();
-  if (l === 'inherit') return { kind: 'inherit' };
-  if (l === 'currentcolor') return { kind: 'current' };
-  const c = parseColour(t);
+function parseColourToken(raw: string, budget?: RasterBudget): { kind: 'inherit' } | { kind: 'current' } | { kind: 'colour'; c: SvgPaint } | null {
+  const t = trimCounted(raw, budget);
+  if (!t || hasBlockedFn(t)) return null;
+  if (startsCI(t, 0, 'inherit') && t.length === 7) return { kind: 'inherit' };
+  if (startsCI(t, 0, 'currentcolor') && t.length === 12) return { kind: 'current' };
+  const c = parseColour(t, budget);
   return c ? { kind: 'colour', c } : null;
 }
-function parseStyleAttr(text: string): Map<string, string> | null {
+function parseStyleAttr(text: string, budget?: RasterBudget): Map<string, string> | null {
   const map = new Map<string, string>();
-  if (!text.trim()) return map;
-  if (/[{}@\\]|\/\*/.test(text)) return null;
-  for (const part of text.split(';')) {
-    const p = part.trim();
-    if (!p) continue;
+  spendRead(budget, text.length);
+  let allWs = true;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === '{' || c === '}' || c === '@' || c === '\\') return null;
+    if (c === '/' && text[i + 1] === '*') return null;
+    if (!isWsChar(c)) allWs = false;
+  }
+  if (allWs) return map;
+  let start = 0; const L = text.length;
+  while (start <= L) {
+    let end = text.indexOf(';', start);
+    if (end < 0) end = L;
+    const p = text.slice(start, end).trim();
+    start = end + 1;
+    if (!p) { if (end >= L) break; continue; }
     const c = p.indexOf(':');
     if (c < 0) return null;
     const prop = p.slice(0, c).trim().toLowerCase();
     let val = p.slice(c + 1).trim();
     if (!prop || !val) return null;
-    val = val.replace(/\s*!important\s*$/i, '').trim();
+    if (val.length >= 10 && val.slice(-10).toLowerCase() === '!important') val = val.slice(0, -10).trimEnd();
     if (!val || !SVG_STYLE_PROPS.has(prop)) return null;
-    if (/url\s*\(|var\s*\(|calc\s*\(/i.test(val)) return null;
+    if (hasBlockedFn(val)) return null;
     map.set(prop, val);
+    if (end >= L) break;
   }
   return map;
 }
-function parseTransformStrict(text: string): Mat6 | null {
+function parseTransformStrict(text: string, budget?: RasterBudget): Mat6 | null {
   let m: Mat6 = [...ID] as Mat6;
   if (text.length > 65536) return null;
+  spendRead(budget, text.length);
   let i = 0; const L = text.length; let count = 0;
-  const skip = (): void => { while (i < L && /\s/.test(text[i]!)) i++; };
+  const skip = (): void => { while (i < L && isWsChar(text[i])) i++; };
   skip();
   while (i < L) {
     if (++count > 256) return null;
     if (text[i] === ',') { i++; skip(); if (i >= L) return null; }
     const start = i;
-    while (i < L && ((text[i]! >= 'a' && text[i]! <= 'z') || (text[i]! >= 'A' && text[i]! <= 'Z'))) i++;
+    while (i < L && isAsciiLetter(text[i])) i++;
     if (i === start) return null;
     const fn = text.slice(start, i).toLowerCase();
     if (!SVG_TRANSFORMS.has(fn)) return null;
@@ -769,7 +1085,7 @@ function parseTransformStrict(text: string): Mat6 | null {
     const inner = text.slice(i, end).trim();
     i = end + 1;
     if (!inner || inner.length > 512) return null;
-    const a = parseNumberList(inner);
+    const a = parseNumberList(inner, budget);
     if (!a) return null;
     let t: Mat6;
     if (fn === 'translate') { if (a.length !== 1 && a.length !== 2) return null; t = [1, 0, 0, 1, a[0]!, a[1] ?? 0]; }
@@ -788,7 +1104,6 @@ function parseTransformStrict(text: string): Mat6 | null {
   }
   return m;
 }
-interface RasterBudget { points: number; ops: number; pathChars: number; over: boolean }
 const MAX_RASTER_POINTS = 30000;
 const MAX_RASTER_STEPS = 20000000;
 const MAX_RASTER_PATH_CHARS = 100000;
@@ -843,7 +1158,6 @@ function flattenArc(p0: Pt, rx: number, ry: number, phi: number, laf: number, sf
     out.push([cp * ex - sp * ey + cx, sp * ex + cp * ey + cy]);
   }
 }
-const PATH_NUM = /[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/y;
 function pathSubpaths(d: string, budget: RasterBudget): SubPath[] | null {
   const subs: { pts: Pt[]; closed: boolean }[] = [];
   let cur: Pt = [0, 0], start: Pt = [0, 0], cmd = '', lastCtrl: Pt | null = null, lastKind = '';
@@ -851,14 +1165,13 @@ function pathSubpaths(d: string, budget: RasterBudget): SubPath[] | null {
   let i = 0;
   const L = d.length;
   const bad = (): null => { budget.over = true; return null; };
-  const skip = (): void => { while (i < L && /[\s,]/.test(d[i]!)) i++; };
+  const skip = (): void => { while (i < L && (isWsChar(d[i]) || d[i] === ',')) i++; };
   const num = (): number | null => {
     skip();
-    PATH_NUM.lastIndex = i;
-    const m = PATH_NUM.exec(d);
-    if (!m) return null;
-    i = PATH_NUM.lastIndex;
-    const v = Number(m[0]);
+    const end = scanNumberAt(d, i, budget);
+    if (end < 0) return null;
+    const v = Number(d.slice(i, end));
+    i = end;
     return Number.isFinite(v) ? v : null;
   };
   const flag = (): number | null => {
@@ -870,9 +1183,10 @@ function pathSubpaths(d: string, budget: RasterBudget): SubPath[] | null {
   while (i < L) {
     skip();
     if (i >= L) break;
-    if (/[A-Za-z]/.test(d[i]!)) {
+    spendRead(budget, 1);
+    if (isAsciiLetter(d[i])) {
       const c = d[i]!;
-      if (!/[MmZzLlHhVvCcSsQqTtAa]/.test(c)) return bad();
+      if (!'MmZzLlHhVvCcSsQqTtAa'.includes(c)) return bad();
       cmd = c; i++;
     } else if (!cmd) return bad();
     const rel = cmd === cmd.toLowerCase(), up = cmd.toUpperCase();
@@ -950,10 +1264,10 @@ function pathSubpaths(d: string, budget: RasterBudget): SubPath[] | null {
 }
 function svgShapePolys(name: string, attrs: string, budget: RasterBudget): SubPath[] | null {
   const read = (a: string, def: number, nonneg = false): number | null => {
-    const raw = attrOf(attrs, a);
+    const raw = attrOf(attrs, a, budget);
     if (raw === undefined) return def;
-    if (/^\s*inherit\s*$/i.test(raw)) return null;
-    const v = svgLength(raw);
+    if (isInheritValue(raw, budget)) return null;
+    const v = svgLength(raw, budget);
     if (v === null) return null;
     if (nonneg && v < 0) return null;
     return v;
@@ -970,7 +1284,7 @@ function svgShapePolys(name: string, attrs: string, budget: RasterBudget): SubPa
     const x = read('x', 0), y = read('y', 0), w = read('width', 0, true), h = read('height', 0, true);
     if (x === null || y === null || w === null || h === null) return bad();
     if (!(w > 0) || !(h > 0)) return [];
-    const rxRaw = attrOf(attrs, 'rx'), ryRaw = attrOf(attrs, 'ry');
+    const rxRaw = attrOf(attrs, 'rx', budget), ryRaw = attrOf(attrs, 'ry', budget);
     let rxV = 0, ryV = 0;
     if (rxRaw !== undefined) { const v = read('rx', 0, true); if (v === null) return bad(); rxV = v; }
     if (ryRaw !== undefined) { const v = read('ry', 0, true); if (v === null) return bad(); ryV = v; }
@@ -992,7 +1306,7 @@ function svgShapePolys(name: string, attrs: string, budget: RasterBudget): SubPa
     let rx: number | null, ry: number | null;
     if (name === 'circle') { rx = read('r', 0, true); ry = rx; }
     else {
-      const rxRaw = attrOf(attrs, 'rx'), ryRaw = attrOf(attrs, 'ry');
+      const rxRaw = attrOf(attrs, 'rx', budget), ryRaw = attrOf(attrs, 'ry', budget);
       rx = rxRaw === undefined ? null : read('rx', 0, true);
       ry = ryRaw === undefined ? null : read('ry', 0, true);
       if (rxRaw !== undefined && rx === null) return bad();
@@ -1008,10 +1322,10 @@ function svgShapePolys(name: string, attrs: string, budget: RasterBudget): SubPa
     return one(pts, true);
   }
   if (name === 'polygon' || name === 'polyline') {
-    const raw = attrOf(attrs, 'points');
+    const raw = attrOf(attrs, 'points', budget);
     if (raw === undefined) return [];
-    if (/^\s*inherit\s*$/i.test(raw)) return bad();
-    const nums = parseNumberList(raw);
+    if (isInheritValue(raw, budget)) return bad();
+    const nums = parseNumberList(raw, budget);
     if (!nums || nums.length % 2 !== 0) return bad();
     const pts: Pt[] = [];
     for (let k = 0; k + 1 < nums.length; k += 2) pts.push([nums[k]!, nums[k + 1]!]);
@@ -1023,69 +1337,116 @@ function svgShapePolys(name: string, attrs: string, budget: RasterBudget): SubPa
     return one([[x1, y1], [x2, y2]], false);
   }
   if (name === 'path') {
-    const raw = attrOf(attrs, 'd');
+    const raw = attrOf(attrs, 'd', budget);
     if (raw === undefined) return [];
-    if (/^\s*inherit\s*$/i.test(raw)) return bad();
+    if (isInheritValue(raw, budget)) return bad();
     return pathSubpaths(raw, budget);
   }
   return [];
 }
-const DASH_OK = /^\s*(?:none|0(?:px)?(?:\s*[ ,]\s*0(?:px)?)*)\s*$/i;
 const LINECAPS = new Set(['butt', 'round', 'square', 'inherit']);
 const LINEJOINS = new Set(['miter', 'round', 'bevel', 'inherit']);
 const DISPLAYS = new Set(['none', 'inline', 'block', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'contents', 'inherit']);
 const VISIBILITIES = new Set(['visible', 'hidden', 'collapse', 'inherit']);
-function parseDashable(v: string): boolean { return DASH_OK.test(v); }
-function parseMiter(v: string): boolean {
-  if (/^\s*inherit\s*$/i.test(v)) return true;
-  const n = svgLength(v);
+function parseDashable(v: string, budget?: RasterBudget): boolean {
+  spendRead(budget, v.length);
+  const t = v.trim();
+  if (!t) return false;
+  if (t.length === 4 && startsCI(t, 0, 'none')) return true;
+  let i = 0, any = false; const L = t.length;
+  while (i < L) {
+    while (i < L && isWsChar(t[i])) i++;
+    if (i >= L) break;
+    if (t[i] === ',') return false;
+    const tokStart = i;
+    while (i < L && !isWsChar(t[i]) && t[i] !== ',') i++;
+    const tok = t.slice(tokStart, i).toLowerCase();
+    if (tok !== '0' && tok !== '0px') return false;
+    any = true;
+    while (i < L && isWsChar(t[i])) i++;
+    if (i < L && t[i] === ',') {
+      i++;
+      while (i < L && isWsChar(t[i])) i++;
+      if (i >= L) return false;
+    }
+  }
+  return any;
+}
+function parseMiter(v: string, budget?: RasterBudget): boolean {
+  if (isInheritValue(v, budget)) return true;
+  const n = svgLength(v, budget);
   return n !== null && n > 0;
 }
-function parsePreserveAspectRatio(v: string): boolean {
-  const parts = v.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return (parts.length === 1 && parts[0] === 'xmidymid') || (parts.length === 2 && parts[0] === 'xmidymid' && parts[1] === 'meet');
+function parsePreserveAspectRatio(v: string, budget?: RasterBudget): boolean {
+  const tokens = splitWsTokens(trimCounted(v, budget), budget).map((s) => s.toLowerCase());
+  return (tokens.length === 1 && tokens[0] === 'xmidymid') || (tokens.length === 2 && tokens[0] === 'xmidymid' && tokens[1] === 'meet');
 }
-function attrPairs(attrs: string): { name: string; value: string }[] | null {
+function attrPairs(attrs: string, budget?: RasterBudget): { name: string; value: string }[] | null {
+  spendRead(budget, attrs.length);
   const out: { name: string; value: string }[] = [];
   const seen = new Set<string>();
   let i = 0; const L = attrs.length;
-  const TOKEN = /\s*([A-Za-z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/y;
   while (i < L) {
-    if (/^\s*$/.test(attrs.slice(i))) break;
-    TOKEN.lastIndex = i;
-    const m = TOKEN.exec(attrs);
-    if (!m) return null;
-    const name = m[1]!;
-    const value = m[2] ?? m[3] ?? m[4] ?? '';
+    while (i < L && isWsChar(attrs[i])) i++;
+    if (i >= L) break;
+    const c0 = attrs.charCodeAt(i);
+    if (!((c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122) || c0 === 95 || c0 === 58)) return null;
+    const nameStart = i;
+    i++;
+    while (i < L) {
+      const c = attrs.charCodeAt(i);
+      if ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 58 || c === 45 || c === 46) i++;
+      else break;
+    }
+    const name = attrs.slice(nameStart, i);
+    while (i < L && isWsChar(attrs[i])) i++;
+    if (attrs[i] !== '=') return null;
+    i++;
+    while (i < L && isWsChar(attrs[i])) i++;
+    let value: string;
+    const q = attrs[i];
+    if (q === '"' || q === "'") {
+      i++;
+      const vs = i;
+      while (i < L && attrs[i] !== q) i++;
+      if (i >= L) return null;
+      value = attrs.slice(vs, i);
+      i++;
+    } else {
+      const vs = i;
+      while (i < L && !isWsChar(attrs[i]) && attrs[i] !== '"' && attrs[i] !== "'" && attrs[i] !== '=' && attrs[i] !== '<' && attrs[i] !== '>' && attrs[i] !== '`') i++;
+      if (i === vs) return null;
+      value = attrs.slice(vs, i);
+    }
     const key = name.toLowerCase();
     if (seen.has(key)) return null;
     seen.add(key);
     out.push({ name, value });
-    i = TOKEN.lastIndex;
   }
   return out;
 }
-function validateStyleValue(prop: string, value: string): boolean {
+function validateStyleValue(prop: string, value: string, budget?: RasterBudget): boolean {
+  spendRead(budget, value.length);
   const v = value.trim();
   const l = v.toLowerCase();
-  if (/url\s*\(|var\s*\(|calc\s*\(/i.test(v)) return false;
+  if (hasBlockedFn(v)) return false;
   switch (prop) {
-    case 'fill': case 'stroke': return parsePaintToken(v) !== null;
-    case 'fill-opacity': case 'stroke-opacity': return parseAlpha(v) !== null;
-    case 'opacity': { const a = parseAlpha(v); return a !== null && (a === 0 || a === 1); }
+    case 'fill': case 'stroke': return parsePaintToken(v, budget) !== null;
+    case 'fill-opacity': case 'stroke-opacity': return parseAlpha(v, budget) !== null;
+    case 'opacity': { const a = parseAlpha(v, budget); return a !== null && (a === 0 || a === 1); }
     case 'fill-rule': return l === 'nonzero' || l === 'evenodd' || l === 'inherit';
     case 'stroke-width': {
       if (l === 'inherit') return true;
-      const n = svgLength(v);
+      const n = svgLength(v, budget);
       return n !== null && n >= 0;
     }
     case 'stroke-linecap': return LINECAPS.has(l);
     case 'stroke-linejoin': return LINEJOINS.has(l);
-    case 'stroke-miterlimit': return parseMiter(v);
-    case 'stroke-dasharray': return parseDashable(v);
+    case 'stroke-miterlimit': return parseMiter(v, budget);
+    case 'stroke-dasharray': return parseDashable(v, budget);
     case 'display': return DISPLAYS.has(l);
     case 'visibility': return VISIBILITIES.has(l);
-    case 'color': return parseColourToken(v) !== null;
+    case 'color': return parseColourToken(v, budget) !== null;
     case 'vector-effect': return l === 'none' || l === 'inherit';
     default: return false;
   }
@@ -1094,20 +1455,22 @@ function validateStyleValue(prop: string, value: string): boolean {
 function validateSvgForRaster(root: SvgNode, budget: RasterBudget): boolean {
   let nodes = 0;
   const bad = (): boolean => { budget.over = true; return false; };
-  const rootVb = attrOf(root.attrs, 'viewBox');
+  const rootVb = attrOf(root.attrs, 'viewBox', budget);
   let rootHasVb = false;
   if (rootVb !== undefined) {
-    const nums = parseNumberList(rootVb);
+    const nums = parseNumberList(rootVb, budget);
     if (!nums || nums.length !== 4 || !(nums[2]! > 0) || !(nums[3]! > 0)) return false;
     rootHasVb = true;
   }
-  const nsOf = (attrs: string, parent: Map<string, string>): Map<string, string> => {
+  const nsOf = (pairs: { name: string; value: string }[], parent: Map<string, string>): Map<string, string> => {
     let ns = parent;
-    const re = /\bxmlns:([A-Za-z_][\w.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(attrs))) {
+    for (const { name, value } of pairs) {
+      const lname = name.toLowerCase();
+      if (!lname.startsWith('xmlns:')) continue;
+      const prefix = lname.slice(6);
+      if (!prefix) continue;
       if (ns === parent) ns = new Map(parent);
-      ns.set(m[1]!.toLowerCase(), (m[2] ?? m[3] ?? '').trim());
+      ns.set(prefix, value.trim());
     }
     return ns;
   };
@@ -1115,7 +1478,9 @@ function validateSvgForRaster(root: SvgNode, budget: RasterBudget): boolean {
     if (budget.over) return false;
     if (++nodes > MAX_RASTER_NODES) return bad();
     const rawName = node.name, ln = localName(rawName);
-    const ns = nsOf(node.attrs, parentNs);
+    const pairs = attrPairs(node.attrs, budget);
+    if (!pairs) return bad();
+    const ns = nsOf(pairs, parentNs);
     const colon = rawName.indexOf(':');
     if (colon >= 0) {
       const uri = ns.get(rawName.slice(0, colon).toLowerCase());
@@ -1124,13 +1489,11 @@ function validateSvgForRaster(root: SvgNode, budget: RasterBudget): boolean {
       if (ln === 'svg' && depth > 0) return bad();
     } else if (ln === 'svg' && depth > 0) return bad();
     if (!SVG_ALLOWED.has(ln)) return bad();
-    const pairs = attrPairs(node.attrs);
-    if (!pairs) return bad();
     const styleMap = new Map<string, string>();
     for (const { name, value } of pairs) {
       const lname = name.toLowerCase();
       if (lname === 'xmlns') {
-        if (value.trim() !== NS_SVG) return bad();
+        if (trimCounted(value, budget) !== NS_SVG) return bad();
         continue;
       }
       if (lname.startsWith('xmlns:') || lname.startsWith('xml:')) continue;
@@ -1139,7 +1502,7 @@ function validateSvgForRaster(root: SvgNode, budget: RasterBudget): boolean {
         if (!ns.get(prefix)) return bad();
         continue;
       }
-      if (/^aria-/.test(lname) || /^data-/.test(lname)) continue;
+      if (lname.startsWith('aria-') || lname.startsWith('data-')) continue;
       if (SVG_INERT_ATTRS.has(lname)) continue;
       if (lname === 'href') {
         if (ln !== 'a') return bad();
@@ -1149,69 +1512,69 @@ function validateSvgForRaster(root: SvgNode, budget: RasterBudget): boolean {
       if (value.includes('&')) return bad();
       switch (lname) {
         case 'viewbox': continue;
-        case 'preserveaspectratio': if (!parsePreserveAspectRatio(value)) return bad(); continue;
+        case 'preserveaspectratio': if (!parsePreserveAspectRatio(value, budget)) return bad(); continue;
         case 'width': case 'height': {
           if (node === root && rootHasVb) continue;
-          const n = svgLength(value);
+          const n = svgLength(value, budget);
           if (n === null || n < 0) return bad();
           continue;
         }
         case 'x': case 'y': case 'cx': case 'cy': case 'x1': case 'y1': case 'x2': case 'y2': {
-          if (svgLength(value) === null) return bad();
+          if (svgLength(value, budget) === null) return bad();
           continue;
         }
         case 'rx': case 'ry': case 'r': {
-          const n = svgLength(value);
+          const n = svgLength(value, budget);
           if (n === null || n < 0) return bad();
           continue;
         }
         case 'points': {
-          const nums = parseNumberList(value);
+          const nums = parseNumberList(value, budget);
           if (!nums || nums.length % 2 !== 0) return bad();
           continue;
         }
         case 'd': {
           budget.pathChars += value.length;
           if (budget.pathChars > MAX_RASTER_PATH_CHARS) return bad();
-          for (const ch of value) if (/[A-Za-z]/.test(ch) && !/[MmZzLlHhVvCcSsQqTtAaEe]/.test(ch)) return bad();
+          for (const ch of value) if (isAsciiLetter(ch) && !'MmZzLlHhVvCcSsQqTtAaEe'.includes(ch)) return bad();
           continue;
         }
-        case 'fill': case 'stroke': if (!parsePaintToken(value)) return bad(); continue;
-        case 'fill-opacity': case 'stroke-opacity': if (parseAlpha(value) === null) return bad(); continue;
-        case 'opacity': { const a = parseAlpha(value); if (a === null || (a !== 0 && a !== 1)) return bad(); continue; }
-        case 'fill-rule': { const l = value.trim().toLowerCase(); if (l !== 'nonzero' && l !== 'evenodd' && l !== 'inherit') return bad(); continue; }
-        case 'stroke-linecap': if (!LINECAPS.has(value.trim().toLowerCase())) return bad(); continue;
-        case 'stroke-linejoin': if (!LINEJOINS.has(value.trim().toLowerCase())) return bad(); continue;
-        case 'stroke-miterlimit': if (!parseMiter(value)) return bad(); continue;
-        case 'stroke-dasharray': if (!parseDashable(value)) return bad(); continue;
+        case 'fill': case 'stroke': if (!parsePaintToken(value, budget)) return bad(); continue;
+        case 'fill-opacity': case 'stroke-opacity': if (parseAlpha(value, budget) === null) return bad(); continue;
+        case 'opacity': { const a = parseAlpha(value, budget); if (a === null || (a !== 0 && a !== 1)) return bad(); continue; }
+        case 'fill-rule': { const l = trimCounted(value, budget).toLowerCase(); if (l !== 'nonzero' && l !== 'evenodd' && l !== 'inherit') return bad(); continue; }
+        case 'stroke-linecap': if (!LINECAPS.has(trimCounted(value, budget).toLowerCase())) return bad(); continue;
+        case 'stroke-linejoin': if (!LINEJOINS.has(trimCounted(value, budget).toLowerCase())) return bad(); continue;
+        case 'stroke-miterlimit': if (!parseMiter(value, budget)) return bad(); continue;
+        case 'stroke-dasharray': if (!parseDashable(value, budget)) return bad(); continue;
         case 'stroke-width': {
-          const l = value.trim().toLowerCase();
+          const l = trimCounted(value, budget).toLowerCase();
           if (l === 'inherit') continue;
-          const n = svgLength(value);
+          const n = svgLength(value, budget);
           if (n === null || n < 0) return bad();
           continue;
         }
-        case 'display': if (!DISPLAYS.has(value.trim().toLowerCase())) return bad(); continue;
-        case 'visibility': if (!VISIBILITIES.has(value.trim().toLowerCase())) return bad(); continue;
-        case 'color': if (!parseColourToken(value)) return bad(); continue;
-        case 'transform': if (!parseTransformStrict(value)) return bad(); continue;
+        case 'display': if (!DISPLAYS.has(trimCounted(value, budget).toLowerCase())) return bad(); continue;
+        case 'visibility': if (!VISIBILITIES.has(trimCounted(value, budget).toLowerCase())) return bad(); continue;
+        case 'color': if (!parseColourToken(value, budget)) return bad(); continue;
+        case 'transform': if (!parseTransformStrict(value, budget)) return bad(); continue;
         case 'style': {
-          const map = parseStyleAttr(value);
+          const map = parseStyleAttr(value, budget);
           if (!map) return bad();
-          for (const [p, v] of map) { if (!validateStyleValue(p, v)) return bad(); styleMap.set(p, v); }
+          for (const [p, v] of map) { if (!validateStyleValue(p, v, budget)) return bad(); styleMap.set(p, v); }
           continue;
         }
         case 'vector-effect': {
-          const l = value.trim().toLowerCase();
+          const l = trimCounted(value, budget).toLowerCase();
           if (l !== 'none' && l !== 'inherit') return bad();
           continue;
         }
         case 'clip-path': case 'mask': case 'filter': case 'marker-start': case 'marker-mid': case 'marker-end': case 'mix-blend-mode': {
-          const l = value.trim().toLowerCase();
+          const l = trimCounted(value, budget).toLowerCase();
           if (l && l !== 'none') return bad();
           continue;
         }
-        case 'paint-order': if (value.trim().toLowerCase() !== 'normal') return bad(); continue;
+        case 'paint-order': if (trimCounted(value, budget).toLowerCase() !== 'normal') return bad(); continue;
         default: return bad();
       }
     }
@@ -1223,20 +1586,21 @@ function validateSvgForRaster(root: SvgNode, budget: RasterBudget): boolean {
 }
 function svgMatrixScale(m: Mat6): number { return Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])); }
 function svgPaint(text: string, maxSide: number, budget: RasterBudget): { root: SvgNode; vb: [number, number, number, number]; shapes: RasterShape[] } | null {
-  if (/<\?xml-stylesheet\b/i.test(text)) return null;
-  const root = parseSvgTree(text);
+  if (text.length > MAX_SVG_BYTES) return null;
+  if (hasXmlStylesheet(text)) return null;
+  const root = parseSvgTree(text, budget);
   if (!root) return null;
   if (!validateSvgForRaster(root, budget)) return null;
   let vb: [number, number, number, number] | null = null;
-  const vbRaw = attrOf(root.attrs, 'viewBox');
+  const vbRaw = attrOf(root.attrs, 'viewBox', budget);
   if (vbRaw !== undefined) {
-    const nums = parseNumberList(vbRaw);
+    const nums = parseNumberList(vbRaw, budget);
     if (!nums || nums.length !== 4 || !(nums[2]! > 0) || !(nums[3]! > 0)) return null;
     vb = [nums[0]!, nums[1]!, nums[2]!, nums[3]!];
   }
   if (!vb) {
-    const wRaw = attrOf(root.attrs, 'width'), hRaw = attrOf(root.attrs, 'height');
-    const w = wRaw === undefined ? null : svgLength(wRaw), h = hRaw === undefined ? null : svgLength(hRaw);
+    const wRaw = attrOf(root.attrs, 'width', budget), hRaw = attrOf(root.attrs, 'height', budget);
+    const w = wRaw === undefined ? null : svgLength(wRaw, budget), h = hRaw === undefined ? null : svgLength(hRaw, budget);
     if (w === null || h === null || !(w > 0) || !(h > 0)) return null;
     vb = [0, 0, w, h];
   }
@@ -1253,72 +1617,72 @@ function svgPaint(text: string, maxSide: number, budget: RasterBudget): { root: 
     const ln = localName(node.name);
     if (node.foreign) return null;
     const attrs = node.attrs;
-    const styleText = attrOf(attrs, 'style') ?? '';
-    const styleMap = parseStyleAttr(styleText);
+    const styleText = attrOf(attrs, 'style', budget) ?? '';
+    const styleMap = parseStyleAttr(styleText, budget);
     if (!styleMap) { budget.over = true; return null; }
-    const prop = (name: string): string | undefined => styleMap.get(name) ?? attrOf(attrs, name);
-    const trRaw = attrOf(attrs, 'transform');
-    const trMat = trRaw === undefined ? ([...ID] as Mat6) : parseTransformStrict(trRaw);
+    const prop = (name: string): string | undefined => styleMap.get(name) ?? attrOf(attrs, name, budget);
+    const trRaw = attrOf(attrs, 'transform', budget);
+    const trMat = trRaw === undefined ? ([...ID] as Mat6) : parseTransformStrict(trRaw, budget);
     if (!trMat) { budget.over = true; return null; }
     const matrix = matMul(parent.matrix, trMat);
     const colorRaw = prop('color');
     let color: SvgPaint;
     if (colorRaw === undefined) color = parent.color;
     else {
-      const t = parseColourToken(colorRaw);
+      const t = parseColourToken(colorRaw, budget);
       if (!t) { budget.over = true; return null; }
       color = t.kind === 'colour' ? t.c : parent.color;
     }
     const fillRaw = prop('fill');
-    const fillTok = fillRaw === undefined ? undefined : parsePaintToken(fillRaw);
+    const fillTok = fillRaw === undefined ? undefined : parsePaintToken(fillRaw, budget);
     if (fillRaw !== undefined && !fillTok) { budget.over = true; return null; }
     const fill = resolvePaint(fillTok, parent.fill, color);
     const strokeRaw = prop('stroke');
-    const strokeTok = strokeRaw === undefined ? undefined : parsePaintToken(strokeRaw);
+    const strokeTok = strokeRaw === undefined ? undefined : parsePaintToken(strokeRaw, budget);
     if (strokeRaw !== undefined && !strokeTok) { budget.over = true; return null; }
     const stroke = resolvePaint(strokeTok, parent.stroke, color);
     const foRaw = prop('fill-opacity');
-    const fillOpacity = foRaw === undefined ? parent.fillOpacity : (parseAlpha(foRaw) ?? -1);
+    const fillOpacity = foRaw === undefined ? parent.fillOpacity : (parseAlpha(foRaw, budget) ?? -1);
     if (fillOpacity < 0) { budget.over = true; return null; }
     const soRaw = prop('stroke-opacity');
-    const strokeOpacity = soRaw === undefined ? parent.strokeOpacity : (parseAlpha(soRaw) ?? -1);
+    const strokeOpacity = soRaw === undefined ? parent.strokeOpacity : (parseAlpha(soRaw, budget) ?? -1);
     if (strokeOpacity < 0) { budget.over = true; return null; }
     const swRaw = prop('stroke-width');
     let sw = parent.sw;
     if (swRaw !== undefined) {
-      if (/^\s*inherit\s*$/i.test(swRaw)) sw = parent.sw;
-      else { const v = svgLength(swRaw); if (v === null || v < 0) { budget.over = true; return null; } sw = v; }
+      if (isInheritValue(swRaw, budget)) sw = parent.sw;
+      else { const v = svgLength(swRaw, budget); if (v === null || v < 0) { budget.over = true; return null; } sw = v; }
     }
     const opRaw = prop('opacity');
     let opacity = 1;
-    if (opRaw !== undefined) { const a = parseAlpha(opRaw); if (a === null || (a !== 0 && a !== 1)) { budget.over = true; return null; } opacity = a; }
+    if (opRaw !== undefined) { const a = parseAlpha(opRaw, budget); if (a === null || (a !== 0 && a !== 1)) { budget.over = true; return null; } opacity = a; }
     const dispRaw = prop('display');
-    const display = dispRaw === undefined ? '' : dispRaw.trim().toLowerCase();
+    const display = dispRaw === undefined ? '' : trimCounted(dispRaw, budget).toLowerCase();
     if (display && !DISPLAYS.has(display)) { budget.over = true; return null; }
     const visRaw = prop('visibility');
     let vis = parent.vis;
     if (visRaw !== undefined) {
-      const l = visRaw.trim().toLowerCase();
+      const l = trimCounted(visRaw, budget).toLowerCase();
       if (!VISIBILITIES.has(l)) { budget.over = true; return null; }
       vis = l === 'inherit' ? parent.vis : l;
     }
     const frRaw = prop('fill-rule');
     let fillRule = parent.fillRule;
     if (frRaw !== undefined) {
-      const l = frRaw.trim().toLowerCase();
+      const l = trimCounted(frRaw, budget).toLowerCase();
       if (l === 'nonzero' || l === 'evenodd') fillRule = l;
       else if (l !== 'inherit') { budget.over = true; return null; }
     }
     const dashRaw = prop('stroke-dasharray');
-    if (dashRaw !== undefined && !parseDashable(dashRaw)) { budget.over = true; return null; }
+    if (dashRaw !== undefined && !parseDashable(dashRaw, budget)) { budget.over = true; return null; }
     const capRaw = prop('stroke-linecap');
-    if (capRaw !== undefined && !LINECAPS.has(capRaw.trim().toLowerCase())) { budget.over = true; return null; }
+    if (capRaw !== undefined && !LINECAPS.has(trimCounted(capRaw, budget).toLowerCase())) { budget.over = true; return null; }
     const joinRaw = prop('stroke-linejoin');
-    if (joinRaw !== undefined && !LINEJOINS.has(joinRaw.trim().toLowerCase())) { budget.over = true; return null; }
+    if (joinRaw !== undefined && !LINEJOINS.has(trimCounted(joinRaw, budget).toLowerCase())) { budget.over = true; return null; }
     const miterRaw = prop('stroke-miterlimit');
-    if (miterRaw !== undefined && !parseMiter(miterRaw)) { budget.over = true; return null; }
+    if (miterRaw !== undefined && !parseMiter(miterRaw, budget)) { budget.over = true; return null; }
     const veRaw = prop('vector-effect');
-    if (veRaw !== undefined) { const l = veRaw.trim().toLowerCase(); if (l !== 'none' && l !== 'inherit') { budget.over = true; return null; } }
+    if (veRaw !== undefined) { const l = trimCounted(veRaw, budget).toLowerCase(); if (l !== 'none' && l !== 'inherit') { budget.over = true; return null; } }
     const skip = parent.skip || SVG_SKIP.has(ln) || display === 'none' || opacity === 0;
     const state: State = { matrix, fill, stroke, sw, fillOpacity, strokeOpacity, fillRule, color, skip, vis };
     if (skip) return null;
@@ -1396,7 +1760,7 @@ function blendPixel(out: Uint8Array, o: number, c: SvgPaint): void {
 }
 export function svgRaster(bytes: Buffer, maxSide = 512): SvgDocument | null {
   maxSide = maxSide > 0 ? maxSide : 512;
-  const budget: RasterBudget = { points: 0, ops: 0, pathChars: 0, over: false };
+  const budget: RasterBudget = { points: 0, ops: 0, pathChars: 0, read: 0, over: false };
   const paint = svgPaint(bytes.toString('utf8'), maxSide, budget);
   if (!paint || budget.over) return null;
   const spend = (n: number): boolean => { budget.ops += n; if (budget.ops > MAX_RASTER_STEPS) { budget.over = true; return false; } return true; };

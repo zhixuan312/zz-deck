@@ -2976,6 +2976,91 @@ async function tabIconProof() {
       }
     }
   }
+  // Hostile logo text must end quickly: no pattern or loop backtracks over the file. Each case runs through the
+  // icon function in its own child process with a kill time, so a regression fails the check instead of hanging it.
+  const longSpaces = ' '.repeat(100000);
+  const longDigits = '1'.repeat(100000);
+  const longZeroList = Array(25000).fill('0').join('   ');
+  const hostileSvg = [
+    { name: 'gate dash array 30 zeros and x', expect: 'slide', svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><rect width="100" height="100" fill="#1d6f42" stroke-dasharray="' + Array(30).fill('0').join('   ') + ' x"/></svg>' },
+    { name: 'gate width 200000 digits and x', expect: 'slide', svg: S('<rect width="' + '1'.repeat(200000) + 'x" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'gate style 200000 spaces and x', expect: 'slide', svg: S('<rect width="100" height="100" style="fill:red' + ' '.repeat(200000) + 'x"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'gate tag 200000 spaces before width', expect: 'slide', svg: S('<rect' + ' '.repeat(200000) + ' width="50" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'gate rgb 200000 spaces and x', expect: 'slide', svg: S('<rect width="100" height="100" fill="rgb(0,0,0' + ' '.repeat(200000) + 'x)"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long length digits and x', expect: 'slide', svg: S('<rect width="' + longDigits + 'x" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long percent length', expect: 'slide', svg: S('<rect width="' + longDigits + '%" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long number list', expect: 'slide', svg: S('<polygon points="' + longDigits + 'x" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long path data', expect: 'slide', svg: S('<path d="M0 0' + longSpaces + 'x" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long transform spaces', expect: 'slide', svg: S('<g transform="' + longSpaces + 'x"><rect width="100" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/></g>') },
+    { name: 'long transform function', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" transform="translate(' + longSpaces + '1)"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long dash list', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" stroke-dasharray="' + longZeroList + ' x"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long dash list in style', expect: 'slide', svg: S('<rect width="100" height="100" style="fill:#1d6f42;stroke-dasharray:' + longZeroList + ' x"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long style value', expect: 'slide', svg: S('<rect width="100" height="100" style="fill:red' + longSpaces + 'x"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long style important', expect: 'slide', svg: S('<rect width="100" height="100" style="fill:red' + longSpaces + '!important"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long rgb value', expect: 'slide', svg: S('<rect width="100" height="100" fill="rgb(0,0,0' + longSpaces + 'x)"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long rgb channels', expect: 'any', svg: S('<rect width="100" height="100" fill="rgb(' + longSpaces + '29 111 66)"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long named colour', expect: 'slide', svg: S('<rect width="100" height="100" fill="blue' + longSpaces + 'x"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long hex colour', expect: 'slide', svg: S('<rect width="100" height="100" fill="#' + 'a'.repeat(100000) + '"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long opacity', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" fill-opacity="' + longSpaces + 'x"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long url paint', expect: 'slide', svg: S('<rect width="100" height="100" fill="url' + longSpaces + 'x"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long inherit', expect: 'any', svg: S('<g fill="#1d6f42"><rect width="100" height="100" fill="' + longSpaces + 'inherit"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/></g>') },
+    { name: 'long attribute name', expect: 'slide', svg: S('<rect ' + 'a'.repeat(100000) + '="x" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long viewBox tail', expect: 'slide', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100' + longSpaces + 'x">' + greenSquare + '</svg>' },
+    { name: 'long tag valid spacing', expect: 'any', svg: S('<rect' + longSpaces + 'width="100" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long attribute spacing', expect: 'any', svg: S('<rect width="100"' + longSpaces + 'height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long stroke width', expect: 'slide', svg: S('<rect x="10" y="10" width="80" height="80" fill="none" stroke="#1d6f42" stroke-width="' + longDigits + 'x"/><circle cx="50" cy="50" r="10" fill="#ffffff"/>') },
+    { name: 'long fill rule', expect: 'any', svg: S('<path fill="#1d6f42" fill-rule="' + longSpaces + 'evenodd" d="M0 0H100V100H0Z M35 35H65V65H35Z"/><circle cx="50" cy="50" r="10" fill="#ffffff"/>') },
+    { name: 'long preserveAspectRatio', expect: 'any', svg: S(greenSquare, ' preserveAspectRatio="' + longSpaces + 'xMidYMid meet"') },
+    { name: 'long display', expect: 'any', svg: S('<rect width="100" height="100" fill="#000000" display="' + longSpaces + 'none"/>' + greenSquare) },
+    { name: 'long clip path', expect: 'any', svg: S('<rect width="100" height="100" fill="#1d6f42" clip-path="' + longSpaces + 'none"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long px suffix spacing', expect: 'slide', svg: S('<rect width="100' + longSpaces + 'px" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long percent spacing', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" fill-opacity="50' + longSpaces + '%"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long xmlns value', expect: 'slide', svg: '<svg xmlns="http://www.w3.org/2000/svg' + longSpaces + 'x" width="100" height="100" viewBox="0 0 100 100">' + greenSquare + '</svg>' },
+    { name: 'long quoted value with tag end', expect: 'slide', svg: S('<rect width="100" height="100" style="fill:red' + longSpaces + '>x"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long points list', expect: 'slide', svg: S('<polygon points="' + Array(50000).fill('1,').join('') + 'x" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long transform list', expect: 'slide', svg: S('<g transform="translate(' + longDigits + 'x)"><rect width="100" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/></g>') },
+    { name: 'long stroke linecap', expect: 'slide', svg: S('<rect width="100" height="100" fill="none" stroke="#1d6f42" stroke-width="10" stroke-linecap="' + longSpaces + 'round"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long stroke linejoin', expect: 'slide', svg: S('<rect width="100" height="100" fill="none" stroke="#1d6f42" stroke-width="10" stroke-linejoin="' + longSpaces + 'round"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long miterlimit', expect: 'slide', svg: S('<rect width="100" height="100" fill="none" stroke="#1d6f42" stroke-width="10" stroke-miterlimit="' + longDigits + 'x"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long vector effect', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" vector-effect="' + longSpaces + 'none"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long paint order', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" paint-order="' + longSpaces + 'normal"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long mask', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" mask="' + longSpaces + 'none"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long filter', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" filter="' + longSpaces + 'none"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long marker start', expect: 'slide', svg: S('<rect width="100" height="100" fill="none" stroke="#1d6f42" stroke-width="10" marker-start="' + longSpaces + 'none"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long mix blend mode', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" mix-blend-mode="' + longSpaces + 'normal"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long visibility', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" visibility="' + longSpaces + 'visible"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long color', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" color="' + longSpaces + 'red"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long stroke opacity', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" stroke-opacity="' + longSpaces + 'x"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long style comment', expect: 'slide', svg: S('<rect width="100" height="100" style="fill:#1d6f42;/*' + longSpaces + 'x"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'long deep nesting', expect: 'slide', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">' + '<g>'.repeat(20000) + '</g>'.repeat(20000) + greenSquare + '</svg>' }
+  ];
+  const hostileDir = path.join(tmp, 'svg-hostile'); fs.mkdirSync(hostileDir, { recursive: true });
+  const iconModule = path.join(ROOT, 'packages/deck/dist/template/icon.js');
+  const childSrc = `
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+const svgPath = process.argv[1], material = JSON.parse(process.argv[2]), mod = process.argv[3];
+const { tabIcon } = await import(pathToFileURL(mod).href);
+const dir = path.dirname(svgPath);
+const uri = tabIcon({ dir, baseDir: dir, source: {}, material });
+const raw = typeof uri === 'string' && uri.startsWith('data:image/') ? Buffer.from(uri.slice(uri.indexOf(',') + 1), 'base64').toString('utf8') : '';
+const kind = raw.includes('viewBox="0 0 32 32"') ? 'slide' : raw.startsWith('<svg') ? 'symbol' : 'none';
+process.stdout.write(JSON.stringify({ kind, bytes: raw.length }));
+`;
+  for (const c of hostileSvg) {
+    const dir = path.join(hostileDir, c.name.replace(/[^a-z0-9]+/gi, '-'));
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'logo.svg');
+    fs.writeFileSync(file, c.svg, 'utf8');
+    const t0 = Date.now();
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', childSrc, file, JSON.stringify(formMaterial), iconModule], { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024 });
+    const ms = Date.now() - t0;
+    let parsed = null;
+    try { parsed = r.status === 0 ? JSON.parse((r.stdout || '').trim()) : null; } catch { parsed = null; }
+    const detail = `${ms} ms, status ${r.status}, signal ${r.signal || 'none'}, ${(r.error && r.error.code) || ''} ${(r.stdout || '').trim()} ${(r.stderr || '').trim()}`.trim().slice(0, 200);
+    ok(r.status === 0 && !!parsed && (parsed.kind === 'symbol' || parsed.kind === 'slide') && parsed.bytes > 0 && ms < 2000, `${c.name} ends under 2 s with a symbol or the small slide`, detail);
+    if (c.expect !== 'any') ok(!!parsed && parsed.kind === c.expect, `${c.name} gives the ${c.expect === 'slide' ? 'small slide' : 'symbol'}`, detail);
+  }
   const browser = await pw.chromium.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 860, height: 695 } });

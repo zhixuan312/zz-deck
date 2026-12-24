@@ -188,12 +188,75 @@ function keepSvgNode(n: SvgNode, x0: number, x1: number, ns: Map<string, string>
   if (!kids.trim()) return '';
   return `${n.open}${kids}${n.close}`;
 }
+function isWs(ch: string | undefined): boolean {
+  if (ch === undefined) return false;
+  const c = ch.charCodeAt(0);
+  return c === 32 || c === 9 || c === 10 || c === 13 || c === 12 || c === 11 || c === 0xa0 || c === 0x1680
+    || (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000 || c === 0xfeff;
+}
+function attrNameStart(ch: string | undefined): boolean {
+  if (ch === undefined) return false;
+  const c = ch.charCodeAt(0);
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 58;
+}
+function attrNameChar(ch: string | undefined): boolean {
+  if (ch === undefined) return false;
+  const c = ch.charCodeAt(0);
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 58 || c === 45 || c === 46;
+}
+function xmlnsName(name: string): string | null {
+  if (!name.startsWith('xmlns:') || name.length <= 6) return null;
+  const first = name[6]!;
+  const c = first.charCodeAt(0);
+  if (!((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95)) return null;
+  for (let i = 7; i < name.length; i++) {
+    const k = name.charCodeAt(i);
+    if (!((k >= 48 && k <= 57) || (k >= 65 && k <= 90) || (k >= 97 && k <= 122) || k === 95 || k === 46 || k === 45)) return null;
+  }
+  return name.slice(6).toLowerCase();
+}
+// Reads each attribute once, left to right; quoted values may hold any character.
+function eachAttr(attrs: string, visit: (name: string, value: string, raw: string, quoted: boolean) => void): void {
+  let i = 0; const L = attrs.length;
+  while (i < L) {
+    while (i < L && isWs(attrs[i])) i++;
+    if (i >= L) break;
+    const ns = i;
+    if (!attrNameStart(attrs[i])) { i++; continue; }
+    i++;
+    while (i < L && attrNameChar(attrs[i])) i++;
+    const name = attrs.slice(ns, i);
+    let j = i;
+    while (j < L && isWs(attrs[j])) j++;
+    if (attrs[j] !== '=') { i = j > i ? j : i + 1; continue; }
+    j++;
+    while (j < L && isWs(attrs[j])) j++;
+    const q = attrs[j];
+    let value: string;
+    if (q === '"' || q === "'") {
+      j++;
+      const vs = j;
+      while (j < L && attrs[j] !== q) j++;
+      value = attrs.slice(vs, j);
+      if (j < L) j++;
+      visit(name, value, attrs.slice(ns, j), true);
+    } else {
+      const vs = j;
+      while (j < L && !isWs(attrs[j]) && attrs[j] !== '>') j++;
+      value = attrs.slice(vs, j);
+      visit(name, value, attrs.slice(ns, j), false);
+    }
+    i = j;
+  }
+}
 function treeNamespaces(root: SvgNode): Map<string, string> {
   const ns = new Map<string, string>();
   const walk = (n: SvgNode): void => {
-    const re = /\bxmlns:([A-Za-z_][\w.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(n.attrs))) ns.set(m[1]!.toLowerCase(), (m[2] ?? m[3] ?? '').trim());
+    eachAttr(n.attrs, (name, value, _raw, quoted) => {
+      if (!quoted) return;
+      const prefix = xmlnsName(name);
+      if (prefix) ns.set(prefix, value.trim());
+    });
     for (const c of n.children) walk(c);
   };
   walk(root);
@@ -203,31 +266,70 @@ function treeNamespaces(root: SvgNode): Map<string, string> {
 const ROOT_RENDER_ATTRS = new Set(['fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'opacity', 'color', 'style', 'class', 'transform', 'clip-rule', 'visibility', 'display', 'paint-order', 'vector-effect', 'shape-rendering']);
 function rootRenderAttrs(attrs: string): string[] {
   const out: string[] = [];
-  const re = /([A-Za-z_:][\w:.-]*)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(attrs))) if (ROOT_RENDER_ATTRS.has(m[1]!.toLowerCase())) out.push(m[0]);
+  eachAttr(attrs, (name, _value, raw) => { if (ROOT_RENDER_ATTRS.has(name.toLowerCase())) out.push(raw); });
   return out;
+}
+function isNameChar(ch: string | undefined): boolean {
+  if (ch === undefined) return false;
+  const c = ch.charCodeAt(0);
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 46 || c === 45;
 }
 // Namespace declarations the kept markup uses (inkscape:label, xlink:href, svg:path), copied from the logo's
 // declarations or given their standard URI, so the output is valid XML and every browser decodes it.
 function namespacesFor(declared: Map<string, string>, content: string): string {
   const readDecls = (text: string): void => {
-    const re = /\bxmlns:([A-Za-z_][\w.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(text))) declared.set(m[1]!.toLowerCase(), (m[2] ?? m[3] ?? '').trim());
+    let i = 0;
+    while (i < text.length) {
+      const p = text.indexOf('xmlns:', i);
+      if (p < 0) break;
+      i = p + 6;
+      if (p > 0 && isNameChar(text[p - 1])) continue;
+      const start = p + 6;
+      let e = start;
+      while (e < text.length && isNameChar(text[e])) e++;
+      if (e === start) continue;
+      const prefix = text.slice(start, e);
+      let j = e;
+      while (j < text.length && isWs(text[j])) j++;
+      if (text[j] !== '=') continue;
+      j++;
+      while (j < text.length && isWs(text[j])) j++;
+      const q = text[j];
+      if (q !== '"' && q !== "'") continue;
+      j++;
+      const vs = j;
+      while (j < text.length && text[j] !== q) j++;
+      if (j >= text.length) break;
+      declared.set(prefix.toLowerCase(), text.slice(vs, j).trim());
+      i = j + 1;
+    }
   };
   readDecls(content);
   const used = new Map<string, string>();
-  const scan = (text: string): void => {
-    const re = /(?:^|[\s<])([A-Za-z_][\w.-]*):([A-Za-z_][\w.-]*)/g;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(text))) {
-      const prefix = m[1]!, key = prefix.toLowerCase();
-      if (key === 'xmlns' || key === 'xml') continue;
-      if (!used.has(key)) used.set(key, prefix);
+  let i = 0;
+  while (i < content.length) {
+    if (i === 0 || isWs(content[i - 1]) || content[i - 1] === '<') {
+      const first = content[i]!;
+      const c0 = first.charCodeAt(0);
+      if (!((c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122) || c0 === 95)) { i++; continue; }
+      let e = i + 1;
+      while (e < content.length && isNameChar(content[e])) e++;
+      if (content[e] === ':') {
+        const local = content[e + 1];
+        const c1 = local === undefined ? 0 : local.charCodeAt(0);
+        if ((c1 >= 65 && c1 <= 90) || (c1 >= 97 && c1 <= 122) || c1 === 95) {
+          const prefix = content.slice(i, e), key = prefix.toLowerCase();
+          if (key !== 'xmlns' && key !== 'xml') { if (!used.has(key)) used.set(key, prefix); }
+          i = e + 1;
+          while (i < content.length && isNameChar(content[i])) i++;
+          continue;
+        }
+      }
+      i = e;
+      continue;
     }
-  };
-  scan(content);
+    i++;
+  }
   const out: string[] = [];
   for (const [key, prefix] of used) {
     const uri = declared.get(key);
