@@ -94,6 +94,23 @@ function coverStackSlides(kind) {
 <section class="slide" data-slide-id="s2" data-chapter="The decision" aria-label="Decision"><header class="head"><h2>Four evenings are enough to see it</h2></header><div class="stage"><div class="copy"><p>Two.</p></div></div><p class="source">Source: test</p></section>
 `;
 }
+// A cover with eyebrow words, a two-line title, a two-line lede and a chapter row: the label above the title
+// stands above the body box in some looks, and the cover itself is right. With `longTitle`, the title is four lines.
+function eyebrowCoverSlides(lang, opts = {}) {
+  const c = lang === 'zh-CN'
+    ? { sign: '客户服务', title: opts.longTitle ? '让一位<br>AI agent<br>先接<br>一线工单' : '让一位 AI agent<br>先接一线工单', label: '让一位 AI agent 先接一线工单',
+        lede: '六周试点，覆盖三类客服工单，<br>由一支团队在前线接单。', ch1: '现状', ch2: '方案',
+        t1: '一个月内就能看出', t2: '同一周就可以停下', p1: '四个晚上足以看出读者是否愿意来，然后再决定要不要添置。', p2: '不需要安装任何东西，周五早上大堂还是原来的大堂。' }
+    : { sign: 'Customer Support', title: opts.longTitle ? 'Let an<br>AI agent<br>answer<br>first' : 'Let an AI agent<br>answer first', label: 'Let an AI agent answer first',
+        lede: 'A six-week pilot on three types of support ticket,<br>with one team on the front line.', ch1: 'The problem', ch2: 'The proposal',
+        t1: 'We learn within a month', t2: 'We can stop the same week', p1: 'Four evenings are enough to see whether readers come, before we order anything.', p2: 'Nothing is installed. The lobby is a lobby again on Friday morning.' };
+  return `<section class="slide" data-slide-id="cover" data-chapter="${esc(c.ch1)}" data-ground="paper" aria-label="${esc(c.label)}">
+<div class="stage"><div class="cover"><p class="eyebrow" data-sign>${esc(c.sign)}</p><h1>${c.title}</h1><p class="lede">${c.lede}</p></div></div>
+</section>
+<section class="slide" data-slide-id="s1" data-chapter="${esc(c.ch1)}" data-ground="paper" aria-label="${esc(c.t1)}"><header class="head"><h2>${esc(c.t1)}</h2></header><div class="stage"><div class="copy"><p>${esc(c.p1)}</p></div></div></section>
+<section class="slide" data-slide-id="s2" data-chapter="${esc(c.ch2)}" data-ground="paper" aria-label="${esc(c.t2)}"><header class="head"><h2>${esc(c.t2)}</h2></header><div class="stage"><div class="copy"><p>${esc(c.p2)}</p></div></div></section>
+`;
+}
 function flagsOf(out) {
   const lines = out.split('\n');
   const flagLines = [];
@@ -2256,7 +2273,70 @@ async function lumaquillSlidesProof() {
   console.log(`lumaquill slides proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}`);
   if (fail.length) failures.push('lumaquill slides proof');
 }
+// A cover with eyebrow words, a two-line title, a two-line lede and the chapter row passes deck check in every look;
+// a cover whose label is pushed onto the logo or off the slide is still flagged by name.
+async function eyebrowCoverProof() {
+  if (!lookInfos.length) return;
+  const tmp = path.join(OUT, 'eyebrow'); fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
+  const shotsDir = path.join(OUT, 'shots'); fs.mkdirSync(shotsDir, { recursive: true });
+  const fail = [];
+  let checks = 0;
+  const ok = (cond, label, extra) => { checks++; if (!cond) fail.push(label + (extra !== undefined ? ` (${extra})` : '')); };
+  const decks = {};
+  for (const info of lookInfos) {
+    for (const lang of ['en-US', 'zh-CN']) {
+      const slides = path.join(tmp, `eyebrow-${info.id}-${lang}.html`);
+      fs.writeFileSync(slides, eyebrowCoverSlides(lang), 'utf8');
+      const deck = path.join(tmp, `eyebrow-${info.id}-${lang}-deck.html`);
+      must(['deck', 'build', slides, '--lang', lang, '--template', info.template, '--out', deck]);
+      decks[`${info.id}|${lang}`] = deck;
+      const r = cli(['deck', 'check', deck]);
+      const c = countOf(r.out);
+      ok(r.status === 0 && c && c.flagged === 0 && c.pass > 0, `${info.id} ${lang} eyebrow cover with two-line title, two-line lede and chapter row passes deck check`,
+        r.out.trim().split('\n').filter((l) => /flagged|All \d+ pass|^\s+\d+/.test(l)).slice(0, 4).join(' | '));
+      if (info.id === 'lumaquill') {
+        ok(!/^\s+\d+\s+\S+\s+Fit:\s*Text leaves its box:/m.test(r.out), 'lumaquill cover label above the stage is not flagged as leaving its box', r.out.split('\n').filter((l) => /Fit:|Overlap:/.test(l)).slice(0, 3).join(' | '));
+      }
+    }
+  }
+  // The same cover with a title of four lines and its label pushed onto the logo or off the slide stays flagged by name.
+  for (const lang of ['en-US', 'zh-CN']) {
+    const info = lookInfos.find((i) => i.id === 'lumaquill');
+    if (!info) break;
+    const slides = path.join(tmp, `eyebrow-long-${lang}.html`);
+    fs.writeFileSync(slides, eyebrowCoverSlides(lang, { longTitle: true }), 'utf8');
+    const deck = path.join(tmp, `eyebrow-long-${lang}-deck.html`);
+    must(['deck', 'build', slides, '--lang', lang, '--template', info.template, '--out', deck]);
+    fs.writeFileSync(deck, fs.readFileSync(deck, 'utf8').replace('</head>', '<style>.cover>.tpl-label-above{margin-bottom:330px!important}</style></head>'), 'utf8');
+    const r = cli(['deck', 'check', deck]);
+    const c = countOf(r.out);
+    const word = lang === 'zh-CN' ? '客户服务' : 'Customer Support';
+    ok(c && c.flagged > 0 && new RegExp(`Fit:.*Text leaves its box: "${word}"`).test(r.out), `lumaquill ${lang} cover with a four-line title and its label pushed onto the logo is still flagged by name`,
+      r.out.split('\n').filter((l) => /Fit:|Title:|Overlap:/.test(l)).slice(0, 4).join(' | '));
+  }
+  const browser = await pw.chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 810 } });
+    for (const info of lookInfos) {
+      const deck = decks[`${info.id}|en-US`];
+      await page.goto('file://' + path.resolve(deck) + '?shot=1');
+      await page.evaluate(() => window.deck?.ready);
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(140);
+      await page.screenshot({ path: path.join(shotsDir, `eyebrow-${info.id}.png`) });
+    }
+    const sheet = await browser.newPage({ viewport: { width: 1900, height: 1000 } });
+    const img = (f) => `data:image/png;base64,${fs.readFileSync(f).toString('base64')}`;
+    const cells = lookInfos.map((info) => `<figure><img src="${img(path.join(shotsDir, `eyebrow-${info.id}.png`))}"><figcaption>${esc(info.id)} · cover with eyebrow words</figcaption></figure>`).join('');
+    await sheet.setContent(`<style>body{margin:0;background:#6f7177;color:#fff;font:500 20px/1.3 system-ui,sans-serif;padding:16px}.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}figure{margin:0}img{width:100%;display:block;border-radius:10px}figcaption{padding:7px 2px 14px}</style><section class="row">${cells}</section>`, { waitUntil: 'load' });
+    await sheet.screenshot({ path: path.join(shotsDir, 'eyebrow-covers.png'), fullPage: true });
+  } finally { await browser.close(); }
+  console.log('\nEyebrow covers: a label above the title is measured against the slide, and a pushed label is still flagged');
+  console.log(`eyebrow cover proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}; sheet ${path.join(shotsDir, 'eyebrow-covers.png')}`);
+  if (fail.length) failures.push('eyebrow cover proof');
+}
 await lumaquillSlidesProof();
+await eyebrowCoverProof();
 await faithProof();
 await closingProof();
 await coverRowProof();

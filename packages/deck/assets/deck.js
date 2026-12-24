@@ -331,7 +331,45 @@ function check(s){
   const big=$$('.figure-no',s).find(e=>tall(e,1.5));if(big)bad.push(['Fit','A large number runs past one line: "'+big.textContent.trim().slice(0,30)+'". Shorten it, or set its unit in <small>.']);
   const say=$('.statement h1',s);if(say&&tall(say,4.4))bad.push(['Fit','The statement runs past four lines. Keep it to 14 words.']);
   const out=texts.filter(([e,b])=>{const c=e.closest('.panel,.app,.cell,.layer,.core,.step,td,th')?.getBoundingClientRect()||box;return b.left<c.left-2*k||b.right>c.right+2*k||b.top<c.top-2*k||b.bottom>c.bottom+2*k||b.bottom>box.bottom-12*k});
-  const inStage=textRects(st).filter(([,b])=>b.bottom>sb.bottom+3*k||b.top<sb.top-3*k);if(out.length||inStage.length)bad.push(['Fit','Text leaves its box: "'+(out[0]||inStage[0])[0].textContent.trim().slice(0,50)+'". Cut words or split the slide.']);
+  // A cover label above the title stands above the body box in some looks, so it is measured against the slide instead:
+  // it fails where it leaves the slide's edge margin, or stands closer than 12 px to their logo or plate, or to any fixed shape or words.
+  const labAbove=$$('.cover>.tpl-label-above',s),inLab=e=>labAbove.some(l=>l.contains(e));
+  const inStage=textRects(st).filter(([e,b])=>!inLab(e)&&(b.bottom>sb.bottom+3*k||b.top<sb.top-3*k));
+  if(labAbove.length){
+    const obs=[],add=r=>{if(r&&r.width>0&&r.height>0)obs.push(r)};
+    for(const lg of $$(':scope>.tpl-logo',s)){
+      const cs=getComputedStyle(lg);if(cs.display==='none'||cs.visibility==='hidden')continue;
+      const inner=$(':scope>img,:scope>svg,:scope>span',lg)||lg,ics=getComputedStyle(inner);
+      if(ics.display!=='none'&&ics.visibility!=='hidden')add(inner.getBoundingClientRect());
+      const ps=getComputedStyle(lg,'::before');
+      if(ps&&ps.content&&ps.content!=='none'&&ps.display!=='none'){
+        const w=parseFloat(ps.width),h=parseFloat(ps.height),top=parseFloat(ps.top);
+        if(w>0&&h>0&&Number.isFinite(w)&&Number.isFinite(h)&&Number.isFinite(top)){
+          const lr=lg.getBoundingClientRect();let left=NaN;
+          if(ps.left&&ps.left!=='auto')left=lr.left+parseFloat(ps.left);
+          else if(ps.right&&ps.right!=='auto')left=lr.right-parseFloat(ps.right)-w;
+          if(Number.isFinite(left))obs.push({left,top:lr.top+top,right:left+w,bottom:lr.top+top+h,width:w,height:h});
+        }
+      }
+    }
+    for(const el of $$(':scope>.tpl-shape,:scope>.tpl-picture,:scope>.tpl-label,:scope>.tpl-fixed',s)){
+      if(el.closest('.tpl-label-above'))continue;
+      const cs=getComputedStyle(el);if(cs.display==='none'||cs.visibility==='hidden'||cs.opacity==='0')continue;
+      add(el.getBoundingClientRect());
+    }
+    const edge=12*k;
+    for(const lab of labAbove){
+      const cs=getComputedStyle(lab);if(cs.display==='none'||cs.visibility==='hidden')continue;
+      const b=lab.getBoundingClientRect();if(!(b.width>0&&b.height>0))continue;
+      let wrong=b.left<box.left+edge||b.right>box.right-edge||b.top<box.top+edge||b.bottom>box.bottom-edge;
+      if(!wrong)for(const o of obs){
+        const dx=Math.max(0,b.left-o.right,o.left-b.right),dy=Math.max(0,b.top-o.bottom,o.top-b.bottom);
+        if(Math.hypot(dx,dy)/k<12-0.5){wrong=true;break}
+      }
+      if(wrong)inStage.push([lab,b]);
+    }
+  }
+  if(out.length||inStage.length)bad.push(['Fit','Text leaves its box: "'+(out[0]||inStage[0])[0].textContent.trim().slice(0,50)+'". Cut words or split the slide.']);
   const small=texts.filter(([e])=>parseFloat(getComputedStyle(e).fontSize)<18);if(small.length)bad.push(['Size','Text is under 18: "'+small[0][0].textContent.trim().slice(0,40)+'".']);
   if(!$('.cover,.statement,.section,.quote',s)&&!s.matches('.bleed,.full')){
     const bs=[...textRects(st).map(x=>x[1]),...$$('svg,img,.panel,.cell,.layer,.ring,.app,.step,.swatches>div',st).map(e=>e.getBoundingClientRect())],top=Math.min(...bs.map(b=>b.top)),bot=Math.max(...bs.map(b=>b.bottom));
