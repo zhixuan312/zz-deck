@@ -38,6 +38,41 @@ const viewerIcons=/*ICONS*/{},TEMPLATE_LOGO=/*TEMPLATE_LOGO*/"",LIGHT=/*LIGHT*/"
 const light=k=>LIGHT.replace(/(id="|url\(#)/g,'$1'+k);
 const markup=man.guide?new Map(slides.map(s=>[s,s.outerHTML])):null;
 const hasSource=new Set(slides.filter(s=>$('.source',s)?.textContent.trim())),last0=slides.length-1;
+// Quoted words as a person searches for them: a line break is one space, or none between two Chinese characters.
+const CJK_CHAR=/[\u2e80-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/,BLOCK_TAGS=new Set(['ADDRESS','ARTICLE','ASIDE','BLOCKQUOTE','DIV','DL','DT','DD','FIGCAPTION','FIGURE','FOOTER','H1','H2','H3','H4','H5','H6','HEADER','LI','MAIN','NAV','OL','P','PRE','SECTION','TABLE','TBODY','TD','TFOOT','TH','THEAD','TR','UL']);
+const quoteText=(source,skip)=>{
+  const BR='\u0000';let raw='';
+  if(typeof source==='string')raw=source;
+  else if(source){
+    const walk=n=>{
+      if(n.nodeType===3){raw+=n.textContent;return}
+      if(n.nodeType!==1||(skip&&skip(n)))return;
+      if(n.tagName==='BR'){raw+=BR;return}
+      const block=BLOCK_TAGS.has(n.tagName);
+      if(block)raw+=BR;
+      for(const c of n.childNodes)walk(c);
+      if(block)raw+=BR;
+    };
+    walk(source);
+  }
+  let out='',pending=false,pendingBreak=false;
+  for(let i=0;i<raw.length;){
+    const ch=raw[i];
+    if(ch===BR||/\s/.test(ch)){
+      let br=ch===BR;
+      while(i<raw.length&&(raw[i]===BR||/\s/.test(raw[i]))){if(raw[i]===BR||raw[i]==='\n'||raw[i]==='\r')br=true;i++}
+      pending=true;pendingBreak=pendingBreak||br;
+      continue;
+    }
+    if(pending){
+      if(out&&!(pendingBreak&&CJK_CHAR.test(out[out.length-1])&&CJK_CHAR.test(ch)))out+=' ';
+      pending=false;pendingBreak=false;
+    }
+    out+=ch;i++;
+  }
+  return out;
+};
+const quoteWords=(source,max,skip)=>{const s=quoteText(source,skip);return max?s.slice(0,max):s};
 // The talk's chapters, in order: a run of slides that name the same chapter.
 const chapters=[];
 slides.forEach((s,i)=>{const c=s.dataset.chapter||'',l=chapters.at(-1);if(l&&l.name===c)l.n++;else chapters.push({name:c,from:i,n:1})});
@@ -49,7 +84,7 @@ const named=chapters.length>1&&chapters.every(c=>c.name);
 const chapterOf=i=>chapters.find(c=>i<c.from+c.n).name;
 slides.forEach((s,i)=>{
   const frame=document.createElement('div');frame.className='frame';frame.tabIndex=-1;s.before(frame);frame.append(s);
-  if(TEMPLATE_LOGO)for(const host of $$('[data-sign]',s)){const words=(host.textContent||'').replace(/\s+/g,' ').trim();if(words)host.dataset.signWords=words;host.innerHTML=TEMPLATE_LOGO;host.classList.add('product-sign')}
+  if(TEMPLATE_LOGO)for(const host of $$('[data-sign]',s)){const words=quoteWords(host);if(words)host.dataset.signWords=words;host.innerHTML=TEMPLATE_LOGO;host.classList.add('product-sign')}
   const foot=document.createElement('div'),src=s.querySelector(':scope>.source');foot.className='foot';
   if(src)foot.append(src);else{const c=document.createElement('p');c.className='source';c.setAttribute('data-foot-chapter','');c.textContent=closing&&i===last0?'':chapterOf(i);foot.append(c)}
   const n=document.createElement('p');n.className='no';n.textContent=String(i+1).padStart(2,'0');
@@ -185,7 +220,7 @@ function ground(el,rect){
 function labels(g){
   const pic=$('svg',g),out=[];if(!pic)return out;
   const gb=pic.getBoundingClientRect(),k=gb.width/pic.viewBox.baseVal.width,t=$$('text',pic).filter(x=>x.textContent).map(x=>[x,x.getBoundingClientRect()]);
-  const o=t.find(([,b])=>b.left<gb.left-4*k||b.right>gb.right+4*k||b.top<gb.top-6*k||b.bottom>gb.bottom+6*k);if(o)out.push('A label leaves the figure: "'+o[0].textContent+'".');
+  const o=t.find(([,b])=>b.left<gb.left-4*k||b.right>gb.right+4*k||b.top<gb.top-6*k||b.bottom>gb.bottom+6*k);if(o)out.push('A label leaves the figure: "'+quoteWords(o[0])+'".');
   const p=4*k;
   const crosses=(ln,b)=>{
     const m=ln.getScreenCTM();if(!m)return false;
@@ -196,8 +231,8 @@ function labels(g){
     return true;
   };
   const lines=$$('line',pic).filter(ln=>!ln.classList.contains('grid'));
-  outer:for(const [el,b] of t)for(const ln of lines)if(crosses(ln,b)){out.push(`A line crosses the label: "${el.textContent}".`);break outer}
-  outer2:for(let i=0;i<t.length;i++)for(let j=i+1;j<t.length;j++){const a=t[i][1],b=t[j][1];if(Math.min(a.right,b.right)-Math.max(a.left,b.left)>p&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>a.height*.32){out.push(`Two labels touch: "${t[i][0].textContent}" and "${t[j][0].textContent}".`);break outer2}}
+  outer:for(const [el,b] of t)for(const ln of lines)if(crosses(ln,b)){out.push(`A line crosses the label: "${quoteWords(el)}".`);break outer}
+  outer2:for(let i=0;i<t.length;i++)for(let j=i+1;j<t.length;j++){const a=t[i][1],b=t[j][1];if(Math.min(a.right,b.right)-Math.max(a.left,b.left)>p&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>a.height*.32){out.push(`Two labels touch: "${quoteWords(t[i][0])}" and "${quoteWords(t[j][0])}".`);break outer2}}
   return out;
 }
 // Text of ours laid over their frame: their shape, their logo or their words. A text in its own frame slot may sit on their shape.
@@ -215,9 +250,9 @@ function frameOverlap(root,prefix){
   const pre=prefix?prefix+', ':'',out=[];let shapeHit=false,logoHit=false,wordsHit=false;
   const ov=(a,b)=>{const w=Math.min(a.right,b.right)-Math.max(a.left,b.left),h=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);return w>2&&h>2?[w,h]:null};
   for(const [p,b,tx] of ours){
-    if(!logoHit)for(const l of logos){const o=ov(b,l.b);if(o){logoHit=true;out.push(['Overlap',`${pre}text overlaps their logo by ${Math.round(o[0])} x ${Math.round(o[1])} px: "${tx.slice(0,30)}".`]);break}}
-    if(!shapeHit&&!inSlot(b))for(const sh of shapes){const o=ov(b,sh.b);if(o){shapeHit=true;out.push(['Overlap',`${pre}text overlaps their shape ${hex(sh.c)} by ${Math.round(o[0])} x ${Math.round(o[1])} px: "${tx.slice(0,30)}".`]);break}}
-    if(!wordsHit)for(const fw of frameWords){const o=ov(b,fw.b);if(o){wordsHit=true;out.push(['Overlap',`${pre}text overlaps their text "${fw.tx.slice(0,30)}" by ${Math.round(o[0])} x ${Math.round(o[1])} px: "${tx.slice(0,30)}".`]);break}}
+    if(!logoHit)for(const l of logos){const o=ov(b,l.b);if(o){logoHit=true;out.push(['Overlap',`${pre}text overlaps their logo by ${Math.round(o[0])} x ${Math.round(o[1])} px: "${quoteWords(tx,30)}".`]);break}}
+    if(!shapeHit&&!inSlot(b))for(const sh of shapes){const o=ov(b,sh.b);if(o){shapeHit=true;out.push(['Overlap',`${pre}text overlaps their shape ${hex(sh.c)} by ${Math.round(o[0])} x ${Math.round(o[1])} px: "${quoteWords(tx,30)}".`]);break}}
+    if(!wordsHit)for(const fw of frameWords){const o=ov(b,fw.b);if(o){wordsHit=true;out.push(['Overlap',`${pre}text overlaps their text "${quoteWords(fw.tx,30)}" by ${Math.round(o[0])} x ${Math.round(o[1])} px: "${quoteWords(tx,30)}".`]);break}}
   }
   return out;
 }
@@ -245,9 +280,9 @@ function closingCardFindings(root,prefix){
   const lede=$('.statement .lede',slide);
   if(lede&&getComputedStyle(lede).visibility!=='hidden')for(const [,b,tx] of textLines(lede))cand.push({b,tx});
   const src=$(':scope>.foot .source',slide);
-  if(src&&getComputedStyle(src).display!=='none'&&getComputedStyle(src).visibility!=='hidden'&&src.textContent.trim()){const b=src.getBoundingClientRect();if(b.width&&b.height)cand.push({b,tx:src.textContent.trim()})}
+  if(src&&getComputedStyle(src).display!=='none'&&getComputedStyle(src).visibility!=='hidden'&&src.textContent.trim()){const b=src.getBoundingClientRect();if(b.width&&b.height)cand.push({b,tx:quoteWords(src)})}
   const hit=cand.find(({b})=>b.bottom>limit);
-  return hit?[['Fit',`${pre}the closing words end less than 24 px above the bottom of their card: "${hit.tx.slice(0,50)}".`]]:[];
+  return hit?[['Fit',`${pre}the closing words end less than 24 px above the bottom of their card: "${quoteWords(hit.tx,50)}".`]]:[];
 }
 // Lede words on a closing page keep 12 px clear of their logo, screen and print, in every look.
 function nearLogoFinding(root,prefix){
@@ -264,7 +299,7 @@ function nearLogoFinding(root,prefix){
       const dx=Math.max(0,r.left-b.right,b.left-r.right),dy=Math.max(0,r.top-b.bottom,b.top-r.bottom),d=Math.hypot(dx,dy)/k;
       if(!best||d<best.d)best={d,tx};
     }
-    if(best&&best.d<12-0.5)return ['Overlap',`${pre}the lede words stand ${best.d<=0?0:Math.round(best.d)} px from their logo, closer than 12 px: "${best.tx.slice(0,30)}".`];
+    if(best&&best.d<12-0.5)return ['Overlap',`${pre}the lede words stand ${best.d<=0?0:Math.round(best.d)} px from their logo, closer than 12 px: "${quoteWords(best.tx,30)}".`];
   }
   return null;
 }
@@ -274,11 +309,10 @@ function notDrawn(s){
   const skipped=el=>!!el.closest('.notes,details,script,style,template,.talk,.no,figcaption,[data-foot-chapter],.kicker,.tpl-label,.tpl-fixed,.tpl-logo,.tpl-shape,.tpl-title-mark,.tpl-picture,.tpl-label-above,.tpl-sign-light,.tpl-sign-dark');
   const hidden=el=>{const cs=getComputedStyle(el);return cs.display==='none'||cs.visibility==='hidden'||cs.opacity==='0'};
   const wordsOf=el=>{
-    if(el.matches('.meta'))return [...el.children].map(c=>clean(c.textContent)).filter(Boolean);
-    if(el.matches('[data-sign],.eyebrow')){const w=clean(el.dataset.signWords||el.textContent);return w?[w]:[]}
-    const out=[];const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;
-    while((n=w.nextNode())){const p=n.parentElement;if(!p||skipped(p))continue;const t=clean(n.textContent);if(t)out.push(t)}
-    return out;
+    if(el.matches('.meta'))return [...el.children].map(c=>quoteWords(c)).filter(Boolean);
+    if(el.matches('[data-sign],.eyebrow')){const w=quoteWords(el.dataset.signWords||el);return w?[w]:[]}
+    const w=quoteWords(el,0,skipped);
+    return w?[w]:[];
   };
   const visible=[];const w=document.createTreeWalker(s,NodeFilter.SHOW_TEXT);let n;
   while((n=w.nextNode())){const t=clean(n.textContent);if(!t)continue;const p=n.parentElement;if(!p||p.closest('script,style,.notes,details,figcaption,.talk,.no'))continue;const cs=getComputedStyle(p);if(cs.display==='none'||cs.visibility!=='visible')continue;const r=document.createRange();r.selectNodeContents(n);const b=r.getBoundingClientRect();if(!b.width&&!b.height)continue;visible.push(t)}
@@ -348,8 +382,8 @@ function coverPartBad(s){
 // A learned look's fixed box could not hold the author's words at any size of our scale: they stay drawn at the smallest
 // step and the check flags them by name.
 function fitBoxFindings(s){
-  const out=[],clean=t=>String(t||'').replace(/\s+/g,' ').trim().slice(0,50);
-  const add=(el,label)=>{const tx=clean(el.textContent);if(tx)out.push(['Fit',`${label} does not fit its box: "${tx}". Cut words.`])};
+  const out=[];
+  const add=(el,label)=>{const tx=quoteWords(el,50);if(tx)out.push(['Fit',`${label} does not fit its box: "${tx}". Cut words.`])};
   for(const el of $$('[data-tpl-fit]',s)){
     if(el.matches('.section'))add($('h1',el)||el,'The section opener');
     else if(el.matches('.section .no'))add($('h1',el.closest('.section'))||el,'The section opener');
@@ -390,7 +424,7 @@ function check(s){
   {const nl=nearLogoFinding(s,'');if(nl&&!bad.some(x=>x[0]==='Overlap'&&/their logo|picture or figure/.test(x[1])))bad.push(nl)}
   for(const f of closingCardFindings(s,''))if(!bad.some(x=>x[0]===f[0]&&x[1]===f[1]))bad.push(f);
   const tall=(e,n)=>{const c=getComputedStyle(e);return e.getBoundingClientRect().height/k>(parseFloat(c.lineHeight)||parseFloat(c.fontSize)*1.2)*n};
-  const big=$$('.figure-no',s).find(e=>tall(e,1.5));if(big)bad.push(['Fit','A large number runs past one line: "'+big.textContent.trim().slice(0,30)+'". Shorten it, or set its unit in <small>.']);
+  const big=$$('.figure-no',s).find(e=>tall(e,1.5));if(big)bad.push(['Fit','A large number runs past one line: "'+quoteWords(big,30)+'". Shorten it, or set its unit in <small>.']);
   const say=$('.statement h1',s);if(say&&tall(say,4.4))bad.push(['Fit','The statement runs past four lines. Keep it to 14 words.']);
   for(const f of fitBoxFindings(s))bad.push(f);
   const out=texts.filter(([e,b])=>{const c=e.closest('.panel,.app,.cell,.layer,.core,.step,td,th')?.getBoundingClientRect()||box;return b.left<c.left-2*k||b.right>c.right+2*k||b.top<c.top-2*k||b.bottom>c.bottom+2*k||b.bottom>box.bottom-12*k});
@@ -433,12 +467,12 @@ function check(s){
     }
   }
   {
-    const clean=t=>String(t||'').replace(/\s+/g,' ').trim().slice(0,50),seenLab=new Set(),seenSrc=new Set();
+    const seenLab=new Set(),seenSrc=new Set();
     for(const [e] of [...out,...inStage]){
       const lab=e.closest?.('.cover>.tpl-label-above,.cover>.eyebrow,.cover>[data-sign]');
-      if(lab&&!seenLab.has(lab)){seenLab.add(lab);const tx=clean(lab.textContent);if(tx)bad.push(['Fit',`The cover label does not fit its box: "${tx}". Cut words.`])}
+      if(lab&&!seenLab.has(lab)){seenLab.add(lab);const tx=quoteWords(lab,50);if(tx)bad.push(['Fit',`The cover label does not fit its box: "${tx}". Cut words.`])}
       const src=e.closest?.('.source');
-      if(src&&!src.hasAttribute('data-foot-chapter')&&!seenSrc.has(src)){seenSrc.add(src);const tx=clean(src.textContent);const kd=slideKind(s),label=kd==='closing'?'The closing source':$('.statement',s)?'The statement source':kd==='cover'?'The cover source':(kd==='section'||$('.section',s))?'The section source':'';if(tx&&label)bad.push(['Fit',`${label} does not fit its box: "${tx}". Cut words.`])}
+      if(src&&!src.hasAttribute('data-foot-chapter')&&!seenSrc.has(src)){seenSrc.add(src);const tx=quoteWords(src,50);const kd=slideKind(s),label=kd==='closing'?'The closing source':$('.statement',s)?'The statement source':kd==='cover'?'The cover source':(kd==='section'||$('.section',s))?'The section source':'';if(tx&&label)bad.push(['Fit',`${label} does not fit its box: "${tx}". Cut words.`])}
     }
   }
   if(out.length||inStage.length){
@@ -448,22 +482,22 @@ function check(s){
       else if(cp.tFails&&!cp.sFails&&cp.t)quote=cp.t;
       else if(cp.tFails&&cp.sFails)quote=[...out,...inStage].map(x=>x[0]).find(e=>(cp.t&&(e===cp.t||cp.t.contains(e)))||(cp.l&&(e===cp.l||cp.l.contains(e))))||first;
     }
-    bad.push(['Fit','Text leaves its box: "'+quote.textContent.trim().slice(0,50)+'". Cut words or split the slide.']);
+    bad.push(['Fit','Text leaves its box: "'+quoteWords(quote,50)+'". Cut words or split the slide.']);
   }
-  const small=texts.filter(([e])=>parseFloat(getComputedStyle(e).fontSize)<18);if(small.length)bad.push(['Size','Text is under 18: "'+small[0][0].textContent.trim().slice(0,40)+'".']);
+  const small=texts.filter(([e])=>parseFloat(getComputedStyle(e).fontSize)<18);if(small.length)bad.push(['Size','Text is under 18: "'+quoteWords(small[0][0],40)+'".']);
   if(!$('.cover,.statement,.section,.quote',s)&&!s.matches('.bleed,.full')){
     const bs=[...textRects(st).map(x=>x[1]),...$$('svg,img,.panel,.cell,.layer,.ring,.app,.step,.swatches>div',st).map(e=>e.getBoundingClientRect())],top=Math.min(...bs.map(b=>b.top)),bot=Math.max(...bs.map(b=>b.bottom));
     if(!bs.length){if(!$('.fig',st))bad.push(['Stage','The stage is empty. Give the slide a layout.'])}
     else if((bot-top)/sb.height<($('.steps,.metrics[data-rows="1"]',st)?.45:.6))bad.push(['Fill','The content uses '+Math.round((bot-top)/sb.height*100)+'% of the stage height. Add what is missing, or take a layout made for fewer points.']);
   }
-  for(const [e,tr] of texts){const css=getComputedStyle(e),bg=ground(e,tr),c=rgb(css.color),fg=c.slice(0,3).map((v,i)=>v*c[3]+bg[i]*(1-c[3])),a=lum(fg),b=lum(bg),r=(Math.max(a,b)+.05)/(Math.min(a,b)+.05),need=roleOf(e)==='title'&&parseFloat(css.fontSize)>=60?3:4.5;if(!e.closest('.visual')&&r+1e-9<need){const theirs=pairTheirsAt(e,s,fg,bg);if(theirs)bad.push(['Contrast note',`Their pair: words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${e.textContent.trim().slice(0,40)}" (read from their file; a person decides).`]);else{bad.push(['Contrast',`Words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${e.textContent.trim().slice(0,40)}".`]);break}}}
+  for(const [e,tr] of texts){const css=getComputedStyle(e),bg=ground(e,tr),c=rgb(css.color),fg=c.slice(0,3).map((v,i)=>v*c[3]+bg[i]*(1-c[3])),a=lum(fg),b=lum(bg),r=(Math.max(a,b)+.05)/(Math.min(a,b)+.05),need=roleOf(e)==='title'&&parseFloat(css.fontSize)>=60?3:4.5;if(!e.closest('.visual')&&r+1e-9<need){const theirs=pairTheirsAt(e,s,fg,bg);if(theirs)bad.push(['Contrast note',`Their pair: words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${quoteWords(e,40)}" (read from their file; a person decides).`]);else{bad.push(['Contrast',`Words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${quoteWords(e,40)}".`]);break}}}
   // A marked table cell is checked on its own: its fill and its words are our pairing, whatever the row around it holds.
   for(const cell of $$('.table :is(td,th).on,.table tr.on>:is(td,th)',s)){
     let done=false;
     for(const [e,tr] of textRects(cell)){
       const css=getComputedStyle(e),bg=ground(e,tr),c=rgb(css.color),fg=c.slice(0,3).map((v,i)=>v*c[3]+bg[i]*(1-c[3])),a=lum(fg),b=lum(bg),r=(Math.max(a,b)+.05)/(Math.min(a,b)+.05),need=4.5;
       if(r+1e-9>=need)continue;
-      const theirs=pairTheirsAt(e,s,fg,bg),label=e.textContent.trim().slice(0,40);
+      const theirs=pairTheirsAt(e,s,fg,bg),label=quoteWords(e,40);
       if(theirs)bad.push(['Contrast note',`Their pair in a marked table cell: words are ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${label}" (read from their file; a person decides).`]);
       else if(!bad.some(x=>x[0]==='Contrast'&&x[1].includes(label)))bad.push(['Contrast',`The marked table cell is ${hex(fg)} on ${hex(bg)}, ${r.toFixed(1)}:1, under ${need}:1: "${label}".`]);
       done=true;break;
@@ -475,7 +509,7 @@ function check(s){
     if(!g.getAttribute('aria-label'))bad.push(['Figure','The figure needs an aria-label that says what it shows, with its numbers.']);
     if(/(?:NaN|Infinity)/.test($('svg',g).innerHTML))bad.push(['Figure','A chart value has no valid position.']);
     for(const m of labels(g))bad.push(['Figure',m]);
-    const fc=figContrast(g,'canvas');if(fc&&!bad.some(x=>x[0]==='Contrast'&&x[1].startsWith('Words in the figure'))&&!bad.some(x=>x[0]==='Contrast note'&&x[1].includes('words in the figure'))){if(fc.theirs)bad.push(['Contrast note',`Their pair: words in the figure are ${hex(fc.fg)} on ${hex(fc.bg)}, ${fc.r.toFixed(1)}:1, under ${fc.need}:1: "${fc.text.slice(0,30)}" (read from their file; a person decides).`]);else bad.push(['Contrast',`Words in the figure are ${hex(fc.fg)} on ${hex(fc.bg)}, ${fc.r.toFixed(1)}:1, under ${fc.need}:1: "${fc.text.slice(0,30)}".`])}
+    const fc=figContrast(g,'canvas');if(fc&&!bad.some(x=>x[0]==='Contrast'&&x[1].startsWith('Words in the figure'))&&!bad.some(x=>x[0]==='Contrast note'&&x[1].includes('words in the figure'))){if(fc.theirs)bad.push(['Contrast note',`Their pair: words in the figure are ${hex(fc.fg)} on ${hex(fc.bg)}, ${fc.r.toFixed(1)}:1, under ${fc.need}:1: "${quoteWords(fc.text,30)}" (read from their file; a person decides).`]);else bad.push(['Contrast',`Words in the figure are ${hex(fc.fg)} on ${hex(fc.bg)}, ${fc.r.toFixed(1)}:1, under ${fc.need}:1: "${quoteWords(fc.text,30)}".`])}
   }
   if($('.fig:not([data-fig=map],[data-fig=loop],[data-fig=sequence],[data-fig=venn]),.table--data',s)&&!hasSource.has(s))bad.push(['Source','Say where the figures come from in a .source line.']);
   const sl=$('.foot .source',s);if(sl&&hasSource.has(s)&&!$('.cover',s)&&sl.getBoundingClientRect().height/k>parseFloat(getComputedStyle(sl).lineHeight)*1.6)bad.push(['Source','The source line runs past one line. Shorten it.']);
@@ -521,7 +555,7 @@ function figContrast(g,surface){
   for(const t of $$('text',svg)){if(!t.textContent.trim())continue;const r=t.getBoundingClientRect();if(!r.width)continue;const cx=r.left+r.width/2,cy=r.top+r.height/2;let bg=base;
     for(const [e,b,c,op] of shapes){if(!(e.compareDocumentPosition(t)&Node.DOCUMENT_POSITION_FOLLOWING))continue;if(cx<Math.min(b.left,b.right)||cx>Math.max(b.left,b.right)||cy<Math.min(b.top,b.bottom)||cy>Math.max(b.top,b.bottom))continue;const cc=[c[0],c[1],c[2],c[3]*op];bg=bg.map((v,i)=>cc[i]*cc[3]+v*(1-cc[3]))}
     const tc=col(getComputedStyle(t).fill);if(!tc)continue;const fg=tc.slice(0,3).map((v,i)=>v*tc[3]+bg[i]*(1-tc[3])),a=lum(fg),b=lum(bg),ratio=(Math.max(a,b)+.05)/(Math.min(a,b)+.05),need=surface==='canvas'&&parseFloat(getComputedStyle(t).fontSize)>=60?3:4.5;
-    if(ratio<need)return {r:ratio,need,text:t.textContent.trim(),fg,bg,theirs:pairTheirs(g.closest('.slide'),fg,bg)}}
+    if(ratio<need)return {r:ratio,need,text:quoteWords(t),fg,bg,theirs:pairTheirs(g.closest('.slide'),fg,bg)}}
   return null;
 }
 // One line of text with its parent and the rectangle it actually paints in.
@@ -583,7 +617,7 @@ function sourceFindings(root,prefix){
   for(const src of $$('.source',slide)){
     if(src.hasAttribute('data-foot-chapter'))continue;
     if(!src.textContent.trim()||src.closest('script,style,.notes,details,summary,.sr'))continue;
-    if(sourceHidden(slide,src)){out.push(['Source',`${pre}the source line is not shown: "${src.textContent.trim().slice(0,30)}".`]);continue}
+    if(sourceHidden(slide,src)){out.push(['Source',`${pre}the source line is not shown: "${quoteWords(src,30)}".`]);continue}
     const cs=getComputedStyle(src);
     const sLines=sourceTextLines(src);if(!sLines.length)continue;
     const other=textLines(slide).filter(([p])=>!src.contains(p)&&!p.contains(src));
@@ -592,7 +626,7 @@ function sourceFindings(root,prefix){
         const w=Math.min(a.right,b.right)-Math.max(a.left,b.left),h=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);
         if(w>3&&h>3&&w*h>.1*Math.min(a.width*a.height,b.width*b.height)&&(!hit||w*h>hit.area))hit={area:w*h,w,h,tb};
       }
-      if(hit)note=['Overlap',`${pre}the source line overlaps text "${hit.tb.slice(0,30)}" by ${Math.round(hit.w)} x ${Math.round(hit.h)} px: "${src.textContent.trim().slice(0,30)}".`];
+      if(hit)note=['Overlap',`${pre}the source line overlaps text "${quoteWords(hit.tb,30)}" by ${Math.round(hit.w)} x ${Math.round(hit.h)} px: "${quoteWords(src,30)}".`];
     }
     if(note)break;
     // A logo of theirs that covers the source line, even when the words are painted above it.
@@ -608,7 +642,7 @@ function sourceFindings(root,prefix){
       }
       return null;
     })();
-    if(logoHit){note=['Overlap',`${pre}the source line overlaps their logo by ${Math.round(logoHit.w)} x ${Math.round(logoHit.h)} px: "${src.textContent.trim().slice(0,30)}".`];break}
+    if(logoHit){note=['Overlap',`${pre}the source line overlaps their logo by ${Math.round(logoHit.w)} x ${Math.round(logoHit.h)} px: "${quoteWords(src,30)}".`];break}
     const srcColor=rgb(cs.color),slideBg=rgb(getComputedStyle(slide).backgroundColor);
     let covered=null;
     for(const el of $$('*',slide)){
@@ -633,7 +667,7 @@ function sourceFindings(root,prefix){
         }
       }
     }
-    if(covered){out.push(['Overlap',`${pre}the source line is covered by a ${covered.name} by ${Math.round(covered.w)} x ${Math.round(covered.h)} px: "${src.textContent.trim().slice(0,30)}".`]);break}
+    if(covered){out.push(['Overlap',`${pre}the source line is covered by a ${covered.name} by ${Math.round(covered.w)} x ${Math.round(covered.h)} px: "${quoteWords(src,30)}".`]);break}
   }
   if(note)out.push(note);
   return out;
@@ -642,9 +676,9 @@ function sourceFindings(root,prefix){
 function overMark(root,prefix=''){
   const pre=prefix?prefix+', ':'';
   const titles=$$('.head h2,.cover h1,.statement h1,.section h1,.quote blockquote',root),lines=textLines(root).filter(([p])=>getComputedStyle(p).visibility!=='hidden');
-  for(const t of titles){const tr=textLines(t).map(x=>x[1]),tt=t.textContent.trim();if(!tr.length)continue;
-    for(const [p,b,tx] of lines)if(!t.contains(p)&&!p.contains(t)&&tr.some(a=>collide(a,b)))return `${pre}A mark or label sits over the title "${tt.slice(0,40)}": "${tx.slice(0,30)}".`;
-    for(const el of $$('svg,img,.tag,.pin,.figure-no,.kicker,.chip,.chips span',root)){if(t.contains(el)||el.contains(t)||el.closest('.visual,.tpl-picture'))continue;const cs=getComputedStyle(el);if(cs.visibility==='hidden'||cs.display==='none')continue;const b=el.getBoundingClientRect();if(b.width&&b.height&&tr.some(a=>collide(a,b)))return `${pre}A mark or label sits over the title "${tt.slice(0,40)}"${el.textContent.trim()?': "'+el.textContent.trim().slice(0,30)+'"':''}.`}}
+  for(const t of titles){const tr=textLines(t).map(x=>x[1]),tt=quoteWords(t);if(!tr.length)continue;
+    for(const [p,b,tx] of lines)if(!t.contains(p)&&!p.contains(t)&&tr.some(a=>collide(a,b)))return `${pre}A mark or label sits over the title "${quoteWords(tt,40)}": "${quoteWords(tx,30)}".`;
+    for(const el of $$('svg,img,.tag,.pin,.figure-no,.kicker,.chip,.chips span',root)){if(t.contains(el)||el.contains(t)||el.closest('.visual,.tpl-picture'))continue;const cs=getComputedStyle(el);if(cs.visibility==='hidden'||cs.display==='none')continue;const b=el.getBoundingClientRect();if(b.width&&b.height&&tr.some(a=>collide(a,b)))return `${pre}A mark or label sits over the title "${quoteWords(tt,40)}"${el.textContent.trim()?': "'+quoteWords(el,30)+'"':''}.`}}
   return '';
 }
 // A printed rule or border that crosses a word: a line whose box runs through the middle of a text line.
@@ -667,8 +701,8 @@ function ruleCrossesWords(root,prefix=''){
     const bgc=col(cs.backgroundColor);
     if(bgc&&bgc[3]>0){if(b.height<=5&&b.width>=12)add(b.left,b.top,b.right,b.bottom,'h');if(b.width<=5&&b.height>=12)add(b.left,b.top,b.right,b.bottom,'v')}
     for(const e of edges)for(const [,tr,tx] of lines){
-      if(e.axis==='h'){const y=(e.t+e.bo)/2,w=Math.min(e.r,tr.right)-Math.max(e.l,tr.left);if(y>tr.top+1&&y<tr.bottom-1&&w>4)return `${pre}a rule crosses words: "${tx.slice(0,30)}".`}
-      else{const x=(e.l+e.r)/2,h=Math.min(e.bo,tr.bottom)-Math.max(e.t,tr.top);if(x>tr.left+1&&x<tr.right-1&&h>4)return `${pre}a rule crosses words: "${tx.slice(0,30)}".`}
+      if(e.axis==='h'){const y=(e.t+e.bo)/2,w=Math.min(e.r,tr.right)-Math.max(e.l,tr.left);if(y>tr.top+1&&y<tr.bottom-1&&w>4)return `${pre}a rule crosses words: "${quoteWords(tx,30)}".`}
+      else{const x=(e.l+e.r)/2,h=Math.min(e.bo,tr.bottom)-Math.max(e.t,tr.top);if(x>tr.left+1&&x<tr.right-1&&h>4)return `${pre}a rule crosses words: "${quoteWords(tx,30)}".`}
     }
   }
   return '';
@@ -678,10 +712,10 @@ const engineStyle=$$('head style').find(s=>s.id!=='zz-offline-fonts');
 function cssLabels(root){
   for(const sheet of document.styleSheets){if(sheet.ownerNode===engineStyle||['zz-offline-fonts','zz-print-check'].includes(sheet.ownerNode?.id))continue;
     const rules=[];try{const walk=rs=>{for(const r of rs){if(r.type===4)walk(r.cssRules);else if(r.type===1&&r.style&&r.style.content)rules.push(r)}};walk(sheet.cssRules)}catch{continue}
-    for(const r of rules){const c=r.style.content.trim();if(!c||['none','normal','""',"''"].includes(c))continue;const sel=r.selectorText.replace(/::?(?:before|after)\b/gi,'').trim();if(!sel)continue;try{if(root.querySelector(sel))return `A label is written by CSS content, which the check cannot read: "${c.replace(/^["']|["']$/g,'').slice(0,40)}".`}catch{}}}
+    for(const r of rules){const c=r.style.content.trim();if(!c||['none','normal','""',"''"].includes(c))continue;const sel=r.selectorText.replace(/::?(?:before|after)\b/gi,'').trim();if(!sel)continue;try{if(root.querySelector(sel))return `A label is written by CSS content, which the check cannot read: "${quoteWords(c.replace(/^["']|["']$/g,''),40)}".`}catch{}}}
   return '';
 }
-function italicHan(root,lines){for(const [p,,tx] of lines)if(/[\u3400-\u9fff]/.test(tx)&&/italic|oblique/i.test(getComputedStyle(p).fontStyle))return `Chinese text is set in italic: "${tx.slice(0,40)}".`;return ''}
+function italicHan(root,lines){for(const [p,,tx] of lines)if(/[\u3400-\u9fff]/.test(tx)&&/italic|oblique/i.test(getComputedStyle(p).fontStyle))return `Chinese text is set in italic: "${quoteWords(tx,40)}".`;return ''}
 // A document table wider than its box is a false fault on screen only when its box really scrolls and can take the keyboard focus.
 function tableScrolls(box,o){
   if(!box||o.surface==='print')return false;
@@ -700,24 +734,24 @@ function surfaceBad(root,prefix,o){
   for(const [p,r,tx] of lines){const c=(o.kind==='slide'?p.closest('.panel,.app,.cell,.layer,.core,.step,td,th,.row,.metric,.option,.shot,.quad>.cell,.ring'):p.closest('.callout,.doc-table,.doc-code,.doc-fig,pre,.form-cards>li,.form-rows>li,.form-steps>li'))?.getBoundingClientRect()||box;
     const over=r.left<c.left-2||r.right>c.right+2||r.top<c.top-2||r.bottom>c.bottom+2||r.left<box.left-2||r.right>box.right+2||r.top<box.top-2||r.bottom>box.bottom+2;
     if(over){const tb=o.kind==='doc'?p.closest('.doc-table'):null;if(tb&&scrollBoxes.has(tb)&&r.top>=c.top-2&&r.bottom<=c.bottom+2&&r.top>=box.top-2&&r.bottom<=box.bottom+2)continue;
-      say(['Fit',`${prefix}, text leaves its box: "${tx.slice(0,50)}".`]);break}}
+      say(['Fit',`${prefix}, text leaves its box: "${quoteWords(tx,50)}".`]);break}}
   for(const el of $$('svg,img',root)){if(el.closest('.notes,details'))continue;const r=el.getBoundingClientRect();if(!r.width||!r.height)continue;const c=el.closest('.doc-fig,.fig,.shot,.panel,.app,.cell')?.getBoundingClientRect()||box;
     if(r.left<c.left-2||r.right>c.right+2||r.top<c.top-2||r.bottom>c.bottom+2){say(['Fit',`${prefix}, a ${el.tagName==='IMG'?'picture':'figure'} leaves its box.`]);break}}
   const blocks=lines.map(([p])=>p.closest('h1,h2,h3,h4,h5,h6,p,li,td,th,blockquote,figcaption'));
   outer:for(let i=0;i<lines.length;i++)for(let j=i+1;j<lines.length;j++){const [p,a,ta]=lines[i],[q,b,tb]=lines[j];if(p===q||(blocks[i]&&blocks[i]===blocks[j]))continue;const w=Math.min(a.right,b.right)-Math.max(a.left,b.left),h=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);
-    if(w>3&&h>3&&w*h>(o.surface==='print'?.1:.25)*Math.min(a.width*a.height,b.width*b.height)){say(['Overlap',`${prefix}, two pieces of text overlap: "${ta.slice(0,30)}" and "${tb.slice(0,30)}".`]);break outer}}
+    if(w>3&&h>3&&w*h>(o.surface==='print'?.1:.25)*Math.min(a.width*a.height,b.width*b.height)){say(['Overlap',`${prefix}, two pieces of text overlap: "${quoteWords(ta,30)}" and "${quoteWords(tb,30)}".`]);break outer}}
   if(o.surface==='print'){
     const om=overMark(root,prefix);if(om&&!bad.some(x=>x[0]==='Overlap'&&x[1]===om))say(['Overlap',om]);
     const rc=ruleCrossesWords(root,prefix);if(rc&&!bad.some(x=>x[0]==='Overlap'&&x[1]===rc))say(['Overlap',rc]);
   }
-  if(!bad.some(x=>x[0]==='Overlap'))outer2:for(const [,a,ta] of lines)for(const el of $$('svg,img',root)){if(el.closest('.notes,details,.tpl-picture')||(o.kind==='slide'&&el.closest('.slide.full>.visual')))continue;const b=el.getBoundingClientRect();if(!b.width||!b.height||!hits(a,b,3))continue;say(['Overlap',`${prefix}, text overlaps a picture or figure: "${ta.slice(0,30)}".`]);break outer2}
+  if(!bad.some(x=>x[0]==='Overlap'))outer2:for(const [,a,ta] of lines)for(const el of $$('svg,img',root)){if(el.closest('.notes,details,.tpl-picture')||(o.kind==='slide'&&el.closest('.slide.full>.visual')))continue;const b=el.getBoundingClientRect();if(!b.width||!b.height||!hits(a,b,3))continue;say(['Overlap',`${prefix}, text overlaps a picture or figure: "${quoteWords(ta,30)}".`]);break outer2}
   if(o.kind==='slide')for(const f of frameOverlap(root,prefix))if(!bad.some(x=>x[0]===f[0]&&x[1]===f[1]))bad.push(f);
   if(o.kind==='slide'){const nm=nightMarkFinding(root,prefix);if(nm&&!bad.some(x=>x[0]===nm[0]&&x[1]===nm[1]))bad.push(nm)}
   if(o.kind==='slide'){const nl=nearLogoFinding(root,prefix);if(nl&&!bad.some(x=>x[0]==='Overlap'&&/their logo|picture or figure/.test(x[1])))bad.push(nl)}
   if(o.kind==='slide')for(const f of closingCardFindings(root,prefix))if(!bad.some(x=>x[0]===f[0]&&x[1]===f[1]))bad.push(f);
   if(o.kind==='slide')for(const f of sourceFindings(root,prefix))if(!bad.some(x=>x[0]===f[0]&&x[1]===f[1]))bad.push(f);
   for(const g of $$('.fig,.doc-fig',root)){if(!$('svg',g))continue;const m=labels(g)[0];if(m){say(['Figure',`${prefix}, ${m.charAt(0).toLowerCase()+m.slice(1)}`]);break}}
-  let figNote=false;for(const g of $$('.fig,.doc-fig',root)){const c=figContrast(g,o.surface);if(!c)continue;if(c.theirs){if(!figNote){say(['Contrast note',`Their pair: ${prefix.charAt(0).toLowerCase()+prefix.slice(1)}, words in the figure are ${hex(c.fg)} on ${hex(c.bg)}, ${c.r.toFixed(1)}:1, under ${c.need}:1: "${c.text.slice(0,30)}" (read from their file; a person decides).`]);figNote=true}continue}say(['Contrast',`${prefix}, words in the figure are ${hex(c.fg)} on ${hex(c.bg)}, ${c.r.toFixed(1)}:1, under ${c.need}:1: "${c.text.slice(0,30)}".`]);break}
+  let figNote=false;for(const g of $$('.fig,.doc-fig',root)){const c=figContrast(g,o.surface);if(!c)continue;if(c.theirs){if(!figNote){say(['Contrast note',`Their pair: ${prefix.charAt(0).toLowerCase()+prefix.slice(1)}, words in the figure are ${hex(c.fg)} on ${hex(c.bg)}, ${c.r.toFixed(1)}:1, under ${c.need}:1: "${quoteWords(c.text,30)}" (read from their file; a person decides).`]);figNote=true}continue}say(['Contrast',`${prefix}, words in the figure are ${hex(c.fg)} on ${hex(c.bg)}, ${c.r.toFixed(1)}:1, under ${c.need}:1: "${quoteWords(c.text,30)}".`]);break}
   const lb=cssLabels(root);if(lb)say(['Content',`${prefix}, ${lb.charAt(0).toLowerCase()+lb.slice(1)}`]);
   const it=italicHan(root,lines.concat(textLines(root,true)));if(it)say(['Italic',`${prefix}, ${it}`]);
   return bad;

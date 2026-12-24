@@ -2383,7 +2383,8 @@ async function eyebrowCoverProof() {
     const r = cli(['deck', 'check', deck]);
     const c = countOf(r.out);
     const word = lang === 'zh-CN' ? '客户服务' : 'Customer Support';
-    ok(c && c.flagged > 0 && new RegExp(`Fit:.*Text leaves its box: "${word}"`).test(r.out), `lumaquill ${lang} cover with a four-line title and its label pushed onto the logo is still flagged by name`,
+    const labelLine = `Fit: The cover label does not fit its box: "${word}". Cut words.`;
+    ok(c && c.flagged > 0 && r.out.includes(labelLine), `lumaquill ${lang} cover with a four-line title and its label pushed onto the logo is still flagged by name`,
       r.out.split('\n').filter((l) => /Fit:|Title:|Overlap:/.test(l)).slice(0, 4).join(' | '));
   }
   const browser = await pw.chromium.launch();
@@ -2436,6 +2437,42 @@ async function eyebrowCoverProof() {
   if (fail.length) failures.push('eyebrow cover proof');
 }
 
+// A quoted word in any finding keeps the words a person can search for: a line break counts as one space, or none
+// between two Chinese characters, on a cover and on a content slide alike.
+async function quoteProof() {
+  if (!lookInfos.length) return;
+  const info = lookInfos.find((i) => i.id === 'lumaquill');
+  if (!info) return;
+  const tmp = path.join(OUT, 'quote'); fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
+  const fail = [];
+  let checks = 0;
+  const ok = (cond, label, extra) => { checks++; if (!cond) fail.push(label + (extra !== undefined ? ` (${extra})` : '')); };
+  for (const lang of ['en-US', 'zh-CN']) {
+    const en = lang === 'en-US';
+    const coverJoined = en ? 'Let an AI agent answer first' : '让一位 AI agent 先接一线工单';
+    const coverOld = en ? 'Let anAI agentanswerfirst' : '让一位AI agent先接一线工单';
+    const content = en ? 'First line<br>second line' : '第一行<br>第二行';
+    const contentJoined = en ? 'First line second line' : '第一行第二行';
+    const contentOld = en ? 'First linesecond line' : '第一行第二行';
+    const src = eyebrowCoverSlides(lang, { longTitle: true }) + `\n<section class="slide" data-slide-id="s3" data-chapter="${en ? 'The trial' : '方案'}" data-ground="paper" aria-label="Content quote"><header class="head"><h2>${en ? 'A content title' : '一个内容标题'}</h2></header><div class="stage"><div class="copy"><p style="font-size:12px;color:#888888;position:absolute;left:1450px;top:120px">${content}</p><p>${en ? 'One.' : '一张图说明一件事。'}</p></div></div></section>\n`;
+    const slides = path.join(tmp, `quote-${lang}.html`);
+    fs.writeFileSync(slides, src, 'utf8');
+    const deck = path.join(tmp, `quote-${lang}-deck.html`);
+    must(['deck', 'build', slides, '--lang', lang, '--template', info.template, '--out', deck]);
+    fs.writeFileSync(deck, fs.readFileSync(deck, 'utf8').replace('</head>', '<style>.cover>.tpl-label-above{margin-bottom:330px!important}</style></head>'), 'utf8');
+    const r = cli(['deck', 'check', deck]);
+    const lines = r.out.split('\n').filter((l) => /Fit:|Size:/.test(l)).slice(0, 8).join(' | ');
+    ok(r.out.includes(`Fit: The cover title does not fit its box: "${coverJoined}". Cut words.`), `${lang} quoted cover title joins its line breaks`, lines);
+    ok(r.out.includes(`Fit: Text leaves its box: "${coverJoined}".`), `${lang} quoted cover title stays joined in the generic finding`, lines);
+    ok(r.out.includes(`Fit: Text leaves its box: "${contentJoined}".`), `${lang} quoted content words join their line breaks`, lines);
+    ok(r.out.includes(`Size: Text is under 18: "${contentJoined}".`), `${lang} quoted small words join their line breaks`, lines);
+    ok(!r.out.includes(coverOld) && (!en || !r.out.includes(contentOld)), `${lang} quoted words have no run-together form`, lines);
+  }
+  console.log('\nQuoted words: a line break in a finding is one space, or none between two Chinese characters');
+  console.log(`quoted words proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}`);
+  if (fail.length) failures.push('quoted words proof');
+}
+
 // With a title of 200 characters and a lede of 300, every look draws the words at the smallest step and `deck check`
 // flags each slide by name with the first words and what to do; a sheet shows the overfull slides of the six looks.
 async function overfullProof() {
@@ -2447,14 +2484,14 @@ async function overfullProof() {
   const ok = (cond, label, extra) => { checks++; if (!cond) fail.push(label + (extra !== undefined ? ` (${extra})` : '')); };
   const decks = {}, numberNamed = {};
   const want = [
-    ['cover', /Fit: The cover title does not fit its box: "M{10}/, 'cover title'],
-    ['cover', /Fit: The cover subtitle does not fit its box: "N{10}/, 'cover subtitle'],
-    ['content', /Fit: The slide title does not fit its box: "M{10}/, 'slide title'],
-    ['statement', /Fit: The statement title does not fit its box: "M{10}/, 'statement title'],
-    ['statement', /Fit: The statement subtitle does not fit its box: "N{10}/, 'statement subtitle'],
-    ['section', /Fit: The section opener does not fit its box: "M{10}/, 'section number and title'],
-    ['close', /Fit: The closing title does not fit its box: "M{10}/, 'closing title'],
-    ['close', /Fit: The closing subtitle does not fit its box: "N{10}/, 'closing subtitle'],
+    ['cover', /Fit: The cover title does not fit its box: "M{6} M{6}/, 'cover title'],
+    ['cover', /Fit: The cover subtitle does not fit its box: "N{6} N{6}/, 'cover subtitle'],
+    ['content', /Fit: The slide title does not fit its box: "M{6} M{6}/, 'slide title'],
+    ['statement', /Fit: The statement title does not fit its box: "M{6} M{6}/, 'statement title'],
+    ['statement', /Fit: The statement subtitle does not fit its box: "N{6} N{6}/, 'statement subtitle'],
+    ['section', /Fit: The section opener does not fit its box: "M{6} M{6}/, 'section number and title'],
+    ['close', /Fit: The closing title does not fit its box: "M{6} M{6}/, 'closing title'],
+    ['close', /Fit: The closing subtitle does not fit its box: "N{6} N{6}/, 'closing subtitle'],
   ];
   for (const info of lookInfos) {
     for (const lang of ['en-US', 'zh-CN']) {
@@ -2476,16 +2513,16 @@ async function overfullProof() {
       // The same kinds with only the subtitle long and only the title long: each Fit line names its own part with its own words.
       for (const [tag, build, wantPart] of [
         ['subtitle-only', overfullSubtitleSlides, { flagged: 3, lines: [
-          ['cover', /Fit: The cover subtitle does not fit its box: "N{10}/, 'cover subtitle'],
-          ['statement', /Fit: The statement subtitle does not fit its box: "N{10}/, 'statement subtitle'],
-          ['close', /Fit: The closing subtitle does not fit its box: "N{10}/, 'closing subtitle'],
+          ['cover', /Fit: The cover subtitle does not fit its box: "N{6} N{6}/, 'cover subtitle'],
+          ['statement', /Fit: The statement subtitle does not fit its box: "N{6} N{6}/, 'statement subtitle'],
+          ['close', /Fit: The closing subtitle does not fit its box: "N{6} N{6}/, 'closing subtitle'],
         ] }],
         ['title-only', overfullTitleSlides, { flagged: 5, lines: [
-          ['cover', /Fit: The cover title does not fit its box: "M{10}/, 'cover title'],
-          ['content', /Fit: The slide title does not fit its box: "M{10}/, 'slide title'],
-          ['statement', /Fit: The statement title does not fit its box: "M{10}/, 'statement title'],
-          ['section', /Fit: The section opener does not fit its box: "M{10}/, 'section opener'],
-          ['close', /Fit: The closing title does not fit its box: "M{10}/, 'closing title'],
+          ['cover', /Fit: The cover title does not fit its box: "M{6} M{6}/, 'cover title'],
+          ['content', /Fit: The slide title does not fit its box: "M{6} M{6}/, 'slide title'],
+          ['statement', /Fit: The statement title does not fit its box: "M{6} M{6}/, 'statement title'],
+          ['section', /Fit: The section opener does not fit its box: "M{6} M{6}/, 'section opener'],
+          ['close', /Fit: The closing title does not fit its box: "M{6} M{6}/, 'closing title'],
         ] }],
       ]) {
         const src = path.join(tmp, `overfull-${tag}-${info.id}-${lang}.html`);
@@ -2529,7 +2566,7 @@ async function overfullProof() {
           for (const [id, arr] of fit) {
             const box = arr.filter((t) => /does not fit its box/.test(t));
             if (!box.length) continue;
-            const opener = box.some((t) => /^The section opener does not fit its box: "titletitle.*Cut words\.$/.test(t));
+            const opener = box.some((t) => /^The section opener does not fit its box: "title title.*Cut words\.$/.test(t));
             ok(opener && box.every((t) => /^The section opener does not fit its box: /.test(t)), `${info.id} ${lang} near-section ${id} names the section opener with its title words`, box.join(' | '));
             if (opener) named++;
           }
@@ -2541,7 +2578,7 @@ async function overfullProof() {
           for (const [id, arr] of fit) {
             const box = arr.filter((t) => /does not fit its box/.test(t));
             if (!box.length) continue;
-            const sub = box.some((t) => /^The statement subtitle does not fit its box: "linelineline.*Cut words\.$/.test(t));
+            const sub = box.some((t) => /^The statement subtitle does not fit its box: "line line line.*Cut words\.$/.test(t));
             ok(sub && box.every((t) => /^The statement subtitle does not fit its box: /.test(t)), `${info.id} ${lang} near-statement ${id} names the subtitle with its own words`, box.join(' | '));
             if (sub) named++;
           }
@@ -2584,7 +2621,7 @@ async function overfullProof() {
           if (info.id === 'lumaquill') ok(c && c.flagged === 1 && !!named && !quotesTitle, `${info.id} ${lang} cover near subtitle is flagged and names the subtitle`, fit.slice(0, 8).join(' | '));
         } else {
           ok(c && c.flagged === 1 && c.pass === 1, `${info.id} ${lang} cover long title flags the cover and leaves the content page passing`, lines.filter((l) => /flagged|All |does not fit|leaves its box/.test(l)).slice(0, 6).join(' | '));
-          const named = fit.find((l) => /Fit: The cover title does not fit its box: "M{10}/.test(l) && /Cut words\./.test(l));
+          const named = fit.find((l) => /Fit: The cover title does not fit its box: "M{6} M{6}/.test(l) && /Cut words\./.test(l));
           ok(!!named, `${info.id} ${lang} cover long title names the title with its own words`, fit.slice(0, 8).join(' | '));
           ok(!fit.some((l) => l.includes(shortSub)), `${info.id} ${lang} cover long title quotes the short subtitle in no Fit line`, fit.slice(0, 8).join(' | '));
         }
@@ -3373,6 +3410,7 @@ process.stdout.write(JSON.stringify({ kind, bytes: raw.length }));
 }
 await lumaquillSlidesProof();
 await eyebrowCoverProof();
+await quoteProof();
 await overfullProof();
 await tabIconProof();
 await faithProof();

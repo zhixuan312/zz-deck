@@ -303,7 +303,26 @@ export function hiddenInTemplate(file: string, templateDir: string): { n: number
   const metaPlace = learnedLayout(rt).kinds.cover.meta !== null;
   const sections = [...html.matchAll(/<section\b([^>]*)>([\s\S]*?)<\/section>/g)];
   const attr = (attrs: string, name: string): string => new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`).exec(attrs)?.[1] ?? '';
-  const plain = (s: string): string => htmlUnescape(s.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+  const CJK = /[\u2e80-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/;
+  const plain = (s: string): string => {
+    const raw = htmlUnescape(s.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ').replace(/<br\b[^>]*>/gi, '\u0000').replace(/<[^>]*>/g, ' '));
+    let out = '', pending = false, pendingBreak = false;
+    for (let i = 0; i < raw.length;) {
+      const ch = raw[i]!;
+      if (ch === '\u0000' || /\s/.test(ch)) {
+        let br = ch === '\u0000';
+        while (i < raw.length && (raw[i] === '\u0000' || /\s/.test(raw[i]!))) { if (raw[i] === '\u0000' || raw[i] === '\n' || raw[i] === '\r') br = true; i++; }
+        pending = true; pendingBreak = pendingBreak || br;
+        continue;
+      }
+      if (pending) {
+        if (out && !(pendingBreak && CJK.test(out[out.length - 1]!) && CJK.test(ch))) out += ' ';
+        pending = false; pendingBreak = false;
+      }
+      out += ch; i++;
+    }
+    return out;
+  };
   const out: { n: number; id: string; message: string }[] = [];
   for (const [i, m] of sections.entries()) {
     const attrs = m[1]!, inner = m[2]!;
