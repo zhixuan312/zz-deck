@@ -144,6 +144,22 @@ function overfullNearStatementSlides(lang) {
   const body = NEAR_STATEMENT_LINES.map((n) => `<section class="slide" data-slide-id="st${n}" data-chapter="Say ${n}" data-ground="night" aria-label="statement ${n}"><div class="stage"><div class="statement"><h1>Short statement</h1><p class="lede">${Array(n).fill('line').join('<br>')}</p></div></div></section>`).join('\n');
   return `${body}\n<section class="slide" data-slide-id="content" data-chapter="Close" data-ground="paper" aria-label="content"><header class="head"><h2>A content title</h2></header><div class="stage"><div class="copy"><p>One sentence.</p></div></div></section>`;
 }
+// A cover near its limit: a short title with a subtitle of about 60 words (6 to 7 lines in the Lumaquill look),
+// and a long title with a short subtitle. The part that has to be cut is named; the other part is quoted in no Fit line.
+function coverNearSubtitleSlides(lang) {
+  const title = lang === 'zh-CN' ? '短封面标题' : 'Short cover title';
+  const words = lang === 'zh-CN' ? '示例词 '.repeat(60).trim() : 'word '.repeat(60).trim();
+  const copy = lang === 'zh-CN' ? '一张图说明一件事。' : 'One sentence.';
+  return `<section class="slide" data-slide-id="cover" data-chapter="${lang === 'zh-CN' ? '开' : 'Open'}" data-ground="paper" aria-label="cover"><div class="stage"><div class="cover"><h1>${title}</h1><p class="lede">${words}</p></div></div></section>
+<section class="slide" data-slide-id="content" data-chapter="${lang === 'zh-CN' ? '结' : 'Close'}" data-ground="paper" aria-label="content"><header class="head"><h2>${lang === 'zh-CN' ? '一个内容标题' : 'A content title'}</h2></header><div class="stage"><div class="copy"><p>${copy}</p></div></div></section>`;
+}
+function coverLongTitleSlides(lang) {
+  const T = longText('M', 200);
+  const sub = lang === 'zh-CN' ? '短副标题。' : 'Short subtitle.';
+  const copy = lang === 'zh-CN' ? '一张图说明一件事。' : 'One sentence.';
+  return `<section class="slide" data-slide-id="cover" data-chapter="${lang === 'zh-CN' ? '开' : 'Open'}" data-ground="paper" aria-label="cover"><div class="stage"><div class="cover"><h1>${T}</h1><p class="lede">${sub}</p></div></div></section>
+<section class="slide" data-slide-id="content" data-chapter="${lang === 'zh-CN' ? '结' : 'Close'}" data-ground="paper" aria-label="content"><header class="head"><h2>${lang === 'zh-CN' ? '一个内容标题' : 'A content title'}</h2></header><div class="stage"><div class="copy"><p>${copy}</p></div></div></section>`;
+}
 // One slide of each kind that no fixed box can hold: cover title and lede, content title, a night statement's title and
 // lede, a section opener's number and title, and a closing title and lede.
 function overfullSlides(lang) {
@@ -2522,6 +2538,47 @@ async function overfullProof() {
             if (sub) named++;
           }
           ok(named >= 1, `${info.id} ${lang} near-statement names the subtitle on its overflowing slides`, r.out.split('\n').filter((l) => /flagged|does not fit its box/.test(l)).slice(0, 8).join(' | '));
+        }
+      }
+    }
+  }
+  // The cover at its limit, in the six company looks and our own look: a short title with a 60-word subtitle
+  // (flagged in Lumaquill and the tighter looks; a look whose cover holds it stays passing), and a long title with
+  // a short subtitle (flagged in every look). The part to cut is named with its own words; the other is quoted in no Fit line.
+  for (const info of [...lookInfos, { id: 'ours', template: null }]) {
+    for (const lang of ['en-US', 'zh-CN']) {
+      const zh = lang === 'zh-CN';
+      const shortTitle = zh ? '短封面标题' : 'Short cover title';
+      const shortSub = zh ? '短副标题。' : 'Short subtitle.';
+      for (const [tag, build] of [['near-subtitle', coverNearSubtitleSlides], ['long-title', coverLongTitleSlides]]) {
+        const src = path.join(tmp, `overfull-cover-${tag}-${info.id}-${lang}.html`);
+        fs.writeFileSync(src, build(lang), 'utf8');
+        const dk = path.join(tmp, `overfull-cover-${tag}-${info.id}-${lang}-deck.html`);
+        const args = ['deck', 'build', src, '--lang', lang];
+        if (info.template) args.push('--template', info.template);
+        args.push('--out', dk);
+        must(args);
+        const r = cli(['deck', 'check', dk]);
+        const c = countOf(r.out);
+        const lines = r.out.split('\n');
+        const fit = lines.filter((l) => /^\s+\d+\s+\S+\s+Fit: /.test(l));
+        if (tag === 'near-subtitle') {
+          const subtitleRe = zh ? /Fit: The cover subtitle does not fit its box: "示例词 示例词/ : /Fit: The cover subtitle does not fit its box: "word word word/;
+          const named = fit.find((l) => subtitleRe.test(l) && /Cut words\./.test(l));
+          const quotesTitle = fit.some((l) => l.includes(`"${shortTitle}"`));
+          if (c && c.flagged > 0) {
+            ok(c.flagged === 1 && !!named, `${info.id} ${lang} cover near subtitle names the subtitle with its own words`, fit.slice(0, 8).join(' | '));
+            ok(!quotesTitle, `${info.id} ${lang} cover near subtitle quotes the short title in no Fit line`, fit.slice(0, 8).join(' | '));
+          } else {
+            ok(c && c.flagged === 0 && c.pass === 2, `${info.id} ${lang} cover near subtitle passes as it does today`, lines.filter((l) => /flagged|All |does not fit|leaves its box/.test(l)).slice(0, 6).join(' | '));
+            ok(!quotesTitle, `${info.id} ${lang} passing cover near subtitle quotes the short title in no Fit line`, fit.slice(0, 8).join(' | '));
+          }
+          if (info.id === 'lumaquill') ok(c && c.flagged === 1 && !!named && !quotesTitle, `${info.id} ${lang} cover near subtitle is flagged and names the subtitle`, fit.slice(0, 8).join(' | '));
+        } else {
+          ok(c && c.flagged === 1 && c.pass === 1, `${info.id} ${lang} cover long title flags the cover and leaves the content page passing`, lines.filter((l) => /flagged|All |does not fit|leaves its box/.test(l)).slice(0, 6).join(' | '));
+          const named = fit.find((l) => /Fit: The cover title does not fit its box: "M{10}/.test(l) && /Cut words\./.test(l));
+          ok(!!named, `${info.id} ${lang} cover long title names the title with its own words`, fit.slice(0, 8).join(' | '));
+          ok(!fit.some((l) => l.includes(shortSub)), `${info.id} ${lang} cover long title quotes the short subtitle in no Fit line`, fit.slice(0, 8).join(' | '));
         }
       }
     }

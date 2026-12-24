@@ -314,6 +314,37 @@ function nightMarkFinding(root,prefix){
   const pre=prefix?prefix+', ':'';
   return ['Overlap',`${pre}A figure or marked layout stands on their statement page: put it on a content slide.`];
 }
+// Which part of a cover has to be cut: the title alone when it is too long, the subtitle when the title fits by itself
+// and the subtitle makes the stack too tall (or is too long alone), and both when each is too long by itself.
+function coverPartBad(s){
+  const cover=$('.cover',s);if(!cover)return null;
+  const t=$('.cover>h1',s),l=$('.cover>.lede',s);
+  const tMark=!!(t&&t.dataset.tplFit),lMark=!!(l&&l.dataset.tplFit);
+  if(tplLayout&&tplLayout.boxed)return {t,l,tFails:tMark,sFails:!!l&&lMark};
+  if(!t)return {t,l,tFails:false,sFails:false};
+  const sr=s.getBoundingClientRect(),k=(sr.width||1440)/1440,tol=0.5*k;
+  const st=$('.stage',s)||cover,sb=st.getBoundingClientRect();
+  const scs=getComputedStyle(s),padB=parseFloat(scs.paddingBottom)||0;
+  const bottomLimit=Math.min(sb.bottom,sr.bottom-padB*k);
+  const tr=t.getBoundingClientRect(),lr=l?l.getBoundingClientRect():null;
+  const all=textRects(s),stTexts=textRects(st);
+  const leaves=el=>{
+    if(!el)return false;
+    for(const [e,b] of all){
+      if(!(e===el||el.contains(e)))continue;
+      const c=e.closest('.panel,.app,.cell,.layer,.core,.step,td,th')?.getBoundingClientRect()||sr;
+      if(b.left<c.left-2*k||b.right>c.right+2*k||b.top<c.top-2*k||b.bottom>c.bottom+2*k||b.bottom>sr.bottom-12*k)return true;
+    }
+    for(const [e,b] of stTexts)if((e===el||el.contains(e))&&(b.bottom>sb.bottom+3*k||b.top<sb.top-3*k))return true;
+    return false;
+  };
+  const learned=!!tplLayout,tOut=leaves(t),lOut=leaves(l);
+  const tFails=learned?tMark:(tOut&&tr.height>(bottomLimit-sb.top)+tol);
+  const lH=lr?lr.height:0;
+  const subAlone=!!lr&&(tr.top+lH>bottomLimit+tol);
+  const sFails=!!l&&(lMark||(lOut&&(subAlone||!tFails)));
+  return {t,l,tFails,sFails};
+}
 // A learned look's fixed box could not hold the author's words at any size of our scale: they stay drawn at the smallest
 // step and the check flags them by name.
 function fitBoxFindings(s){
@@ -336,7 +367,12 @@ function fitBoxFindings(s){
   const flow=(el,label)=>{if(!el||el.dataset.tplFit)return;const cs=getComputedStyle(el);if(cs.display==='none'||cs.visibility==='hidden'||parseFloat(cs.opacity)===0)return;
     const b=el.getBoundingClientRect();if(!(b.width>0&&b.height>0))return;
     if(b.left<box.left-0.5*k||b.right>box.right+0.5*k||b.top<box.top-0.5*k||b.bottom>box.bottom+0.5*k)add(el,label)};
-  flow($('.cover>.lede',s),'The cover subtitle');
+  const cp=coverPartBad(s);
+  if(cp){
+    if(cp.tFails&&cp.t&&!cp.t.dataset.tplFit)add(cp.t,'The cover title');
+    if(cp.sFails&&cp.l&&!cp.l.dataset.tplFit)add(cp.l,'The cover subtitle');
+    else if(!cp.tFails&&!cp.sFails)flow(cp.l,'The cover subtitle');
+  }else flow($('.cover>.lede',s),'The cover subtitle');
   const sec=$('.section',s);if(sec&&!sec.querySelector('[data-tpl-fit]'))flow($('h1',sec)||sec,'The section opener');
   return out;
 }
@@ -405,7 +441,15 @@ function check(s){
       if(src&&!src.hasAttribute('data-foot-chapter')&&!seenSrc.has(src)){seenSrc.add(src);const tx=clean(src.textContent);const kd=slideKind(s),label=kd==='closing'?'The closing source':$('.statement',s)?'The statement source':kd==='cover'?'The cover source':(kd==='section'||$('.section',s))?'The section source':'';if(tx&&label)bad.push(['Fit',`${label} does not fit its box: "${tx}". Cut words.`])}
     }
   }
-  if(out.length||inStage.length)bad.push(['Fit','Text leaves its box: "'+(out[0]||inStage[0])[0].textContent.trim().slice(0,50)+'". Cut words or split the slide.']);
+  if(out.length||inStage.length){
+    const first=(out[0]||inStage[0])[0],cp=coverPartBad(s);let quote=first;
+    if(cp){
+      if(cp.sFails&&!cp.tFails&&cp.l)quote=cp.l;
+      else if(cp.tFails&&!cp.sFails&&cp.t)quote=cp.t;
+      else if(cp.tFails&&cp.sFails)quote=[...out,...inStage].map(x=>x[0]).find(e=>(cp.t&&(e===cp.t||cp.t.contains(e)))||(cp.l&&(e===cp.l||cp.l.contains(e))))||first;
+    }
+    bad.push(['Fit','Text leaves its box: "'+quote.textContent.trim().slice(0,50)+'". Cut words or split the slide.']);
+  }
   const small=texts.filter(([e])=>parseFloat(getComputedStyle(e).fontSize)<18);if(small.length)bad.push(['Size','Text is under 18: "'+small[0][0].textContent.trim().slice(0,40)+'".']);
   if(!$('.cover,.statement,.section,.quote',s)&&!s.matches('.bleed,.full')){
     const bs=[...textRects(st).map(x=>x[1]),...$$('svg,img,.panel,.cell,.layer,.ring,.app,.step,.swatches>div',st).map(e=>e.getBoundingClientRect())],top=Math.min(...bs.map(b=>b.top)),bot=Math.max(...bs.map(b=>b.bottom));
