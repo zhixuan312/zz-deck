@@ -1,17 +1,25 @@
 # zz-deck
 
-Hand over your company's template and your content, and get back a professional deck that is unmistakably yours.
+Hand over your content. Get back a professional deck. Teach Deck your look once: every deck wears it.
 
-zz-deck is a skill for coding agents such as Claude Code and Codex. It learns the look of a PowerPoint, Word or PDF file (the colours, the typefaces, the logo and the frame of each page) and makes a presentation in that look. The result is one HTML file that works offline.
+zz-deck is a skill for coding agents such as Claude Code and Codex. It makes a presentation from your document, in its own look or in the look it learned from your PowerPoint, Word or PDF template (the colours, the typefaces, the logo and the frame of each page). The result is one HTML file that works offline.
 
 See it: [deck.zz.place](https://deck.zz.place)
 
 ## Start
 
-Give your agent this line:
+Give your agent one of these two lines, and replace the words in brackets with your file's name.
+
+**Make a deck.** Each time. Only your document.
 
 ```text
-Run npx zz-deck@latest skill --global, then follow the zz-deck skill it installs to: [in your own words: which template to learn, and which document to make into a deck].
+Run npx zz-deck@latest skill --global, then follow the zz-deck skill it installs to make [my document] into a deck.
+```
+
+**Learn your template.** Optional, and only once. From then on this computer uses it by default.
+
+```text
+Run npx zz-deck@latest skill --global, then follow the zz-deck skill it installs to learn the look of [our template].
 ```
 
 You need Node 22.18 or newer. `deck check` also needs a Chrome, Chromium, Edge or Brave on your computer. Everything runs on your computer: zz-deck sends your files nowhere.
