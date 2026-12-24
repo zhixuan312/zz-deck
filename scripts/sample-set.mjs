@@ -2,7 +2,8 @@ import { useEmptyDeckHome } from '../checks/deck-home.mjs';
 useEmptyDeckHome();
 // sample-set: one command makes the demo's samples from the agreed sample article: our look and the six company
 // looks, in zh-CN and en-US (14 decks), each built, checked with shots, and for a company look proved; writes
-// manifest.json with relative paths, origins and check results. Two runs from one tree give the same bytes except
+// manifest.json with relative paths, origins and check results, and one given/<id>.zip for each company look with
+// everything it handed over, proved from the archive alone. Two runs from one tree give the same bytes except
 // pictures.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,6 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 import { chromium } from '@playwright/test';
+import { buildGivenArchive, compareGivenLooks, hanFontFiles } from './given-archive.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 process.chdir(ROOT);
@@ -268,9 +270,12 @@ try {
   const version = versionOut.split(/\s+/).pop();
   const readHelp = zz(['template', 'read', '--help']).out;
   const slidesOption = /--slides\b/.test(readHelp);
+  const { readZip } = await import(pathToFileURL(path.join(PROJECT, 'node_modules/zz-deck/dist/template/zip.js')).href);
+  const hanFonts = hanFontFiles(COMPANIES);
 
   fs.mkdirSync(OUT, { recursive: true });
   fs.rmSync(path.join(OUT, 'article'), { recursive: true, force: true });
+  fs.rmSync(path.join(OUT, 'given'), { recursive: true, force: true });
   for (const dir of ['ours', ...fs.readdirSync(COMPANIES, { withFileTypes: true })
     .filter((e) => e.isDirectory() && fs.existsSync(path.join(COMPANIES, e.name, 'facts.md')))
     .map((e) => e.name).sort()]) {
@@ -346,7 +351,9 @@ try {
   const ours = { id: 'ours', name: 'Ours', kind: 'ours', folder: null, origins: oursOrigins, languages: {} };
   looks.push(ours);
 
-  // The six company looks: read their own file, their own font files given with --font (or attached for a PDF), sealed.
+  // The six company looks: read their own file, their own font files given with --font (or attached for a PDF), sealed,
+  // then write the archive of everything they handed over and prove the look can be read from the archive alone.
+  fs.mkdirSync(path.join(OUT, 'given'), { recursive: true });
   const companyDirs = fs.readdirSync(COMPANIES, { withFileTypes: true })
     .filter((e) => e.isDirectory() && fs.existsSync(path.join(COMPANIES, e.name, 'facts.md')))
     .map((e) => path.join(COMPANIES, e.name)).sort();
@@ -360,9 +367,11 @@ try {
     const readArgs = ['template', 'read', path.join(dir, sample.file), '--out', template];
     const pages = path.join(dir, 'pages.pdf');
     if (sample.kind !== 'pdf' && fs.existsSync(pages)) readArgs.push('--pages', pages);
+    let logosRead = [];
     if (id === 'lumaquill') {
       const pick = (base) => ['svg', 'png'].map((ext) => path.join(dir, `${base}.${ext}`)).find((f) => fs.existsSync(f));
       const logos = [pick('logo'), pick('logo-light')].filter(Boolean);
+      logosRead = logos.map((logo) => path.basename(logo));
       for (const logo of logos) readArgs.push('--logo', logo);
       // Lumaquill's brand guide shows their slides on page 6; the guide's own pages are not the slides.
       if (slidesOption) readArgs.push('--slides', '6');
@@ -390,6 +399,47 @@ try {
       languages: {},
     };
     looks.push(look);
+
+    // The given-downloads archive: one folder named for the company, with everything it handed over.
+    const photoSources = fs.existsSync(path.join(dir, 'photos', 'SOURCES.md'));
+    const given = buildGivenArchive({ id, dir, sample, kind, lookJson, hanFonts, logosRead, photoSources });
+    const archivePath = path.join(OUT, 'given', `${id}.zip`);
+    fs.writeFileSync(archivePath, given.buffer);
+    look.given.archive = rel(archivePath);
+    look.given.archiveBytes = given.buffer.length;
+
+    // Proof: unpack the archive in an empty folder, read the look from those files alone with the sample set's
+    // options, and compare its colours, Latin faces, logos and frames with the sample set's look.
+    const proofRoot = path.join(TMP, 'given-proof', id);
+    fs.rmSync(proofRoot, { recursive: true, force: true });
+    const unpacked = path.join(proofRoot, 'unpacked');
+    fs.mkdirSync(unpacked, { recursive: true });
+    const zipRead = readZip(given.buffer);
+    for (const name of zipRead.names) {
+      if (!name.startsWith(`${id}/`)) throw new Error(`${id}: archive entry outside its folder: ${name}`);
+      const target = path.join(unpacked, name);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, zipRead.entries.get(name));
+    }
+    const gdir = path.join(unpacked, id);
+    const proofTemplate = path.join(proofRoot, 'template');
+    const proofArgs = ['template', 'read', path.join(gdir, sample.file), '--out', proofTemplate];
+    if (kind !== 'pdf') {
+      if (!fs.existsSync(path.join(gdir, 'pages.pdf'))) throw new Error(`${id}: archive has no pages.pdf`);
+      proofArgs.push('--pages', path.join(gdir, 'pages.pdf'));
+    }
+    for (const logo of logosRead) proofArgs.push('--logo', path.join(gdir, logo));
+    if (id === 'lumaquill' && slidesOption) proofArgs.push('--slides', '6');
+    if (kind !== 'pdf') proofArgs.push(...fontArgsFor(gdir, path.join(gdir, sample.file), sample.kind));
+    zzMust(proofArgs);
+    if (kind === 'pdf') attachCompanyFonts(proofTemplate, gdir);
+    zzMust(['template', 'seal', proofTemplate, '--by', 'zz-deck', '--at', '2026-12-22T00:00:00.000Z']);
+    const proofChecked = zzMust(['template', 'check', proofTemplate]);
+    if (!/passes check/.test(proofChecked.out)) throw new Error(`${id}: the look read from its archive does not pass template check`);
+    const proofLook = JSON.parse(fs.readFileSync(path.join(proofTemplate, 'look.json'), 'utf8'));
+    const mismatches = compareGivenLooks({ sampleLook: lookJson, sampleDir: template, proofLook, proofDir: proofTemplate, hanFonts });
+    if (mismatches.length) throw new Error(`${id}: the look read from its archive differs in ${mismatches.join(', ')}`);
+    console.log(`given ${id}: ${rel(archivePath)} (${given.buffer.length} bytes), proof passes`);
   }
 
   // Build, check with shots and (for a company look) prove both languages of every look.
