@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.1.0] · 2026-12-24
+
 - **A tab icon in every file.** The HTML files zz-deck writes for a person (`deck build` and its `--audience-out` copy, `template proof` and the sample deck `template seal` writes) name their own tab icon inside the file as a data URI: Deck's own for our looks, the symbol cut from the company's logo for a learned look, and a small slide in their main colour when there is no symbol.
 - **A cover names the words to cut.** When a cover's subtitle makes the stack too tall, `deck check` names the subtitle with its first words and never blames a short title; when the title alone is too long it names the title, and when both are too long it names each.
 - **The default template.** `zz-deck template use` keeps a sealed template on the computer under `~/.zz-deck/templates/<name>/` and makes it the default in `~/.zz-deck/default` (`DECK_HOME` replaces `~/.zz-deck`); `deck start`, `deck draft`, `deck build` and `layouts` wear it without being given it, `--template ours` gives our own look, `zz-deck template` lists what is kept, and a damaged default stops a command with one line saying how to learn it again or clear it.
