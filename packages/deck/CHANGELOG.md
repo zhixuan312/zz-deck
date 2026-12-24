@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- **Fit findings name the part.** When words on a cover, section page, night statement or closing page do not fit their box in a company's look, `deck check` names the part that does not fit (title, subtitle, label or source) with its first words, and names each when two parts do not fit, so you cut the right words.
+- **Fit findings name the part.** When words on a section page, night statement or closing page do not fit their box in a company's look, `deck check` names the part that does not fit (title, subtitle, label or source) with its first words, and names each when two parts do not fit, so you cut the right words.
 
 ## [3.0.0] · 2026-12-24
 
