@@ -1,3 +1,5 @@
+import { useEmptyDeckHome } from './deck-home.mjs';
+useEmptyDeckHome();
 // look-marks: every company's chosen mark stands out in every figure, in the company's own colours, and the
 // layouts, figures and kit pages keep their own rules in a learned look.
 // Measures the LOOK-MARKS and LOOK-PAGES points on the sealed every-layout sample of the six companies in Chromium,

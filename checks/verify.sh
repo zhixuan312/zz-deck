@@ -3,6 +3,8 @@
 # build and check, then the template commands and their refusals, what build refuses and what it says when the
 # document's numbers change. Prints one line a step and FAIL where a step did not say what it should.
 S="$(cd "$(dirname "$0")/.." && pwd)"; V="$S/out/verify"; rm -rf "$V"; mkdir -p "$V/bin"; cd "$V" || exit 1; bad=0; allout=""
+# Every run of the package gets an empty DECK_HOME of its own, so a template kept on this computer changes nothing here.
+DECK_HOME="$(mktemp -d -t zz-deck-verify-home.XXXXXX)"; export DECK_HOME; trap 'rm -rf "$DECK_HOME"' EXIT INT TERM
 # zz-deck is the package bin built in packages/deck/dist.
 printf '#!/bin/sh\nexec node "%s/packages/deck/dist/cli.js" "$@"\n' "$S" > "$V/bin/zz-deck"; chmod +x "$V/bin/zz-deck"; PATH="$V/bin:$PATH"; export PATH
 # The real browser the checks use: the fake browsers below fail once and then hand the next launch to it.
@@ -1298,7 +1300,7 @@ if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'unrecognized arguments: --br
 out="$(zz-deck deck build "$V/talk.en-US/slides.html" --product green-earth --out "$V/product.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'unrecognized arguments: --product'; then echo "ok    --product is refused"; else echo "FAIL  --product: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(zz-deck template 2>&1)"; rc=$?
-if [ "$rc" -ne 0 ] && [ "$(printf '%s\n' "$out" | grep -c .)" -eq 1 ] && printf '%s' "$out" | grep -q 'later version'; then echo "ok    template says it comes in a later version and exits non-zero"; else echo "FAIL  template: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Default template: ours' && printf '%s' "$out" | grep -q 'No templates are kept'; then echo "ok    template alone lists the kept templates and says the default is our own look"; else echo "FAIL  template: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 if printf '%s' "$allout" | grep -q 'python3'; then echo "FAIL  no command output names python3: $(printf '%s' "$allout" | grep 'python3' | head -1 | cut -c1-300)"; bad=$((bad+1)); else echo "ok    no command output names python3"; fi
 # No colour literal is written into the engine's CSS or scripts outside a template.
 # Allow-list: the keywords transparent and currentColor; var(--name) names; white-space and other hyphenated words.
@@ -1481,4 +1483,88 @@ done
 hits="$(find "$V" -type f -name '*.html' -exec grep -lE 'anchor\(|anchor-name|position-anchor|position-try' {} + 2>/dev/null | grep -v '/r-[^/]*/theirs/' | head -3 | tr '\n' ' ')"
 if [ -z "$hits" ]; then echo "ok    no built file carries CSS anchor positioning"; else echo "FAIL  anchor positioning found in built files: $hits"; bad=$((bad+1)); fi
 
+# TEMPLATE-DEFAULT: a learned template is kept on this computer and becomes the default, with a DECK_HOME of its own for each test.
+TD="$V/template-default"; rm -rf "$TD"; mkdir -p "$TD/home-a" "$TD/home-b" "$TD/empty"
+# No default gives our look; with an empty DECK_HOME the talk example builds the same bytes as the plain build above.
+out="$(DECK_HOME="$TD/empty" zz-deck deck build "$V/talk.en-US/slides.html" --doc "$V/talk.en-US/article.md" --lang en-US --out "$TD/empty-talk.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Look: general (ours)' && grep -q '<meta name="zz-template" content="general">' "$TD/empty-talk.html" && cmp -s "$TD/empty-talk.html" "$V/talk.en-US/talk.html"; then echo "ok    with no default the deck wears our look and builds the same bytes as the empty-home talk example"; else echo "FAIL  no default build: exit $rc, $(printf '%s' "$out" | grep -E 'Look:|Cannot' | head -2)"; bad=$((bad+1)); fi
+# Learn a look, seal it and make it the default: the next work folder wears it without --template.
+out="$(DECK_HOME="$TD/home-a" zz-deck template read "$S/checks/samples/templates/read-sample.pptx" --out "$TD/look-a" 2>&1)"; keep "$out"
+want "a look is learned to be kept" "$out" "template read-sample read"
+out="$(DECK_HOME="$TD/home-a" zz-deck template seal "$TD/look-a" --by verify --at 2026-12-22T00:00:00.000Z 2>&1)"; rc=$?; keep "$out"
+want "the learned look is sealed" "$out" "sealed template read-sample"
+out="$(DECK_HOME="$TD/home-a" zz-deck template use "$TD/look-a" 2>&1)"; rc=$?; keep "$out"
+want "template use keeps the sealed folder under the look's own name and makes it the default" "$out" "Default template: read-sample (kept in $TD/home-a/templates/read-sample)"
+if [ -f "$TD/home-a/templates/read-sample/look.json" ] && [ "$(cat "$TD/home-a/default" 2>/dev/null)" = "read-sample" ]; then echo "ok    the kept folder and the default file hold the template's name"; else echo "FAIL  kept folder/default file: $(ls "$TD/home-a" 2>/dev/null | tr '\n' ' ')"; bad=$((bad+1)); fi
+out="$(DECK_HOME="$TD/home-a" zz-deck template 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Default template: read-sample' && printf '%s' "$out" | grep -q 'read-sample  (default)' && printf '%s' "$out" | grep -q "$TD/home-a/templates/read-sample"; then echo "ok    template lists the kept template with its folder and marks the default"; else echo "FAIL  template listing: exit $rc, got: $(printf '%s' "$out" | head -3 | cut -c1-300)"; bad=$((bad+1)); fi
+W="$TD/work-a"; out="$(DECK_HOME="$TD/home-a" zz-deck deck start --out "$W" 2>&1)"; rc=$?; keep "$out"
+want "deck start names the default look the deck will wear" "$out" "Look: read-sample (default: read-sample)"
+out="$(grep '^Template:' "$W/brief.md")"; keep "$out"
+want "deck start writes the default's folder into the brief's Template line" "$out" "Template: $TD/home-a/templates/read-sample"
+cp "$W/brief.md" "$W/brief.start"
+grep -v '^Template:' "$V/talk.en-US/brief.md" > "$W/brief.md"; grep '^Template:' "$W/brief.start" >> "$W/brief.md"
+cp "$V/talk.en-US/article.md" "$V/talk.en-US/slides.html" "$W/"
+out="$(DECK_HOME="$TD/home-a" zz-deck deck draft "$W/article.md" --brief "$W/brief.md" --out "$W/draft.html" 2>&1)"; rc=$?; keep "$out"
+want "deck draft carries the brief's template into the build command it prints" "$out" "--template $TD/home-a/templates/read-sample"
+out="$(DECK_HOME="$TD/home-a" zz-deck deck build "$W/slides.html" --doc "$W/article.md" --lang en-US --out "$W/talk.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Look: read-sample (default: read-sample)' && grep -q '<meta name="zz-template" content="read-sample">' "$W/talk.html"; then echo "ok    deck build in another work folder without --template wears the default"; else echo "FAIL  default build: exit $rc, got: $(printf '%s' "$out" | grep -E 'Look:|Cannot|Not built' | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(DECK_HOME="$TD/home-a" zz-deck deck build "$W/slides.html" --doc "$W/article.md" --lang en-US --template ours --out "$W/ours.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Look: general (given: ours)' && grep -q '<meta name="zz-template" content="general">' "$W/ours.html" && cmp -s "$W/ours.html" "$TD/empty-talk.html"; then echo "ok    --template ours gives our own look whatever the default is, byte for byte"; else echo "FAIL  --template ours: exit $rc, got: $(printf '%s' "$out" | grep -E 'Look:|Cannot|Not built' | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+out1="$(DECK_HOME="$TD/home-a" zz-deck layouts 2>&1)"; out2="$(DECK_HOME="$TD/empty" zz-deck layouts --template "$TD/look-a" 2>&1)"
+if [ "$out1" = "$out2" ]; then echo "ok    layouts without --template follows the default"; else echo "FAIL  layouts follows default: outputs differ"; bad=$((bad+1)); fi
+# A second template moves the default; the first stays kept and can be chosen again by name.
+out="$(DECK_HOME="$TD/home-a" zz-deck template use "$S/checks/samples/tessimer" 2>&1)"; rc=$?; keep "$out"
+want "a second template moves the default" "$out" "Default template: tessimer (kept in $TD/home-a/templates/tessimer)"
+out="$(DECK_HOME="$TD/home-a" zz-deck template 2>&1)"; keep "$out"
+if printf '%s' "$out" | grep -q 'tessimer  (default)' && printf '%s' "$out" | grep -q 'read-sample  ' && ! printf '%s' "$out" | grep -q 'read-sample  (default)'; then echo "ok    the second template is the default and the first stays kept"; else echo "FAIL  second template list: $(printf '%s' "$out" | head -4 | tr '\n' ';' | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(DECK_HOME="$TD/home-a" zz-deck deck build "$W/slides.html" --doc "$W/article.md" --lang en-US --out "$W/second.html" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && grep -q '<meta name="zz-template" content="tessimer">' "$W/second.html"; then echo "ok    the deck now wears the second template"; else echo "FAIL  second default build: exit $rc, $(printf '%s' "$out" | grep -E 'Look:|Cannot' | head -2)"; bad=$((bad+1)); fi
+out="$(DECK_HOME="$TD/home-a" zz-deck template use read-sample 2>&1)"; rc=$?; keep "$out"
+want "a kept template is chosen again by its name" "$out" "Default template: read-sample (kept in"
+out="$(DECK_HOME="$TD/home-a" zz-deck deck build "$W/slides.html" --doc "$W/article.md" --lang en-US --out "$W/first.html" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && grep -q '<meta name="zz-template" content="read-sample">' "$W/first.html"; then echo "ok    the deck wears the first template again"; else echo "FAIL  first again build: exit $rc, $(printf '%s' "$out" | grep -E 'Look:|Cannot' | head -2)"; bad=$((bad+1)); fi
+# The same name again replaces that template whole.
+cp -R "$TD/look-a" "$TD/look-b"
+node -e 'const fs=require("fs"),p=process.argv[1]+"/look.json"; const l=JSON.parse(fs.readFileSync(p)); l.source.name="Second Look"; l.source.fingerprint={}; l.source.sealed={by:"",at:""}; fs.writeFileSync(p,JSON.stringify(l,null,2)+"\n")' "$TD/look-b"
+out="$(DECK_HOME="$TD/home-a" zz-deck template seal "$TD/look-b" --by verify --at 2026-12-22T00:00:00.000Z 2>&1)"; keep "$out"
+out="$(DECK_HOME="$TD/home-a" zz-deck template use "$TD/look-b" --name tessimer 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Default template: tessimer' && node -e 'const l=require(process.argv[1]); process.exit(l.source.name==="Second Look"?0:1)' "$TD/home-a/templates/tessimer/look.json" && [ ! -e "$TD/home-a/templates/tessimer/pictures/logo-light.svg" ]; then echo "ok    the same name again replaces that kept template whole"; else echo "FAIL  replace by name: exit $rc, got $(printf '%s' "$out" | head -2 | cut -c1-200)"; bad=$((bad+1)); fi
+# ours clears the default and deletes nothing.
+out="$(DECK_HOME="$TD/home-a" zz-deck template use ours 2>&1)"; rc=$?; keep "$out"
+want "template use ours clears the default" "$out" "Default template: ours (our own look)."
+if [ ! -e "$TD/home-a/default" ] && [ -d "$TD/home-a/templates/read-sample" ] && [ -d "$TD/home-a/templates/tessimer" ]; then echo "ok    ours clears the default and deletes no kept template"; else echo "FAIL  ours clear: $(ls "$TD/home-a" 2>/dev/null | tr '\n' ' ')"; bad=$((bad+1)); fi
+out="$(DECK_HOME="$TD/home-a" zz-deck template 2>&1)"; keep "$out"
+if printf '%s' "$out" | grep -q 'Default template: ours (our own look).' && printf '%s' "$out" | grep -q 'read-sample  ' && printf '%s' "$out" | grep -q 'tessimer  '; then echo "ok    after ours the listing says our own look and still shows every kept template"; else echo "FAIL  listing after ours: $(printf '%s' "$out" | head -4 | tr '\n' ';' | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(DECK_HOME="$TD/home-a" zz-deck deck build "$W/slides.html" --doc "$W/article.md" --lang en-US --out "$W/after-ours.html" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && grep -q '<meta name="zz-template" content="general">' "$W/after-ours.html"; then echo "ok    after ours the deck wears our look"; else echo "FAIL  after ours build: exit $rc"; bad=$((bad+1)); fi
+# An unsealed look, one changed after its seal, and one that fails the check are refused with the command that puts it right.
+cp -R "$TD/look-a" "$TD/unsealed"
+node -e 'const fs=require("fs"),p=process.argv[1]+"/look.json"; const l=JSON.parse(fs.readFileSync(p)); l.source.fingerprint={}; l.source.sealed={by:"",at:""}; fs.writeFileSync(p,JSON.stringify(l,null,2)+"\n")' "$TD/unsealed"
+out="$(DECK_HOME="$TD/home-a" zz-deck template use "$TD/unsealed" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'not sealed yet' && printf '%s' "$out" | grep -q "npx zz-deck template seal $TD/unsealed"; then echo "ok    template use refuses an unsealed folder and names the seal command"; else echo "FAIL  unsealed use: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
+cp -R "$TD/look-a" "$TD/changed"
+node -e 'const fs=require("fs"),p=process.argv[1]+"/look.json"; const l=JSON.parse(fs.readFileSync(p)); l.source.name="Changed"; fs.writeFileSync(p,JSON.stringify(l,null,2)+"\n")' "$TD/changed"
+out="$(DECK_HOME="$TD/home-a" zz-deck template use "$TD/changed" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'changed after its seal' && printf '%s' "$out" | grep -q "npx zz-deck template seal $TD/changed"; then echo "ok    template use refuses a folder changed after its seal and names the seal command"; else echo "FAIL  changed use: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-300)"; bad=$((bad+1)); fi
+out="$(DECK_HOME="$TD/home-a" zz-deck template use "$S/checks/samples/templates/contrast" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'template check refused' && printf '%s' "$out" | grep -q "npx zz-deck template check $S/checks/samples/templates/contrast"; then echo "ok    template use refuses a folder that fails template check and names the check command"; else echo "FAIL  failing check use: exit $rc, got: $(printf '%s' "$out" | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
+# A name from a stranger's file is made safe; a name such as ../../x stays inside the templates folder, and an explicit bad name is refused.
+cp -R "$TD/look-a" "$TD/evil"
+node -e 'const fs=require("fs"),p=process.argv[1]+"/look.json"; const l=JSON.parse(fs.readFileSync(p)); l.source.name="../../x"; l.source.fingerprint={}; l.source.sealed={by:"",at:""}; fs.writeFileSync(p,JSON.stringify(l,null,2)+"\n")' "$TD/evil"
+out="$(DECK_HOME="$TD/home-a" zz-deck template seal "$TD/evil" --by verify --at 2026-12-22T00:00:00.000Z 2>&1)"; keep "$out"
+out="$(DECK_HOME="$TD/home-a" zz-deck template use "$TD/evil" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && [ -d "$TD/home-a/templates/x" ] && [ ! -e "$TD/home-a/x" ] && [ ! -e "$TD/x" ]; then echo "ok    a name such as ../../x is made safe and stays inside the templates folder"; else echo "FAIL  hostile derived name: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-200)"; bad=$((bad+1)); fi
+out="$(DECK_HOME="$TD/home-a" zz-deck template use "$TD/look-a" --name "../../x" 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'not valid' && [ ! -e "$TD/home-a/x" ]; then echo "ok    template use refuses an explicit bad name such as ../../x"; else echo "FAIL  explicit bad name: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-200)"; bad=$((bad+1)); fi
+# A damaged default stops the command with one line: its name, the reason and the two ways on. It never falls back to our look in silence.
+out="$(DECK_HOME="$TD/home-a" zz-deck template use read-sample 2>&1)"; keep "$out"
+node -e 'const fs=require("fs"),p=process.argv[1]+"/look.json"; const l=JSON.parse(fs.readFileSync(p)); l.source.name="Broken"; fs.writeFileSync(p,JSON.stringify(l,null,2)+"\n")' "$TD/home-a/templates/read-sample"
+out="$(DECK_HOME="$TD/home-a" zz-deck deck build "$W/slides.html" --doc "$W/article.md" --lang en-US --out "$TD/broken.html" 2>&1)"; rc=$?; keep "$out"
+lines="$(printf '%s\n' "$out" | grep -c .)"
+if [ "$rc" -ne 0 ] && [ "$lines" -eq 1 ] && printf '%s' "$out" | grep -q 'default template "read-sample" cannot be used' && printf '%s' "$out" | grep -q 'template check refused it' && printf '%s' "$out" | grep -q 'Learn it again' && printf '%s' "$out" | grep -q 'npx zz-deck template use ours' && [ ! -e "$TD/broken.html" ]; then echo "ok    a damaged default stops deck build with one line naming it, the reason and both ways on"; else echo "FAIL  damaged default build: exit $rc, lines $lines, got: $(printf '%s' "$out" | head -2 | cut -c1-400)"; bad=$((bad+1)); fi
+printf 'gone\n' > "$TD/home-b/default"
+out="$(DECK_HOME="$TD/home-b" zz-deck deck start --out "$TD/w-missing" 2>&1)"; rc=$?; keep "$out"
+lines="$(printf '%s\n' "$out" | grep -c .)"
+if [ "$rc" -ne 0 ] && [ "$lines" -eq 1 ] && printf '%s' "$out" | grep -q 'default template "gone" cannot be used' && printf '%s' "$out" | grep -q 'is missing' && printf '%s' "$out" | grep -q 'npx zz-deck template use ours' && [ ! -e "$TD/w-missing" ]; then echo "ok    a missing default stops deck start with one line naming it, the reason and both ways on"; else echo "FAIL  missing default start: exit $rc, lines $lines, got: $(printf '%s' "$out" | head -2 | cut -c1-400)"; bad=$((bad+1)); fi
 if [ "$bad" -eq 0 ]; then echo 'commands: all pass'; else echo "commands: $bad FAILED"; exit 1; fi

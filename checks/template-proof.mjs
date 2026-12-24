@@ -1,3 +1,5 @@
+import { useEmptyDeckHome } from './deck-home.mjs';
+useEmptyDeckHome();
 // template proof: for each company sample, read its file and give it the company's own font files with --font,
 // seal and check it, then write a proof in both languages.
 import fs from 'node:fs';

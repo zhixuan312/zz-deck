@@ -1,0 +1,226 @@
+// The templates kept on this computer: ~/.zz-deck/templates/<name>/ and ~/.zz-deck/default,
+// which look a deck wears, and the one command that keeps a sealed look and makes it the default.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fail } from '../fail.ts';
+import { templateReport } from './check.ts';
+import { LOOK_FILE, OURS_DIR, readJson, readLook, resolveTemplate } from './load.ts';
+import { terminalText } from './writers.ts';
+import type { LookJson } from './types.ts';
+
+const NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const RESERVED = 'ours';
+
+export function deckHomeDir(): string {
+  return path.resolve(process.env.DECK_HOME || path.join(os.homedir(), '.zz-deck'));
+}
+export function templatesRoot(): string {
+  return path.join(deckHomeDir(), 'templates');
+}
+export function defaultFilePath(): string {
+  return path.join(deckHomeDir(), 'default');
+}
+
+/** A name safe to use as one path segment: lower-case letters, digits and hyphens, at most 40, never "ours". */
+export function validTemplateName(name: string): boolean {
+  return NAME_RE.test(name) && name !== RESERVED;
+}
+
+/** A name made from a look's own name: lower-cased, runs outside letters and digits turned into hyphens, cut to 40. */
+export function nameFromLook(raw: string): string | null {
+  let s = String(raw).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  s = s.slice(0, 40).replace(/-+$/g, '');
+  return validTemplateName(s) ? s : null;
+}
+
+function defaultName(): string | null {
+  const f = defaultFilePath();
+  let text: string;
+  try { text = fs.readFileSync(f, 'utf8'); }
+  catch { return null; }
+  const name = text.replace(/\r?\n$/, '').trim();
+  return name || null;
+}
+
+function writeDefault(name: string): void {
+  fs.mkdirSync(deckHomeDir(), { recursive: true });
+  const tmp = path.join(deckHomeDir(), `.default-${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
+  fs.writeFileSync(tmp, name + '\n', 'utf8');
+  fs.renameSync(tmp, defaultFilePath());
+}
+
+function keptDirs(): string[] {
+  const root = templatesRoot();
+  if (!fs.existsSync(root)) return [];
+  return fs.readdirSync(root, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && validTemplateName(e.name))
+    .map((e) => e.name)
+    .sort();
+}
+
+function isFolder(arg: string): boolean {
+  if (arg.includes('/') || arg.includes('\\')) return true;
+  try { return fs.existsSync(arg) && fs.statSync(arg).isDirectory(); } catch { return false; }
+}
+
+export interface LookChoice {
+  dir: string;
+  origin: 'given' | 'default' | 'ours';
+  /** The kept template's name, when the default of this computer chose it. */
+  name?: string;
+  /** What was given on the command line, for the line naming where the look came from. */
+  label?: string;
+  /** The look's own id, when its folder can be read. */
+  id: string;
+}
+
+function lookId(dir: string): string {
+  try { return readLook(dir).source.id; } catch { return ''; }
+}
+
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+function defaultFailure(name: string, reason: string): string {
+  return `The default template "${name}" cannot be used: ${oneLine(reason)}. Learn it again (npx zz-deck template read <file> --out <folder>, then npx zz-deck template use <folder> --name ${name}), or stop using it with: npx zz-deck template use ours.`;
+}
+
+/** The one rule for which look a deck wears: the one given, else the default of this computer, else our own look. */
+export function chooseLook(given?: string): LookChoice {
+  if (given !== undefined) {
+    if (given === RESERVED) return { dir: OURS_DIR, origin: 'given', label: RESERVED, id: lookId(OURS_DIR) };
+    if (!isFolder(given) && validTemplateName(given)) {
+      const kept = path.join(templatesRoot(), given);
+      try {
+        if (fs.existsSync(kept) && fs.statSync(kept).isDirectory()) return { dir: kept, origin: 'given', label: given, id: lookId(kept) };
+      } catch { /* fall through to the folder the command named */ }
+    }
+    return { dir: given, origin: 'given', label: given, id: lookId(given) };
+  }
+  const name = defaultName();
+  if (name === null) return { dir: OURS_DIR, origin: 'ours', id: lookId(OURS_DIR) };
+  if (!validTemplateName(name)) fail(defaultFailure(name, `the name in ${defaultFilePath()} is not a valid template name`));
+  const dir = path.join(templatesRoot(), name);
+  let st;
+  try { st = fs.statSync(dir); } catch { st = null; }
+  if (!st || !st.isDirectory()) fail(defaultFailure(name, `its folder ${dir} is missing`));
+  let report: { issues: { file: string; item: string; message: string }[] };
+  try { report = templateReport(dir); }
+  catch (e) { fail(defaultFailure(name, e instanceof Error ? e.message : String(e))); }
+  if (report.issues.length) {
+    fail(defaultFailure(name, `template check refused it: ${report.issues.map((x) => `${x.file}: ${x.item}: ${x.message}`).join('; ')}`));
+  }
+  let look: LookJson;
+  try { look = readLook(dir); } catch (e) { fail(defaultFailure(name, e instanceof Error ? e.message : String(e))); }
+  if (!look.source?.sealed?.by?.trim() || !look.source?.sealed?.at?.trim()) fail(defaultFailure(name, 'it is not sealed'));
+  let id: string;
+  try { id = resolveTemplate(dir).source.id; }
+  catch (e) { fail(defaultFailure(name, e instanceof Error ? e.message : String(e))); }
+  return { dir, origin: 'default', name, id };
+}
+
+/** The one line `deck build` and `deck start` print naming the look and where it came from. */
+export function lookLine(choice: LookChoice): string {
+  if (choice.origin === 'default') return `Look: ${choice.id} (default: ${choice.name}).`;
+  if (choice.origin === 'ours') return `Look: ${choice.id} (ours).`;
+  return `Look: ${choice.id} (given: ${choice.label ?? choice.dir}).`;
+}
+
+export function listTemplates(): void {
+  const root = templatesRoot();
+  const def = defaultName();
+  const kept = keptDirs();
+  if (def === null) console.log(terminalText('Default template: ours (our own look).'));
+  else {
+    const defDir = path.join(root, def);
+    const there = kept.includes(def);
+    console.log(terminalText(`Default template: ${def}${there ? ` (kept in ${defDir}).` : ` (missing from ${defDir}).`}`));
+  }
+  if (!kept.length) {
+    console.log(terminalText(`No templates are kept in ${root}.`));
+    return;
+  }
+  console.log(terminalText(`Kept templates in ${root}:`));
+  for (const name of kept) console.log(terminalText(`  ${name}${name === def ? '  (default)' : ''}  ${path.join(root, name)}`));
+}
+
+function copyTemplate(src: string, name: string): string {
+  const root = templatesRoot();
+  fs.mkdirSync(root, { recursive: true });
+  const tag = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+  const tmp = path.join(root, `.${name}.new-${tag}`);
+  const dest = path.join(root, name);
+  const backup = path.join(root, `.${name}.old-${tag}`);
+  let hadOld = false;
+  try {
+    fs.cpSync(src, tmp, { recursive: true, dereference: false, errorOnExist: false, force: true });
+    try { fs.lstatSync(dest); hadOld = true; } catch { hadOld = false; }
+    if (hadOld) fs.renameSync(dest, backup);
+    try { fs.renameSync(tmp, dest); }
+    catch (e) {
+      if (hadOld) { try { fs.renameSync(backup, dest); } catch { /* leave the backup beside it */ } }
+      throw e;
+    }
+    if (hadOld) fs.rmSync(backup, { recursive: true, force: true });
+    return dest;
+  } finally {
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* moved already */ }
+  }
+}
+
+export function useTemplate(target: string, nameOption?: string): void {
+  if (target === RESERVED) {
+    if (nameOption !== undefined) fail('--name cannot be used with ours: it clears the default and keeps every kept template.');
+    fs.rmSync(defaultFilePath(), { force: true });
+    console.log(terminalText('Default template: ours (our own look).'));
+    return;
+  }
+  if (isFolder(target)) {
+    const abs = path.resolve(target);
+    let st;
+    try { st = fs.statSync(abs); } catch { st = null; }
+    if (!st || !st.isDirectory()) {
+      fail(`Cannot use ${target}: it is not a folder. Give a sealed template folder, a kept template's name, or ours.`);
+    }
+    const { issues } = templateReport(abs);
+    let look: LookJson | null = null;
+    try { look = readJson<LookJson>(path.join(abs, LOOK_FILE)); } catch { /* templateReport names the fault */ }
+    const sealed = Boolean(look?.source?.sealed?.by?.trim() && look?.source?.sealed?.at?.trim());
+    if (issues.length) {
+      const changed = issues.every((x) => x.item === 'source.fingerprint' || (x.item === 'source.frameHash' && /changed since/.test(x.message)));
+      if (sealed && changed) {
+        fail(`The template ${abs} changed after its seal: ${issues.map((x) => `${x.file}: ${x.item}: ${x.message}`).join('; ')}. Check and seal it again: npx zz-deck template seal ${abs}`);
+      }
+      fail(`template check refused ${abs}:\n${issues.map((x) => `- ${x.file}: ${x.item}: ${x.message}`).join('\n')}\nFix each fault, then run: npx zz-deck template check ${abs}`);
+    }
+    if (!sealed) fail(`The template ${abs} is not sealed yet. Seal it first: npx zz-deck template seal ${abs}`);
+    let rt;
+    try { rt = resolveTemplate(abs); } catch (e) { fail(`Cannot read the template ${abs}. ${e instanceof Error ? e.message : String(e)}`); }
+    let name: string;
+    if (nameOption !== undefined) {
+      if (!validTemplateName(nameOption)) {
+        fail(`The name "${nameOption}" is not valid. A name is lower-case letters, digits and hyphens, at most 40, and never "ours". Give one with --name <name>.`);
+      }
+      name = nameOption;
+    } else {
+      const made = nameFromLook(rt.source.name);
+      if (!made) fail(`Cannot make a name from the look's name "${rt.source.name}". Give one: npx zz-deck template use ${target} --name <name>`);
+      name = made;
+    }
+    const dest = copyTemplate(abs, name);
+    writeDefault(name);
+    console.log(terminalText(`Default template: ${name} (kept in ${dest}).`));
+    return;
+  }
+  if (nameOption !== undefined) fail(`--name names a template being added from a folder. "${target}" is used as a kept template's name.`);
+  if (!validTemplateName(target)) fail(`No template is kept under the name "${target}". Run npx zz-deck template to list them.`);
+  const dir = path.join(templatesRoot(), target);
+  let st;
+  try { st = fs.statSync(dir); } catch { st = null; }
+  if (!st || !st.isDirectory()) fail(`No template is kept under the name "${target}". Run npx zz-deck template to list them.`);
+  writeDefault(target);
+  console.log(terminalText(`Default template: ${target} (kept in ${dir}).`));
+}

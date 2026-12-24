@@ -4,6 +4,7 @@
 set -e
 S="$(cd "$(dirname "$0")/.." && pwd)"; O="$S/out"; M="$S/checks/samples"; ZD="$S/packages/deck/dist/cli.js"
 cd "$S"; npm run build --workspace packages/deck | tail -1
+DECK_HOME="$(mktemp -d -t zz-deck-gen-home.XXXXXX)"; export DECK_HOME; trap 'rm -rf "$DECK_HOME"' EXIT INT TERM
 rm -rf "$O/work"; mkdir -p "$O/work"
 zd() { node "$ZD" "$@"; }
 for l in zh-CN en-US; do for s in talk product; do zd example $s --lang $l --out "$O/work/$s.$l" >/dev/null; done; done

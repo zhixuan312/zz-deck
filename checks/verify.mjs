@@ -1,3 +1,5 @@
+import { useEmptyDeckHome } from './deck-home.mjs';
+useEmptyDeckHome();
 // node verify.mjs <dir of built samples> [chromium|webkit]
 // What a release must do, in one browser engine: every sample opens offline with no script error, every slide passes the file's own
 // checks in this engine, every figure is drawn by every way in, the opening page, the slides and the document lead to each other,

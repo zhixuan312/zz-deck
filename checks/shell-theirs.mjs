@@ -1,3 +1,5 @@
+import { useEmptyDeckHome } from './deck-home.mjs';
+useEmptyDeckHome();
 // shell-theirs: every company's opening page, document page, phone column and slides wear their colours,
 // with no blue of our look drawn, every word at its contrast, and the opening logo at its cover height and plate.
 import fs from 'node:fs';

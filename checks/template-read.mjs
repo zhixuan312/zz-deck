@@ -1,3 +1,5 @@
+import { useEmptyDeckHome } from './deck-home.mjs';
+useEmptyDeckHome();
 // template read: each company's PowerPoint, Word or PDF is read twice; every file except theirs/*.png is byte-identical,
 // and the read or measured values match facts.md: theme colours and slots, faces and sizes, margins, title rule and the PDF palette.
 import fs from 'node:fs';

@@ -15,6 +15,7 @@ import { readTemplate } from './template/read.ts';
 import { writeProof } from './template/proof.ts';
 import { resolveTemplate } from './template/load.ts';
 import { excludedLayouts, layoutNeed } from './template/fit.ts';
+import { chooseLook, listTemplates, lookLine, useTemplate } from './template/store.ts';
 import { terminalText } from './template/writers.ts';
 
 // Every string the command prints passes the terminal-text writer at the process boundary.
@@ -64,8 +65,12 @@ ${DECK_STEP_LINES}
       Write the fingerprints, the frame hash and the sealing line into look.json.
   npx zz-deck template proof <folder> --lang <zh-CN|en-US> --out <file>
       Build a proof page: their pages beside ours, the document page and the phone page.
+  npx zz-deck template use <folder|name|ours> [--name <name>]
+      Keep a sealed template on this computer and make it the default every deck wears; a kept name makes
+      that one the default; ours clears the default and deletes nothing.
   npx zz-deck template
-      Reserved: comes in a later version.
+      List the kept templates with their folders and mark the default (the files are in ~/.zz-deck;
+      DECK_HOME replaces that folder).
 
   zz-deck --version`;
 
@@ -136,7 +141,7 @@ options:
   --audience-out AUDIENCE_OUT
                         Second HTML file without speaker notes
   --lang LANG           The slides' language as a tag, such as zh-CN or en-US
-  --template DIR        A template folder. Left out, it is our own look.
+  --template DIR        A template folder or a kept template's name. Left out, it is the default of this computer, or our own look when there is none. "ours" always means our own look.
   --doc FILE            A Markdown document to carry whole beside the slides. The file then opens on a choice of the two
   --doc-lang DOC_LANG   The document's language when it differs from --lang`;
 
@@ -185,9 +190,8 @@ function commandOutline(docPath: string): void {
     : ' Nothing to fix.'));
 }
 
-const BRIEF_WITH_TEMPLATE = BRIEF_FILE.replace('Language:\n', 'Language:\nTemplate:\n');
-
 function commandStart(out: string): void {
+  const choice = chooseLook(undefined);
   const p = path.normalize(out);
   if (fs.existsSync(p)) {
     const st = fs.statSync(p);
@@ -195,8 +199,9 @@ function commandStart(out: string): void {
   }
   fs.mkdirSync(p, { recursive: true });
   const brief = path.join(p, 'brief.md'), article = path.join(p, 'article.md'), slides = path.join(p, 'slides.html');
-  fs.writeFileSync(brief, BRIEF_WITH_TEMPLATE, 'utf8');
-  cliLog(`${pyResolve(brief)}\nWrite ${article} first from whatever the user gave, or take their Markdown document as it is when deck outline accepts it. Then fill the brief's lines from the article, best effort, and run these two in order:\n`
+  const briefText = BRIEF_FILE.replace('Language:\n', `Language:\nTemplate:${choice.origin === 'default' ? ` ${choice.dir}` : ''}\n`);
+  fs.writeFileSync(brief, briefText, 'utf8');
+  cliLog(`${pyResolve(brief)}\n${lookLine(choice)}\nWrite ${article} first from whatever the user gave, or take their Markdown document as it is when deck outline accepts it. Then fill the brief's lines from the article, best effort, and run these two in order:\n`
     + `  npx zz-deck deck outline ${article}\n`
     + `  npx zz-deck deck draft ${article} --brief ${brief} --out ${slides}`);
 }
@@ -214,7 +219,7 @@ function commandExample(story: string, lang: string, out: string): void {
     fs.mkdirSync(path.dirname(path.join(p, name)), { recursive: true });
     fs.copyFileSync(path.join(PAYLOAD, 'examples', key, name), path.join(p, name));
   }
-  const template = files.some((f) => f.startsWith('template/')) ? ` --template ${path.join(p, 'template')}` : '';
+  const template = files.some((f) => f.startsWith('template/')) ? ` --template ${path.join(p, 'template')}` : ' --template ours';
   const slides = path.join(p, 'slides.html'), article = path.join(p, 'article.md'), talk = path.join(p, 'talk.html');
   cliLog(`A finished example in ${pyResolve(p)}: ${files.join(', ')}. It is fictional. Read it for the standard, and copy none of its facts.\n`
     + `  npx zz-deck deck build ${slides} --doc ${article} --lang ${lang}${template} --out ${talk}`);
@@ -316,15 +321,15 @@ async function deckCommand(rest: string[]): Promise<void> {
     if (a.help) { cliLog(BUILD_HELP); return; }
     requirePos(a.pos, 1, 'slides');
     required(a.values, ['--out']);
+    const choice = chooseLook(a.values['--template'] as string | undefined);
     build({
       slides: a.pos[0]!, title: a.values['--title'] as string | undefined, out: a.values['--out'] as string,
       audienceOut: a.values['--audience-out'] as string | undefined, lang: (a.values['--lang'] as string | undefined) ?? 'en',
-      template: a.values['--template'] as string | undefined, doc: a.values['--doc'] as string | undefined,
+      template: choice.dir, doc: a.values['--doc'] as string | undefined,
       docLang: a.values['--doc-lang'] as string | undefined,
     });
-    if (typeof a.values['--template'] === 'string') {
-      for (const h of hiddenInTemplate(a.values['--out'] as string, a.values['--template'] as string)) cliLog(`${String(h.n).padStart(2, '0')}  ${h.id}  ${h.message}`);
-    }
+    cliLog(lookLine(choice));
+    for (const h of hiddenInTemplate(a.values['--out'] as string, choice.dir)) cliLog(`${String(h.n).padStart(2, '0')}  ${h.id}  ${h.message}`);
     return;
   }
   if (step === 'check') {
@@ -352,7 +357,8 @@ async function main(argv: string[]): Promise<void> {
   if (command === 'layouts') {
     const a = parseArgs(rest, { '--template': 'value' });
     if (a.help) { cliLog('usage: zz-deck layouts [-h] [--template DIR] [name ...]'); return; }
-    const template = a.values['--template'] as string | undefined;
+    const choice = chooseLook(a.values['--template'] as string | undefined);
+    const template = choice.origin === 'ours' || (choice.origin === 'given' && choice.label === 'ours') ? undefined : choice.dir;
     if (!a.pos.length) commandList(template);
     else commandShow(a.pos, template);
     return;
@@ -405,10 +411,18 @@ async function main(argv: string[]): Promise<void> {
       else sealTemplate(a.pos[0]!, { by: a.values['--by'] as string | undefined, at: a.values['--at'] as string | undefined });
       return;
     }
-    if (sub === undefined) {
-      cliLog(sub ? `zz-deck template ${sub} comes in a later version.` : 'zz-deck template comes in a later version.');
-      throw new CliExit('', 1);
+    if (sub === 'use') {
+      const a = parseArgs(rest.slice(1), { '--name': 'value' });
+      if (a.help) { cliLog('usage: zz-deck template use [-h] [--name NAME] folder|name|ours\n  Keep a sealed template on this computer and make it the default; a kept name makes that one the default;\n  ours clears the default and deletes nothing.'); return; }
+      requirePos(a.pos, 1, 'folder|name|ours');
+      useTemplate(a.pos[0]!, a.values['--name'] as string | undefined);
+      return;
     }
+    if (sub === undefined) {
+      listTemplates();
+      return;
+    }
+    if (sub === '--help' || sub === '-h') { cliLog(HELP); return; }
     cliError(`zz-deck: unknown command "template ${sub}"\n\n${HELP}`);
     throw new CliExit('', 1);
   }

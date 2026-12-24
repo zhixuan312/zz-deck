@@ -4,6 +4,7 @@ set -e
 S="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d -t zz-deck-install.XXXXXX)"
 trap 'rm -rf "$T"' EXIT INT TERM
+DECK_HOME="$T/deck-home"; mkdir -p "$DECK_HOME"; export DECK_HOME
 P="$T/project"; mkdir -p "$P"
 TGZ_NAME="$(cd "$S/packages/deck" && npm pack --pack-destination "$T" 2>/dev/null | tail -1)"
 [ -f "$T/$TGZ_NAME" ] || { echo "npm pack did not write $TGZ_NAME" >&2; exit 1; }

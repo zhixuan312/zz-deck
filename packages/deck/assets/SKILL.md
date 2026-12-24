@@ -1,11 +1,18 @@
 ---
 name: zz-deck
-description: "Create or revise a presentation, slide deck or talk as one standalone offline HTML file, with the full document behind it. Use whenever someone asks for a presentation, slides or a deck for any product, company or topic, from a brief, notes, a document or an existing deck: demos, launches, proposals, reviews, spec walkthroughs, pitches and talks. Also use when they give their company's PowerPoint, Word or PDF file as the template and want a presentation that looks like theirs: it learns the look from that file. Includes speaker notes, reader remarks, a separate audience copy and print-to-PDF. Not for a request that names a .pptx file as the result."
+description: "Create or revise a presentation, slide deck or talk as one standalone offline HTML file, with the full document behind it. Use whenever someone asks for a presentation, slides or a deck for any product, company or topic, from a brief, notes, a document or an existing deck: demos, launches, proposals, reviews, spec walkthroughs, pitches and talks. Also use when they give their company's PowerPoint, Word or PDF file as the template and want a presentation that looks like theirs: it learns the look from that file and keeps it as the default on this computer. Also use to learn a company's template on its own, with no deck asked for, and keep it for every deck after. Includes speaker notes, reader remarks, a separate audience copy and print-to-PDF. Not for a request that names a .pptx file as the result."
 ---
 
 # zz-deck
 
 Version {{VERSION}}. Run Node 22.18 or newer with `npx zz-deck`. Keep each talk in a new work folder, set `W` to that folder's path, such as `W=~/decks/east-depot`, and keep any helper file you make in `$W`: every command below names your files through `$W`. The package needs no repository, network or external modules. Read layouts and examples through the commands, to avoid loading the embedded fonts. The commands read `deck-chassis.html`, `deck-guidebook.html`, `templates/` and `examples/` themselves: do not open them as text. `agents/` holds another host's settings.
+
+## Two functions
+
+zz-deck does two things. Each has its own task; do only the one the person asked for, and do both in order when they ask for both.
+
+- **Learn a template.** Once, from the company's PowerPoint, Word or PDF file alone, with no deck asked for. Follow [Learn a template](#learn-a-template). It ends with `npx zz-deck template use $W/look`: the template is kept on this computer, and every deck made here wears it from then on. Do not wait for approval; the hand-over says what changed and where to say if something is wrong.
+- **Make a deck.** Each time, from the content alone: a document, article, brief, notes or an existing deck. Take the seven steps below. Never ask for a template: the deck wears the default template of this computer, and our own look when there is none. The person's words win: when they name another template, hand over a new template file, or say "without our template", follow them.
 
 ## One path, seven steps
 
@@ -19,13 +26,13 @@ Take the steps in order. Each command reads the files earlier steps wrote, refus
 | 4. Edit | `npx zz-deck layouts`, `layouts <name>` | Make each slide prove one claim |
 | 5. Build | `npx zz-deck deck build $W/slides.html --doc $W/article.md --lang en-US --out $W/talk.html` | Fix what it refuses |
 | 6. Check | `npx zz-deck deck check $W/talk.html --shots $W/shots` | Fix every slide it flags, and look at every picture |
-| 7. Hand over | | Link the files and say what is not verified |
+| 7. Hand over | | Link the files, say which look the deck wears and say what is not verified |
 
 Four words are used in one sense each. A **slide** is one screen of the talk. A **layout** is a composition a slide can take, named by its id in `layouts`. A **figure type** is the chart a figure draws, named in `data-fig`. The **document** is the Markdown file behind the slides. An **article** is the Markdown document behind the slides, written by you from whatever the person gave, or a supplied Markdown document taken as it is.
 
 `npx zz-deck example product --lang en-US --out $W/example` writes a finished example of all of it: the brief, the article, the slides that cite it and the material-only template it uses. There are two stories, `talk` and `product`, each in `zh-CN` and `en-US`. They are fictional. Read one for the standard, and copy none of its names, facts or figures.
 
-When the person says a file is their company's template and asks for a presentation that looks like theirs, that file is a look to learn, not the article. Learn it first with `template read` (see [Learn a look from their PowerPoint, Word or PDF file](#learn-a-look-from-their-powerpoint-word-or-pdf-file)) into `$W/look`, choose its open values from their own pages, write its house lines, check and seal it, and then take the seven steps for the input they named with the brief's Template line set to `$W/look` and `--template $W/look` on `deck build`.
+When the person gives a company's template file — alone, or beside content for a deck — that file is a look to learn, not the article. Learn it first with [Learn a template](#learn-a-template). Then, when they also gave content, take the seven steps for it: the deck wears the kept template without `--template`. Never ask which template to use for a deck.
 
 ## 1. Article
 
@@ -35,7 +42,7 @@ The input can be anything you can read: Markdown or plain text, a Word file, a P
 
 - **A supplied document in Markdown** that `deck outline` can include is the article as it is. Do not shorten, reorder or correct it. Tell the user about a problem you find in it.
 - **A supplied document in another form** is written into `$W/article.md` word for word, with its headings, order, lists, tables, numbers and quotes kept; name the file after the document it came from, so the document view shows that name.
-- **A plain deck to be made presentable.** Each of their slides becomes a section in their order, with every fact, number and quote kept; their speaker notes are kept for the slides' notes. Its look is not taken from it unless the person asks for their own look: then `template read` reads the same file (see [Learn a look from their PowerPoint, Word or PDF file](#learn-a-look-from-their-powerpoint-word-or-pdf-file)).
+- **A plain deck to be made presentable.** Each of their slides becomes a section in their order, with every fact, number and quote kept; their speaker notes are kept for the slides' notes. Its look is not taken from it unless the person asks for their own look: then learn it with [Learn a template](#learn-a-template).
 - **Brief, messy or thin material.** Write the article from it anyway. Give it order and a chain from evidence to conclusion; keep the person's facts and their words; write "not known" where the material is silent. Never invent a fact, a number, a name, a date or a source. A thin article makes a short deck: the slide count follows the material, never padding to the time.
 - **Ask only when no article can be written.** The person gave nothing, or gave no subject, or gave a subject with nothing of their own to say about it (no claim, no fact, no reason). Then ask once, in one message, for the content, saying what is missing, and stop until it comes. Everything else continues without a question.
 
@@ -56,9 +63,9 @@ Read the supplied material and the article, then fill `$W/brief.md`. Every later
 | Ask | What they are asked to decide or do, or `none` |
 | Time | Minutes for the talk, as a number |
 | Language | The audience's language as a tag, such as `zh-CN` or `en-US`. Any language tag is accepted |
-| Template | The template folder to build with, or empty for our own look |
+| Template | The template folder to build with, `ours`, or empty for the default of this computer (our own look when there is none). Leave the line `deck start` wrote |
 
-Every line is filled by you, best effort, and never asked. Take Audience from the material, or the most likely room when the material does not say; Ask from the material, or `none`; Time from the material, or the length the article suggests; and Language from the material. Compose the Point yourself when the material holds no such sentence: it is the article's claim. Name in the handover each value you chose rather than read. Time is the minutes of speaking, without the discussion after it. The Language tag sets the language of the built file and of the few words `deck draft` writes itself, which are Chinese for a tag that begins with `zh` and English otherwise. Use `en` when the material is English and its region is unknown.
+Every line but Template is filled by you, best effort, and never asked; `deck start` fills Template with the default look's folder or leaves it empty, and you leave it as written. Take Audience from the material, or the most likely room when the material does not say; Ask from the material, or `none`; Time from the material, or the length the article suggests; and Language from the material. Compose the Point yourself when the material holds no such sentence: it is the article's claim. Name in the handover each value you chose rather than read. Time is the minutes of speaking, without the discussion after it. The Language tag sets the language of the built file and of the few words `deck draft` writes itself, which are Chinese for a tag that begins with `zh` and English otherwise. Use `en` when the material is English and its region is unknown.
 
 Write nothing in a line but its content. The cover and the last slide carry the Point and the Ask word for word, so a note to yourself in a line would be shown to the room.
 
@@ -137,16 +144,26 @@ A layout has slots, and some slots need a fact: the option you recommend, an own
 
 ## Choose the template
 
+A learned template is kept on this computer and becomes its default. `npx zz-deck template use $W/look` checks the sealed folder, keeps it whole in `~/.zz-deck/templates/<name>/` and writes its name to `~/.zz-deck/default` (`DECK_HOME` replaces `~/.zz-deck`). From then on every deck made here wears it without `--template`. `npx zz-deck template` lists the kept templates with their folders, marks the default, and says when the default is our own look.
+
+The look of a deck follows one rule: `--template` given on the command, else the default of this computer, else our own look; `--template ours` always means our own look. `deck start`, `deck draft`, `deck build` and `layouts` all follow it, and `deck build` prints one line naming the look it used and where it came from (`given`, `default` or `ours`). A default that is missing, broken or refused by `template check` stops a command with one line saying how to learn it again or clear it with `npx zz-deck template use ours`; report that line to the person and never switch to our look on your own.
+
 The look of a deck comes from a template folder: its colours, faces, corners, forms and the positions of its frame. There is no free CSS in a template, and the engine carries no look of its own. Run `npx zz-deck template check <folder>` to check a template and `npx zz-deck template seal <folder>` to write its fingerprints, frame hash, seal and sample deck.
 
-- **Our look.** Omit `--template`, and leave the brief's Template line empty. It uses Azurite, with no product mark. Use the `cover` layout, or `cover-picture` when a real picture shows the subject.
-- **A pigment look.** The package ships nine material-only pigment looks as template folders: `cinnabar`, `malachite`, `viridian`, `verdigris`, `green-earth`, `indigo`, `cobalt-violet`, `tyrian-purple` and `ink`. Pass the folder as `--template <folder>`, and write the same folder in the brief's Template line. The package names no family app and carries no family app mark.
-- **A company or product.** Pass its template folder as `--template <folder>`, and write the same folder in the brief's Template line. Never invent a logo or a look for an existing product. When the person gives a template file of theirs, learn it with `template read` below; when the material has only a brand profile, ask for a template learned from it and never write one yourself in free CSS.
+- **The default.** When a template is kept on this computer, make decks without asking and without `--template`: `deck start` writes the default's folder into the brief's Template line and `deck draft` carries it into the build command. Do not pass the kept folder by hand.
+- **Our look.** `--template ours` gives our own look whatever the default is; the deck uses Azurite, with no product mark. Use it when the person says "without our template". Use the `cover` layout, or `cover-picture` when a real picture shows the subject.
+- **A pigment look.** The package ships nine material-only pigment looks as template folders: `cinnabar`, `malachite`, `viridian`, `verdigris`, `green-earth`, `indigo`, `cobalt-violet`, `tyrian-purple` and `ink`. Pass the folder as `--template <folder>` for a deck that should wear it; the default stays as it is. The package names no family app and carries no family app mark.
+- **A company or product.** Never invent a logo or a look for an existing product. When the person gives a template file of theirs, learn it with [Learn a template](#learn-a-template); when the material has only a brand profile, ask for a template learned from it and never write one yourself in free CSS.
 - **An example template.** The product example includes a material-only template folder, `template/`, converted from a brand profile. Copy it only to see the folder's shape.
 
-### Learn a look from their PowerPoint, Word or PDF file
+## Learn a template
 
-When the person gives you their PowerPoint, Word or PDF file as their company's template and asks for a presentation that looks like theirs, read that file with `template read` into `$W/look`; it fills every `chosen` value and every stand-in face itself, so look at the result and change any `chosen` items the pages say should differ, write `house` lines when the company has house rules (they may stay empty), run `template check`, `template proof` and `template seal`, and build the deck with `--template $W/look` and the brief's Template line set to `$W/look`. If the person also gave logo files, pass them with `--logo`: it may be given twice, one for light and one for dark grounds, so when they gave both, pass both. A PDF exported from the same PowerPoint or Word file goes with `--pages`. Use the export the person gave; when they gave none and a program on this machine can export their file (LibreOffice, PowerPoint or Keynote), make the export with that and pass it; otherwise ask once whether they have one, go on without it when they do not, and say in your final answer that the look was not compared with their own pages.
+This is a task of its own, done once, from the company's PowerPoint, Word or PDF file alone. It needs no article and no deck. When the person gives both a template and content, learn the template first, to the end of this task, and then take the seven steps of [Make a deck](#one-path-seven-steps) for the content. When they have a template file of their own, learn it from that file; a PDF exported from the same PowerPoint or Word file only helps and is never a condition. It ends with `template use`; the agent does not stop to wait for approval.
+
+1. Read the file with `template read` into `$W/look`. It fills every `chosen` value and every stand-in face itself: look at the result, change any `chosen` items the pages say should differ, write `house` lines when the company has house rules (they may stay empty), run `template check`, look at `template proof`, and run `template seal`. Run `npx zz-deck template use $W/look` last: it keeps the sealed template on this computer and makes it the default every deck made here wears from now on, without being given it again.
+2. If the person also gave logo files, pass them with `--logo`: it may be given twice, one for light and one for dark grounds, so when they gave both, pass both. A PDF exported from the same PowerPoint or Word file goes with `--pages`. Use the export the person gave; when they gave none and a program on this machine can export their file (LibreOffice, PowerPoint or Keynote), make the export with that and pass it; otherwise ask once whether they have one, go on without it when they do not, and say in your final answer that the look was not compared with their own pages.
+
+### Their PowerPoint, Word or PDF file
 
 - **PowerPoint (`.pptx`, `.potx`) or Word (`.docx`, `.dotx`).** Run:
   ```sh
@@ -171,13 +188,16 @@ The `chosen` items are filled for you; look at the pictures in `theirs/` when th
 
 - Every `chosen` item names the page it is seen on (or `none` when the look has no page pictures). The drawing forms (`forms.numbers`, `forms.sectionMark`, `forms.table`), the key card's `ground`, `ink`, `rule` and `em`, `figureMain.color`, `figureFace`, `emphasis.color`, `mark.color`, and `cornerFactor` or `tableHead` only when their file draws neither shapes nor a table may still be changed to another value and page picture you choose, for example `page-3.png`.
 - Keep every `chosen` colour from colours their own file uses: a chosen fill (`keyCard.ground`, and `tableHead.ground` when their file shows no table) must be a colour their pages actually fill with (a ground, a panel or a measured fill area, never a text colour alone), and every chosen colour must hold our contrast standard (4.5:1, or 3:1 for words of 60 px or more) on every ground and page kind where the engine draws it. The ink of a chosen card is the title's ink when that holds 4.5:1 on the card's ground; otherwise choose a colour of theirs that holds it.
-- `house` in `look.json` may stay empty and is not refused; when you write it, use at most ten lines, each `<page> | <layout> | <rule>`, and each naming the page of theirs it comes from. The layouts are the ids from `npx zz-deck layouts --template $W/look`.
+- `house` in `look.json` may stay empty and is not refused; when you write it, use at most ten lines, each `<page> | <layout> | <rule>`, and each naming the page of theirs it comes from. The layouts are the ids from `npx zz-deck layouts` once the look is the default, or `npx zz-deck layouts --template <folder>` for a folder not yet kept.
 - Never change a `read` value, and never change one of their colours or pairs to make a check pass. A read pair under our contrast standard is a note with its ratio on the proof and in `deck check`; a person decides. The standard binds only your `chosen` and our `ours` values.
 - Run `npx zz-deck template check $W/look` until it passes. It names every fault by file and item, and leaves out a layout of ours that does not fit their body box.
 - Run `npx zz-deck template proof $W/look --lang en-US --out $W/proof-en.html` (and `zh-CN`) and look at every page: their page beside ours for cover, section, content and dark, the document page, the phone page, the source of every item and every note. Fix the `chosen` items and house lines where the proof is not good-looking, professional, recognisably theirs and better than theirs.
-- Run `npx zz-deck template seal $W/look --by <name> --at <time>` last. Without pictures in `theirs/` it seals anyway, notes the missing pages and the exact `--pages` command, and records `sealed.pages: false` in `look.json`.
+- Run `npx zz-deck template seal $W/look --by <name> --at <time>` to write the fingerprints, frame hash and seal. Without pictures in `theirs/` it seals anyway, notes the missing pages and the exact `--pages` command, and records `sealed.pages: false` in `look.json`.
+- Run `npx zz-deck template use $W/look` to finish: it keeps the sealed template on this computer and makes it the default. Add `--name <name>` when the look's own name makes no usable name or the person wants another; a name is lower-case letters, digits and hyphens, at most 40, and never `ours`. It prints what the default is now. This task ends there.
 
 The template places its own logo in its frame slot; check logo legibility and brand requirements by eye. The look's own house lines in its `look.json` say how that company lays out a deck.
+
+When the task is done, the hand-over names the template and says that every deck on this computer wears it from now on, links the proof page (their pages beside ours), and asks the person for a word if something is wrong. It does not wait for approval.
 
 ## 5. Build
 
@@ -185,7 +205,7 @@ The template places its own logo in its frame slot; check logo legibility and br
 npx zz-deck deck build $W/slides.html --doc $W/article.md --lang zh-CN --out $W/talk.html --audience-out $W/share.html
 ```
 
-Use the brief's language. Slides and document share one language unless the user asks for two: then add `--doc-lang en`. Add `--template <folder>` when the brief names a template; left out, it is our own look. The document goes whole into every file built, the audience copy included, with its local pictures embedded. A link in it to another file is kept as text.
+Use the brief's language. Slides and document share one language unless the user asks for two: then add `--doc-lang en`. The deck wears the default template of this computer when one is kept, and our own look when there is none: the brief's Template line carries the default, so pass no `--template` unless the person names another look or says "without our template" (then `--template ours`). `deck build` prints one line naming the look it used and where it came from; say which look the deck wears in the hand-over. The document goes whole into every file built, the audience copy included, with its local pictures embedded. A link in it to another file is kept as text.
 
 The deck a person gets is the file `deck build` wrote. Never draw slides by other means, such as hand-written HTML, a PDF printed from it or another library. When the look or a slide is not right, correct the look or the slides and build again; when that is not possible, hand over the built deck and say what is not right.
 
@@ -209,7 +229,7 @@ Then read the result as its reader will:
 
 ## 7. Hand over
 
-Link the finished files. Say which is safe to distribute after review. Name every flag `deck check` left to the person, by slide and message. Say that the article was written from their material, name every brief line you chose rather than read, and name what could not be verified: data you did not check against a source, a check that did not run, behaviour you did not try, such as a phone, a projector or printing. Mention only the controls useful for this talk.
+Link the finished files. Say which look the deck wears (the default template's name, a template given with `--template`, or our own look). Say which is safe to distribute after review. Name every flag `deck check` left to the person, by slide and message. Say that the article was written from their material, name every brief line you chose rather than read, and name what could not be verified: data you did not check against a source, a check that did not run, behaviour you did not try, such as a phone, a projector or printing. Mention only the controls useful for this talk.
 
 ## What the reader gets
 

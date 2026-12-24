@@ -1,3 +1,5 @@
+import { useEmptyDeckHome } from './deck-home.mjs';
+useEmptyDeckHome();
 // node checks/parity.mjs  The parity oracle: builds the 2.5.1 reference from commit a369df4 and runs the same commands
 // with the new zz-deck, comparing every message, exit code and file written. Prints one line per comparison, same or
 // DIFF <file or command>, and a total.
@@ -174,6 +176,10 @@ function normalize(text, reference = false) {
     .split('python3 assemble.py').join('npx zz-deck')
     .split('Use deck-chassis.html from the same package as assemble.py.').join('Use deck-chassis.html from the same package as this command.'));
   out = out.replace(/ --brand (\S*?)brand\.json/g, ' --template $1template');
+  // Normalisation 22, output only: the look line and the template the brief carries into the build command.
+  out = out.replace(/^Look: .*(?:\r?\n|$)/gm, '')
+    .replace(/ --template ours\b/g, '')
+    .replace(/^(Then: .*?) --template \S+/gm, '$1');
   out = out.split('article.md, brand.json, brief.md, slides.html').join('<EXAMPLE-FILES>')
     .split('article.md, brief.md, slides.html, template/look.json').join('<EXAMPLE-FILES>');
   out = guideWording(out);
@@ -282,7 +288,7 @@ function docCommands(text) {
 }
 
 const OLD_DESC = 'Create or revise a standalone offline HTML presentation for any product, company or topic, with the full document behind it in the same file. Use for product demos, launches, proposals, reviews, spec walkthroughs, pitches and talks, with optional brand assets, speaker notes, reader remarks, a separate audience copy and print-to-PDF support. Includes ZZ Family presets.';
-const NEW_DESC = "Create or revise a presentation, slide deck or talk as one standalone offline HTML file, with the full document behind it. Use whenever someone asks for a presentation, slides or a deck for any product, company or topic, from a brief, notes, a document or an existing deck: demos, launches, proposals, reviews, spec walkthroughs, pitches and talks. Also use when they give their company's PowerPoint, Word or PDF file as the template and want a presentation that looks like theirs: it learns the look from that file. Includes speaker notes, reader remarks, a separate audience copy and print-to-PDF. Not for a request that names a .pptx file as the result.";
+const NEW_DESC = "Create or revise a presentation, slide deck or talk as one standalone offline HTML file, with the full document behind it. Use whenever someone asks for a presentation, slides or a deck for any product, company or topic, from a brief, notes, a document or an existing deck: demos, launches, proposals, reviews, spec walkthroughs, pitches and talks. Also use when they give their company's PowerPoint, Word or PDF file as the template and want a presentation that looks like theirs: it learns the look from that file and keeps it as the default on this computer. Also use to learn a company's template on its own, with no deck asked for, and keep it for every deck after. Includes speaker notes, reader remarks, a separate audience copy and print-to-PDF. Not for a request that names a .pptx file as the result.";
 const OLD_EXAMPLE = 'writes a finished example of all of it: the brief, the article and the slides that cite it.';
 const NEW_EXAMPLE = 'writes a finished example of all of it: the brief, the article, the slides that cite it and the material-only template it uses.';
 
@@ -301,12 +307,19 @@ function skillTemplate(text) {
     .split(' Read each `Not drawn` note: words the look hides are not shown, so move what the room must know into the title or the line under it, or leave them out. A check that hangs ends by itself; end only a process you started yourself, by its number (PID), never by searching for a process name.').join('')
     .replace('`deck-guidebook.html`, `templates/` and `examples/`', '`deck-guidebook.html`, `presets.json` and `examples/`')
     .replace('Fill the lines of `$W/brief.md`', 'Fill the five lines of `$W/brief.md`')
-    .replace(/\| Template \| The template folder to build with, or empty for our own look \|\n/, '')
+    .replace(/\| Template \| The template folder to build with, .*\|\n/, '')
     .split(NEW_EXAMPLE).join(OLD_EXAMPLE)
     .replace(/## (?:Match the identity to the brief|Choose the template)\n[\s\S]*?(?=## 5\. Build)/, '## TEMPLATE-SECTION\n\n')
     .split(' --brand $W/brand.json').join('')
+    // TEMPLATE-DEFAULT: the two functions, the default template, the handover's look sentence and the build rule.
+    .replace(/\n## Two functions\n[\s\S]*?(?=## One path, seven steps\n)/, '\n')
+    .split('Link the files, say which look the deck wears and say what is not verified').join('Link the files and say what is not verified')
+    .split(' then learn it with [Learn a template](#learn-a-template).').join(' then `template read` reads the same file (see [Learn a look from their PowerPoint, Word or PDF file](#learn-a-look-from-their-powerpoint-word-or-pdf-file)).')
+    .split("Every line but Template is filled by you, best effort, and never asked; `deck start` fills Template with the default look's folder or leaves it empty, and you leave it as written.").join('Every line is filled by you, best effort, and never asked.')
     .split('Omit `--brand` for a general deck or replace it with the chosen family preset.').join('<TEMPLATE-BUILD-RULE>')
     .split('Add `--template <folder>` when the brief names a template; left out, it is our own look.').join('<TEMPLATE-BUILD-RULE>')
+    .split('The deck wears the default template of this computer when one is kept, and our own look when there is none: the brief\'s Template line carries the default, so pass no `--template` unless the person names another look or says "without our template" (then `--template ours`). `deck build` prints one line naming the look it used and where it came from; say which look the deck wears in the hand-over.').join('<TEMPLATE-BUILD-RULE>')
+    .split(' Say which look the deck wears (the default template\'s name, a template given with `--template`, or our own look).').join('')
     .split(', and each read pair from the template that is under our contrast standard, with its ratio (never change their value to make a check pass; a note is for the person)').join('');
   return out;
 }
@@ -320,7 +333,7 @@ function fixedDoc(p, f, reference = false) {
     .replaceAll('Run Python 3 from this folder.', 'Run Node 22.18 or newer with `npx zz-deck`.')
     .replaceAll('Keep each talk in a new work folder outside it,', 'Keep each talk in a new work folder,')
     .replaceAll('The package needs no repository, network, Node or external Python modules.', 'The package needs no repository, network or external modules.');
-  if (f === 'SKILL.md') text = skillTemplate(text).replace(/\n\nWhen the person says a file is their company's template[\s\S]*? on `deck build`\.\n/, '\n');
+  if (f === 'SKILL.md') text = skillTemplate(text).replace(/\n\nWhen the person (?:says a file is their company's template|gives a company's template file)[\s\S]*?(?: on `deck build`\.|Never ask which template to use for a deck\.)\n/, '\n');
   if (f === 'figures.md') text = text.replace(' A unit that starts with a currency sign and goes on puts the sign before the number and the rest after it: `£m` prints £168.9m, `£ million` prints £168.9 million, and `¥万` prints ¥168.9万; the minus stays before the sign (−£1.5m), and a unit that is only a sign stays as it is (£168.90).', '').replace(' A unit that is a word takes one space after the number when the data gives none, and never two ("42 parcels", "42 kg", "42 分钟"); no space goes before %, ‰, °, ×, x, k, K, M, B, bn, tn, a unit that starts with a slash such as `/day`, or what starts with one of those signs.', '');
   return brandStripMap(productRename(docCommands(text)));
 }

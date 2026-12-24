@@ -1,3 +1,5 @@
+import { useEmptyDeckHome } from '../checks/deck-home.mjs';
+useEmptyDeckHome();
 // sample-set: one command makes the demo's samples from the agreed sample article: our look and the six company
 // looks, in zh-CN and en-US (14 decks), each built, checked with shots, and for a company look proved; writes
 // manifest.json with relative paths, origins and check results. Two runs from one tree give the same bytes except

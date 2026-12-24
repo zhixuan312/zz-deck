@@ -1,3 +1,5 @@
+import { useEmptyDeckHome } from './deck-home.mjs';
+useEmptyDeckHome();
 // template decks: every company sample is read into a look, sealed, and drawn through real decks (the talk, the
 // product and a cover-only deck with each literal cover title), in both languages; every deck runs deck check.
 import fs from 'node:fs';

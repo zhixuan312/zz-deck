@@ -1,3 +1,5 @@
+import { useEmptyDeckHome } from './deck-home.mjs';
+useEmptyDeckHome();
 // Every leaf of a look.json, one at a time, takes a hostile string: template check refuses it, or the built deck
 // holds no part of the string outside a text node. Proves the one-writer rule for every value that can reach output.
 import fs from 'node:fs';

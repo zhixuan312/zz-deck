@@ -29,7 +29,18 @@ Language   The audience's language as a tag, such as zh-CN or en-US.
 
 const BRIEF = ['Audience', 'Point', 'Ask', 'Time', 'Language'] as const;
 type BriefName = typeof BRIEF[number];
-export interface Brief extends Record<BriefName, string> { minutes: number; asks: boolean }
+export interface Brief extends Record<BriefName, string> { template: string; minutes: number; asks: boolean }
+
+// A brief's Template line is a folder (relative to the brief), "ours", or empty (follow the default rule).
+function briefTemplate(raw: string, briefPath: string): string {
+  if (!raw || raw === 'ours') return raw;
+  const base = path.dirname(path.resolve(briefPath));
+  const value = raw.trim();
+  if (value.includes('/') || value.includes('\\') || path.isAbsolute(value)) return path.resolve(base, value);
+  const candidate = path.resolve(base, value);
+  try { if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) return candidate; } catch { /* leave the name */ }
+  return value;
+}
 
 export function readBrief(filePath: string): Brief {
   let text: string;
@@ -54,6 +65,8 @@ export function readBrief(filePath: string): Brief {
   if (wrong.length) fail(`The brief ${filePath} is not finished.\n- ${wrong.join('\n- ')}\nFill it from the article, best effort, and name the value you chose in the handover.`);
   brief.minutes = parseInt(minutes![0], 10);
   brief.asks = !['none', 'nothing', 'no', '\u65e0', '\u6ca1\u6709'].includes(stripChars(brief.Ask as string, ' ."\'').toLowerCase());
+  const tm = /^[ \t]*Template[ \t]*[:\uff1a][ \t]*(.*)$/mi.exec(text);
+  brief.template = tm ? briefTemplate(tm[1]!.trim(), filePath) : '';
   return brief as Brief;
 }
 
@@ -363,6 +376,7 @@ export function draft(args: DraftArgs): void {
   console.log('- Add speaker notes where the speaker needs a transition or a qualification.');
   const parent = path.dirname(out);
   const talk = parent === '.' ? 'talk.html' : path.join(parent, 'talk.html');
-  console.log(`Then: npx zz-deck deck build ${args.out} --doc ${args.doc} --lang ${brief.Language} --out ${talk}`);
+  const tpl = brief.template ? ` --template ${brief.template}` : '';
+  console.log(`Then: npx zz-deck deck build ${args.out} --doc ${args.doc} --lang ${brief.Language}${tpl} --out ${talk}`);
 }
 

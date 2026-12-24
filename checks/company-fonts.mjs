@@ -1,3 +1,5 @@
+import { useEmptyDeckHome } from './deck-home.mjs';
+useEmptyDeckHome();
 // Company font files for the sample checks. `template read` itself supplies package stand-ins and every chosen value;
 // here the check scripts supply the company's own font files the way a person does with --font (PowerPoint, Word)
 // or attach them to a PDF look whose faces are already stand-ins in known classes.

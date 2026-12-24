@@ -1,3 +1,5 @@
+import { useEmptyDeckHome } from './deck-home.mjs';
+useEmptyDeckHome();
 // node checks/baseline.mjs [--ref <commit>]  Builds every sample at <commit> (git archive, as parity does; default the
 // merge base of HEAD with origin/master) and with this tree (ours, the product template and every pigment look in the
 // package's own templates folder), and compares in Chromium a picture of every slide, the opening page and the document

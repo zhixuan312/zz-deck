@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { useEmptyDeckHome } from './deck-home.mjs';
+useEmptyDeckHome();
 // Proves that deck check and template read --pages leave no browser process and no profile folder behind:
 // a normal run, SIGTERM during the slides, SIGTERM during the handout, the launch limit, and a timed-out trial agent.
 import fs from 'node:fs';

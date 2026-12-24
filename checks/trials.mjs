@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { useEmptyDeckHome } from './deck-home.mjs';
+useEmptyDeckHome();
 // Runs the MAKE trials: headless agents build a deck from each input in a fresh project with the packaged skill.
 // Usage: node checks/trials.mjs --agent <claude|codex> --company <id|all> --lang <zh-CN|en-US|all>
 //          --input <brief|plain|docx|pdf|notes|empty|all> --runs <n> --out <dir>
