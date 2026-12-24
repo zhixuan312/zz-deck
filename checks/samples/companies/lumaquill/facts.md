@@ -76,8 +76,8 @@ A: cover, "Production databases, without the pager." B: content with an SQL code
 
 - `lumaquill-brand-guidelines.pdf`: the brand guidelines, 7 pages, A4 landscape (297 x 210 mm), printed by headless Chrome from the same markup in `../lib/lumaquill.mjs`. Its source is itself a PDF.
 - `pages.pdf`: the same seven pages (a copy of the source PDF; no office export is needed).
-- `logo.svg`, `logo.png`: the lockup for light grounds (Ink tile, Bone layers, Ink wordmark), 430 x 128 px transparent PNG.
-- `logo-light.svg`, `logo-light.png`: the lockup for Deep Ink (Bone tile, Ink layers, Bone wordmark), 430 x 128 px.
+- `logo.svg`, `logo.png`: the lockup for light grounds (Ink tile, Bone layers, Ink wordmark), 478 x 128 px transparent PNG.
+- `logo-light.svg`, `logo-light.png`: the lockup for Deep Ink (Bone tile, Ink layers, Bone wordmark), 478 x 128 px.
 - `fonts/`: Space Grotesk, Source Serif 4 and JetBrains Mono files with their licences and `SOURCES.md`.
 - `facts.md`: this document.
 
