@@ -8,7 +8,8 @@ import { spawnSync } from 'node:child_process';
 import zlib from 'node:zlib';
 import { fontArgsFor, attachCompanyFonts } from './company-fonts.mjs';
 import * as pw from '@playwright/test';
-import { logoMinContrast, pngRgba } from '../packages/deck/dist/template/media.js';
+import { logoMinContrast, pngRgba, svgRaster } from '../packages/deck/dist/template/media.js';
+import { tabIcon } from '../packages/deck/dist/template/icon.js';
 import { contrast } from '../packages/deck/dist/template/soft.js';
 
 const ROOT = process.cwd();
@@ -2783,6 +2784,198 @@ async function tabIconProof() {
   noLogoCase('no-logo-emphasis', (m) => { m.colors.emphasis = { value: '#123456', from: 'read' }; }, '#123456', 'their read emphasis');
   // emphasis not read from their file falls to accent (their accent1) and its bars take their ink.
   noLogoCase('no-logo-accent', (m) => { m.colors.emphasis = { value: sampleAccent.toLowerCase(), from: 'ours' }; }, sampleAccent, 'their accent');
+  const lookMain = (dir) => {
+    const m = JSON.parse(fs.readFileSync(path.join(dir, 'look.json'), 'utf8')).material;
+    const isHex = (v) => typeof v === 'string' && /^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$/.test(v);
+    const role = (v) => { const c = typeof v === 'string' ? m.colors?.[v] : undefined; return c && isHex(c.value) ? c.value : null; };
+    const em = m.parts?.emphasis?.color;
+    if (em && (em.from === 'read' || em.from === 'measured')) { const h = isHex(em.value) ? em.value : role(em.value); if (h) return h; }
+    const ec = m.colors?.emphasis;
+    if (ec && (ec.from === 'read' || ec.from === 'measured') && isHex(ec.value)) return ec.value;
+    return role(m.colors?.accent?.value ?? 'accent') ?? m.colors?.accent?.value ?? '#22242a';
+  };
+  // Deck's icon belongs only to the ten looks that ship in the package's own templates folder: a copy of general in
+  // another folder does not wear it, and the product example's look (Tessimer, words only) takes the small slide.
+  const genCopy = path.join(tmp, 'general-copy');
+  fs.cpSync(path.join(ROOT, 'packages/deck/payload/templates/general'), genCopy, { recursive: true });
+  must(['template', 'check', genCopy]);
+  const genCopyDeck = path.join(tmp, 'general-copy.html');
+  must(['deck', 'build', slides, '--lang', 'en-US', '--template', genCopy, '--out', genCopyDeck]);
+  const genCopyHtml = fs.readFileSync(genCopyDeck, 'utf8');
+  const genCopyLinks = iconLinks(genCopyHtml);
+  const genCopyGot = genCopyLinks.length === 1 ? decodeHref(genCopyLinks[0].href) : null;
+  const genCopySvg = genCopyGot && genCopyGot.mime === 'image/svg+xml' ? genCopyGot.bytes.toString('utf8') : '';
+  const genCopyMain = lookMain(genCopy);
+  ok(genCopyLinks.length === 1 && !!genCopyGot && !genCopyGot.bytes.equals(deckIconBytes), "a copy of general in another folder does not wear Deck's icon", genCopySvg.slice(0, 120));
+  ok(genCopySvg.includes('viewBox="0 0 32 32"') && genCopySvg.includes(`fill="${genCopyMain}"`), 'a copy of general takes the small slide in its main colour', genCopySvg.slice(0, 160));
+  ok(genCopyLinks.length === 1 && genCopyLinks[0].tag.length <= 20 * 1024 && noNetwork(genCopyHtml), 'a copy of general still adds at most 20 KB and asks nothing of the network');
+  const prodDir = path.join(tmp, 'product-example');
+  must(['example', 'product', '--lang', 'en-US', '--out', prodDir]);
+  const prodDeck = path.join(tmp, 'product-talk.html');
+  must(['deck', 'build', path.join(prodDir, 'slides.html'), '--doc', path.join(prodDir, 'article.md'), '--lang', 'en-US', '--template', path.join(prodDir, 'template'), '--out', prodDeck]);
+  const prodHtml = fs.readFileSync(prodDeck, 'utf8');
+  const prodLinks = iconLinks(prodHtml);
+  const prodGot = prodLinks.length === 1 ? decodeHref(prodLinks[0].href) : null;
+  const prodSvg = prodGot && prodGot.mime === 'image/svg+xml' ? prodGot.bytes.toString('utf8') : '';
+  const prodMain = lookMain(path.join(prodDir, 'template'));
+  ok(prodLinks.length === 1 && !!prodGot && !prodGot.bytes.equals(deckIconBytes), "the product example does not wear Deck's icon", prodSvg.slice(0, 120));
+  ok(prodSvg.includes('viewBox="0 0 32 32"') && prodSvg.includes(`fill="${prodMain}"`), 'the product example takes the small slide in its main colour', prodSvg.slice(0, 160));
+  ok(prodLinks.length === 1 && prodLinks[0].tag.length <= 20 * 1024 && noNetwork(prodHtml), 'the product example icon adds at most 20 KB and asks nothing of the network');
+  // Five probe logos given through template read --logo, sealed and built: root fill, namespaced names, gradient
+  // mark, tall canvas and a logo at the bounds. The marks hold two colours so rule 2 is what the icon proves.
+  const brimmelInfo = lookInfos.find((i) => i.id === 'brimmel') ?? null;
+  const brimmelSample = brimmelInfo ? sampleOf(brimmelInfo.dir, 'brimmel') : null;
+  const probeTpl = (name, svg) => {
+    const base = path.join(tmp, `probe-${name}`);
+    fs.rmSync(base, { recursive: true, force: true }); fs.mkdirSync(base, { recursive: true });
+    const probe = path.join(base, 'probe.svg'); fs.writeFileSync(probe, svg, 'utf8');
+    const tpl = path.join(base, 'template');
+    must(['template', 'read', path.join(brimmelInfo.dir, brimmelSample.file), '--logo', probe, '--out', tpl]);
+    must(['template', 'seal', tpl, '--by', 'zz-deck', '--at', '2026-12-22T00:00:00.000Z']);
+    if (!/passes check/.test(must(['template', 'check', tpl]))) throw new Error(`${name} probe template did not pass check`);
+    const deck = path.join(base, 'deck.html');
+    const t0 = Date.now();
+    must(['deck', 'build', slides, '--lang', 'en-US', '--template', tpl, '--out', deck]);
+    const ms = Date.now() - t0;
+    const html = fs.readFileSync(deck, 'utf8');
+    const links = iconLinks(html);
+    const got = links.length === 1 ? decodeHref(links[0].href) : null;
+    return { name, tpl, deck, html, links, got, svg: got && got.mime === 'image/svg+xml' ? got.bytes.toString('utf8') : '', ms };
+  };
+  const probeDraws = [];
+  const probeCommon = (r) => {
+    ok(r.links.length === 1 && !!r.got, `${r.name} probe carries one tab icon`, r.links.length);
+    ok(r.links.length === 1 && r.links[0].tag.length <= 20 * 1024, `${r.name} probe icon adds at most 20 KB`, r.links[0]?.tag.length);
+    ok(noNetwork(r.html), `${r.name} probe deck asks nothing of the network`);
+  };
+  const rootFillProbe = probeTpl('root-fill', '<svg width="300" height="100" viewBox="0 0 300 100" fill="#1d6f42"><rect width="100" height="100"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/><rect x="130" y="35" width="170" height="30"/></svg>');
+  probeCommon(rootFillProbe);
+  ok(rootFillProbe.svg.includes('fill="#1d6f42"') && rootFillProbe.svg.includes('<rect width="100" height="100"/>') && !rootFillProbe.svg.includes('viewBox="0 0 32 32"'), 'root fill probe keeps the root fill and cuts the mark, not a black square', rootFillProbe.svg.slice(0, 180));
+  probeDraws.push({ name: 'root fill', href: rootFillProbe.links[0]?.href, mode: 'green' });
+  const nsProbe = probeTpl('namespaced', '<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:svg="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100" height="100" viewBox="0 0 100 100"><g inkscape:label="mark"><svg:path xlink:href="#mark" d="M10 10H90V90H10Z" fill="#1d6f42"/><svg:rect x="40" y="40" width="20" height="20" fill="#ffffff"/></g></svg>');
+  probeCommon(nsProbe);
+  ok(nsProbe.svg.includes('xmlns:inkscape=') && nsProbe.svg.includes('xmlns:svg=') && nsProbe.svg.includes('xmlns:xlink='), 'namespaced probe declares every prefix its markup uses', nsProbe.svg.slice(0, 180));
+  ok(nsProbe.svg.includes('inkscape:label="mark"') && nsProbe.svg.includes('<svg:path '), 'namespaced probe keeps the prefixed group and path', nsProbe.svg.slice(0, 220));
+  ok(!nsProbe.svg.includes('viewBox="0 0 32 32"'), 'namespaced probe is a symbol, not the small slide', nsProbe.svg.slice(0, 120));
+  probeDraws.push({ name: 'namespaced file', href: nsProbe.links[0]?.href, mode: 'green' });
+  const gradProbe = probeTpl('gradient', '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="100" viewBox="0 0 400 100"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1d6f42"/><stop offset="1" stop-color="#f5a800"/></linearGradient></defs><circle cx="50" cy="50" r="50" fill="url(#g)"/><rect x="130" y="20" width="55" height="60" fill="#0e1f33"/><rect x="200" y="20" width="55" height="60" fill="#0e1f33"/><rect x="270" y="20" width="55" height="60" fill="#0e1f33"/></svg>');
+  probeCommon(gradProbe);
+  const gradMain = lookMain(gradProbe.tpl);
+  ok(gradProbe.svg.includes('viewBox="0 0 32 32"') && gradProbe.svg.includes(`fill="${gradMain}"`), 'gradient mark takes the small slide in their main colour', gradProbe.svg.slice(0, 160));
+  ok(!gradProbe.svg.includes('#0e1f33') && !gradProbe.svg.includes('width="55"'), 'gradient mark does not cut a letter of the wordmark', gradProbe.svg.slice(0, 160));
+  const tallProbe = probeTpl('tall', '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300" viewBox="0 0 300 300"><rect x="20" y="100" width="100" height="100" fill="#1d6f42"/><rect x="60" y="140" width="20" height="20" fill="#ffffff"/><rect x="160" y="0" width="40" height="300" fill="#0e1f33"/></svg>');
+  probeCommon(tallProbe);
+  ok(!tallProbe.svg.includes('viewBox="0 0 32 32"') && tallProbe.svg.includes('#1d6f42') && !tallProbe.svg.includes('#0e1f33'), 'tall canvas probe cuts the mark, not the bar', tallProbe.svg.slice(0, 220));
+  probeDraws.push({ name: 'tall canvas', href: tallProbe.links[0]?.href, mode: 'tall' });
+  const inkProbe = probeTpl('inkscape', '<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:cc="http://creativecommons.org/ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" width="100" height="100" viewBox="0 0 100 100" version="1.1" inkscape:version="1.3"><sodipodi:namedview id="base" pagecolor="#ffffff" inkscape:document-units="px"/><metadata><rdf:RDF><cc:Work rdf:about=""><dc:format>image/svg+xml</dc:format></cc:Work></rdf:RDF></metadata><rect x="0" y="0" width="100" height="100" fill="#1d6f42"/><g inkscape:label="mark"><path d="M40 40H60V60H40Z" style="fill:#ffffff;fill-opacity:1;stroke:none"/></g></svg>');
+  probeCommon(inkProbe);
+  ok(!inkProbe.svg.includes('viewBox="0 0 32 32"') && inkProbe.svg.includes('#1d6f42') && inkProbe.svg.includes('#ffffff'), 'an Inkscape save with metadata and namedview gives its symbol', inkProbe.svg.slice(0, 220));
+  ok(!/namedview|rdf|metadata/i.test(inkProbe.svg), 'an Inkscape save drops namedview and metadata from the icon', inkProbe.svg.slice(0, 220));
+  probeDraws.push({ name: 'Inkscape save', href: inkProbe.links[0]?.href, mode: 'green' });
+  const unit = 'c1 1 1 1 1 1 ';
+  const boundPath = 'M0 0' + unit.repeat(Math.floor((19895 - 4) / unit.length));
+  const boundSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="3000" height="3000" viewBox="0 0 3000 3000">' + Array.from({ length: 25 }, () => `<path d="${boundPath}" fill="none" stroke="#1d6f42" stroke-width="10"/>`).join('') + '</svg>';
+  const boundProbe = probeTpl('bounds', boundSvg);
+  probeCommon(boundProbe);
+  ok(boundProbe.svg.includes('viewBox="0 0 32 32"') && boundProbe.svg.includes(`fill="${lookMain(boundProbe.tpl)}"`), 'a logo at the bounds takes the small slide, not a wrong icon', boundProbe.svg.slice(0, 160));
+  ok(boundProbe.ms < 5000, 'a logo at the bounds builds in seconds', `${boundProbe.ms} ms`);
+  // One small SVG for each form the measuring reads, and some it does not: the icon is the symbol for the listed
+  // forms (two colours, filling its box) or the small slide for every other form. Each listed drawing is compared
+  // with Chromium's own drawing of the same file.
+  const S = (inner, extra = '') => `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"${extra}>${inner}</svg>`;
+  const greenSquare = '<rect width="100" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>';
+  const svgForms = [
+    { name: 'root percent size with viewBox', expect: 'symbol', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 100 100"><rect width="100" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/></svg>' },
+    { name: 'path exponent numbers', expect: 'symbol', svg: S('<path d="M1e1 1e1 H9e1 V9e1 H10 Z" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'plain fill', expect: 'symbol', svg: S(greenSquare) },
+    { name: 'px lengths', expect: 'symbol', svg: S('<rect x="0px" y="0px" width="100px" height="100px" fill="#1d6f42"/><circle cx="50px" cy="50px" r="12px" fill="#ffffff"/>') },
+    { name: 'style over attribute', expect: 'symbol', svg: S('<rect width="100" height="100" fill="#000000" style="fill:#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="none" style="fill:#ffffff"/>') },
+    { name: 'style important', expect: 'symbol', svg: S('<rect width="100" height="100" fill="#000000" style="fill:#1d6f42 !important"/><rect x="40" y="40" width="20" height="20" fill="none" style="fill:#ffffff"/>') },
+    { name: 'inherited root fill', expect: 'symbol', svg: S('<rect width="100" height="100"/><circle cx="50" cy="50" r="12" fill="#ffffff"/>', ' fill="#1d6f42"') },
+    { name: 'inherited root style', expect: 'symbol', svg: S('<rect width="100" height="100"/><circle cx="50" cy="50" r="12" fill="#ffffff"/>', ' style="fill:#1d6f42"') },
+    { name: 'inherited fill-opacity', expect: 'symbol', svg: S('<g fill="#1d6f42" fill-opacity="0.8"><rect width="100" height="100"/></g><circle cx="50" cy="50" r="12" fill="#ffffff"/>') },
+    { name: 'fill-opacity zero ignored', expect: 'symbol', svg: S('<g fill-opacity="0"><rect width="100" height="100"/></g><rect width="100" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'stroke-opacity zero ignored', expect: 'symbol', svg: S('<rect width="100" height="100" fill="none" stroke="#000000" stroke-opacity="0"/><rect width="100" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'display none ignored', expect: 'symbol', svg: S('<rect width="100" height="100" fill="#000000" display="none"/>' + greenSquare) },
+    { name: 'visibility hidden ignored', expect: 'symbol', svg: S('<rect width="100" height="100" fill="#000000" visibility="hidden"/>' + greenSquare) },
+    { name: 'transparent paints ignored', expect: 'symbol', svg: S('<rect width="100" height="100" fill="#00000000"/><rect width="100" height="100" fill="rgba(0,0,0,0)"/><rect width="100" height="100" fill="none"/>' + greenSquare) },
+    { name: 'rgba and named colours', expect: 'symbol', svg: S('<rect width="100" height="100" fill="rgba(29, 111, 66, 1)"/><circle cx="50" cy="50" r="12" fill="white"/>') },
+    { name: 'currentColor and color', expect: 'symbol', svg: S('<g color="#1d6f42"><rect width="100" height="100" fill="currentColor"/></g><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'fill-rule evenodd', expect: 'symbol', svg: S('<path fill="#1d6f42" fill-rule="evenodd" d="M0 0H100V100H0Z M35 35H65V65H35Z"/><circle cx="50" cy="50" r="10" fill="#ffffff"/>') },
+    { name: 'nonzero hole', expect: 'symbol', svg: S('<path fill="#1d6f42" d="M0 0H100V100H0Z M35 35H65V65H35Z"/><circle cx="50" cy="50" r="10" fill="#ffffff"/>') },
+    { name: 'transform rotate scale', expect: 'symbol', svg: S('<g transform="translate(50 50) rotate(15) scale(1.1)"><rect x="-35" y="-35" width="70" height="70" fill="#1d6f42"/><circle r="12" fill="#ffffff"/></g>') },
+    { name: 'path curves', expect: 'symbol', svg: S('<path d="M50 10 C75 10 90 30 90 50 S75 90 50 90 S25 90 10 50 S25 10 50 10 Z" fill="#1d6f42"/><circle cx="50" cy="50" r="10" fill="#ffffff"/>') },
+    { name: 'arc and ellipse', expect: 'symbol', svg: S('<ellipse cx="50" cy="50" rx="45" ry="45" fill="#1d6f42"/><path d="M20 50 A30 30 0 1 1 80 50 A30 30 0 1 1 20 50 Z" fill="#ffffff"/>') },
+    { name: 'polygon and polyline', expect: 'symbol', svg: S('<polygon points="0,0 100,0 100,100 0,100" fill="#1d6f42"/><polyline points="20,75 40,30 60,55 80,30" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>') },
+    { name: 'rounded rect', expect: 'symbol', svg: S('<rect x="0" y="0" width="100" height="100" rx="18" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'line round stroke', expect: 'symbol', svg: S('<rect width="100" height="100" fill="#1d6f42"/><line x1="20" y1="50" x2="80" y2="50" stroke="#ffffff" stroke-width="12" stroke-linecap="round"/>') },
+    { name: 'rect round stroke', expect: 'symbol', svg: S('<rect x="10" y="10" width="80" height="80" fill="none" stroke="#1d6f42" stroke-width="10" stroke-linejoin="round"/><circle cx="50" cy="50" r="10" fill="#ffffff"/>') },
+    { name: 'fill inherit', expect: 'symbol', svg: S('<g fill="#1d6f42"><rect width="100" height="100" fill="inherit"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/></g>') },
+    { name: 'namespaced svg elements', expect: 'symbol', svg: S('<svg:rect width="100" height="100" fill="#1d6f42"/><svg:rect x="40" y="40" width="20" height="20" fill="#ffffff"/>', ' xmlns:svg="http://www.w3.org/2000/svg"') },
+    { name: 'fault c style none wins', expect: 'symbol', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100" viewBox="0 0 300 100"><rect width="100" height="100" fill="#000000" style="fill:none"/><circle cx="180" cy="50" r="40" fill="#1d6f42"/><rect x="240" y="35" width="60" height="30" fill="#0e1f33"/></svg>' },
+    { name: 'Inkscape save with namedview', expect: 'symbol', svg: '<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:cc="http://creativecommons.org/ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" width="100" height="100" viewBox="0 0 100 100" version="1.1" inkscape:version="1.3"><sodipodi:namedview id="base" pagecolor="#ffffff" inkscape:document-units="px"/><metadata><rdf:RDF><cc:Work rdf:about=""><dc:format>image/svg+xml</dc:format></cc:Work></rdf:RDF></metadata><rect x="0" y="0" width="100" height="100" fill="#1d6f42"/><g inkscape:label="mark"><path d="M40 40H60V60H40Z" style="fill:#ffffff;fill-opacity:1;stroke:none"/></g></svg>' },
+    { name: 'px lengths with second colour', expect: 'symbol', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100" viewBox="0 0 300 100"><rect width="100px" height="100px" fill="#1d6f42"/><rect x="40px" y="40px" width="20px" height="20px" fill="#ffffff"/><rect x="130" y="20" width="60" height="60" fill="#0e1f33"/></svg>' },
+    { name: 'invisible decoy opacity zero', expect: 'symbol', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100" viewBox="0 0 300 100"><g fill-opacity="0"><rect width="100" height="100"/></g><rect x="130" y="0" width="100" height="100" fill="#1d6f42"/><rect x="160" y="30" width="20" height="20" fill="#ffffff"/><rect x="240" y="35" width="60" height="30" fill="#0e1f33"/></svg>' },
+    { name: 'invisible decoy hex alpha', expect: 'symbol', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100" viewBox="0 0 300 100"><rect width="100" height="100" fill="#00000000"/><rect x="130" y="0" width="100" height="100" fill="#1d6f42"/><rect x="160" y="30" width="20" height="20" fill="#ffffff"/><rect x="240" y="35" width="60" height="30" fill="#0e1f33"/></svg>' },
+    { name: 'invisible decoy rgba zero', expect: 'symbol', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100" viewBox="0 0 300 100"><rect width="100" height="100" fill="rgba(0,0,0,0)"/><rect x="130" y="0" width="100" height="100" fill="#1d6f42"/><rect x="160" y="30" width="20" height="20" fill="#ffffff"/><rect x="240" y="35" width="60" height="30" fill="#0e1f33"/></svg>' },
+    { name: 'single colour standalone', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42"/>') },
+    { name: 'fault a percent size', expect: 'slide', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><rect width="100%" height="100%" fill="#1d6f42"/><path d="M20 20H80V35H58V80H42V35H20Z" fill="#fff"/></svg>' },
+    { name: 'fault b px size single colour', expect: 'slide', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100" viewBox="0 0 300 100"><rect width="100px" height="100px" fill="#1d6f42"/><rect x="130" y="20" width="60" height="60" fill="#0e1f33"/></svg>' },
+    { name: 'fault d group opacity zero', expect: 'slide', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100" viewBox="0 0 300 100"><g fill-opacity="0"><rect width="100" height="100"/></g><rect x="130" y="0" width="100" height="100" fill="#1d6f42"/><rect x="240" y="35" width="60" height="30" fill="#0e1f33"/></svg>' },
+    { name: 'fault d hex alpha zero', expect: 'slide', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100" viewBox="0 0 300 100"><rect width="100" height="100" fill="#00000000"/><rect x="130" y="0" width="100" height="100" fill="#1d6f42"/><rect x="240" y="35" width="60" height="30" fill="#0e1f33"/></svg>' },
+    { name: 'fault d rgba zero', expect: 'slide', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100" viewBox="0 0 300 100"><rect width="100" height="100" fill="rgba(0,0,0,0)"/><rect x="130" y="0" width="100" height="100" fill="#1d6f42"/><rect x="240" y="35" width="60" height="30" fill="#0e1f33"/></svg>' },
+    { name: 'em length', expect: 'slide', svg: S('<rect x="0" y="0" width="10em" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'percent stroke width', expect: 'slide', svg: S('<rect x="10" y="10" width="80" height="80" fill="none" stroke="#1d6f42" stroke-width="10%"/><circle cx="50" cy="50" r="10" fill="#ffffff"/>') },
+    { name: 'gradient mark', expect: 'slide', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="100" viewBox="0 0 400 100"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1d6f42"/><stop offset="1" stop-color="#f5a800"/></linearGradient></defs><circle cx="50" cy="50" r="50" fill="url(#g)"/><rect x="130" y="20" width="55" height="60" fill="#0e1f33"/><rect x="200" y="20" width="55" height="60" fill="#0e1f33"/><rect x="270" y="20" width="55" height="60" fill="#0e1f33"/></svg>' },
+    { name: 'pattern element', expect: 'slide', svg: S('<defs><pattern id="p" width="10" height="10"><rect width="5" height="5" fill="#1d6f42"/></pattern></defs><rect width="100" height="100" fill="url(#p)"/>') },
+    { name: 'mask attribute', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" mask="url(#m)"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'filter attribute', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" filter="url(#f)"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'use element', expect: 'slide', svg: S('<defs><rect id="a" width="100" height="100" fill="#1d6f42"/></defs><use href="#a"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'image element', expect: 'slide', svg: S('<image width="100" height="100" href="data:image/png;base64,AAAA"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'text element', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42"/><text x="40" y="60" fill="#ffffff">A</text>') },
+    { name: 'style element', expect: 'slide', svg: S('<style>.a{fill:#1d6f42}</style><rect class="a" width="100" height="100"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'unknown paint word', expect: 'slide', svg: S('<rect width="100" height="100" fill="banana"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'hsl colour', expect: 'slide', svg: S('<rect width="100" height="100" fill="hsl(150 60% 30%)"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'transform-origin attribute', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" transform-origin="50% 50%"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'geometry through style', expect: 'slide', svg: S('<rect width="100" height="100" style="x:10px;fill:#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'transform through style', expect: 'slide', svg: S('<rect width="100" height="100" style="transform:translate(5px);fill:#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'dashed stroke', expect: 'slide', svg: S('<rect x="10" y="10" width="80" height="80" fill="none" stroke="#1d6f42" stroke-width="6" stroke-dasharray="8 4"/><circle cx="50" cy="50" r="10" fill="#ffffff"/>') },
+    { name: 'nested svg', expect: 'slide', svg: S('<svg x="10" y="10" width="80" height="80" viewBox="0 0 10 10"><rect width="10" height="10" fill="#1d6f42"/><rect x="4" y="4" width="2" height="2" fill="#ffffff"/></svg>') },
+    { name: 'unknown element', expect: 'slide', svg: S('<blob width="100" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'unknown attribute', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" spreadMethod="pad"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'fractional opacity', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" opacity="0.5"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'unknown path command', expect: 'slide', svg: S('<path d="M0 0 R 10 10 Z" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'incomplete path', expect: 'slide', svg: S('<path d="M0 0 L" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'preserveAspectRatio none', expect: 'slide', svg: S(greenSquare, ' preserveAspectRatio="none"') },
+    { name: 'negative width', expect: 'slide', svg: S('<rect x="0" y="0" width="-20" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'unknown style property', expect: 'slide', svg: S('<rect width="100" height="100" style="fill:#1d6f42;mix-blend-mode:multiply"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'non-scaling stroke', expect: 'slide', svg: S('<rect width="100" height="100" fill="#1d6f42" vector-effect="non-scaling-stroke"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+    { name: 'xml-stylesheet instruction', expect: 'slide', svg: '<?xml-stylesheet type="text/css" href="x.css"?>' + S(greenSquare) },
+    { name: 'viewBox with units', expect: 'slide', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100px 100"><rect width="100" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/></svg>' },
+    { name: 'transform with units', expect: 'slide', svg: S('<g transform="translate(10px)"><rect width="100" height="100" fill="#1d6f42"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/></g>') },
+    { name: 'bad rgb colour', expect: 'slide', svg: S('<rect width="100" height="100" fill="rgb(10,20)"/><rect x="40" y="40" width="20" height="20" fill="#ffffff"/>') },
+  ];
+  const formsDir = path.join(tmp, 'svg-forms'); fs.mkdirSync(formsDir, { recursive: true });
+  const formMaterial = { colors: { accent: { value: '#1d6f42', from: 'ours' }, ink: { value: '#123456', from: 'ours' } }, logos: { light: { value: { kind: 'img', file: 'logo.svg' } } } };
+  const directForms = [];
+  for (const c of svgForms) {
+    const dir = path.join(formsDir, c.name.replace(/[^a-z0-9]+/gi, '-'));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'logo.svg'), c.svg, 'utf8');
+    const uri = tabIcon({ dir: path.resolve(dir), baseDir: path.resolve(dir), source: {}, material: JSON.parse(JSON.stringify(formMaterial)) });
+    const got = decodeHref(uri);
+    const svg = got && got.mime === 'image/svg+xml' ? got.bytes.toString('utf8') : '';
+    if (c.expect === 'slide') {
+      ok(!!got && got.mime === 'image/svg+xml' && svg.includes('viewBox="0 0 32 32"') && svg.includes('fill="#1d6f42"'), `${c.name} takes the small slide`, svg.slice(0, 120));
+    } else {
+      ok(!!got && got.mime === 'image/svg+xml' && !svg.includes('viewBox="0 0 32 32"') && svg.includes('<svg'), `${c.name} cuts its symbol`, svg.slice(0, 120));
+      if (svg && !svg.includes('viewBox="0 0 32 32"')) {
+        const own = svgRaster(Buffer.from(c.svg), 64);
+        ok(!!own && !!own.raster.rgba, `${c.name} measurer draws the file`, own?.raster.w);
+        if (own?.raster.rgba) directForms.push({ name: c.name, href: 'data:image/svg+xml;base64,' + Buffer.from(c.svg, 'utf8').toString('base64'), ownB64: Buffer.from(own.raster.rgba).toString('base64'), W: own.raster.w, H: own.raster.h });
+      }
+    }
+  }
   const browser = await pw.chromium.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 860, height: 695 } });
@@ -2791,6 +2984,53 @@ async function tabIconProof() {
     fs.writeFileSync(path.join(tmp, 'contact-sheet.html'), sheet, 'utf8');
     await page.setContent(sheet, { waitUntil: 'load' });
     await page.screenshot({ path: path.join(shotsDir, 'tab-icons.png'), fullPage: true });
+    for (const c of probeDraws) {
+      if (!c.href) { ok(false, `${c.name} probe icon could not be drawn`, 'no icon link'); continue; }
+      const d = await page.evaluate(async (href) => {
+        const img = new Image(); img.src = href;
+        try { await img.decode(); } catch { return { ok: false }; }
+        const size = 64, cv = document.createElement('canvas'); cv.width = size; cv.height = size;
+        const ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0, size, size);
+        const px = ctx.getImageData(0, 0, size, size).data;
+        let painted = 0, green = 0, gx0 = size, gx1 = -1, gy0 = size, gy1 = -1;
+        for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+          const o = (y * size + x) * 4;
+          if (px[o + 3] <= 40) continue;
+          painted++;
+          if (Math.abs(px[o] - 29) <= 24 && Math.abs(px[o + 1] - 111) <= 24 && Math.abs(px[o + 2] - 66) <= 24) {
+            green++;
+            if (x < gx0) gx0 = x; if (x > gx1) gx1 = x; if (y < gy0) gy0 = y; if (y > gy1) gy1 = y;
+          }
+        }
+        return { ok: true, painted, green, gw: gx1 - gx0 + 1, gh: gy1 - gy0 + 1 };
+      }, c.href);
+      ok(d.ok, `${c.name} probe icon draws in Chromium`, JSON.stringify(d));
+      ok(d.ok && d.green > 0 && d.green >= d.painted * 0.8, `${c.name} probe icon draws in the logo's own colour`, JSON.stringify(d));
+      if (c.mode === 'tall') ok(d.ok && d.gw >= 48 && d.gh >= 48, 'tall canvas probe mark fills its square instead of a third of it', JSON.stringify(d));
+    }
+    for (const c of directForms) {
+      const r = await page.evaluate(async ({ href, ownB64, W, H }) => {
+        const img = new Image(); img.src = href;
+        try { await img.decode(); } catch { return { ok: false }; }
+        const bin = atob(ownB64); const o = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) o[i] = bin.charCodeAt(i);
+        const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+        const ctx = cv.getContext('2d'); ctx.clearRect(0, 0, W, H); ctx.drawImage(img, 0, 0, W, H);
+        const b = ctx.getImageData(0, 0, W, H).data;
+        let both = 0, uni = 0, csum = 0, cn = 0, bad = 0;
+        for (let i = 0; i < W * H; i++) {
+          const oo = o[i * 4 + 3] > 20, ba = b[i * 4 + 3] > 20;
+          if (oo || ba) uni++;
+          if (oo && ba) both++;
+          if (oo && ba && b[i * 4 + 3] >= 200 && o[i * 4 + 3] >= 128) {
+            const diff = Math.abs(o[i * 4] - b[i * 4]) + Math.abs(o[i * 4 + 1] - b[i * 4 + 1]) + Math.abs(o[i * 4 + 2] - b[i * 4 + 2]);
+            csum += diff; cn++; if (diff > 160) bad++;
+          }
+        }
+        return { ok: true, iou: uni ? both / uni : 0, colorMean: cn ? csum / cn : 0, badFrac: cn ? bad / cn : 0, cn };
+      }, { href: c.href, ownB64: c.ownB64, W: c.W, H: c.H });
+      ok(r.ok && r.iou >= 0.8 && r.colorMean <= 45 && r.badFrac <= 0.12, `${c.name} drawing matches Chromium within tolerance`, JSON.stringify(r));
+    }
   } finally { await browser.close(); }
   console.log('\nTab icon: Deck\'s own, the symbol cut from their logo, or a small slide in their main colour');
   console.log(`tab icon proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}; sheet ${path.join(shotsDir, 'tab-icons.png')}`);

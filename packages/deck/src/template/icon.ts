@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { PAYLOAD } from '../config.ts';
-import { templateLogoPath } from './load.ts';
+import { templateLogoPath, TEMPLATES_DIR } from './load.ts';
 import type { MaterialJson, ResolvedTemplate } from './types.ts';
 import { isHexColour } from './writers.ts';
 import { contrast } from './soft.ts';
@@ -73,7 +73,7 @@ function findSymbol(r: Raster): SymbolFind | null {
   for (let y = 0; y < h; y++) for (let x = s; x <= e; x++) if (alpha[y * w + x]! > 0) { if (y < py0) py0 = y; if (y > py1) py1 = y; }
   if (py1 < 0) return null;
   if (!square(e - s + 1, py1 - py0 + 1)) return null;
-  return { x0: s, x1: e, y0: 0, y1: h - 1, standalone: cornersPainted(r, s, e, py0, py1), whole: false };
+  return { x0: s, x1: e, y0: py0, y1: py1, standalone: cornersPainted(r, s, e, py0, py1), whole: false };
 }
 
 function cropPixels(img: RgbaImage, x0: number, y0: number, x1: number, y1: number, square: boolean): RgbaImage {
@@ -167,18 +167,106 @@ function encodePng(img: RgbaImage): Buffer {
 function rawSvgNode(n: SvgNode): string {
   return n.self ? n.open : `${n.open}${n.inner}${n.close}`;
 }
+const localName = (name: string): string => { const i = name.indexOf(':'); return (i < 0 ? name : name.slice(i + 1)).toLowerCase(); };
+const SHAPE_TAGS = new Set(['rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path']);
 // Only the elements whose own drawn box meets the symbol's columns; a group is kept through the children it keeps.
-function keepSvgNode(n: SvgNode, x0: number, x1: number): string {
-  if (n.name === 'title' || n.name === 'desc' || n.name === 'metadata') return '';
+// Invisible shapes, metadata and elements of an editor's own namespace are dropped from the cut icon.
+function keepSvgNode(n: SvgNode, x0: number, x1: number, ns: Map<string, string>): string {
+  const ln = localName(n.name);
+  if (ln === 'defs' || ln === 'title' || ln === 'desc' || ln === 'metadata' || n.foreign) return '';
+  const colon = n.name.indexOf(':');
+  if (colon >= 0) {
+    const uri = ns.get(n.name.slice(0, colon).toLowerCase());
+    if (uri !== 'http://www.w3.org/2000/svg') return '';
+  }
   const b = n.bbox;
-  if (b) {
-    if (b[2] < x0 - 1e-6 || b[0] > x1 + 1e-6) return '';
-  } else if (n.name === 'text' || n.name === 'tspan' || n.name === 'use') return '';
+  if (!b) {
+    if (SHAPE_TAGS.has(ln) || ln === 'text' || ln === 'tspan' || ln === 'use') return '';
+  } else if (b[2] < x0 - 1e-6 || b[0] > x1 + 1e-6) return '';
   if (!n.children.length) return rawSvgNode(n);
-  const kids = n.children.map((c) => keepSvgNode(c, x0, x1)).join('');
+  const kids = n.children.map((c) => keepSvgNode(c, x0, x1, ns)).join('');
   if (!kids.trim()) return '';
-  if (!b) return rawSvgNode(n);
   return `${n.open}${kids}${n.close}`;
+}
+function treeNamespaces(root: SvgNode): Map<string, string> {
+  const ns = new Map<string, string>();
+  const walk = (n: SvgNode): void => {
+    const re = /\bxmlns:([A-Za-z_][\w.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(n.attrs))) ns.set(m[1]!.toLowerCase(), (m[2] ?? m[3] ?? '').trim());
+    for (const c of n.children) walk(c);
+  };
+  walk(root);
+  return ns;
+}
+// The root's inherited rendering attributes (fill, stroke, style, class and the rest) keep applying to the symbol.
+const ROOT_RENDER_ATTRS = new Set(['fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'opacity', 'color', 'style', 'class', 'transform', 'clip-rule', 'visibility', 'display', 'paint-order', 'vector-effect', 'shape-rendering']);
+function rootRenderAttrs(attrs: string): string[] {
+  const out: string[] = [];
+  const re = /([A-Za-z_:][\w:.-]*)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(attrs))) if (ROOT_RENDER_ATTRS.has(m[1]!.toLowerCase())) out.push(m[0]);
+  return out;
+}
+// Namespace declarations the kept markup uses (inkscape:label, xlink:href, svg:path), copied from the logo's
+// declarations or given their standard URI, so the output is valid XML and every browser decodes it.
+function namespacesFor(declared: Map<string, string>, content: string): string {
+  const readDecls = (text: string): void => {
+    const re = /\bxmlns:([A-Za-z_][\w.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text))) declared.set(m[1]!.toLowerCase(), (m[2] ?? m[3] ?? '').trim());
+  };
+  readDecls(content);
+  const used = new Map<string, string>();
+  const scan = (text: string): void => {
+    const re = /(?:^|[\s<])([A-Za-z_][\w.-]*):([A-Za-z_][\w.-]*)/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text))) {
+      const prefix = m[1]!, key = prefix.toLowerCase();
+      if (key === 'xmlns' || key === 'xml') continue;
+      if (!used.has(key)) used.set(key, prefix);
+    }
+  };
+  scan(content);
+  const out: string[] = [];
+  for (const [key, prefix] of used) {
+    const uri = declared.get(key);
+    if (uri !== undefined) out.push(` xmlns:${prefix}="${uri.replace(/"/g, '&quot;')}"`);
+    else if (key === 'xlink') out.push(` xmlns:${prefix}="http://www.w3.org/1999/xlink"`);
+    else if (key === 'svg') out.push(` xmlns:${prefix}="http://www.w3.org/2000/svg"`);
+    else out.push(` xmlns:${prefix}="urn:zz-deck:${key}"`);
+  }
+  return out.join('');
+}
+// Rule 4: the icon must hold painted pixels in at least two distinct colours (its white tile included), and its
+// symbol must fill at least half of the box's side; otherwise the small slide.
+function guardRaster(rgba: Uint8Array, w: number, h: number, x0: number, y0: number, x1: number, y1: number, tiled: boolean): boolean {
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  if (!(bw > 0) || !(bh > 0)) return false;
+  let px0 = Infinity, py0 = Infinity, px1 = -1, py1 = -1, painted = 0;
+  const counts = new Map<string, number>();
+  for (let y = Math.max(0, y0); y <= Math.min(h - 1, y1); y++) {
+    for (let x = Math.max(0, x0); x <= Math.min(w - 1, x1); x++) {
+      const o = (y * w + x) * 4;
+      const a = rgba[o + 3]!;
+      if (a < 128) continue;
+      painted++;
+      if (x < px0) px0 = x; if (x > px1) px1 = x; if (y < py0) py0 = y; if (y > py1) py1 = y;
+      let r = rgba[o]!, g = rgba[o + 1]!, b = rgba[o + 2]!;
+      if (tiled) { const al = a / 255; r = Math.round(r * al + 255 * (1 - al)); g = Math.round(g * al + 255 * (1 - al)); b = Math.round(b * al + 255 * (1 - al)); }
+      const key = `${r >> 4},${g >> 4},${b >> 4}`;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+  if (!painted) return false;
+  const maxDim = Math.max(bw, bh);
+  const need = tiled ? 0.625 * maxDim : maxDim / 2;
+  if (px1 - px0 + 1 < need || py1 - py0 + 1 < need) return false;
+  if (tiled) { const key = '15,15,15'; counts.set(key, (counts.get(key) || 0) + 64 * 64); painted += 64 * 64; }
+  const minCount = Math.max(4, Math.ceil(painted * 0.005));
+  let strong = 0;
+  for (const n of counts.values()) if (n >= minCount) strong++;
+  return strong >= 2;
 }
 function symbolSvg(doc: SvgDocument, sym: SymbolFind): string | null {
   const r = doc.raster, [vx, vy, vw, vh] = doc.vb;
@@ -186,17 +274,20 @@ function symbolSvg(doc: SvgDocument, sym: SymbolFind): string | null {
   const sy0 = vy + (sym.y0 * vh) / r.h, sy1 = vy + ((sym.y1 + 1) * vh) / r.h;
   const cw = sx1 - sx0, ch = sy1 - sy0;
   if (!(cw > 0) || !(ch > 0)) return null;
-  const inner = doc.root.children.map((c) => keepSvgNode(c, sx0, sx1)).join('');
+  const treeNs = treeNamespaces(doc.root);
+  const inner = doc.root.children.map((c) => keepSvgNode(c, sx0, sx1, treeNs)).join('');
   if (!inner.trim()) return null;
+  const rootAttrs = rootRenderAttrs(doc.root.attrs);
+  const content = rootAttrs.length ? `<g ${rootAttrs.join(' ')}>${inner}</g>` : inner;
+  const ns = namespacesFor(treeNs, content);
   const vbAttr = `${fmt(sx0)} ${fmt(sy0)} ${fmt(cw)} ${fmt(ch)}`;
   if (sym.standalone) {
     const side = Math.max(cw, ch);
     const ox = (side - cw) / 2, oy = (side - ch) / 2;
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${fmt(side)} ${fmt(side)}"><svg x="${fmt(ox)}" y="${fmt(oy)}" width="${fmt(cw)}" height="${fmt(ch)}" viewBox="${vbAttr}">${inner}</svg></svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg"${ns} viewBox="0 0 ${fmt(side)} ${fmt(side)}"><svg x="${fmt(ox)}" y="${fmt(oy)}" width="${fmt(cw)}" height="${fmt(ch)}" viewBox="${vbAttr}">${content}</svg></svg>`;
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14.08" fill="#ffffff"/><svg x="6.4" y="6.4" width="51.2" height="51.2" viewBox="${vbAttr}" preserveAspectRatio="xMidYMid meet">${inner}</svg></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg"${ns} viewBox="0 0 64 64"><rect width="64" height="64" rx="14.08" fill="#ffffff"/><svg x="6.4" y="6.4" width="51.2" height="51.2" viewBox="${vbAttr}" preserveAspectRatio="xMidYMid meet">${content}</svg></svg>`;
 }
-
 function sixHex(h: string): string {
   const s = h.replace('#', '');
   if (s.length === 3) return '#' + s.split('').map((c) => c + c).join('');
@@ -234,10 +325,17 @@ function deckIcon(m: MaterialJson): string {
   return slideIcon(m);
 }
 
+// Deck's own icon is worn only by the ten looks that ship in the package's own templates folder. A look's place,
+// not a value inside it, decides: a copy of general elsewhere, a hand-written look and the product example are not ours.
+const SHIPPED_LOOKS = new Set(['general', 'cinnabar', 'cobalt-violet', 'green-earth', 'indigo', 'ink', 'malachite', 'tyrian-purple', 'verdigris', 'viridian']);
+function isShippedLook(rt: ResolvedTemplate): boolean {
+  const dir = path.resolve(rt.dir);
+  return path.dirname(dir) === path.resolve(TEMPLATES_DIR) && SHIPPED_LOOKS.has(path.basename(dir));
+}
 /** The tab icon for a look, as a data URI: Deck's own for a look we ship, else the logo's symbol, else a small slide. */
 export function tabIcon(rt: ResolvedTemplate): string {
   const m = rt.material;
-  if (rt.source.learnedFrom === null) return deckIcon(m);
+  if (isShippedLook(rt)) return deckIcon(m);
   try { return learnedIcon(rt); } catch { return slideIcon(m); }
 }
 function learnedIcon(rt: ResolvedTemplate): string {
@@ -256,6 +354,7 @@ function learnedIcon(rt: ResolvedTemplate): string {
     const sym = findSymbol(raster);
     if (!sym) return slideIcon(m);
     const crop = cropPixels(img, sym.x0, sym.y0, sym.x1 + 1, sym.y1 + 1, sym.standalone);
+    if (!guardRaster(crop.rgba, crop.w, crop.h, 0, 0, crop.w - 1, crop.h - 1, !sym.standalone)) return slideIcon(m);
     // A symbol that stands alone is a square PNG at most 128 px a side; a tiled one keeps its crop inside the tile.
     const pngBytes = encodePng(resizePixels(crop, 128));
     if (sym.standalone) {
@@ -271,6 +370,7 @@ function learnedIcon(rt: ResolvedTemplate): string {
   if (!doc) return slideIcon(m);
   const sym = findSymbol(doc.raster);
   if (!sym) return slideIcon(m);
+  if (!doc.raster.rgba || !guardRaster(doc.raster.rgba, doc.raster.w, doc.raster.h, sym.x0, sym.y0, sym.x1, sym.y1, !sym.standalone)) return slideIcon(m);
   const svg = symbolSvg(doc, sym);
   if (!svg) return slideIcon(m);
   const uri = SVG_URI + Buffer.from(svg, 'utf8').toString('base64');

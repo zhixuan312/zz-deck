@@ -76,6 +76,9 @@ import { spawnSync, execFileSync } from 'node:child_process';
 //    those two attributes alone are removed from built-page comparisons.
 // 21. Skill trigger manifest: agents/openai.yaml's short description and default prompt now name a company's
 //    PowerPoint, Word or PDF file as a template (both wordings become one placeholder on both sides).
+// 23. Tab icon: every HTML file the package writes for a person carries its own <link rel="icon" href="data:...">
+//     line, and the chassis skeleton its <!--TEMPLATE_ICON--> placeholder; built-page and chassis comparisons
+//     remove exactly that one line and that placeholder, since the reference has neither.
 const ROOT = path.resolve(import.meta.dirname, '..');
 const REF_COMMIT = 'a369df4';
 const REF_VERSION = '2.5.1';
@@ -253,8 +256,13 @@ function withoutSwatchAttributes(text) {
   return text.replace(/ data-swatch="[^"]*"/g, '').replace(/ data-ground-swatch="[^"]*"/g, '');
 }
 
+// Normalisation 23, for built pages and the chassis skeleton: the new tab icon line and its placeholder only.
+function withoutTabIcon(text) {
+  return text.replace(/<link rel="icon" href="data:[^"]*">\n?/g, '').replace(/<!--TEMPLATE_ICON-->\n?/g, '');
+}
+
 function builtPage(text) {
-  return withoutSwatchAttributes(brandStripMap(productRename(guideWording(withoutTemplateMarkup(versionStamps(withoutViewerFiles(withoutOfflineFonts(text))))))));
+  return withoutTabIcon(withoutSwatchAttributes(brandStripMap(productRename(guideWording(withoutTemplateMarkup(versionStamps(withoutViewerFiles(withoutOfflineFonts(text)))))))));
 }
 
 function compareBuiltPage(name, a, b) {
@@ -263,9 +271,9 @@ function compareBuiltPage(name, a, b) {
 
 // Normalisation 11, for the package deck-chassis.html skeleton only.
 function chassisPage(text) {
-  return brandStripMap(withoutTemplateMarkup(versionStamps(withoutViewerFiles(withoutOfflineFonts(text)
+  return withoutTabIcon(brandStripMap(withoutTemplateMarkup(versionStamps(withoutViewerFiles(withoutOfflineFonts(text)
     .replace(/<!--TEMPLATE_FONTS-->\n?/g, '')
-    .replace(/<!--TEMPLATE_META-->\n?/g, '').replace(/\n+<\/head>/g, '\n</head>')))));
+    .replace(/<!--TEMPLATE_META-->\n?/g, '').replace(/\n+<\/head>/g, '\n</head>'))))));
 }
 
 // Normalisation 2, docs part: canonical command tokens for comparing old and new docs.

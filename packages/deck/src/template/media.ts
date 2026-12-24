@@ -465,9 +465,11 @@ export function visibleLogoSlot(bytes: Buffer, ext: string, height: number): { w
 // Pixel measurement for a logo: the alpha coverage of a PNG (8-bit, not interlaced) or an SVG (its painted pixels
 // sampled on a bounded grid), so a symbol can be cut and checked on what is drawn, not on file proportions.
 export interface RgbaImage { w: number; h: number; rgba: Uint8Array }
-export interface Raster { w: number; h: number; alpha: Uint8Array }
-export interface SvgNode { name: string; attrs: string; open: string; close: string; inner: string; self: boolean; children: SvgNode[]; bbox?: [number, number, number, number] }
+export interface Raster { w: number; h: number; alpha: Uint8Array; rgba?: Uint8Array }
+export interface SvgNode { name: string; attrs: string; open: string; close: string; inner: string; self: boolean; children: SvgNode[]; bbox?: [number, number, number, number]; foreign?: boolean }
 export interface SvgDocument { vb: [number, number, number, number]; root: SvgNode; raster: Raster }
+// The local part of an SVG name: svg:path is path, its prefix a namespace detail.
+const localName = (name: string): string => { const i = name.indexOf(':'); return (i < 0 ? name : name.slice(i + 1)).toLowerCase(); };
 export function pngRgba(bytes: Buffer): RgbaImage | null {
   if (bytes.length < 33 || bytes.readUInt32BE(0) !== 0x89504e47 || bytes.readUInt32BE(4) !== 0x0d0a1a0a) return null;
   if (bytes.readUInt32BE(8) !== 13 || bytes.toString('ascii', 12, 16) !== 'IHDR') return null;
@@ -529,8 +531,6 @@ export function pngAlpha(bytes: Buffer): Raster | null {
   return { w: img.w, h: img.h, alpha };
 }
 
-// A small SVG tree parser and rasterizer for measuring painted pixels: shapes with their inherited fill, stroke,
-// stroke width and transforms, painted onto a bounded grid.
 export function parseSvgTree(text: string): SvgNode | null {
   const root: SvgNode = { name: '#root', attrs: '', open: '', close: '', inner: '', self: false, children: [] };
   const stack: SvgNode[] = [root];
@@ -567,7 +567,7 @@ export function parseSvgTree(text: string): SvgNode | null {
     stack[stack.length - 1]!.children.push(node);
     if (!self) { stack.push(node); starts.push(i); }
   }
-  const svg = root.children.find((c) => c.name === 'svg') ?? null;
+  const svg = root.children.find((c) => localName(c.name) === 'svg') ?? null;
   if (!svg) return null;
   const fix = (node: SvgNode): void => { if (!node.self && !node.close) node.close = `</${node.name}>`; for (const c of node.children) fix(c); };
   fix(svg);
@@ -575,7 +575,229 @@ export function parseSvgTree(text: string): SvgNode | null {
 }
 type Pt = [number, number];
 interface SubPath { pts: Pt[]; closed: boolean; box: [number, number, number, number] }
-interface RasterShape { subs: SubPath[]; fill: boolean; stroke: boolean; sw: number; box: [number, number, number, number] }
+interface SvgPaint { r: number; g: number; b: number; a: number }
+type Paint = SvgPaint | null;
+interface RasterShape { subs: SubPath[]; fillRule: FillRule; fill: SvgPaint | null; stroke: SvgPaint | null; sw: number; box: [number, number, number, number] }
+type FillRule = 'nonzero' | 'evenodd';
+// The closed list. Anything outside it, anywhere in the logo, refuses the whole logo before any measuring.
+const NS_SVG = 'http://www.w3.org/2000/svg';
+const SVG_SKIP = new Set(['defs', 'title', 'desc', 'metadata']);
+const SVG_META = new Set(['title', 'desc', 'metadata']);
+const SVG_ALLOWED = new Set(['svg', 'g', 'a', 'defs', 'title', 'desc', 'metadata', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path']);
+const SVG_SHAPES = new Set(['rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path']);
+const SVG_TRANSFORMS = new Set(['translate', 'scale', 'matrix', 'skewx', 'skewy', 'rotate']);
+const SVG_STYLE_PROPS = new Set(['fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-opacity', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'opacity', 'display', 'visibility', 'color', 'vector-effect']);
+// Attributes read for drawing, or checked and refused (clip-path, mask, filter, markers, mix-blend-mode, paint-order).
+const SVG_DRAW_ATTRS = new Set(['viewbox', 'preserveaspectratio', 'width', 'height', 'x', 'y', 'rx', 'ry', 'cx', 'cy', 'r', 'x1', 'y1', 'x2', 'y2', 'points', 'd', 'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-opacity', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'opacity', 'display', 'visibility', 'color', 'transform', 'style', 'vector-effect', 'clip-path', 'mask', 'filter', 'marker-start', 'marker-mid', 'marker-end', 'mix-blend-mode', 'paint-order']);
+// Attributes an SVG viewer never draws through: identity, accessibility and hints. Everything else is refused.
+const SVG_INERT_ATTRS = new Set(['id', 'class', 'role', 'tabindex', 'focusable', 'lang', 'version', 'baseprofile', 'enable-background', 'shape-rendering', 'pointer-events', 'cursor', 'xml:space', 'xml:lang', 'xml:id']);
+const NAMED_COLOURS: Record<string, string> = {
+  transparent: '#00000000', black: '#000000', silver: '#c0c0c0', gray: '#808080', grey: '#808080', white: '#ffffff',
+  maroon: '#800000', red: '#ff0000', purple: '#800080', fuchsia: '#ff00ff', magenta: '#ff00ff', green: '#008000',
+  lime: '#00ff00', olive: '#808000', yellow: '#ffff00', navy: '#000080', blue: '#0000ff', teal: '#008080',
+  aqua: '#00ffff', cyan: '#00ffff', orange: '#ffa500', rebeccapurple: '#663399', brown: '#a52a2a', pink: '#ffc0cb',
+  gold: '#ffd700', indigo: '#4b0082', violet: '#ee82ee', tan: '#d2b48c', beige: '#f5f5dc', ivory: '#fffff0',
+  khaki: '#f0e68c', lavender: '#e6e6fa', salmon: '#fa8072', coral: '#ff7f50', crimson: '#dc143c', darkblue: '#00008b',
+  darkgreen: '#006400', darkred: '#8b0000', darkgray: '#a9a9a9', darkgrey: '#a9a9a9', lightgray: '#d3d3d3',
+  lightgrey: '#d3d3d3', lightblue: '#add8e6', lightgreen: '#90ee90', dodgerblue: '#1e90ff', steelblue: '#4682b4',
+  royalblue: '#4169e1', skyblue: '#87ceeb', forestgreen: '#228b22', seagreen: '#2e8b57', midnightblue: '#191970',
+};
+const LENGTH_RE = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(px)?$/i;
+function svgLength(raw: string | undefined): number | null {
+  if (raw === undefined) return null;
+  const m = LENGTH_RE.exec(raw.trim());
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) ? n : null;
+}
+const PLAIN_NUM_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+const PCT_NUM_RE = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)%$/;
+function parseAlpha(raw: string): number | null {
+  const t = raw.trim();
+  const pm = PCT_NUM_RE.exec(t);
+  let n: number | null = null;
+  if (pm) n = Number(pm[1]) / 100;
+  else if (PLAIN_NUM_RE.test(t)) n = Number(t);
+  if (n === null || !Number.isFinite(n)) return null;
+  return Math.max(0, Math.min(1, n));
+}
+const STRICT_NUM = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
+function parseNumberList(text: string): number[] | null {
+  const out: number[] = [];
+  let i = 0; const L = text.length;
+  while (i < L) {
+    while (i < L && /\s/.test(text[i]!)) i++;
+    if (i < L && text[i] === ',') {
+      if (!out.length) return null;
+      i++;
+      while (i < L && /\s/.test(text[i]!)) i++;
+      if (i >= L) return null;
+    }
+    if (i >= L) break;
+    STRICT_NUM.lastIndex = i;
+    const m = STRICT_NUM.exec(text);
+    if (!m) return null;
+    const v = Number(m[0]);
+    if (!Number.isFinite(v)) return null;
+    out.push(v);
+    i = STRICT_NUM.lastIndex;
+    if (i < L && !/[\s,]/.test(text[i]!)) return null;
+  }
+  return out;
+}
+function parseHexColour(hex: string): SvgPaint | null {
+  const h = hex.slice(1);
+  const two = (s: string): number => parseInt(s, 16);
+  if (h.length === 3 || h.length === 4) {
+    if (!/^[0-9a-fA-F]+$/.test(h)) return null;
+    return { r: two(h[0]! + h[0]!), g: two(h[1]! + h[1]!), b: two(h[2]! + h[2]!), a: h.length === 4 ? two(h[3]! + h[3]!) / 255 : 1 };
+  }
+  if (h.length === 6 || h.length === 8) {
+    if (!/^[0-9a-fA-F]+$/.test(h)) return null;
+    return { r: two(h.slice(0, 2)), g: two(h.slice(2, 4)), b: two(h.slice(4, 6)), a: h.length === 8 ? two(h.slice(6, 8)) / 255 : 1 };
+  }
+  return null;
+}
+function parseChannel(raw: string): number | null {
+  const t = raw.trim();
+  const pm = PCT_NUM_RE.exec(t);
+  let n: number | null = null;
+  if (pm) n = (Number(pm[1]) / 100) * 255;
+  else if (PLAIN_NUM_RE.test(t)) n = Number(t);
+  if (n === null || !Number.isFinite(n)) return null;
+  return Math.max(0, Math.min(255, Math.round(n)));
+}
+function parseColour(raw: string): SvgPaint | null {
+  const t = raw.trim();
+  if (!t) return null;
+  if (t[0] === '#') return parseHexColour(t);
+  const fn = /^(rgba?|RGBa?)\(\s*([\s\S]*?)\s*\)$/i.exec(t);
+  if (fn) {
+    const inner = fn[2]!.trim();
+    if (!inner) return null;
+    if (inner.includes(',')) {
+      if (inner.includes('/')) return null;
+      const parts = inner.split(',').map((s) => s.trim());
+      if (parts.length !== 3 && parts.length !== 4) return null;
+      if (parts.some((s) => !s)) return null;
+      const r = parseChannel(parts[0]!), g = parseChannel(parts[1]!), b = parseChannel(parts[2]!);
+      const a = parts.length === 4 ? parseAlpha(parts[3]!) : 1;
+      if (r === null || g === null || b === null || a === null) return null;
+      return { r, g, b, a };
+    }
+    const slash = inner.split('/');
+    if (slash.length > 2) return null;
+    const channels = slash[0]!.trim().split(/\s+/);
+    if (channels.length !== 3) return null;
+    const r = parseChannel(channels[0]!), g = parseChannel(channels[1]!), b = parseChannel(channels[2]!);
+    let a: number | null = 1;
+    if (slash.length === 2) a = parseAlpha(slash[1]!.trim());
+    if (r === null || g === null || b === null || a === null) return null;
+    return { r, g, b, a };
+  }
+  const named = NAMED_COLOURS[t.toLowerCase()];
+  if (named) return parseHexColour(named);
+  return null;
+}
+type PaintToken = { kind: 'none' } | { kind: 'colour'; c: SvgPaint } | { kind: 'inherit' } | { kind: 'current' };
+function parsePaintToken(raw: string): PaintToken | null {
+  const t = raw.trim();
+  if (!t || /url\s*\(|var\s*\(|calc\s*\(/i.test(t)) return null;
+  const l = t.toLowerCase();
+  if (l === 'none') return { kind: 'none' };
+  if (l === 'transparent') return { kind: 'none' };
+  if (l === 'inherit') return { kind: 'inherit' };
+  if (l === 'currentcolor') return { kind: 'current' };
+  const c = parseColour(t);
+  if (!c) return null;
+  return c.a <= 0 ? { kind: 'none' } : { kind: 'colour', c };
+}
+function resolvePaint(tok: PaintToken | null | undefined, parent: Paint, current: SvgPaint): Paint | null {
+  if (!tok) return parent;
+  if (tok.kind === 'inherit') return parent;
+  if (tok.kind === 'none') return null;
+  if (tok.kind === 'current') return current.a <= 0 ? null : current;
+  return tok.c.a <= 0 ? null : tok.c;
+}
+function parseColourToken(raw: string): { kind: 'inherit' } | { kind: 'current' } | { kind: 'colour'; c: SvgPaint } | null {
+  const t = raw.trim();
+  if (!t || /url\s*\(|var\s*\(|calc\s*\(/i.test(t)) return null;
+  const l = t.toLowerCase();
+  if (l === 'inherit') return { kind: 'inherit' };
+  if (l === 'currentcolor') return { kind: 'current' };
+  const c = parseColour(t);
+  return c ? { kind: 'colour', c } : null;
+}
+function parseStyleAttr(text: string): Map<string, string> | null {
+  const map = new Map<string, string>();
+  if (!text.trim()) return map;
+  if (/[{}@\\]|\/\*/.test(text)) return null;
+  for (const part of text.split(';')) {
+    const p = part.trim();
+    if (!p) continue;
+    const c = p.indexOf(':');
+    if (c < 0) return null;
+    const prop = p.slice(0, c).trim().toLowerCase();
+    let val = p.slice(c + 1).trim();
+    if (!prop || !val) return null;
+    val = val.replace(/\s*!important\s*$/i, '').trim();
+    if (!val || !SVG_STYLE_PROPS.has(prop)) return null;
+    if (/url\s*\(|var\s*\(|calc\s*\(/i.test(val)) return null;
+    map.set(prop, val);
+  }
+  return map;
+}
+function parseTransformStrict(text: string): Mat6 | null {
+  let m: Mat6 = [...ID] as Mat6;
+  if (text.length > 65536) return null;
+  let i = 0; const L = text.length; let count = 0;
+  const skip = (): void => { while (i < L && /\s/.test(text[i]!)) i++; };
+  skip();
+  while (i < L) {
+    if (++count > 256) return null;
+    if (text[i] === ',') { i++; skip(); if (i >= L) return null; }
+    const start = i;
+    while (i < L && ((text[i]! >= 'a' && text[i]! <= 'z') || (text[i]! >= 'A' && text[i]! <= 'Z'))) i++;
+    if (i === start) return null;
+    const fn = text.slice(start, i).toLowerCase();
+    if (!SVG_TRANSFORMS.has(fn)) return null;
+    skip();
+    if (text[i] !== '(') return null;
+    i++;
+    const end = text.indexOf(')', i);
+    if (end < 0) return null;
+    const inner = text.slice(i, end).trim();
+    i = end + 1;
+    if (!inner || inner.length > 512) return null;
+    const a = parseNumberList(inner);
+    if (!a) return null;
+    let t: Mat6;
+    if (fn === 'translate') { if (a.length !== 1 && a.length !== 2) return null; t = [1, 0, 0, 1, a[0]!, a[1] ?? 0]; }
+    else if (fn === 'scale') { if (a.length !== 1 && a.length !== 2) return null; t = [a[0]!, 0, 0, a[1] ?? a[0]!, 0, 0]; }
+    else if (fn === 'matrix') { if (a.length !== 6) return null; t = [a[0]!, a[1]!, a[2]!, a[3]!, a[4]!, a[5]!]; }
+    else if (fn === 'skewx') { if (a.length !== 1) return null; t = [1, 0, Math.tan((a[0]! * Math.PI) / 180), 1, 0, 0]; }
+    else if (fn === 'skewy') { if (a.length !== 1) return null; t = [1, Math.tan((a[0]! * Math.PI) / 180), 0, 1, 0, 0]; }
+    else if (fn === 'rotate') {
+      if (a.length !== 1 && a.length !== 3) return null;
+      const rad = (a[0]! * Math.PI) / 180, c = Math.cos(rad), s = Math.sin(rad);
+      const cx = a[1] ?? 0, cy = a[2] ?? 0;
+      t = matMul(matMul([1, 0, 0, 1, cx, cy], [c, s, -s, c, 0, 0]), [1, 0, 0, 1, -cx, -cy]);
+    } else return null;
+    m = matMul(m, t);
+    skip();
+  }
+  return m;
+}
+interface RasterBudget { points: number; ops: number; pathChars: number; over: boolean }
+const MAX_RASTER_POINTS = 30000;
+const MAX_RASTER_STEPS = 20000000;
+const MAX_RASTER_PATH_CHARS = 100000;
+const MAX_RASTER_NODES = 4000;
+function addPoints(b: RasterBudget, n: number): boolean {
+  b.points += n;
+  if (b.points > MAX_RASTER_POINTS) { b.over = true; return false; }
+  return true;
+}
 function subBox(pts: Pt[]): [number, number, number, number] {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const p of pts) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
@@ -621,36 +843,44 @@ function flattenArc(p0: Pt, rx: number, ry: number, phi: number, laf: number, sf
     out.push([cp * ex - sp * ey + cx, sp * ex + cp * ey + cy]);
   }
 }
-function pathSubpaths(d: string): SubPath[] {
+const PATH_NUM = /[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/y;
+function pathSubpaths(d: string, budget: RasterBudget): SubPath[] | null {
   const subs: { pts: Pt[]; closed: boolean }[] = [];
   let cur: Pt = [0, 0], start: Pt = [0, 0], cmd = '', lastCtrl: Pt | null = null, lastKind = '';
   let sub: { pts: Pt[]; closed: boolean } | null = null;
   let i = 0;
   const L = d.length;
+  const bad = (): null => { budget.over = true; return null; };
   const skip = (): void => { while (i < L && /[\s,]/.test(d[i]!)) i++; };
   const num = (): number | null => {
     skip();
-    const m = /^[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/.exec(d.slice(i));
+    PATH_NUM.lastIndex = i;
+    const m = PATH_NUM.exec(d);
     if (!m) return null;
-    i += m[0].length;
-    return Number(m[0]);
+    i = PATH_NUM.lastIndex;
+    const v = Number(m[0]);
+    return Number.isFinite(v) ? v : null;
   };
   const flag = (): number | null => {
     skip();
-    if (i < L && (d[i] === '0' || d[i] === '1')) return Number(d[i++]!);
-    return num();
+    if (i < L && (d[i] === '0' || d[i] === '1')) { const v = Number(d[i]!); i++; return v; }
+    return null;
   };
   const ensure = (): { pts: Pt[]; closed: boolean } => { if (!sub) { sub = { pts: [[cur[0], cur[1]]], closed: false }; subs.push(sub); } return sub; };
   while (i < L) {
     skip();
     if (i >= L) break;
-    if (/[A-Za-z]/.test(d[i]!)) { cmd = d[i]!; i++; }
-    else if (!cmd) { i++; continue; }
+    if (/[A-Za-z]/.test(d[i]!)) {
+      const c = d[i]!;
+      if (!/[MmZzLlHhVvCcSsQqTtAa]/.test(c)) return bad();
+      cmd = c; i++;
+    } else if (!cmd) return bad();
     const rel = cmd === cmd.toLowerCase(), up = cmd.toUpperCase();
     if (up === 'Z') { if (sub) sub.closed = true; cur = [start[0], start[1]]; sub = null; lastCtrl = null; lastKind = ''; cmd = ''; continue; }
     if (up === 'M') {
       const x = num(), y = num();
-      if (x === null || y === null) break;
+      if (x === null || y === null) return bad();
+      if (!addPoints(budget, 1)) return null;
       cur = rel ? [cur[0] + x, cur[1] + y] : [x, y];
       start = [cur[0], cur[1]];
       sub = { pts: [[cur[0], cur[1]]], closed: false };
@@ -659,14 +889,16 @@ function pathSubpaths(d: string): SubPath[] {
     }
     if (up === 'L') {
       const x = num(), y = num();
-      if (x === null || y === null) break;
+      if (x === null || y === null) return bad();
+      if (!addPoints(budget, 1)) return null;
       cur = rel ? [cur[0] + x, cur[1] + y] : [x, y];
       ensure().pts.push([cur[0], cur[1]]);
       lastCtrl = null; lastKind = ''; continue;
     }
     if (up === 'H' || up === 'V') {
       const v = num();
-      if (v === null) break;
+      if (v === null) return bad();
+      if (!addPoints(budget, 1)) return null;
       if (up === 'H') cur = [rel ? cur[0] + v : v, cur[1]]; else cur = [cur[0], rel ? cur[1] + v : v];
       ensure().pts.push([cur[0], cur[1]]);
       lastCtrl = null; lastKind = ''; continue;
@@ -675,13 +907,15 @@ function pathSubpaths(d: string): SubPath[] {
       let c1: Pt;
       if (up === 'C') {
         const x1 = num(), y1 = num(), x2 = num(), y2 = num(), x = num(), y = num();
-        if (x1 === null || y1 === null || x2 === null || y2 === null || x === null || y === null) break;
+        if (x1 === null || y1 === null || x2 === null || y2 === null || x === null || y === null) return bad();
+        if (!addPoints(budget, 12)) return null;
         c1 = rel ? [cur[0] + x1, cur[1] + y1] : [x1, y1];
         const c2: Pt = rel ? [cur[0] + x2, cur[1] + y2] : [x2, y2], end: Pt = rel ? [cur[0] + x, cur[1] + y] : [x, y];
         flattenCubic(cur, c1, c2, end, ensure().pts); cur = end; lastCtrl = c2; lastKind = 'c'; continue;
       }
       const x2 = num(), y2 = num(), x = num(), y = num();
-      if (x2 === null || y2 === null || x === null || y === null) break;
+      if (x2 === null || y2 === null || x === null || y === null) return bad();
+      if (!addPoints(budget, 12)) return null;
       c1 = lastKind === 'c' && lastCtrl ? [2 * cur[0] - lastCtrl[0], 2 * cur[1] - lastCtrl[1]] : [cur[0], cur[1]];
       const c2: Pt = rel ? [cur[0] + x2, cur[1] + y2] : [x2, y2], end: Pt = rel ? [cur[0] + x, cur[1] + y] : [x, y];
       flattenCubic(cur, c1, c2, end, ensure().pts); cur = end; lastCtrl = c2; lastKind = 'c'; continue;
@@ -690,35 +924,59 @@ function pathSubpaths(d: string): SubPath[] {
       let c1: Pt;
       if (up === 'Q') {
         const x1 = num(), y1 = num(), x = num(), y = num();
-        if (x1 === null || y1 === null || x === null || y === null) break;
+        if (x1 === null || y1 === null || x === null || y === null) return bad();
+        if (!addPoints(budget, 8)) return null;
         c1 = rel ? [cur[0] + x1, cur[1] + y1] : [x1, y1];
         const end: Pt = rel ? [cur[0] + x, cur[1] + y] : [x, y];
         flattenQuad(cur, c1, end, ensure().pts); cur = end; lastCtrl = c1; lastKind = 'q'; continue;
       }
       const x = num(), y = num();
-      if (x === null || y === null) break;
+      if (x === null || y === null) return bad();
+      if (!addPoints(budget, 8)) return null;
       c1 = lastKind === 'q' && lastCtrl ? [2 * cur[0] - lastCtrl[0], 2 * cur[1] - lastCtrl[1]] : [cur[0], cur[1]];
       const end: Pt = rel ? [cur[0] + x, cur[1] + y] : [x, y];
       flattenQuad(cur, c1, end, ensure().pts); cur = end; lastCtrl = c1; lastKind = 'q'; continue;
     }
     if (up === 'A') {
       const rx = num(), ry = num(), rot = num(), laf = flag(), sf = flag(), x = num(), y = num();
-      if (rx === null || ry === null || rot === null || laf === null || sf === null || x === null || y === null) break;
+      if (rx === null || ry === null || rot === null || laf === null || sf === null || x === null || y === null) return bad();
+      if (!addPoints(budget, 16)) return null;
       const end: Pt = rel ? [cur[0] + x, cur[1] + y] : [x, y];
       flattenArc(cur, rx, ry, rot, laf ? 1 : 0, sf ? 1 : 0, end, ensure().pts); cur = end; lastCtrl = null; lastKind = ''; continue;
     }
-    // An unknown letter: skip it so the loop always makes progress.
-    cmd = '';
+    return bad();
   }
   return subs.map((s) => ({ pts: s.pts, closed: s.closed, box: subBox(s.pts) }));
 }
-function svgShapePolys(name: string, attrs: string): SubPath[] {
-  const n = (a: string, d = 0): number => { const v = Number(attrOf(attrs, a) ?? d); return Number.isFinite(v) ? v : d; };
-  const one = (pts: Pt[], closed: boolean): SubPath[] => [{ pts, closed, box: subBox(pts) }];
+function svgShapePolys(name: string, attrs: string, budget: RasterBudget): SubPath[] | null {
+  const read = (a: string, def: number, nonneg = false): number | null => {
+    const raw = attrOf(attrs, a);
+    if (raw === undefined) return def;
+    if (/^\s*inherit\s*$/i.test(raw)) return null;
+    const v = svgLength(raw);
+    if (v === null) return null;
+    if (nonneg && v < 0) return null;
+    return v;
+  };
+  const bad = (): null => { budget.over = true; return null; };
+  const out: SubPath[] = [];
+  const one = (pts: Pt[], closed: boolean): SubPath[] | null => {
+    if (!pts.length) return [];
+    if (!addPoints(budget, pts.length)) return null;
+    out.push({ pts, closed, box: subBox(pts) });
+    return out;
+  };
   if (name === 'rect') {
-    const x = n('x'), y = n('y'), w = n('width'), h = n('height');
+    const x = read('x', 0), y = read('y', 0), w = read('width', 0, true), h = read('height', 0, true);
+    if (x === null || y === null || w === null || h === null) return bad();
     if (!(w > 0) || !(h > 0)) return [];
-    const rx = Math.min(Math.max(n('rx'), 0), w / 2), ry = Math.min(Math.max(n('ry'), n('rx', 0), 0), h / 2);
+    const rxRaw = attrOf(attrs, 'rx'), ryRaw = attrOf(attrs, 'ry');
+    let rxV = 0, ryV = 0;
+    if (rxRaw !== undefined) { const v = read('rx', 0, true); if (v === null) return bad(); rxV = v; }
+    if (ryRaw !== undefined) { const v = read('ry', 0, true); if (v === null) return bad(); ryV = v; }
+    if (rxRaw === undefined && ryRaw !== undefined) rxV = ryV;
+    if (ryRaw === undefined && rxRaw !== undefined) ryV = rxV;
+    const rx = Math.min(rxV, w / 2), ry = Math.min(ryV, h / 2);
     if (!(rx > 0) && !(ry > 0)) return one([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], true);
     const pts: Pt[] = [];
     const corner = (cx: number, cy: number, a0: number): void => { for (let k = 0; k <= 6; k++) { const a = a0 + (Math.PI / 2) * k / 6; pts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]); } };
@@ -729,88 +987,394 @@ function svgShapePolys(name: string, attrs: string): SubPath[] {
     return one(pts, true);
   }
   if (name === 'circle' || name === 'ellipse') {
-    const cx = n('cx'), cy = n('cy'), rx = name === 'circle' ? n('r') : n('rx'), ry = name === 'circle' ? n('r') : n('ry');
+    const cx = read('cx', 0), cy = read('cy', 0);
+    if (cx === null || cy === null) return bad();
+    let rx: number | null, ry: number | null;
+    if (name === 'circle') { rx = read('r', 0, true); ry = rx; }
+    else {
+      const rxRaw = attrOf(attrs, 'rx'), ryRaw = attrOf(attrs, 'ry');
+      rx = rxRaw === undefined ? null : read('rx', 0, true);
+      ry = ryRaw === undefined ? null : read('ry', 0, true);
+      if (rxRaw !== undefined && rx === null) return bad();
+      if (ryRaw !== undefined && ry === null) return bad();
+      if (rx === null && ry === null) { rx = 0; ry = 0; }
+      else if (rx === null) rx = ry;
+      else if (ry === null) ry = rx;
+    }
+    if (rx === null || ry === null) return bad();
     if (!(rx > 0) || !(ry > 0)) return [];
     const pts: Pt[] = [];
     for (let k = 0; k < 48; k++) { const a = (Math.PI * 2 * k) / 48; pts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]); }
     return one(pts, true);
   }
   if (name === 'polygon' || name === 'polyline') {
-    const nums = (attrOf(attrs, 'points') ?? '').match(/[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/g)?.map(Number) ?? [];
+    const raw = attrOf(attrs, 'points');
+    if (raw === undefined) return [];
+    if (/^\s*inherit\s*$/i.test(raw)) return bad();
+    const nums = parseNumberList(raw);
+    if (!nums || nums.length % 2 !== 0) return bad();
     const pts: Pt[] = [];
     for (let k = 0; k + 1 < nums.length; k += 2) pts.push([nums[k]!, nums[k + 1]!]);
     return pts.length >= 2 ? one(pts, name === 'polygon') : [];
   }
-  if (name === 'line') return one([[n('x1'), n('y1')], [n('x2'), n('y2')]], false);
-  if (name === 'path') return pathSubpaths(attrOf(attrs, 'd') ?? '');
+  if (name === 'line') {
+    const x1 = read('x1', 0), y1 = read('y1', 0), x2 = read('x2', 0), y2 = read('y2', 0);
+    if (x1 === null || y1 === null || x2 === null || y2 === null) return bad();
+    return one([[x1, y1], [x2, y2]], false);
+  }
+  if (name === 'path') {
+    const raw = attrOf(attrs, 'd');
+    if (raw === undefined) return [];
+    if (/^\s*inherit\s*$/i.test(raw)) return bad();
+    return pathSubpaths(raw, budget);
+  }
   return [];
 }
-const SVG_SKIP = new Set(['defs', 'mask', 'clippath', 'symbol', 'pattern', 'marker', 'title', 'desc', 'metadata', 'style', 'lineargradient', 'radialgradient', 'filter']);
+const DASH_OK = /^\s*(?:none|0(?:px)?(?:\s*[ ,]\s*0(?:px)?)*)\s*$/i;
+const LINECAPS = new Set(['butt', 'round', 'square', 'inherit']);
+const LINEJOINS = new Set(['miter', 'round', 'bevel', 'inherit']);
+const DISPLAYS = new Set(['none', 'inline', 'block', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'contents', 'inherit']);
+const VISIBILITIES = new Set(['visible', 'hidden', 'collapse', 'inherit']);
+function parseDashable(v: string): boolean { return DASH_OK.test(v); }
+function parseMiter(v: string): boolean {
+  if (/^\s*inherit\s*$/i.test(v)) return true;
+  const n = svgLength(v);
+  return n !== null && n > 0;
+}
+function parsePreserveAspectRatio(v: string): boolean {
+  const parts = v.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return (parts.length === 1 && parts[0] === 'xmidymid') || (parts.length === 2 && parts[0] === 'xmidymid' && parts[1] === 'meet');
+}
+function attrPairs(attrs: string): { name: string; value: string }[] | null {
+  const out: { name: string; value: string }[] = [];
+  const seen = new Set<string>();
+  let i = 0; const L = attrs.length;
+  const TOKEN = /\s*([A-Za-z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/y;
+  while (i < L) {
+    if (/^\s*$/.test(attrs.slice(i))) break;
+    TOKEN.lastIndex = i;
+    const m = TOKEN.exec(attrs);
+    if (!m) return null;
+    const name = m[1]!;
+    const value = m[2] ?? m[3] ?? m[4] ?? '';
+    const key = name.toLowerCase();
+    if (seen.has(key)) return null;
+    seen.add(key);
+    out.push({ name, value });
+    i = TOKEN.lastIndex;
+  }
+  return out;
+}
+function validateStyleValue(prop: string, value: string): boolean {
+  const v = value.trim();
+  const l = v.toLowerCase();
+  if (/url\s*\(|var\s*\(|calc\s*\(/i.test(v)) return false;
+  switch (prop) {
+    case 'fill': case 'stroke': return parsePaintToken(v) !== null;
+    case 'fill-opacity': case 'stroke-opacity': return parseAlpha(v) !== null;
+    case 'opacity': { const a = parseAlpha(v); return a !== null && (a === 0 || a === 1); }
+    case 'fill-rule': return l === 'nonzero' || l === 'evenodd' || l === 'inherit';
+    case 'stroke-width': {
+      if (l === 'inherit') return true;
+      const n = svgLength(v);
+      return n !== null && n >= 0;
+    }
+    case 'stroke-linecap': return LINECAPS.has(l);
+    case 'stroke-linejoin': return LINEJOINS.has(l);
+    case 'stroke-miterlimit': return parseMiter(v);
+    case 'stroke-dasharray': return parseDashable(v);
+    case 'display': return DISPLAYS.has(l);
+    case 'visibility': return VISIBILITIES.has(l);
+    case 'color': return parseColourToken(v) !== null;
+    case 'vector-effect': return l === 'none' || l === 'inherit';
+    default: return false;
+  }
+}
+// Anything this measurer does not draw truly refuses the whole logo, so the icon never skips a piece and cuts the wrong one.
+function validateSvgForRaster(root: SvgNode, budget: RasterBudget): boolean {
+  let nodes = 0;
+  const bad = (): boolean => { budget.over = true; return false; };
+  const rootVb = attrOf(root.attrs, 'viewBox');
+  let rootHasVb = false;
+  if (rootVb !== undefined) {
+    const nums = parseNumberList(rootVb);
+    if (!nums || nums.length !== 4 || !(nums[2]! > 0) || !(nums[3]! > 0)) return false;
+    rootHasVb = true;
+  }
+  const nsOf = (attrs: string, parent: Map<string, string>): Map<string, string> => {
+    let ns = parent;
+    const re = /\bxmlns:([A-Za-z_][\w.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(attrs))) {
+      if (ns === parent) ns = new Map(parent);
+      ns.set(m[1]!.toLowerCase(), (m[2] ?? m[3] ?? '').trim());
+    }
+    return ns;
+  };
+  const visit = (node: SvgNode, depth: number, parentNs: Map<string, string>): boolean => {
+    if (budget.over) return false;
+    if (++nodes > MAX_RASTER_NODES) return bad();
+    const rawName = node.name, ln = localName(rawName);
+    const ns = nsOf(node.attrs, parentNs);
+    const colon = rawName.indexOf(':');
+    if (colon >= 0) {
+      const uri = ns.get(rawName.slice(0, colon).toLowerCase());
+      if (!uri) return bad();
+      if (uri !== NS_SVG) { node.foreign = true; return true; }
+      if (ln === 'svg' && depth > 0) return bad();
+    } else if (ln === 'svg' && depth > 0) return bad();
+    if (!SVG_ALLOWED.has(ln)) return bad();
+    const pairs = attrPairs(node.attrs);
+    if (!pairs) return bad();
+    const styleMap = new Map<string, string>();
+    for (const { name, value } of pairs) {
+      const lname = name.toLowerCase();
+      if (lname === 'xmlns') {
+        if (value.trim() !== NS_SVG) return bad();
+        continue;
+      }
+      if (lname.startsWith('xmlns:') || lname.startsWith('xml:')) continue;
+      if (name.includes(':')) {
+        const prefix = name.slice(0, name.indexOf(':')).toLowerCase();
+        if (!ns.get(prefix)) return bad();
+        continue;
+      }
+      if (/^aria-/.test(lname) || /^data-/.test(lname)) continue;
+      if (SVG_INERT_ATTRS.has(lname)) continue;
+      if (lname === 'href') {
+        if (ln !== 'a') return bad();
+        continue;
+      }
+      if (!SVG_DRAW_ATTRS.has(lname)) return bad();
+      if (value.includes('&')) return bad();
+      switch (lname) {
+        case 'viewbox': continue;
+        case 'preserveaspectratio': if (!parsePreserveAspectRatio(value)) return bad(); continue;
+        case 'width': case 'height': {
+          if (node === root && rootHasVb) continue;
+          const n = svgLength(value);
+          if (n === null || n < 0) return bad();
+          continue;
+        }
+        case 'x': case 'y': case 'cx': case 'cy': case 'x1': case 'y1': case 'x2': case 'y2': {
+          if (svgLength(value) === null) return bad();
+          continue;
+        }
+        case 'rx': case 'ry': case 'r': {
+          const n = svgLength(value);
+          if (n === null || n < 0) return bad();
+          continue;
+        }
+        case 'points': {
+          const nums = parseNumberList(value);
+          if (!nums || nums.length % 2 !== 0) return bad();
+          continue;
+        }
+        case 'd': {
+          budget.pathChars += value.length;
+          if (budget.pathChars > MAX_RASTER_PATH_CHARS) return bad();
+          for (const ch of value) if (/[A-Za-z]/.test(ch) && !/[MmZzLlHhVvCcSsQqTtAaEe]/.test(ch)) return bad();
+          continue;
+        }
+        case 'fill': case 'stroke': if (!parsePaintToken(value)) return bad(); continue;
+        case 'fill-opacity': case 'stroke-opacity': if (parseAlpha(value) === null) return bad(); continue;
+        case 'opacity': { const a = parseAlpha(value); if (a === null || (a !== 0 && a !== 1)) return bad(); continue; }
+        case 'fill-rule': { const l = value.trim().toLowerCase(); if (l !== 'nonzero' && l !== 'evenodd' && l !== 'inherit') return bad(); continue; }
+        case 'stroke-linecap': if (!LINECAPS.has(value.trim().toLowerCase())) return bad(); continue;
+        case 'stroke-linejoin': if (!LINEJOINS.has(value.trim().toLowerCase())) return bad(); continue;
+        case 'stroke-miterlimit': if (!parseMiter(value)) return bad(); continue;
+        case 'stroke-dasharray': if (!parseDashable(value)) return bad(); continue;
+        case 'stroke-width': {
+          const l = value.trim().toLowerCase();
+          if (l === 'inherit') continue;
+          const n = svgLength(value);
+          if (n === null || n < 0) return bad();
+          continue;
+        }
+        case 'display': if (!DISPLAYS.has(value.trim().toLowerCase())) return bad(); continue;
+        case 'visibility': if (!VISIBILITIES.has(value.trim().toLowerCase())) return bad(); continue;
+        case 'color': if (!parseColourToken(value)) return bad(); continue;
+        case 'transform': if (!parseTransformStrict(value)) return bad(); continue;
+        case 'style': {
+          const map = parseStyleAttr(value);
+          if (!map) return bad();
+          for (const [p, v] of map) { if (!validateStyleValue(p, v)) return bad(); styleMap.set(p, v); }
+          continue;
+        }
+        case 'vector-effect': {
+          const l = value.trim().toLowerCase();
+          if (l !== 'none' && l !== 'inherit') return bad();
+          continue;
+        }
+        case 'clip-path': case 'mask': case 'filter': case 'marker-start': case 'marker-mid': case 'marker-end': case 'mix-blend-mode': {
+          const l = value.trim().toLowerCase();
+          if (l && l !== 'none') return bad();
+          continue;
+        }
+        case 'paint-order': if (value.trim().toLowerCase() !== 'normal') return bad(); continue;
+        default: return bad();
+      }
+    }
+    if (SVG_META.has(ln)) return true;
+    for (const c of node.children) if (!visit(c, depth + 1, ns)) return false;
+    return true;
+  };
+  return visit(root, 0, new Map());
+}
 function svgMatrixScale(m: Mat6): number { return Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])); }
-function svgPaint(text: string, maxSide = 512): { root: SvgNode; vb: [number, number, number, number]; shapes: RasterShape[] } | null {
+function svgPaint(text: string, maxSide: number, budget: RasterBudget): { root: SvgNode; vb: [number, number, number, number]; shapes: RasterShape[] } | null {
+  if (/<\?xml-stylesheet\b/i.test(text)) return null;
   const root = parseSvgTree(text);
   if (!root) return null;
+  if (!validateSvgForRaster(root, budget)) return null;
   let vb: [number, number, number, number] | null = null;
   const vbRaw = attrOf(root.attrs, 'viewBox');
-  if (vbRaw) {
-    const nums = vbRaw.trim().split(/[\s,]+/).map(Number);
-    if (nums.length >= 4 && nums.slice(0, 4).every(Number.isFinite) && nums[2]! > 0 && nums[3]! > 0) vb = [nums[0]!, nums[1]!, nums[2]!, nums[3]!];
+  if (vbRaw !== undefined) {
+    const nums = parseNumberList(vbRaw);
+    if (!nums || nums.length !== 4 || !(nums[2]! > 0) || !(nums[3]! > 0)) return null;
+    vb = [nums[0]!, nums[1]!, nums[2]!, nums[3]!];
   }
   if (!vb) {
-    const w = parseFloat(attrOf(root.attrs, 'width') ?? ''), h = parseFloat(attrOf(root.attrs, 'height') ?? '');
-    if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) vb = [0, 0, w, h];
+    const wRaw = attrOf(root.attrs, 'width'), hRaw = attrOf(root.attrs, 'height');
+    const w = wRaw === undefined ? null : svgLength(wRaw), h = hRaw === undefined ? null : svgLength(hRaw);
+    if (w === null || h === null || !(w > 0) || !(h > 0)) return null;
+    vb = [0, 0, w, h];
   }
-  if (!vb) return null;
   if (!(maxSide > 0)) maxSide = 512;
   const shapes: RasterShape[] = [];
-  interface State { matrix: Mat6; fill: string; stroke: string; sw: number; skip: boolean }
+  interface State {
+    matrix: Mat6; fill: Paint; stroke: Paint; sw: number;
+    fillOpacity: number; strokeOpacity: number; fillRule: FillRule;
+    color: SvgPaint; skip: boolean; vis: string;
+  }
   const tf = (m: Mat6, p: Pt): Pt => [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]];
-  const styleAttr = (style: string, key: string): string | undefined => new RegExp(`(?:^|;)\\s*${key}\\s*:\\s*([^;]+)`).exec(style)?.[1];
   const walk = (node: SvgNode, parent: State): [number, number, number, number] | null => {
-    const attrs = node.attrs, style = attrOf(attrs, 'style') ?? '';
-    const matrix = matMul(parent.matrix, parseTransform(attrOf(attrs, 'transform')));
-    const fillRaw = attrOf(attrs, 'fill') ?? styleAttr(style, 'fill') ?? parent.fill;
-    const strokeRaw = attrOf(attrs, 'stroke') ?? styleAttr(style, 'stroke') ?? parent.stroke;
-    const swRaw = attrOf(attrs, 'stroke-width') ?? styleAttr(style, 'stroke-width');
-    const sw = swRaw !== undefined ? Number(swRaw) : parent.sw;
-    const opacity = Number(attrOf(attrs, 'opacity') ?? styleAttr(style, 'opacity') ?? '1');
-    const skip = parent.skip || SVG_SKIP.has(node.name) || opacity === 0;
-    const state: State = { matrix, fill: fillRaw, stroke: strokeRaw, sw: Number.isFinite(sw) ? sw : parent.sw, skip };
+    if (budget.over) return null;
+    const ln = localName(node.name);
+    if (node.foreign) return null;
+    const attrs = node.attrs;
+    const styleText = attrOf(attrs, 'style') ?? '';
+    const styleMap = parseStyleAttr(styleText);
+    if (!styleMap) { budget.over = true; return null; }
+    const prop = (name: string): string | undefined => styleMap.get(name) ?? attrOf(attrs, name);
+    const trRaw = attrOf(attrs, 'transform');
+    const trMat = trRaw === undefined ? ([...ID] as Mat6) : parseTransformStrict(trRaw);
+    if (!trMat) { budget.over = true; return null; }
+    const matrix = matMul(parent.matrix, trMat);
+    const colorRaw = prop('color');
+    let color: SvgPaint;
+    if (colorRaw === undefined) color = parent.color;
+    else {
+      const t = parseColourToken(colorRaw);
+      if (!t) { budget.over = true; return null; }
+      color = t.kind === 'colour' ? t.c : parent.color;
+    }
+    const fillRaw = prop('fill');
+    const fillTok = fillRaw === undefined ? undefined : parsePaintToken(fillRaw);
+    if (fillRaw !== undefined && !fillTok) { budget.over = true; return null; }
+    const fill = resolvePaint(fillTok, parent.fill, color);
+    const strokeRaw = prop('stroke');
+    const strokeTok = strokeRaw === undefined ? undefined : parsePaintToken(strokeRaw);
+    if (strokeRaw !== undefined && !strokeTok) { budget.over = true; return null; }
+    const stroke = resolvePaint(strokeTok, parent.stroke, color);
+    const foRaw = prop('fill-opacity');
+    const fillOpacity = foRaw === undefined ? parent.fillOpacity : (parseAlpha(foRaw) ?? -1);
+    if (fillOpacity < 0) { budget.over = true; return null; }
+    const soRaw = prop('stroke-opacity');
+    const strokeOpacity = soRaw === undefined ? parent.strokeOpacity : (parseAlpha(soRaw) ?? -1);
+    if (strokeOpacity < 0) { budget.over = true; return null; }
+    const swRaw = prop('stroke-width');
+    let sw = parent.sw;
+    if (swRaw !== undefined) {
+      if (/^\s*inherit\s*$/i.test(swRaw)) sw = parent.sw;
+      else { const v = svgLength(swRaw); if (v === null || v < 0) { budget.over = true; return null; } sw = v; }
+    }
+    const opRaw = prop('opacity');
+    let opacity = 1;
+    if (opRaw !== undefined) { const a = parseAlpha(opRaw); if (a === null || (a !== 0 && a !== 1)) { budget.over = true; return null; } opacity = a; }
+    const dispRaw = prop('display');
+    const display = dispRaw === undefined ? '' : dispRaw.trim().toLowerCase();
+    if (display && !DISPLAYS.has(display)) { budget.over = true; return null; }
+    const visRaw = prop('visibility');
+    let vis = parent.vis;
+    if (visRaw !== undefined) {
+      const l = visRaw.trim().toLowerCase();
+      if (!VISIBILITIES.has(l)) { budget.over = true; return null; }
+      vis = l === 'inherit' ? parent.vis : l;
+    }
+    const frRaw = prop('fill-rule');
+    let fillRule = parent.fillRule;
+    if (frRaw !== undefined) {
+      const l = frRaw.trim().toLowerCase();
+      if (l === 'nonzero' || l === 'evenodd') fillRule = l;
+      else if (l !== 'inherit') { budget.over = true; return null; }
+    }
+    const dashRaw = prop('stroke-dasharray');
+    if (dashRaw !== undefined && !parseDashable(dashRaw)) { budget.over = true; return null; }
+    const capRaw = prop('stroke-linecap');
+    if (capRaw !== undefined && !LINECAPS.has(capRaw.trim().toLowerCase())) { budget.over = true; return null; }
+    const joinRaw = prop('stroke-linejoin');
+    if (joinRaw !== undefined && !LINEJOINS.has(joinRaw.trim().toLowerCase())) { budget.over = true; return null; }
+    const miterRaw = prop('stroke-miterlimit');
+    if (miterRaw !== undefined && !parseMiter(miterRaw)) { budget.over = true; return null; }
+    const veRaw = prop('vector-effect');
+    if (veRaw !== undefined) { const l = veRaw.trim().toLowerCase(); if (l !== 'none' && l !== 'inherit') { budget.over = true; return null; } }
+    const skip = parent.skip || SVG_SKIP.has(ln) || display === 'none' || opacity === 0;
+    const state: State = { matrix, fill, stroke, sw, fillOpacity, strokeOpacity, fillRule, color, skip, vis };
+    if (skip) return null;
     let box: [number, number, number, number] | null = null;
     const grow = (b: [number, number, number, number]): void => { box = box ? [Math.min(box[0], b[0]), Math.min(box[1], b[1]), Math.max(box[2], b[2]), Math.max(box[3], b[3])] : b; };
-    if (!skip && (node.name === 'rect' || node.name === 'circle' || node.name === 'ellipse' || node.name === 'polygon' || node.name === 'polyline' || node.name === 'line' || node.name === 'path')) {
-      const local = svgShapePolys(node.name, attrs);
-      const fill = !(fillRaw === 'none' || fillRaw === 'transparent' || fillRaw.startsWith('url(') || (Number(attrOf(attrs, 'fill-opacity') ?? styleAttr(style, 'fill-opacity') ?? '1') === 0));
-      const strokeOn = !(strokeRaw === 'none' || strokeRaw === 'transparent' || strokeRaw.startsWith('url(') || state.sw <= 0 || (Number(attrOf(attrs, 'stroke-opacity') ?? styleAttr(style, 'stroke-opacity') ?? '1') === 0));
-      const swWorld = state.sw * svgMatrixScale(matrix);
+    const hidden = vis === 'hidden' || vis === 'collapse';
+    if (!hidden && SVG_SHAPES.has(ln)) {
+      const local = svgShapePolys(ln, attrs, budget);
+      if (local === null || budget.over) { budget.over = true; return null; }
+      const alpha = (c: SvgPaint | null, op: number): SvgPaint | null => {
+        if (!c) return null;
+        const a = c.a * op;
+        return a > 0 ? { r: c.r, g: c.g, b: c.b, a } : null;
+      };
+      const fillColour = alpha(fill, fillOpacity);
+      const strokeColour = sw > 0 ? alpha(stroke, strokeOpacity) : null;
+      const swWorld = sw * svgMatrixScale(matrix);
       const subs: SubPath[] = [];
       for (const sp of local) {
         const pts = sp.pts.map((p) => tf(matrix, p));
         if (pts.length) subs.push({ pts, closed: sp.closed, box: subBox(pts) });
       }
-      if (subs.length && (fill || strokeOn)) {
+      if (subs.length && (fillColour || strokeColour)) {
         const world: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
         for (const sp of subs) { world[0] = Math.min(world[0], sp.box[0]); world[1] = Math.min(world[1], sp.box[1]); world[2] = Math.max(world[2], sp.box[2]); world[3] = Math.max(world[3], sp.box[3]); }
-        if (strokeOn) { const r = swWorld / 2; world[0] -= r; world[1] -= r; world[2] += r; world[3] += r; }
-        shapes.push({ subs, fill, stroke: strokeOn, sw: swWorld, box: world });
+        if (strokeColour) { const r = swWorld / 2; world[0] -= r; world[1] -= r; world[2] += r; world[3] += r; }
+        shapes.push({ subs, fillRule, fill: fillColour, stroke: strokeColour, sw: swWorld, box: world });
         node.bbox = world;
         grow(world);
       }
     }
-    for (const c of node.children) { const cb = walk(c, state); if (cb) grow(cb); }
-    if (box && node.name !== 'svg') node.bbox = box;
+    for (const c of node.children) { if (budget.over) return box; const cb = walk(c, state); if (cb) grow(cb); }
+    if (box && ln !== 'svg') node.bbox = box;
     return box;
   };
-  walk(root, { matrix: [...ID] as Mat6, fill: '#000000', stroke: 'none', sw: 1, skip: false });
+  walk(root, { matrix: [...ID] as Mat6, fill: { r: 0, g: 0, b: 0, a: 1 }, stroke: null, sw: 1, fillOpacity: 1, strokeOpacity: 1, fillRule: 'nonzero', color: { r: 0, g: 0, b: 0, a: 1 }, skip: false, vis: 'visible' });
+  if (budget.over) return null;
   return { root, vb, shapes };
 }
-function pointInPoly(x: number, y: number, pts: Pt[]): boolean {
-  let inside = false;
+function pointInPoly(x: number, y: number, pts: Pt[], rule: FillRule): boolean {
+  if (rule === 'evenodd') {
+    let inside = false;
+    for (let a = 0, b = pts.length - 1; a < pts.length; b = a++) {
+      const ax = pts[a]![0], ay = pts[a]![1], bx = pts[b]![0], by = pts[b]![1];
+      if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+    }
+    return inside;
+  }
+  let winding = 0;
   for (let a = 0, b = pts.length - 1; a < pts.length; b = a++) {
     const ax = pts[a]![0], ay = pts[a]![1], bx = pts[b]![0], by = pts[b]![1];
-    if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+    const cross = (bx - ax) * (y - ay) - (x - ax) * (by - ay);
+    if (ay <= y) { if (by > y && cross > 0) winding++; }
+    else { if (by <= y && cross < 0) winding--; }
   }
-  return inside;
+  return winding !== 0;
 }
 function dist2Seg(px: number, py: number, a: Pt, b: Pt): number {
   const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
@@ -819,13 +1383,28 @@ function dist2Seg(px: number, py: number, a: Pt, b: Pt): number {
   const qx = a[0] + t * dx, qy = a[1] + t * dy;
   return (px - qx) * (px - qx) + (py - qy) * (py - qy);
 }
+function blendPixel(out: Uint8Array, o: number, c: SvgPaint): void {
+  const sa = c.a;
+  if (!(sa > 0)) return;
+  const da = out[o + 3]! / 255;
+  const oa = sa + da * (1 - sa);
+  if (!(oa > 0)) return;
+  out[o] = Math.round((c.r * sa + out[o]! * da * (1 - sa)) / oa);
+  out[o + 1] = Math.round((c.g * sa + out[o + 1]! * da * (1 - sa)) / oa);
+  out[o + 2] = Math.round((c.b * sa + out[o + 2]! * da * (1 - sa)) / oa);
+  out[o + 3] = Math.round(oa * 255);
+}
 export function svgRaster(bytes: Buffer, maxSide = 512): SvgDocument | null {
-  const paint = svgPaint(bytes.toString('utf8'), maxSide);
-  if (!paint) return null;
+  maxSide = maxSide > 0 ? maxSide : 512;
+  const budget: RasterBudget = { points: 0, ops: 0, pathChars: 0, over: false };
+  const paint = svgPaint(bytes.toString('utf8'), maxSide, budget);
+  if (!paint || budget.over) return null;
+  const spend = (n: number): boolean => { budget.ops += n; if (budget.ops > MAX_RASTER_STEPS) { budget.over = true; return false; } return true; };
   const [vx, vy, vw, vh] = paint.vb;
   const scale = maxSide / Math.max(vw, vh);
   const w = Math.max(1, Math.round(vw * scale)), h = Math.max(1, Math.round(vh * scale));
   const alpha = new Uint8Array(w * h);
+  const rgba = new Uint8Array(w * h * 4);
   const r2 = (rad: number): number => rad * rad;
   for (const sh of paint.shapes) {
     const b = sh.box;
@@ -837,33 +1416,39 @@ export function svgRaster(bytes: Buffer, maxSide = 512): SvgDocument | null {
     for (let gy = gy0; gy <= gy1; gy++) {
       const wy = vy + ((gy + 0.5) * vh) / h;
       for (let gx = gx0; gx <= gx1; gx++) {
-        if (alpha[gy * w + gx]) continue;
+        if (!spend(1)) return null;
         const wx = vx + ((gx + 0.5) * vw) / w;
-        let painted = false;
+        let fillCovered = false, strokeCovered = false;
         if (sh.fill) {
-          let inside = false;
-          for (let si = 0; si < sh.subs.length && !inside; si++) {
+          for (let si = 0; si < sh.subs.length && !fillCovered; si++) {
             const sp = sh.subs[si]!, sb = sp.box;
             if (wx < sb[0] || wx > sb[2] || wy < sb[1] || wy > sb[3]) continue;
-            if (pointInPoly(wx, wy, sp.pts)) inside = true;
+            if (!spend(sp.pts.length)) return null;
+            if (pointInPoly(wx, wy, sp.pts, sh.fillRule)) fillCovered = true;
           }
-          painted = inside;
         }
-        if (!painted && sh.stroke) {
-          for (let si = 0; si < sh.subs.length && !painted; si++) {
+        if (sh.stroke) {
+          for (let si = 0; si < sh.subs.length && !strokeCovered; si++) {
             const sb = subBoxes[si]!, sp = sh.subs[si]!;
             if (wx < sb[0] || wx > sb[2] || wy < sb[1] || wy > sb[3]) continue;
             const pts = sp.pts, n = pts.length, segs = sp.closed ? n : n - 1;
+            if (!spend(segs)) return null;
             for (let k = 0; k < segs; k++) {
-              if (dist2Seg(wx, wy, pts[k]!, pts[(k + 1) % n]!) <= sr2) { painted = true; break; }
+              if (dist2Seg(wx, wy, pts[k]!, pts[(k + 1) % n]!) <= sr2) { strokeCovered = true; break; }
             }
           }
         }
-        if (painted) alpha[gy * w + gx] = 255;
+        if (fillCovered || strokeCovered) {
+          const idx = gy * w + gx;
+          alpha[idx] = 255;
+          const which = strokeCovered && sh.stroke ? sh.stroke : sh.fill;
+          if (which) blendPixel(rgba, idx * 4, which);
+        }
       }
     }
   }
-  return { vb: paint.vb, root: paint.root, raster: { w, h, alpha } };
+  if (budget.over) return null;
+  return { vb: paint.vb, root: paint.root, raster: { w, h, alpha, rgba } };
 }
 export function logoRaster(bytes: Buffer, ext: string, maxSide = 512): Raster | null {
   const e = ext.toLowerCase();
