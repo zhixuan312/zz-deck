@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.1.1] · 2026-12-24
+
 - **Stricter SVG logo checks.** The safety check of an SVG logo and its tab icon now read the file the same way, however it is written: with or without a namespace prefix, and with every element counted. A script address, an `href` that is not a plain fragment or an embedded picture (a link wrapping the mark is not followed), or an encoding other than UTF-8 or US-ASCII is refused, and the message names the fault; a prefix that is not declared makes the tab icon take the small slide. A logo saved by a drawing program that adds its own namespace keeps its symbol as the tab icon.
 - **Quoted words keep their line breaks readable.** Where `deck build` or `deck check` quotes words from a slide, a line break counts as one space (none between two Chinese characters), so a broken title reads as the words a person can search for.
 
