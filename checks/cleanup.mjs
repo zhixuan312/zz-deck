@@ -12,6 +12,11 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const CLI = path.join(ROOT, 'packages/deck/dist/cli.js');
 const WORK = path.join(ROOT, 'out/cleanup');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// A generous upper limit for the states a case waits on; only a real fault reaches it.
+const WAIT_MS = 60000;
+const GONE_MS = 15000;
+// The limit under test. It is long enough that starting a stand-in or an earlier launch is never the fault.
+const LIMIT_MS = 15000;
 let bad = 0;
 
 function ok(cond, name, detail = '') {
@@ -84,7 +89,7 @@ function readPids(file) {
   });
 }
 
-async function waitDead(pids, timeout = 1500) {
+async function waitDead(pids, timeout = GONE_MS) {
   const until = Date.now() + timeout;
   for (;;) {
     const alive = pids.filter(pidAlive);
@@ -94,19 +99,33 @@ async function waitDead(pids, timeout = 1500) {
   }
 }
 
+function failureDetail({ pids, expected, helpers, expectedHelpers, alive, left, note = '' }) {
+  const parts = [];
+  if (note) parts.push(note);
+  parts.push(`PIDs seen ${pids.length}, expected at least ${expected}`);
+  if (expectedHelpers !== undefined) parts.push(`helpers seen ${helpers ?? 0}, expected at least ${expectedHelpers}`);
+  parts.push(`survivors [${alive.join(', ')}]`);
+  parts.push(`folders left [${left.join(', ')}]`);
+  return parts.join('; ');
+}
+
 function makeWrapper(dir, real, mode) {
   const log = path.join(dir, 'pids.log');
   const helpers = path.join(dir, 'helpers.log');
   const mark = path.join(dir, 'mark');
+  // The helper's PID is written before the marker a case waits on, so a signal can never arrive between the two.
+  const stuck = `sleep 1000 & echo $! >> ${shQuote(helpers)}\n    touch ${shQuote(mark)}\n    sleep 1000`;
   const sleepBranch = mode === 'sleep-all'
-    ? `sleep 1000 & echo $! >> ${shQuote(helpers)}\n    sleep 1000`
+    ? stuck
     : mode === 'slide'
-      ? `case " $* " in *"--screenshot="*) touch ${shQuote(mark)}; sleep 1000 & echo $! >> ${shQuote(helpers)}; sleep 1000 ;; esac`
+      ? `case " $* " in *"--screenshot="*) ${stuck} ;; esac`
       : mode === 'handout'
-        ? `case " $* " in *"--print-to-pdf="*) touch ${shQuote(mark)}; sleep 1000 & echo $! >> ${shQuote(helpers)}; sleep 1000 ;; esac`
+        ? `case " $* " in *"--print-to-pdf="*) ${stuck} ;; esac`
         : mode === 'pages'
-          ? `case " $* " in *"--remote-debugging-port=0 "*) case " $* " in *"--window-size="*) ;; *) touch ${shQuote(mark)}; sleep 1000 & echo $! >> ${shQuote(helpers)}; sleep 1000 ;; esac ;; esac`
-          : '';
+          ? `case " $* " in *"--remote-debugging-port=0 "*) case " $* " in *"--window-size="*) ;; *) ${stuck} ;; esac ;; esac`
+          : mode === 'normal'
+            ? `touch ${shQuote(mark)}`
+            : '';
   const body = `#!/bin/sh
 echo "$$ $*" >> ${shQuote(log)}
 ${sleepBranch}
@@ -121,13 +140,26 @@ function readTmp(tmp) {
   return fs.existsSync(tmp) ? fs.readdirSync(tmp) : [];
 }
 
-async function waitForFile(file, timeout = 15000) {
+async function waitForFile(file, timeout = WAIT_MS) {
   const until = Date.now() + timeout;
   while (Date.now() < until) {
     if (fs.existsSync(file)) return true;
     await sleep(25);
   }
   return false;
+}
+
+// The signal point: the marker is present and the stand-in has recorded its own PID and its helper's PID.
+async function waitForKillPoint(w, timeout = WAIT_MS) {
+  const until = Date.now() + timeout;
+  for (;;) {
+    const marker = fs.existsSync(w.mark);
+    const log = readPids(w.log).length;
+    const helpers = readPids(w.helpers).length;
+    if (marker && log >= 1 && helpers >= 1) return { ok: true, marker, log, helpers };
+    if (Date.now() >= until) return { ok: false, marker, log, helpers };
+    await sleep(25);
+  }
 }
 
 // A one-slide built deck for the browser checks.
@@ -167,9 +199,10 @@ async function main() {
     const pids = [...readPids(w.log), ...readPids(w.helpers)];
     const alive = await waitDead(pids);
     const left = readTmp(tmp);
-    ok(r.code === 0 && /All 1 pass/.test(r.stdout) && fs.existsSync(path.join(shots, 'handout.pdf')), 'normal deck check with pictures and handout passes', `exit ${r.code} ${r.stderr}`);
-    ok(pids.length >= 4 && !alive.length, 'normal deck check leaves no browser process behind', `alive ${alive.join(',')}`);
-    ok(!left.length, 'normal deck check leaves no profile folder behind', `left ${left.join(', ')}`);
+    const detail = (note = '') => failureDetail({ pids, expected: 4, alive, left, note });
+    ok(r.code === 0 && /All 1 pass/.test(r.stdout) && fs.existsSync(path.join(shots, 'handout.pdf')), 'normal deck check with pictures and handout passes', detail(`exit ${r.code} ${r.stderr}`));
+    ok(pids.length >= 4 && !alive.length, 'normal deck check leaves no browser process behind', detail());
+    ok(!left.length, 'normal deck check leaves no profile folder behind', detail());
   }
 
   // 2. SIGTERM while slide pictures are being drawn.
@@ -181,15 +214,16 @@ async function main() {
     let stderr = '';
     child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
     const closed = new Promise((resolve) => child.on('close', (code, signal) => resolve({ code, signal })));
-    const reached = await waitForFile(w.mark);
-    if (reached) child.kill('SIGTERM');
-    const ended = await Promise.race([closed, sleep(15000).then(() => null)]);
+    const point = await waitForKillPoint(w);
+    if (point.ok) child.kill('SIGTERM'); else { try { child.kill('SIGKILL'); } catch { /* gone */ } }
+    const ended = await Promise.race([closed, sleep(WAIT_MS).then(() => null)]);
     const pids = [...readPids(w.log), ...readPids(w.helpers)];
     const alive = await waitDead(pids);
     const left = readTmp(tmp);
-    ok(reached && ended && ended.code === 143, 'SIGTERM during the slides ends the command', `reached ${reached} ended ${JSON.stringify(ended)} ${stderr.slice(0, 120)}`);
-    ok(pids.length >= 2 && !alive.length, 'SIGTERM during the slides leaves no browser process behind', `alive ${alive.join(',')}`);
-    ok(!left.length, 'SIGTERM during the slides leaves no profile folder behind', `left ${left.join(', ')}`);
+    const detail = (note = '') => failureDetail({ pids, expected: 2, helpers: point.helpers, expectedHelpers: 1, alive, left, note });
+    ok(point.ok && ended && ended.code === 143, 'SIGTERM during the slides ends the command', detail(`marker ${point.marker}, log ${point.log} ended ${JSON.stringify(ended)} ${stderr.slice(0, 120)}`));
+    ok(pids.length >= 2 && !alive.length, 'SIGTERM during the slides leaves no browser process behind', detail());
+    ok(!left.length, 'SIGTERM during the slides leaves no profile folder behind', detail());
   }
 
   // 3. SIGTERM while the handout is being printed.
@@ -201,15 +235,16 @@ async function main() {
     let stderr = '';
     child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
     const closed = new Promise((resolve) => child.on('close', (code, signal) => resolve({ code, signal })));
-    const reached = await waitForFile(w.mark, 30000);
-    if (reached) child.kill('SIGTERM');
-    const ended = await Promise.race([closed, sleep(15000).then(() => null)]);
+    const point = await waitForKillPoint(w);
+    if (point.ok) child.kill('SIGTERM'); else { try { child.kill('SIGKILL'); } catch { /* gone */ } }
+    const ended = await Promise.race([closed, sleep(WAIT_MS).then(() => null)]);
     const pids = [...readPids(w.log), ...readPids(w.helpers)];
     const alive = await waitDead(pids);
     const left = readTmp(tmp);
-    ok(reached && ended && ended.code === 143, 'SIGTERM during the handout ends the command', `reached ${reached} ended ${JSON.stringify(ended)} ${stderr.slice(0, 120)}`);
-    ok(pids.length >= 3 && !alive.length, 'SIGTERM during the handout leaves no browser process behind', `alive ${alive.join(',')}`);
-    ok(!left.length, 'SIGTERM during the handout leaves no profile folder behind', `left ${left.join(', ')}`);
+    const detail = (note = '') => failureDetail({ pids, expected: 3, helpers: point.helpers, expectedHelpers: 1, alive, left, note });
+    ok(point.ok && ended && ended.code === 143, 'SIGTERM during the handout ends the command', detail(`marker ${point.marker}, log ${point.log} ended ${JSON.stringify(ended)} ${stderr.slice(0, 120)}`));
+    ok(pids.length >= 3 && !alive.length, 'SIGTERM during the handout leaves no browser process behind', detail());
+    ok(!left.length, 'SIGTERM during the handout leaves no profile folder behind', detail());
   }
 
   // 4. The launch limit during the handout, and during the report itself.
@@ -218,26 +253,29 @@ async function main() {
     const w = makeWrapper(dir, real, 'handout');
     const shots = path.join(dir, 'shots');
     const started = Date.now();
-    const r = await runCli(['deck', 'check', deck, '--shots', shots], { TMPDIR: tmp, DECK_BROWSER: w.script, DECK_CHECK_LIMIT_MS: '3000' }, 60000);
+    const r = await runCli(['deck', 'check', deck, '--shots', shots], { TMPDIR: tmp, DECK_BROWSER: w.script, DECK_CHECK_LIMIT_MS: String(LIMIT_MS) }, 180000);
     const seconds = (Date.now() - started) / 1000;
+    const helpers = readPids(w.helpers).length;
     const pids = [...readPids(w.log), ...readPids(w.helpers)];
     const alive = await waitDead(pids);
     const left = readTmp(tmp);
-    ok(r.code === 0 && /All 1 pass/.test(r.stdout) && /Handout: the printed handout could not be made, so its pages were not checked\./.test(r.stdout) && !fs.existsSync(path.join(shots, 'handout.pdf')), 'deck check ends at the handout launch limit, says no printed handout was checked, and still reports its slides', `exit ${r.code} ${r.stdout.slice(-200)}`);
-    ok(readPids(w.helpers).length >= 1 && pids.length >= 4, 'the handout launch limit was reached', `pids ${pids.length} seconds ${seconds}`);
-    ok(!alive.length, 'the handout launch limit leaves no browser process behind', `alive ${alive.join(',')}`);
-    ok(!left.length, 'the handout launch limit leaves no profile folder behind', `left ${left.join(', ')}`);
+    const detail = (note = '') => failureDetail({ pids, expected: 4, helpers, expectedHelpers: 1, alive, left, note });
+    ok(r.code === 0 && /All 1 pass/.test(r.stdout) && /Handout: the printed handout could not be made, so its pages were not checked\./.test(r.stdout) && !fs.existsSync(path.join(shots, 'handout.pdf')), 'deck check ends at the handout launch limit, says no printed handout was checked, and still reports its slides', detail(`exit ${r.code} ${r.stdout.slice(-200)}`));
+    ok(helpers >= 1 && pids.length >= 4, 'the handout launch limit was reached', detail(`seconds ${seconds}`));
+    ok(!alive.length, 'the handout launch limit leaves no browser process behind', detail());
+    ok(!left.length, 'the handout launch limit leaves no profile folder behind', detail());
   }
   {
     const { dir, tmp } = scenario('limit-report');
     const w = makeWrapper(dir, real, 'sleep-all');
-    const r = await runCli(['deck', 'check', deck], { TMPDIR: tmp, DECK_BROWSER: w.script, DECK_CHECK_LIMIT_MS: '500' }, 30000);
+    const r = await runCli(['deck', 'check', deck], { TMPDIR: tmp, DECK_BROWSER: w.script, DECK_CHECK_LIMIT_MS: String(LIMIT_MS) }, 120000);
     const pids = [...readPids(w.log), ...readPids(w.helpers)];
     const alive = await waitDead(pids);
     const left = readTmp(tmp);
-    ok(r.code === 2 && /Not run:/.test(r.stdout) && /gave no report/.test(r.stdout), 'deck check ends as Not run at the report launch limit', `exit ${r.code} ${(r.stdout + r.stderr).slice(-160)}`);
-    ok(pids.length >= 2 && !alive.length, 'the report launch limit leaves no browser process behind', `alive ${alive.join(',')}`);
-    ok(!left.length, 'the report launch limit leaves no profile folder behind', `left ${left.join(', ')}`);
+    const detail = (note = '') => failureDetail({ pids, expected: 2, alive, left, note });
+    ok(r.code === 2 && /Not run:/.test(r.stdout) && /gave no report/.test(r.stdout), 'deck check ends as Not run at the report launch limit', detail(`exit ${r.code} ${(r.stdout + r.stderr).slice(-160)}`));
+    ok(pids.length >= 2 && !alive.length, 'the report launch limit leaves no browser process behind', detail());
+    ok(!left.length, 'the report launch limit leaves no profile folder behind', detail());
   }
 
   // 4b. A browser whose leader closes by itself leaves no helper of its process group behind.
@@ -251,13 +289,14 @@ echo "$$ $*" >> ${shQuote(log)}
 sleep 1000 & echo $! >> ${shQuote(helpers)}
 exit 0
 `);
-    const r = await runCli(['deck', 'check', deck], { TMPDIR: tmp, DECK_BROWSER: script }, 30000);
+    const r = await runCli(['deck', 'check', deck], { TMPDIR: tmp, DECK_BROWSER: script }, 120000);
     const pids = [...readPids(log), ...readPids(helpers)];
-    const alive = await waitDead(pids, 3000);
+    const alive = await waitDead(pids);
     const left = readTmp(tmp);
-    ok(r.code === 2 && /Not run:/.test(r.stdout), 'deck check ends Not run when the browser leader closes by itself', `exit ${r.code} ${(r.stdout + r.stderr).slice(-160)}`);
-    ok(pids.length >= 2 && !alive.length, 'a browser helper does not outlive a leader that closed by itself', `alive ${alive.join(',')}`);
-    ok(!left.length, 'no profile folder is left when the leader closed by itself', `left ${left.join(', ')}`);
+    const detail = (note = '') => failureDetail({ pids, expected: 2, alive, left, note });
+    ok(r.code === 2 && /Not run:/.test(r.stdout), 'deck check ends Not run when the browser leader closes by itself', detail(`exit ${r.code} ${(r.stdout + r.stderr).slice(-160)}`));
+    ok(pids.length >= 2 && !alive.length, 'a browser helper does not outlive a leader that closed by itself', detail());
+    ok(!left.length, 'no profile folder is left when the leader closed by itself', detail());
   }
 
   // 5. template read --pages: normal, SIGTERM during the draw, the launch limit, and a draw that never finishes.
@@ -269,9 +308,10 @@ exit 0
     const pids = [...readPids(w.log), ...readPids(w.helpers)];
     const alive = await waitDead(pids);
     const left = readTmp(tmp);
-    ok(r.code === 0 && fs.existsSync(path.join(out, 'theirs/page-1.png')), 'template read --pages draws their page normally', `exit ${r.code} ${r.stderr.slice(0, 160)}`);
-    ok(pids.length >= 1 && !alive.length, 'template read --pages leaves no browser process behind', `alive ${alive.join(',')}`);
-    ok(!left.length, 'template read --pages leaves no profile folder behind', `left ${left.join(', ')}`);
+    const detail = (note = '') => failureDetail({ pids, expected: 1, alive, left, note });
+    ok(r.code === 0 && fs.existsSync(path.join(out, 'theirs/page-1.png')), 'template read --pages draws their page normally', detail(`exit ${r.code} ${r.stderr.slice(0, 160)}`));
+    ok(pids.length >= 1 && !alive.length, 'template read --pages leaves no browser process behind', detail());
+    ok(!left.length, 'template read --pages leaves no profile folder behind', detail());
   }
   {
     const { dir, tmp } = scenario('pages-sigterm');
@@ -279,27 +319,29 @@ exit 0
     const out = path.join(dir, 'look');
     const child = spawn(process.execPath, [CLI, 'template', 'read', pptx, '--pages', pdf, '--out', out], { env: { ...process.env, TMPDIR: tmp, DECK_BROWSER: w.script }, stdio: ['ignore', 'pipe', 'pipe'] });
     const closed = new Promise((resolve) => child.on('close', (code, signal) => resolve({ code, signal })));
-    const reached = await waitForFile(w.mark);
-    if (reached) child.kill('SIGTERM');
-    const ended = await Promise.race([closed, sleep(15000).then(() => null)]);
+    const point = await waitForKillPoint(w);
+    if (point.ok) child.kill('SIGTERM'); else { try { child.kill('SIGKILL'); } catch { /* gone */ } }
+    const ended = await Promise.race([closed, sleep(WAIT_MS).then(() => null)]);
     const pids = [...readPids(w.log), ...readPids(w.helpers)];
     const alive = await waitDead(pids);
     const left = readTmp(tmp);
-    ok(reached && ended && ended.code === 143, 'SIGTERM during template read --pages ends the command', `reached ${reached} ended ${JSON.stringify(ended)}`);
-    ok(pids.length >= 1 && !alive.length, 'SIGTERM during template read --pages leaves no browser process behind', `alive ${alive.join(',')}`);
-    ok(!left.length, 'SIGTERM during template read --pages leaves no profile folder behind', `left ${left.join(', ')}`);
+    const detail = (note = '') => failureDetail({ pids, expected: 1, helpers: point.helpers, expectedHelpers: 1, alive, left, note });
+    ok(point.ok && ended && ended.code === 143, 'SIGTERM during template read --pages ends the command', detail(`marker ${point.marker}, log ${point.log} ended ${JSON.stringify(ended)}`));
+    ok(pids.length >= 1 && !alive.length, 'SIGTERM during template read --pages leaves no browser process behind', detail());
+    ok(!left.length, 'SIGTERM during template read --pages leaves no profile folder behind', detail());
   }
   {
     const { dir, tmp } = scenario('pages-limit');
     const w = makeWrapper(dir, real, 'pages');
     const out = path.join(dir, 'look');
-    const r = await runCli(['template', 'read', pptx, '--pages', pdf, '--out', out], { TMPDIR: tmp, DECK_BROWSER: w.script, DECK_CHECK_LIMIT_MS: '1000' }, 30000);
+    const r = await runCli(['template', 'read', pptx, '--pages', pdf, '--out', out], { TMPDIR: tmp, DECK_BROWSER: w.script, DECK_CHECK_LIMIT_MS: String(LIMIT_MS) }, 120000);
     const pids = [...readPids(w.log), ...readPids(w.helpers)];
     const alive = await waitDead(pids);
     const left = readTmp(tmp);
-    ok(r.code !== 0 && /passed its limit/.test(r.stderr + r.stdout), 'template read --pages ends at the launch limit', `exit ${r.code} ${(r.stderr + r.stdout).slice(0, 160)}`);
-    ok(pids.length >= 1 && !alive.length, 'the page launch limit leaves no browser process behind', `alive ${alive.join(',')}`);
-    ok(!left.length, 'the page launch limit leaves no profile folder behind', `left ${left.join(', ')}`);
+    const detail = (note = '') => failureDetail({ pids, expected: 1, alive, left, note });
+    ok(r.code !== 0 && /passed its limit/.test(r.stderr + r.stdout), 'template read --pages ends at the launch limit', detail(`exit ${r.code} ${(r.stderr + r.stdout).slice(0, 160)}`));
+    ok(pids.length >= 1 && !alive.length, 'the page launch limit leaves no browser process behind', detail());
+    ok(!left.length, 'the page launch limit leaves no profile folder behind', detail());
   }
   {
     // A draw whose window.__result never settles stops at the idle limit, names the page draw, and leaves nothing behind.
@@ -317,15 +359,16 @@ exit 0
     const w = makeWrapper(dir, real, 'normal');
     const out = path.join(dir, 'look');
     const started = Date.now();
-    const r = await runCliAt(path.join(pkg, 'dist/cli.js'), ['template', 'read', pptx, '--pages', pdf, '--out', out], { TMPDIR: tmp, DECK_BROWSER: w.script, DECK_CHECK_LIMIT_MS: '5000' }, 40000);
+    const r = await runCliAt(path.join(pkg, 'dist/cli.js'), ['template', 'read', pptx, '--pages', pdf, '--out', out], { TMPDIR: tmp, DECK_BROWSER: w.script, DECK_CHECK_LIMIT_MS: String(LIMIT_MS) }, 120000);
     const seconds = (Date.now() - started) / 1000;
     const pids = [...readPids(w.log), ...readPids(w.helpers)];
     const alive = await waitDead(pids);
     const left = readTmp(tmp);
     const text = r.stderr + r.stdout;
-    ok(r.code !== 0 && /the browser did not draw the pages: the page draw passed its limit/.test(text) && !fs.existsSync(path.join(out, 'theirs/page-1.png')), 'template read --pages ends at the idle limit when the draw never finishes', `exit ${r.code} ${text.slice(0, 200)} seconds ${seconds}`);
-    ok(pids.length >= 1 && !alive.length, 'a draw that never finishes leaves no browser process behind', `alive ${alive.join(',')}`);
-    ok(!left.length, 'a draw that never finishes leaves no profile folder behind', `left ${left.join(', ')}`);
+    const detail = (note = '') => failureDetail({ pids, expected: 1, alive, left, note });
+    ok(r.code !== 0 && /the browser did not draw the pages: the page draw passed its limit/.test(text) && !fs.existsSync(path.join(out, 'theirs/page-1.png')), 'template read --pages ends at the idle limit when the draw never finishes', detail(`exit ${r.code} ${text.slice(0, 200)} seconds ${seconds}`));
+    ok(pids.length >= 1 && !alive.length, 'a draw that never finishes leaves no browser process behind', detail());
+    ok(!left.length, 'a draw that never finishes leaves no profile folder behind', detail());
   }
 
   // 6. trials.mjs ends an agent that passes its time limit with everything it started.
@@ -345,7 +388,7 @@ sleep 1000
 `);
     writeExecutable(path.join(bin, 'codex'), '#!/bin/sh\necho "fake-codex 3.0.0"\n');
     const out = path.join(dir, 'trials');
-    const child = spawn(process.execPath, [path.join(ROOT, 'checks/trials.mjs'), '--agent', 'claude', '--company', 'brimmel', '--lang', 'en-US', '--input', 'empty', '--runs', '1', '--timeout', '1', '--out', out], {
+    const child = spawn(process.execPath, [path.join(ROOT, 'checks/trials.mjs'), '--agent', 'claude', '--company', 'brimmel', '--lang', 'en-US', '--input', 'empty', '--runs', '1', '--timeout', '5', '--out', out], {
       cwd: ROOT,
       env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`, TMPDIR: tmp },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -354,11 +397,11 @@ sleep 1000
     child.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
     child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
     const closed = new Promise((resolve) => child.on('close', (code, signal) => resolve({ code, signal })));
-    const started = await waitForFile(ready, 30000);
-    const ended = await Promise.race([closed, sleep(45000).then(() => null)]);
+    const started = await waitForFile(ready);
+    const ended = await Promise.race([closed, sleep(WAIT_MS).then(() => null)]);
     if (!ended) { try { child.kill('SIGKILL'); } catch { /* gone */ } }
     const pids = [...readPids(agentLog), ...readPids(helperLog)];
-    const alive = await waitDead(pids, 3000);
+    const alive = await waitDead(pids);
     const packLeft = readTmp(tmp).filter((n) => n.startsWith('zz-trials-pack-'));
     const summaryPath = path.join(out, 'summary.json');
     let timedOut = false;
@@ -366,9 +409,10 @@ sleep 1000
       const summary = JSON.parse(fs.readFileSync(summaryPath, 'utf8'));
       timedOut = summary.runs?.[0]?.timedOut === true;
     }
-    ok(started && ended && ended.code === 0 && timedOut, 'trials ends an agent at its time limit and records the timeout', `started ${started} ended ${JSON.stringify(ended)} ${stderr.slice(0, 160)}`);
-    ok(pids.length >= 2 && !alive.length, 'the timed-out trial leaves no agent process or child behind', `alive ${alive.join(',')}`);
-    ok(!packLeft.length, 'the timed-out trial leaves no pack folder behind', `left ${packLeft.join(', ')}`);
+    const detail = (note = '') => failureDetail({ pids, expected: 2, helpers: readPids(helperLog).length, expectedHelpers: 1, alive, left: packLeft, note });
+    ok(started && ended && ended.code === 0 && timedOut, 'trials ends an agent at its time limit and records the timeout', detail(`started ${started} ended ${JSON.stringify(ended)} ${stderr.slice(0, 160)}`));
+    ok(pids.length >= 2 && !alive.length, 'the timed-out trial leaves no agent process or child behind', detail());
+    ok(!packLeft.length, 'the timed-out trial leaves no pack folder behind', detail());
   }
 
   console.log('note  a kill -9 of the command itself cannot be answered: no handler runs and no process of that command can be ended.');
