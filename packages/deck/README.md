@@ -60,4 +60,4 @@ npx zz-deck template
 
 ## License
 
-MIT. The bundled fonts and HarfBuzz keep their own licences, listed in `NOTICE` and beside each font.
+MIT. The bundled parts keep their own licences: each font's stands beside it, PDF.js's in `payload/pdfjs/LICENSE` and HarfBuzz's in `NOTICE`.

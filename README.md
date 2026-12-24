@@ -42,4 +42,4 @@ See `packages/deck/README.md`, `packages/deck/assets/SKILL.md`, `packages/deck/a
 
 ## License
 
-MIT. The bundled fonts and HarfBuzz keep their own licences, listed in `NOTICE` and beside each font.
+MIT. The bundled parts keep their own licences: each font's stands beside it, HarfBuzz's in `packages/deck/NOTICE`, and PDF.js's comes with the `pdfjs-dist` package.
