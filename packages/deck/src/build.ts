@@ -6,6 +6,7 @@ import { PACKAGE_ROOT, PAYLOAD, VERSION } from './config.ts';
 import guidePages, { type GuidePage } from './guide.ts';
 import { resolveTemplate } from './template/load.ts';
 import { renderCss, renderFonts, templateMetaTags } from './template/render.ts';
+import { tabIcon } from './template/icon.ts';
 import { htmlAttr } from './template/writers.ts';
 
 const assets = path.join(PACKAGE_ROOT, 'assets');
@@ -26,6 +27,7 @@ const chassisTemplate = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>zz-deck</title>
+<!--TEMPLATE_ICON-->
 <style>
 ${read('deck.css').replace('/*THEME*/', '')}
 ${read('viewer.css')}
@@ -65,6 +67,7 @@ export function writePayload(): void {
   fs.cpSync(path.join(assets, 'templates'), path.join(PAYLOAD, 'templates'), { recursive: true });
   fs.cpSync(path.join(assets, 'standins'), path.join(PAYLOAD, 'standins'), { recursive: true });
   fs.copyFileSync(path.join(assets, 'family.json'), path.join(PAYLOAD, 'family.json'));
+  fs.copyFileSync(path.join(assets, 'deck-icon.svg'), path.join(PAYLOAD, 'deck-icon.svg'));
   // pdf.js: its two built files and licence, copied from the pinned dev dependency into the payload.
   const pdfjs = path.resolve(PACKAGE_ROOT, '../../node_modules/pdfjs-dist');
   const pdfOut = path.join(PAYLOAD, 'pdfjs');
@@ -128,6 +131,7 @@ export function assemble(pages: (GuidePage & { layout?: string; use?: string; av
     .replace('/*TEMPLATE*/', () => renderCss(rt))
     .replace('<!--TEMPLATE_FONTS-->', () => renderFonts(rt))
     .replace('<!--TEMPLATE_META-->', () => templateMetaTags(rt))
+    .replace('<!--TEMPLATE_ICON-->', () => `<link rel="icon" href="${tabIcon(rt)}">`)
     .replace('<!-- deck:doc -->\n', '')
     .replace('<!-- deck:content -->', () => body)
     .replace('<html lang="en" data-product="general">', `<html lang="${lang}" data-product="${htmlAttr(rt.source.id)}">`)

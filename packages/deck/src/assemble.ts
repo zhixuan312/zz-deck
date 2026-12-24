@@ -13,6 +13,7 @@ import { agree, labelAgree, type Finding } from './agree.ts';
 import { resolveTemplate } from './template/load.ts';
 import { templateReport } from './template/check.ts';
 import { injectDocument, injectFrame, renderCss, renderFonts, signMarkup, templateMetaTags } from './template/render.ts';
+import { tabIcon } from './template/icon.ts';
 import { excludedLayouts, layoutOfSection, slideSections } from './template/fit.ts';
 import { htmlAttr } from './template/writers.ts';
 import { formatBytes } from './subset.ts';
@@ -329,7 +330,7 @@ export function build(args: BuildArgs): void {
   const marker = '<!-- deck:content -->';
   const count = (text: string, sub: string) => text.split(sub).length - 1;
   if (count(base, marker) !== 1) wrong.push('the chassis has been changed: its marker is missing');
-  if (count(base, '/*TEMPLATE*/') !== 1 || count(base, '<!--TEMPLATE_FONTS-->') !== 1 || count(base, '<!--TEMPLATE_META-->') !== 1 || count(base, '<!-- deck:doc -->') !== 1) {
+  if (count(base, '/*TEMPLATE*/') !== 1 || count(base, '<!--TEMPLATE_FONTS-->') !== 1 || count(base, '<!--TEMPLATE_META-->') !== 1 || count(base, '<!--TEMPLATE_ICON-->') !== 1 || count(base, '<!-- deck:doc -->') !== 1) {
     wrong.push('Use deck-chassis.html from the same package as this command.');
   }
   if (wrong.length) fail('Not built.\n- ' + [...new Set(wrong)].join('\n- '));
@@ -340,6 +341,7 @@ export function build(args: BuildArgs): void {
     .replace('/*TEMPLATE*/', () => renderCss(rt))
     .replace('<!--TEMPLATE_FONTS-->', () => renderFonts(rt, { lang: args.lang, text: fontText, log: (line) => console.log(line) }))
     .replace('<!--TEMPLATE_META-->', () => templateMetaTags(rt) + templateTheirsMeta(rt))
+    .replace('<!--TEMPLATE_ICON-->', () => `<link rel="icon" href="${tabIcon(rt)}">`)
     .replace('/*TEMPLATE_FONTS*/', () => '');
   base = base.replace('<!-- deck:doc -->', () => documentHtml);
   const about: Record<string, unknown> = document ? { doc: { title: document.title, file: path.basename(document.path) } } : {};

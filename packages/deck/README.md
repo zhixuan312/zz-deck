@@ -27,6 +27,7 @@ You need Node 22.18 or newer. `deck check` also needs a Chrome, Chromium, Edge o
 ## What you get
 
 - **Your look.** Colours, typefaces, logo and page frames read from your own file. Once you keep a learned template with `template use`, every deck on this computer wears it; without one, the deck wears our own look.
+- **A tab icon.** Every file zz-deck writes names its own tab icon inside it: Deck's own, the symbol cut from your logo, or a small slide in your main colour.
 - **The whole document behind the slides.** Content slides link to the section they came from.
 - **Measured slides.** `deck check` measures type size, contrast, overflow and overlap, and `deck build` checks that each number on a slide stands in the document.
 - **One file.** It presents offline, prints as a handout, and is laid out again for a phone.

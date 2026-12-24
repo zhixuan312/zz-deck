@@ -11,6 +11,7 @@ import { readLook, resolveTemplate } from './load.ts';
 import { screenshot } from './pages.ts';
 import { trackDir, untrackDir } from '../cleanup.ts';
 import { htmlEsc } from './render.ts';
+import { tabIcon } from './icon.ts';
 import { cssColor } from './writers.ts';
 import type { From, LookJson } from './types.ts';
 
@@ -182,6 +183,7 @@ export async function writeProof(folder: string, lang: 'zh-CN' | 'en-US', outFil
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${htmlEsc(t.title)} ${htmlEsc(rt.source.name)}</title>
+<link rel="icon" href="${tabIcon(rt)}">
 <style>
 :root{--ink:${vars.ink};--quiet:${vars.quiet};--paper:${vars.paper};--line:${vars.line};--accent:${vars.accent};--card:${vars.card}}
 *{box-sizing:border-box}

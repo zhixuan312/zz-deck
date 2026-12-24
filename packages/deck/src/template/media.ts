@@ -312,6 +312,8 @@ function parseTransform(text: string | undefined): Mat6 {
     if (fn === 'translate') t = [1, 0, 0, 1, a[0] ?? 0, a[1] ?? 0];
     else if (fn === 'scale') t = [a[0] ?? 1, 0, 0, a[1] ?? a[0] ?? 1, 0, 0];
     else if (fn === 'matrix' && a.length >= 6) t = [a[0]!, a[1]!, a[2]!, a[3]!, a[4]!, a[5]!];
+    else if (fn === 'skewx') t = [1, 0, Math.tan((a[0] ?? 0) * Math.PI / 180), 1, 0, 0];
+    else if (fn === 'skewy') t = [1, Math.tan((a[0] ?? 0) * Math.PI / 180), 0, 1, 0, 0];
     else if (fn === 'rotate' && a.length >= 1) {
       const rad = (a[0]! * Math.PI) / 180, c = Math.cos(rad), s = Math.sin(rad);
       const cx = a[1] ?? 0, cy = a[2] ?? 0;
@@ -458,4 +460,414 @@ export function visibleLogoSlot(bytes: Buffer, ext: string, height: number): { w
   const visW = box.imgW - box.left - box.right, visH = box.imgH - box.top - box.bottom;
   if (visW <= 0 || visH <= 0) return null;
   return { width: Math.max(24, Math.round(height * visW / visH)), box };
+}
+
+// Pixel measurement for a logo: the alpha coverage of a PNG (8-bit, not interlaced) or an SVG (its painted pixels
+// sampled on a bounded grid), so a symbol can be cut and checked on what is drawn, not on file proportions.
+export interface RgbaImage { w: number; h: number; rgba: Uint8Array }
+export interface Raster { w: number; h: number; alpha: Uint8Array }
+export interface SvgNode { name: string; attrs: string; open: string; close: string; inner: string; self: boolean; children: SvgNode[]; bbox?: [number, number, number, number] }
+export interface SvgDocument { vb: [number, number, number, number]; root: SvgNode; raster: Raster }
+export function pngRgba(bytes: Buffer): RgbaImage | null {
+  if (bytes.length < 33 || bytes.readUInt32BE(0) !== 0x89504e47 || bytes.readUInt32BE(4) !== 0x0d0a1a0a) return null;
+  if (bytes.readUInt32BE(8) !== 13 || bytes.toString('ascii', 12, 16) !== 'IHDR') return null;
+  const w = bytes.readUInt32BE(16), h = bytes.readUInt32BE(20), depth = bytes[24]!, ctype = bytes[25]!, interlace = bytes[28]!;
+  if (!w || !h || depth !== 8 || interlace !== 0 || !(ctype === 0 || ctype === 2 || ctype === 3 || ctype === 4 || ctype === 6)) return null;
+  if (w > MAX_PNG_DIM || h > MAX_PNG_DIM || w * h > MAX_PNG_PIXELS) return null;
+  const ch = ({ 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 } as Record<number, number>)[ctype]!;
+  const idat: Buffer[] = []; let plte: Buffer | null = null, trns: Buffer | null = null, sawIdat = false, i = 8;
+  while (i + 12 <= bytes.length) {
+    const len = bytes.readUInt32BE(i), type = bytes.toString('ascii', i + 4, i + 8);
+    if (i + 12 + len > bytes.length) return null;
+    if (type === 'IDAT') { sawIdat = true; idat.push(bytes.subarray(i + 8, i + 8 + len)); }
+    else if (type === 'PLTE') plte = bytes.subarray(i + 8, i + 8 + len);
+    else if (type === 'tRNS') trns = bytes.subarray(i + 8, i + 8 + len);
+    i += 12 + len;
+    if (type === 'IEND') break;
+  }
+  if (!sawIdat || !idat.length) return null;
+  if (ctype === 3 && (!plte || plte.length < 3)) return null;
+  const stride = w * ch, needed = h * (stride + 1);
+  if (!Number.isSafeInteger(needed) || needed > MAX_PNG_NEEDED) return null;
+  let raw: Buffer;
+  try { raw = zlib.inflateSync(Buffer.concat(idat), { maxOutputLength: needed }); } catch { return null; }
+  if (raw.length !== needed) return null;
+  const bpp = ch;
+  let prev = Buffer.alloc(stride), p = 0;
+  const rgba = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const f = raw[p++]!;
+    if (f > 4) return null;
+    const line = Buffer.from(raw.subarray(p, p + stride)); p += stride;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? line[x - bpp]! : 0, b = prev[x]!, c = x >= bpp ? prev[x - bpp]! : 0;
+      if (f === 1) line[x] = (line[x]! + a) & 255;
+      else if (f === 2) line[x] = (line[x]! + b) & 255;
+      else if (f === 3) line[x] = (line[x]! + ((a + b) >> 1)) & 255;
+      else if (f === 4) {
+        const pp = a + b - c, pa = Math.abs(pp - a), pb = Math.abs(pp - b), pc = Math.abs(pp - c);
+        line[x] = (line[x]! + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4;
+      if (ctype === 6) { rgba[o] = line[x * 4]!; rgba[o + 1] = line[x * 4 + 1]!; rgba[o + 2] = line[x * 4 + 2]!; rgba[o + 3] = line[x * 4 + 3]!; }
+      else if (ctype === 2) { rgba[o] = line[x * 3]!; rgba[o + 1] = line[x * 3 + 1]!; rgba[o + 2] = line[x * 3 + 2]!; rgba[o + 3] = 255; }
+      else if (ctype === 4) { const g = line[x * 2]!; rgba[o] = g; rgba[o + 1] = g; rgba[o + 2] = g; rgba[o + 3] = line[x * 2 + 1]!; }
+      else if (ctype === 0) { const g = line[x]!; rgba[o] = g; rgba[o + 1] = g; rgba[o + 2] = g; rgba[o + 3] = 255; }
+      else { const idx = line[x]!; rgba[o] = plte![idx * 3]!; rgba[o + 1] = plte![idx * 3 + 1]!; rgba[o + 2] = plte![idx * 3 + 2]!; rgba[o + 3] = trns && idx < trns.length ? trns[idx]! : 255; }
+    }
+    prev = line;
+  }
+  return { w, h, rgba };
+}
+export function pngAlpha(bytes: Buffer): Raster | null {
+  const img = pngRgba(bytes);
+  if (!img) return null;
+  const alpha = new Uint8Array(img.w * img.h);
+  for (let i = 0; i < alpha.length; i++) alpha[i] = img.rgba[i * 4 + 3]!;
+  return { w: img.w, h: img.h, alpha };
+}
+
+// A small SVG tree parser and rasterizer for measuring painted pixels: shapes with their inherited fill, stroke,
+// stroke width and transforms, painted onto a bounded grid.
+export function parseSvgTree(text: string): SvgNode | null {
+  const root: SvgNode = { name: '#root', attrs: '', open: '', close: '', inner: '', self: false, children: [] };
+  const stack: SvgNode[] = [root];
+  const starts: number[] = [0];
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    const lt = text.indexOf('<', i);
+    if (lt < 0) break;
+    if (text.startsWith('<!--', lt)) { const end = text.indexOf('-->', lt + 4); i = end < 0 ? n : end + 3; continue; }
+    if (text.startsWith('<![CDATA[', lt)) { const end = text.indexOf(']]>', lt + 9); i = end < 0 ? n : end + 3; continue; }
+    if (text.startsWith('<!', lt) || text.startsWith('<?', lt)) { const end = text.indexOf('>', lt + 2); i = end < 0 ? n : end + 1; continue; }
+    let j = lt + 1, quote = '';
+    while (j < n) {
+      const c = text[j]!;
+      if (quote) { if (c === quote) quote = ''; }
+      else if (c === '"' || c === "'") quote = c;
+      else if (c === '>') break;
+      j++;
+    }
+    if (j >= n) break;
+    const tag = text.slice(lt, j + 1);
+    i = j + 1;
+    const m = /^<\s*(\/?)\s*([A-Za-z][\w:-]*)([\s\S]*?)(\/?)\s*>$/.exec(tag);
+    if (!m) continue;
+    const closing = m[1] === '/', name = m[2]!.toLowerCase(), attrs = (m[3] ?? '').trim(), self = /\/\s*>$/.test(tag);
+    if (closing) {
+      for (let k = stack.length - 1; k > 0; k--) {
+        if (stack[k]!.name === name) { stack[k]!.close = tag; stack[k]!.inner = text.slice(starts[k]!, lt); stack.length = k; starts.length = k; break; }
+      }
+      continue;
+    }
+    const node: SvgNode = { name, attrs, open: tag, close: '', inner: '', self, children: [] };
+    stack[stack.length - 1]!.children.push(node);
+    if (!self) { stack.push(node); starts.push(i); }
+  }
+  const svg = root.children.find((c) => c.name === 'svg') ?? null;
+  if (!svg) return null;
+  const fix = (node: SvgNode): void => { if (!node.self && !node.close) node.close = `</${node.name}>`; for (const c of node.children) fix(c); };
+  fix(svg);
+  return svg;
+}
+type Pt = [number, number];
+interface SubPath { pts: Pt[]; closed: boolean; box: [number, number, number, number] }
+interface RasterShape { subs: SubPath[]; fill: boolean; stroke: boolean; sw: number; box: [number, number, number, number] }
+function subBox(pts: Pt[]): [number, number, number, number] {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of pts) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
+  return [x0, y0, x1, y1];
+}
+function flattenQuad(p0: Pt, p1: Pt, p2: Pt, out: Pt[]): void {
+  for (let k = 1; k <= 8; k++) { const t = k / 8, u = 1 - t; out.push([u * u * p0[0] + 2 * u * t * p1[0] + t * t * p2[0], u * u * p0[1] + 2 * u * t * p1[1] + t * t * p2[1]]); }
+}
+function flattenCubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, out: Pt[]): void {
+  for (let k = 1; k <= 12; k++) {
+    const t = k / 12, u = 1 - t;
+    out.push([
+      u * u * u * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t * t * t * p3[0],
+      u * u * u * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t * t * t * p3[1],
+    ]);
+  }
+}
+function flattenArc(p0: Pt, rx: number, ry: number, phi: number, laf: number, sf: number, p1: Pt, out: Pt[]): void {
+  let rxx = Math.abs(rx), ryy = Math.abs(ry);
+  if (rxx < 1e-9 || ryy < 1e-9) { out.push([p1[0], p1[1]]); return; }
+  const ph = phi * Math.PI / 180, cp = Math.cos(ph), sp = Math.sin(ph);
+  const dx = (p0[0] - p1[0]) / 2, dy = (p0[1] - p1[1]) / 2;
+  const x1p = cp * dx + sp * dy, y1p = -sp * dx + cp * dy;
+  const lam = (x1p * x1p) / (rxx * rxx) + (y1p * y1p) / (ryy * ryy);
+  if (lam > 1) { const s = Math.sqrt(lam); rxx *= s; ryy *= s; }
+  let num = rxx * rxx * ryy * ryy - rxx * rxx * y1p * y1p - ryy * ryy * x1p * x1p;
+  if (num < 0) num = 0;
+  const den = rxx * rxx * y1p * y1p + ryy * ryy * x1p * x1p;
+  const co = den > 0 ? (laf === sf ? -1 : 1) * Math.sqrt(num / den) : 0;
+  const cxp = co * (rxx * y1p / ryy), cyp = co * (-ryy * x1p / rxx);
+  const cx = cp * cxp - sp * cyp + (p0[0] + p1[0]) / 2, cy = sp * cxp + cp * cyp + (p0[1] + p1[1]) / 2;
+  const ang = (ux: number, uy: number, vx: number, vy: number): number => {
+    const dot = ux * vx + uy * vy, len = Math.hypot(ux, uy) * Math.hypot(vx, vy);
+    const a = Math.acos(Math.max(-1, Math.min(1, len > 0 ? dot / len : 1)));
+    return ux * vy - uy * vx < 0 ? -a : a;
+  };
+  const t1 = ang(1, 0, (x1p - cxp) / rxx, (y1p - cyp) / ryy), dt = ang((x1p - cxp) / rxx, (y1p - cyp) / ryy, (-x1p - cxp) / rxx, (-y1p - cyp) / ryy);
+  let sweep = dt;
+  if (!sf && sweep > 0) sweep -= 2 * Math.PI;
+  else if (sf && sweep < 0) sweep += 2 * Math.PI;
+  for (let k = 1; k <= 16; k++) {
+    const t = t1 + sweep * k / 16, ex = rxx * Math.cos(t), ey = ryy * Math.sin(t);
+    out.push([cp * ex - sp * ey + cx, sp * ex + cp * ey + cy]);
+  }
+}
+function pathSubpaths(d: string): SubPath[] {
+  const subs: { pts: Pt[]; closed: boolean }[] = [];
+  let cur: Pt = [0, 0], start: Pt = [0, 0], cmd = '', lastCtrl: Pt | null = null, lastKind = '';
+  let sub: { pts: Pt[]; closed: boolean } | null = null;
+  let i = 0;
+  const L = d.length;
+  const skip = (): void => { while (i < L && /[\s,]/.test(d[i]!)) i++; };
+  const num = (): number | null => {
+    skip();
+    const m = /^[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/.exec(d.slice(i));
+    if (!m) return null;
+    i += m[0].length;
+    return Number(m[0]);
+  };
+  const flag = (): number | null => {
+    skip();
+    if (i < L && (d[i] === '0' || d[i] === '1')) return Number(d[i++]!);
+    return num();
+  };
+  const ensure = (): { pts: Pt[]; closed: boolean } => { if (!sub) { sub = { pts: [[cur[0], cur[1]]], closed: false }; subs.push(sub); } return sub; };
+  while (i < L) {
+    skip();
+    if (i >= L) break;
+    if (/[A-Za-z]/.test(d[i]!)) { cmd = d[i]!; i++; }
+    else if (!cmd) { i++; continue; }
+    const rel = cmd === cmd.toLowerCase(), up = cmd.toUpperCase();
+    if (up === 'Z') { if (sub) sub.closed = true; cur = [start[0], start[1]]; sub = null; lastCtrl = null; lastKind = ''; cmd = ''; continue; }
+    if (up === 'M') {
+      const x = num(), y = num();
+      if (x === null || y === null) break;
+      cur = rel ? [cur[0] + x, cur[1] + y] : [x, y];
+      start = [cur[0], cur[1]];
+      sub = { pts: [[cur[0], cur[1]]], closed: false };
+      subs.push(sub);
+      cmd = rel ? 'l' : 'L'; lastCtrl = null; lastKind = ''; continue;
+    }
+    if (up === 'L') {
+      const x = num(), y = num();
+      if (x === null || y === null) break;
+      cur = rel ? [cur[0] + x, cur[1] + y] : [x, y];
+      ensure().pts.push([cur[0], cur[1]]);
+      lastCtrl = null; lastKind = ''; continue;
+    }
+    if (up === 'H' || up === 'V') {
+      const v = num();
+      if (v === null) break;
+      if (up === 'H') cur = [rel ? cur[0] + v : v, cur[1]]; else cur = [cur[0], rel ? cur[1] + v : v];
+      ensure().pts.push([cur[0], cur[1]]);
+      lastCtrl = null; lastKind = ''; continue;
+    }
+    if (up === 'C' || up === 'S') {
+      let c1: Pt;
+      if (up === 'C') {
+        const x1 = num(), y1 = num(), x2 = num(), y2 = num(), x = num(), y = num();
+        if (x1 === null || y1 === null || x2 === null || y2 === null || x === null || y === null) break;
+        c1 = rel ? [cur[0] + x1, cur[1] + y1] : [x1, y1];
+        const c2: Pt = rel ? [cur[0] + x2, cur[1] + y2] : [x2, y2], end: Pt = rel ? [cur[0] + x, cur[1] + y] : [x, y];
+        flattenCubic(cur, c1, c2, end, ensure().pts); cur = end; lastCtrl = c2; lastKind = 'c'; continue;
+      }
+      const x2 = num(), y2 = num(), x = num(), y = num();
+      if (x2 === null || y2 === null || x === null || y === null) break;
+      c1 = lastKind === 'c' && lastCtrl ? [2 * cur[0] - lastCtrl[0], 2 * cur[1] - lastCtrl[1]] : [cur[0], cur[1]];
+      const c2: Pt = rel ? [cur[0] + x2, cur[1] + y2] : [x2, y2], end: Pt = rel ? [cur[0] + x, cur[1] + y] : [x, y];
+      flattenCubic(cur, c1, c2, end, ensure().pts); cur = end; lastCtrl = c2; lastKind = 'c'; continue;
+    }
+    if (up === 'Q' || up === 'T') {
+      let c1: Pt;
+      if (up === 'Q') {
+        const x1 = num(), y1 = num(), x = num(), y = num();
+        if (x1 === null || y1 === null || x === null || y === null) break;
+        c1 = rel ? [cur[0] + x1, cur[1] + y1] : [x1, y1];
+        const end: Pt = rel ? [cur[0] + x, cur[1] + y] : [x, y];
+        flattenQuad(cur, c1, end, ensure().pts); cur = end; lastCtrl = c1; lastKind = 'q'; continue;
+      }
+      const x = num(), y = num();
+      if (x === null || y === null) break;
+      c1 = lastKind === 'q' && lastCtrl ? [2 * cur[0] - lastCtrl[0], 2 * cur[1] - lastCtrl[1]] : [cur[0], cur[1]];
+      const end: Pt = rel ? [cur[0] + x, cur[1] + y] : [x, y];
+      flattenQuad(cur, c1, end, ensure().pts); cur = end; lastCtrl = c1; lastKind = 'q'; continue;
+    }
+    if (up === 'A') {
+      const rx = num(), ry = num(), rot = num(), laf = flag(), sf = flag(), x = num(), y = num();
+      if (rx === null || ry === null || rot === null || laf === null || sf === null || x === null || y === null) break;
+      const end: Pt = rel ? [cur[0] + x, cur[1] + y] : [x, y];
+      flattenArc(cur, rx, ry, rot, laf ? 1 : 0, sf ? 1 : 0, end, ensure().pts); cur = end; lastCtrl = null; lastKind = ''; continue;
+    }
+    // An unknown letter: skip it so the loop always makes progress.
+    cmd = '';
+  }
+  return subs.map((s) => ({ pts: s.pts, closed: s.closed, box: subBox(s.pts) }));
+}
+function svgShapePolys(name: string, attrs: string): SubPath[] {
+  const n = (a: string, d = 0): number => { const v = Number(attrOf(attrs, a) ?? d); return Number.isFinite(v) ? v : d; };
+  const one = (pts: Pt[], closed: boolean): SubPath[] => [{ pts, closed, box: subBox(pts) }];
+  if (name === 'rect') {
+    const x = n('x'), y = n('y'), w = n('width'), h = n('height');
+    if (!(w > 0) || !(h > 0)) return [];
+    const rx = Math.min(Math.max(n('rx'), 0), w / 2), ry = Math.min(Math.max(n('ry'), n('rx', 0), 0), h / 2);
+    if (!(rx > 0) && !(ry > 0)) return one([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], true);
+    const pts: Pt[] = [];
+    const corner = (cx: number, cy: number, a0: number): void => { for (let k = 0; k <= 6; k++) { const a = a0 + (Math.PI / 2) * k / 6; pts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]); } };
+    corner(x + w - rx, y + ry, -Math.PI / 2);
+    corner(x + w - rx, y + h - ry, 0);
+    corner(x + rx, y + h - ry, Math.PI / 2);
+    corner(x + rx, y + ry, Math.PI);
+    return one(pts, true);
+  }
+  if (name === 'circle' || name === 'ellipse') {
+    const cx = n('cx'), cy = n('cy'), rx = name === 'circle' ? n('r') : n('rx'), ry = name === 'circle' ? n('r') : n('ry');
+    if (!(rx > 0) || !(ry > 0)) return [];
+    const pts: Pt[] = [];
+    for (let k = 0; k < 48; k++) { const a = (Math.PI * 2 * k) / 48; pts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]); }
+    return one(pts, true);
+  }
+  if (name === 'polygon' || name === 'polyline') {
+    const nums = (attrOf(attrs, 'points') ?? '').match(/[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/g)?.map(Number) ?? [];
+    const pts: Pt[] = [];
+    for (let k = 0; k + 1 < nums.length; k += 2) pts.push([nums[k]!, nums[k + 1]!]);
+    return pts.length >= 2 ? one(pts, name === 'polygon') : [];
+  }
+  if (name === 'line') return one([[n('x1'), n('y1')], [n('x2'), n('y2')]], false);
+  if (name === 'path') return pathSubpaths(attrOf(attrs, 'd') ?? '');
+  return [];
+}
+const SVG_SKIP = new Set(['defs', 'mask', 'clippath', 'symbol', 'pattern', 'marker', 'title', 'desc', 'metadata', 'style', 'lineargradient', 'radialgradient', 'filter']);
+function svgMatrixScale(m: Mat6): number { return Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])); }
+function svgPaint(text: string, maxSide = 512): { root: SvgNode; vb: [number, number, number, number]; shapes: RasterShape[] } | null {
+  const root = parseSvgTree(text);
+  if (!root) return null;
+  let vb: [number, number, number, number] | null = null;
+  const vbRaw = attrOf(root.attrs, 'viewBox');
+  if (vbRaw) {
+    const nums = vbRaw.trim().split(/[\s,]+/).map(Number);
+    if (nums.length >= 4 && nums.slice(0, 4).every(Number.isFinite) && nums[2]! > 0 && nums[3]! > 0) vb = [nums[0]!, nums[1]!, nums[2]!, nums[3]!];
+  }
+  if (!vb) {
+    const w = parseFloat(attrOf(root.attrs, 'width') ?? ''), h = parseFloat(attrOf(root.attrs, 'height') ?? '');
+    if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) vb = [0, 0, w, h];
+  }
+  if (!vb) return null;
+  if (!(maxSide > 0)) maxSide = 512;
+  const shapes: RasterShape[] = [];
+  interface State { matrix: Mat6; fill: string; stroke: string; sw: number; skip: boolean }
+  const tf = (m: Mat6, p: Pt): Pt => [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]];
+  const styleAttr = (style: string, key: string): string | undefined => new RegExp(`(?:^|;)\\s*${key}\\s*:\\s*([^;]+)`).exec(style)?.[1];
+  const walk = (node: SvgNode, parent: State): [number, number, number, number] | null => {
+    const attrs = node.attrs, style = attrOf(attrs, 'style') ?? '';
+    const matrix = matMul(parent.matrix, parseTransform(attrOf(attrs, 'transform')));
+    const fillRaw = attrOf(attrs, 'fill') ?? styleAttr(style, 'fill') ?? parent.fill;
+    const strokeRaw = attrOf(attrs, 'stroke') ?? styleAttr(style, 'stroke') ?? parent.stroke;
+    const swRaw = attrOf(attrs, 'stroke-width') ?? styleAttr(style, 'stroke-width');
+    const sw = swRaw !== undefined ? Number(swRaw) : parent.sw;
+    const opacity = Number(attrOf(attrs, 'opacity') ?? styleAttr(style, 'opacity') ?? '1');
+    const skip = parent.skip || SVG_SKIP.has(node.name) || opacity === 0;
+    const state: State = { matrix, fill: fillRaw, stroke: strokeRaw, sw: Number.isFinite(sw) ? sw : parent.sw, skip };
+    let box: [number, number, number, number] | null = null;
+    const grow = (b: [number, number, number, number]): void => { box = box ? [Math.min(box[0], b[0]), Math.min(box[1], b[1]), Math.max(box[2], b[2]), Math.max(box[3], b[3])] : b; };
+    if (!skip && (node.name === 'rect' || node.name === 'circle' || node.name === 'ellipse' || node.name === 'polygon' || node.name === 'polyline' || node.name === 'line' || node.name === 'path')) {
+      const local = svgShapePolys(node.name, attrs);
+      const fill = !(fillRaw === 'none' || fillRaw === 'transparent' || fillRaw.startsWith('url(') || (Number(attrOf(attrs, 'fill-opacity') ?? styleAttr(style, 'fill-opacity') ?? '1') === 0));
+      const strokeOn = !(strokeRaw === 'none' || strokeRaw === 'transparent' || strokeRaw.startsWith('url(') || state.sw <= 0 || (Number(attrOf(attrs, 'stroke-opacity') ?? styleAttr(style, 'stroke-opacity') ?? '1') === 0));
+      const swWorld = state.sw * svgMatrixScale(matrix);
+      const subs: SubPath[] = [];
+      for (const sp of local) {
+        const pts = sp.pts.map((p) => tf(matrix, p));
+        if (pts.length) subs.push({ pts, closed: sp.closed, box: subBox(pts) });
+      }
+      if (subs.length && (fill || strokeOn)) {
+        const world: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+        for (const sp of subs) { world[0] = Math.min(world[0], sp.box[0]); world[1] = Math.min(world[1], sp.box[1]); world[2] = Math.max(world[2], sp.box[2]); world[3] = Math.max(world[3], sp.box[3]); }
+        if (strokeOn) { const r = swWorld / 2; world[0] -= r; world[1] -= r; world[2] += r; world[3] += r; }
+        shapes.push({ subs, fill, stroke: strokeOn, sw: swWorld, box: world });
+        node.bbox = world;
+        grow(world);
+      }
+    }
+    for (const c of node.children) { const cb = walk(c, state); if (cb) grow(cb); }
+    if (box && node.name !== 'svg') node.bbox = box;
+    return box;
+  };
+  walk(root, { matrix: [...ID] as Mat6, fill: '#000000', stroke: 'none', sw: 1, skip: false });
+  return { root, vb, shapes };
+}
+function pointInPoly(x: number, y: number, pts: Pt[]): boolean {
+  let inside = false;
+  for (let a = 0, b = pts.length - 1; a < pts.length; b = a++) {
+    const ax = pts[a]![0], ay = pts[a]![1], bx = pts[b]![0], by = pts[b]![1];
+    if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+  }
+  return inside;
+}
+function dist2Seg(px: number, py: number, a: Pt, b: Pt): number {
+  const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+  let t = l2 > 0 ? ((px - a[0]) * dx + (py - a[1]) * dy) / l2 : 0;
+  if (t < 0) t = 0; else if (t > 1) t = 1;
+  const qx = a[0] + t * dx, qy = a[1] + t * dy;
+  return (px - qx) * (px - qx) + (py - qy) * (py - qy);
+}
+export function svgRaster(bytes: Buffer, maxSide = 512): SvgDocument | null {
+  const paint = svgPaint(bytes.toString('utf8'), maxSide);
+  if (!paint) return null;
+  const [vx, vy, vw, vh] = paint.vb;
+  const scale = maxSide / Math.max(vw, vh);
+  const w = Math.max(1, Math.round(vw * scale)), h = Math.max(1, Math.round(vh * scale));
+  const alpha = new Uint8Array(w * h);
+  const r2 = (rad: number): number => rad * rad;
+  for (const sh of paint.shapes) {
+    const b = sh.box;
+    const gx0 = Math.max(0, Math.floor((b[0] - vx) * w / vw - 0.5) - 1), gx1 = Math.min(w - 1, Math.ceil((b[2] - vx) * w / vw - 0.5) + 1);
+    const gy0 = Math.max(0, Math.floor((b[1] - vy) * h / vh - 0.5) - 1), gy1 = Math.min(h - 1, Math.ceil((b[3] - vy) * h / vh - 0.5) + 1);
+    if (gx1 < gx0 || gy1 < gy0) continue;
+    const sr = sh.sw / 2, sr2 = r2(sr);
+    const subBoxes = sh.subs.map((sp) => [sp.box[0] - sr, sp.box[1] - sr, sp.box[2] + sr, sp.box[3] + sr] as [number, number, number, number]);
+    for (let gy = gy0; gy <= gy1; gy++) {
+      const wy = vy + ((gy + 0.5) * vh) / h;
+      for (let gx = gx0; gx <= gx1; gx++) {
+        if (alpha[gy * w + gx]) continue;
+        const wx = vx + ((gx + 0.5) * vw) / w;
+        let painted = false;
+        if (sh.fill) {
+          let inside = false;
+          for (let si = 0; si < sh.subs.length && !inside; si++) {
+            const sp = sh.subs[si]!, sb = sp.box;
+            if (wx < sb[0] || wx > sb[2] || wy < sb[1] || wy > sb[3]) continue;
+            if (pointInPoly(wx, wy, sp.pts)) inside = true;
+          }
+          painted = inside;
+        }
+        if (!painted && sh.stroke) {
+          for (let si = 0; si < sh.subs.length && !painted; si++) {
+            const sb = subBoxes[si]!, sp = sh.subs[si]!;
+            if (wx < sb[0] || wx > sb[2] || wy < sb[1] || wy > sb[3]) continue;
+            const pts = sp.pts, n = pts.length, segs = sp.closed ? n : n - 1;
+            for (let k = 0; k < segs; k++) {
+              if (dist2Seg(wx, wy, pts[k]!, pts[(k + 1) % n]!) <= sr2) { painted = true; break; }
+            }
+          }
+        }
+        if (painted) alpha[gy * w + gx] = 255;
+      }
+    }
+  }
+  return { vb: paint.vb, root: paint.root, raster: { w, h, alpha } };
+}
+export function logoRaster(bytes: Buffer, ext: string, maxSide = 512): Raster | null {
+  const e = ext.toLowerCase();
+  if (e === '.png') return pngAlpha(bytes);
+  if (e === '.svg') { const doc = svgRaster(bytes, maxSide); return doc ? doc.raster : null; }
+  return null;
 }

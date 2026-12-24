@@ -8,7 +8,8 @@ import { spawnSync } from 'node:child_process';
 import zlib from 'node:zlib';
 import { fontArgsFor, attachCompanyFonts } from './company-fonts.mjs';
 import * as pw from '@playwright/test';
-import { logoMinContrast } from '../packages/deck/dist/template/media.js';
+import { logoMinContrast, pngRgba } from '../packages/deck/dist/template/media.js';
+import { contrast } from '../packages/deck/dist/template/soft.js';
 
 const ROOT = process.cwd();
 const CLI = path.join(ROOT, 'packages/deck/dist/cli.js');
@@ -2630,9 +2631,175 @@ async function overfullProof() {
   console.log(`overfull proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}; sheet ${path.join(shotsDir, 'overfull-cases.png')}`);
   if (fail.length) failures.push('overfull proof');
 }
+// The tab icon: every HTML file a person gets names its own icon as a data URI, adds at most 20 KB, asks nothing
+// of the network: Deck's own for our looks, the symbol cut from the logo for a learned look, a small slide without one.
+async function tabIconProof() {
+  if (!lookInfos.length) return;
+  const tmp = path.join(OUT, 'tab-icon'); fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
+  const shotsDir = path.join(OUT, 'shots'); fs.mkdirSync(shotsDir, { recursive: true });
+  const fail = [];
+  let checks = 0;
+  const ok = (cond, label, extra) => { checks++; if (!cond) fail.push(label + (extra !== undefined ? ` (${extra})` : '')); };
+  const slides = path.join(tmp, 'slides.html');
+  fs.writeFileSync(slides, `<section class="slide" data-slide-id="cover" data-chapter="Open" data-ground="paper" aria-label="cover"><div class="stage"><div class="cover"><h1>AI support proposal</h1><p class="lede">One sentence.</p></div></div></section>
+<section class="slide" data-slide-id="content" data-chapter="Open" data-ground="paper" aria-label="content"><header class="head"><h2>A content title</h2></header><div class="stage"><div class="copy"><p>One sentence.</p></div></div></section>`, 'utf8');
+  const iconLinks = (html) => [...html.matchAll(/<link rel="icon" href="([^"]*)">/g)].map((m) => ({ tag: m[0], href: m[1] }));
+  const decodeHref = (href) => {
+    const m = /^data:(image\/[a-z+]+);base64,([A-Za-z0-9+/=]+)$/.exec(href);
+    return m ? { mime: m[1], bytes: Buffer.from(m[2], 'base64') } : null;
+  };
+  const noNetwork = (html) => !/\b(?:src|href)\s*=\s*["'](?:https?:)?\/\//i.test(html) && !/url\(\s*["']?(?:https?:)?\/\//i.test(html);
+  const pngPaint = (bytes) => {
+    const img = pngRgba(bytes);
+    if (!img) return null;
+    let x0 = img.w, x1 = -1, y0 = img.h, y1 = -1;
+    for (let y = 0; y < img.h; y++) for (let x = 0; x < img.w; x++) if (img.rgba[(y * img.w + x) * 4 + 3] > 0) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    return { img, x0, y0, x1, y1 };
+  };
+  const hasColour = (img, rgb, tol = 60) => {
+    for (let y = 0; y < img.h; y++) for (let x = 0; x < img.w; x++) {
+      const o = (y * img.w + x) * 4;
+      if (img.rgba[o + 3] < 180) continue;
+      if (Math.abs(img.rgba[o] - rgb[0]) <= tol && Math.abs(img.rgba[o + 1] - rgb[1]) <= tol && Math.abs(img.rgba[o + 2] - rgb[2]) <= tol) return true;
+    }
+    return false;
+  };
+  const cornersIn = (img, x0, y0, x1, y1) => {
+    const dx = Math.max(1, Math.round((x1 - x0 + 1) * 0.05)), dy = Math.max(1, Math.round((y1 - y0 + 1) * 0.05));
+    const pts = [[x0 + dx, y0 + dy], [x1 - dx, y0 + dy], [x0 + dx, y1 - dy], [x1 - dx, y1 - dy]];
+    return pts.every(([x, y]) => img.rgba[(y * img.w + x) * 4 + 3] > 0);
+  };
+  const buildDeck = (name, template, extra = []) => {
+    const deck = path.join(tmp, `${name}.html`);
+    const args = ['deck', 'build', slides, '--lang', 'en-US', '--out', deck, ...extra];
+    if (template) args.push('--template', template);
+    must(args);
+    return deck;
+  };
+  const deckIconBytes = fs.readFileSync(path.join(ROOT, 'packages/deck/assets/deck-icon.svg'));
+  const shown = [];
+  // Rule 1: our own look and a pigment look we ship carry Deck's own icon, unchanged.
+  for (const [name, template] of [['ours', null], ['cinnabar', path.join(ROOT, 'packages/deck/payload/templates/cinnabar')]]) {
+    const deck = buildDeck(`icon-${name}`, template, name === 'ours' ? ['--audience-out', path.join(tmp, 'icon-ours-audience.html')] : []);
+    for (const [label, file] of name === 'ours' ? [['talk', deck], ['audience', path.join(tmp, 'icon-ours-audience.html')]] : [['talk', deck]]) {
+      const html = fs.readFileSync(file, 'utf8');
+      const links = iconLinks(html);
+      const got = links.length === 1 ? decodeHref(links[0].href) : null;
+      ok(links.length === 1 && !!got && got.mime === 'image/svg+xml' && got.bytes.equals(deckIconBytes), `${label === 'talk' ? name : name + ' audience'} carries Deck's own tab icon`, links.length);
+      ok(links.length === 1 && links[0].tag.length <= 20 * 1024, `${name} ${label} icon adds at most 20 KB`, links[0]?.tag.length);
+      ok(noNetwork(html), `${name} ${label} deck asks nothing of the network`, (html.match(/(?:src|href)\s*=\s*["'](?:https?:)?\/\/[^"']*/i) || [''])[0]);
+    }
+    if (name === 'ours') shown.push({ id: 'ours', href: iconLinks(fs.readFileSync(deck, 'utf8'))[0].href });
+  }
+  // Rule 2: a learned look whose logo has a symbol cuts the symbol; a tile where its corners are not painted.
+  const expected = {
+    brimmel: { tile: true, rgb: [233, 95, 28] },
+    eskerlune: { tile: true, rgb: [33, 47, 42] },
+    hadrevin: { tile: false, rgb: [11, 78, 162] },
+    lumaquill: { tile: false, rgb: [11, 31, 30] },
+    tarvenby: { tile: false, rgb: [14, 31, 51] },
+    wrenholt: { tile: false, rgb: [23, 56, 47] },
+  };
+  for (const info of lookInfos) {
+    const exp = expected[info.id];
+    const deck = buildDeck(`icon-${info.id}`, info.template);
+    const html = fs.readFileSync(deck, 'utf8');
+    const links = iconLinks(html);
+    const got = links.length === 1 ? decodeHref(links[0].href) : null;
+    ok(links.length === 1 && !!got, `${info.id} deck carries one tab icon`, links.length);
+    ok(links.length === 1 && links[0].tag.length <= 20 * 1024, `${info.id} icon adds at most 20 KB`, links[0]?.tag.length);
+    ok(noNetwork(html), `${info.id} deck asks nothing of the network`, (html.match(/(?:src|href)\s*=\s*["'](?:https?:)?\/\/[^"']*/i) || [''])[0]);
+    if (got && exp) {
+      shown.push({ id: info.id, href: links[0].href });
+      if (exp.tile) {
+        const svg = got.mime === 'image/svg+xml' ? got.bytes.toString('utf8') : '';
+        ok(svg.includes('rx="14.08"') && svg.includes('fill="#ffffff"') && svg.includes('width="51.2"') && svg.includes('x="6.4"'), `${info.id} symbol stands on a white rounded tile with 10 % air`, svg.slice(0, 120));
+        const pm = /href="data:image\/png;base64,([A-Za-z0-9+/=]+)"/.exec(svg);
+        if (pm) {
+          const bytes = Buffer.from(pm[1], 'base64');
+          const p = pngPaint(bytes);
+          ok(!!p && p.img.w <= 128 && p.img.h <= 128, `${info.id} embedded PNG symbol is at most 128 px`, p ? `${p.img.w}x${p.img.h}` : 'undecodable');
+          ok(!!p && hasColour(p.img, exp.rgb), `${info.id} tile draws the symbol's own colour`, exp.rgb.join(','));
+        } else ok(svg.includes('<svg x="6.4"'), `${info.id} tile draws the symbol as a nested SVG`, svg.slice(0, 120));
+      } else if (got.mime === 'image/png') {
+        const p = pngPaint(got.bytes);
+        ok(!!p && p.img.w <= 128 && p.img.h <= 128 && p.img.w === p.img.h, `${info.id} symbol is a square PNG at most 128 px`, p ? `${p.img.w}x${p.img.h}` : 'undecodable');
+        ok(!!p && p.x1 >= 0 && cornersIn(p.img, p.x0, p.y0, p.x1, p.y1), `${info.id} symbol fills its own box and stands alone`, p ? `${p.x0},${p.y0}-${p.x1},${p.y1}` : '');
+        ok(!!p && hasColour(p.img, exp.rgb), `${info.id} standalone symbol keeps its own colour`, exp.rgb.join(','));
+      } else {
+        const svg = got.bytes.toString('utf8');
+        ok(!svg.includes('rx="14.08"') && /viewBox="0 0 ([0-9.]+) \1"/.test(svg), `${info.id} symbol fills its own box and stands alone`, svg.slice(0, 120));
+        ok(svg.includes('#0B1F1E') && !svg.includes('M149.28') && !svg.includes('<text'), `${info.id} SVG icon holds only the symbol, not the wordmark`, svg.slice(0, 120));
+      }
+      const lookJson = JSON.parse(fs.readFileSync(path.join(info.template, 'look.json'), 'utf8'));
+      const lv = lookJson.material.logos?.light?.value;
+      const logoBytes = lv?.kind === 'img' ? fs.statSync(path.join(info.template, lv.file)).size : 0;
+      let symbolBytes = got.bytes.length;
+      const pm2 = got.mime === 'image/svg+xml' ? /href="data:image\/png;base64,([A-Za-z0-9+/=]+)"/.exec(got.bytes.toString('utf8')) : null;
+      if (pm2) symbolBytes = Buffer.from(pm2[1], 'base64').length;
+      ok(logoBytes > 0 && got.bytes.length < logoBytes && symbolBytes < logoBytes, `${info.id} icon holds only the symbol, not the whole logo`, `${got.bytes.length}/${symbolBytes} vs ${logoBytes}`);
+    }
+  }
+  // Rule 3: a learned look without a logo gets a small slide in its main colour: emphasis when read from their file,
+  // else accent; the bars white, or ink when white does not reach 3:1 on it.
+  const sampleLook = lookInfos.find((i) => i.id === 'tarvenby');
+  const makeNoLogo = (name, mutate) => {
+    const dir = path.join(tmp, name, 'template');
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    fs.cpSync(sampleLook.template, dir, { recursive: true });
+    const lookFile = path.join(dir, 'look.json');
+    const look = JSON.parse(fs.readFileSync(lookFile, 'utf8'));
+    look.source.fingerprint = {};
+    look.source.sealed = { by: '', at: '' };
+    look.material.logos = { light: { value: { kind: 'none' }, from: 'ours' }, dark: { value: { kind: 'none' }, from: 'ours' } };
+    mutate(look.material);
+    fs.writeFileSync(lookFile, JSON.stringify(look, null, 2) + '\n');
+    must(['template', 'seal', dir, '--by', 'zz-deck', '--at', '2026-12-22T00:00:00.000Z']);
+    must(['template', 'check', dir]);
+    const deck = path.join(tmp, name, 'deck.html');
+    must(['deck', 'build', slides, '--lang', 'en-US', '--template', dir, '--out', deck]);
+    return { dir, deck, look };
+  };
+  const six = (h) => (h.length === 4 ? '#' + h[1] + h[1] + h[2] + h[2] + h[3] + h[3] : h);
+  const noLogoCase = (name, mutate, wantMain, why) => {
+    const { dir, deck, look } = makeNoLogo(name, mutate);
+    const html = fs.readFileSync(deck, 'utf8');
+    const links = iconLinks(html);
+    const got = links.length === 1 ? decodeHref(links[0].href) : null;
+    const svg = got && got.mime === 'image/svg+xml' ? got.bytes.toString('utf8') : '';
+    const ink = look.material.colors.ink.value;
+    const bar = contrast('#ffffff', six(wantMain)) >= 3 ? '#ffffff' : ink;
+    ok(!!got && got.mime === 'image/svg+xml' && svg.includes('viewBox="0 0 32 32"'), `${name} icon is a small slide in their main colour`, svg.slice(0, 100));
+    ok(svg.includes(`<rect x="0" y="4" width="32" height="24" rx="5" fill="${wantMain}"/>`), `${name} slide takes ${why}`, svg.slice(0, 220));
+    ok(svg.includes(`<rect x="5" y="10" width="17" height="5" rx="1.5" fill="${bar}"/>`) && svg.includes(`<rect x="5" y="18" width="9" height="5" rx="1.5" fill="${bar}"/>`), `${name} bars take ${bar === '#ffffff' ? 'white' : 'their ink'}`, svg.slice(0, 240));
+    ok(links.length === 1 && links[0].tag.length <= 20 * 1024, `${name} icon adds at most 20 KB`, links[0]?.tag.length);
+    ok(noNetwork(html), `${name} deck asks nothing of the network`);
+    const sampleIcon = iconLinks(fs.readFileSync(path.join(dir, 'sample.html'), 'utf8'))[0];
+    ok(!!sampleIcon && sampleIcon.href === links[0]?.href, `${name} seal sample carries the same tab icon`);
+    return svg;
+  };
+  const sampleAccent = JSON.parse(fs.readFileSync(path.join(sampleLook.template, 'look.json'), 'utf8')).material.colors.accent.value;
+  // emphasis read from their file wins over the accent role, and white holds on #123456.
+  noLogoCase('no-logo-emphasis', (m) => { m.colors.emphasis = { value: '#123456', from: 'read' }; }, '#123456', 'their read emphasis');
+  // emphasis not read from their file falls to accent (their accent1) and its bars take their ink.
+  noLogoCase('no-logo-accent', (m) => { m.colors.emphasis = { value: sampleAccent.toLowerCase(), from: 'ours' }; }, sampleAccent, 'their accent');
+  const browser = await pw.chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 860, height: 695 } });
+    const rowHtml = (r) => `<div class="row"><div class="name">${esc(r.id)}</div><img class="i80" src="${r.href}"><img class="i32" src="${r.href}"><img class="i16" src="${r.href}"><div class="tab light"><img class="i16" src="${r.href}"><span>AI support proposal</span></div><div class="tab dark"><img class="i16" src="${r.href}"><span>AI support proposal</span></div></div>`;
+    const sheet = `<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#fcfcfc;color:#222;font:600 13px/1 system-ui,sans-serif}.sheet{padding:9px 8px}.row{display:grid;grid-template-columns:86px 92px 44px 28px 1fr 1fr;align-items:center;gap:10px;height:97px;background:#eef0f3;border-radius:10px;margin-bottom:2px;padding:0 16px;box-sizing:border-box}.name{font-size:12px}.i80{width:80px;height:80px;display:block}.i32{width:32px;height:32px;display:block}.i16{width:16px;height:16px;display:block}.tab{display:flex;align-items:center;gap:8px;height:30px;border-radius:6px;padding:0 12px;box-sizing:border-box;font-weight:500;font-size:12px}.tab.light{background:#fff;color:#222}.tab.dark{background:#2b2b2b;color:#f2f2f2}</style><div class="sheet">${shown.map(rowHtml).join('')}</div>`;
+    fs.writeFileSync(path.join(tmp, 'contact-sheet.html'), sheet, 'utf8');
+    await page.setContent(sheet, { waitUntil: 'load' });
+    await page.screenshot({ path: path.join(shotsDir, 'tab-icons.png'), fullPage: true });
+  } finally { await browser.close(); }
+  console.log('\nTab icon: Deck\'s own, the symbol cut from their logo, or a small slide in their main colour');
+  console.log(`tab icon proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}; sheet ${path.join(shotsDir, 'tab-icons.png')}`);
+  if (fail.length) failures.push('tab icon proof');
+}
 await lumaquillSlidesProof();
 await eyebrowCoverProof();
 await overfullProof();
+await tabIconProof();
 await faithProof();
 await closingProof();
 await coverRowProof();
