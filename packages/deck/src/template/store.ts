@@ -35,13 +35,27 @@ export function nameFromLook(raw: string): string | null {
   return validTemplateName(s) ? s : null;
 }
 
-function defaultName(): string | null {
+type DefaultRead = { kind: 'none' } | { kind: 'ok'; name: string } | { kind: 'bad'; reason: string };
+
+function readDefault(): DefaultRead {
   const f = defaultFilePath();
+  let st;
+  try { st = fs.statSync(f); }
+  catch (e) {
+    if (e && typeof e === 'object' && (e as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'none' };
+    return { kind: 'bad', reason: `it cannot be read: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  if (st.isDirectory()) return { kind: 'bad', reason: 'it is a folder' };
   let text: string;
   try { text = fs.readFileSync(f, 'utf8'); }
-  catch { return null; }
+  catch (e) { return { kind: 'bad', reason: `it cannot be read: ${e instanceof Error ? e.message : String(e)}` }; }
   const name = text.replace(/\r?\n$/, '').trim();
-  return name || null;
+  if (!name) return { kind: 'bad', reason: 'it is blank' };
+  return { kind: 'ok', name };
+}
+
+function defaultFileFailure(reason: string): string {
+  return `The default template file ${defaultFilePath()} cannot be used: ${oneLine(reason)}. Learn it again (npx zz-deck template read <file> --out <folder>, then npx zz-deck template use <folder>), or stop using it with: npx zz-deck template use ours.`;
 }
 
 function writeDefault(name: string): void {
@@ -49,6 +63,28 @@ function writeDefault(name: string): void {
   const tmp = path.join(deckHomeDir(), `.default-${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
   fs.writeFileSync(tmp, name + '\n', 'utf8');
   fs.renameSync(tmp, defaultFilePath());
+}
+
+// A stopped template use may leave the old kept copy under .<name>.old-* while <name> is missing. Put it back before
+// any command reads the kept templates, and clear leftover copy folders.
+function recoverOrphans(): void {
+  const root = templatesRoot();
+  if (!fs.existsSync(root)) return;
+  let entries: string[];
+  try { entries = fs.readdirSync(root).sort(); } catch { return; }
+  for (const entry of entries) {
+    const m = /^\.([a-z0-9][a-z0-9-]{0,39})\.(new|old)-(\d+-[0-9a-f]{8})$/.exec(entry);
+    if (!m) continue;
+    const name = m[1]!, kind = m[2]!;
+    if (!validTemplateName(name)) continue;
+    const pathName = path.join(root, entry);
+    const dest = path.join(root, name);
+    try {
+      if (kind === 'new') fs.rmSync(pathName, { recursive: true, force: true });
+      else if (!fs.existsSync(dest)) fs.renameSync(pathName, dest);
+      else fs.rmSync(pathName, { recursive: true, force: true });
+    } catch { /* another command may be using it; leave it for next time */ }
+  }
 }
 
 function keptDirs(): string[] {
@@ -90,6 +126,7 @@ function defaultFailure(name: string, reason: string): string {
 
 /** The one rule for which look a deck wears: the one given, else the default of this computer, else our own look. */
 export function chooseLook(given?: string): LookChoice {
+  recoverOrphans();
   if (given !== undefined) {
     if (given === RESERVED) return { dir: OURS_DIR, origin: 'given', label: RESERVED, id: lookId(OURS_DIR) };
     if (!isFolder(given) && validTemplateName(given)) {
@@ -100,8 +137,10 @@ export function chooseLook(given?: string): LookChoice {
     }
     return { dir: given, origin: 'given', label: given, id: lookId(given) };
   }
-  const name = defaultName();
-  if (name === null) return { dir: OURS_DIR, origin: 'ours', id: lookId(OURS_DIR) };
+  const def = readDefault();
+  if (def.kind === 'bad') fail(defaultFileFailure(def.reason));
+  if (def.kind === 'none') return { dir: OURS_DIR, origin: 'ours', id: lookId(OURS_DIR) };
+  const name = def.name;
   if (!validTemplateName(name)) fail(defaultFailure(name, `the name in ${defaultFilePath()} is not a valid template name`));
   const dir = path.join(templatesRoot(), name);
   let st;
@@ -130,8 +169,11 @@ export function lookLine(choice: LookChoice): string {
 }
 
 export function listTemplates(): void {
+  recoverOrphans();
   const root = templatesRoot();
-  const def = defaultName();
+  const read = readDefault();
+  if (read.kind === 'bad') fail(defaultFileFailure(read.reason));
+  const def = read.kind === 'ok' ? read.name : null;
   const kept = keptDirs();
   if (def === null) console.log(terminalText('Default template: ours (our own look).'));
   else {
@@ -148,6 +190,7 @@ export function listTemplates(): void {
 }
 
 function copyTemplate(src: string, name: string): string {
+  recoverOrphans();
   const root = templatesRoot();
   fs.mkdirSync(root, { recursive: true });
   const tag = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
@@ -172,6 +215,7 @@ function copyTemplate(src: string, name: string): string {
 }
 
 export function useTemplate(target: string, nameOption?: string): void {
+  recoverOrphans();
   if (target === RESERVED) {
     if (nameOption !== undefined) fail('--name cannot be used with ours: it clears the default and keeps every kept template.');
     fs.rmSync(defaultFilePath(), { force: true });

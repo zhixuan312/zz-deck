@@ -28,7 +28,7 @@ export function hasTheirsPictures(dir: string): boolean {
 }
 // A printed command is pasted as one shell word per argument: control characters and newlines never reach the output,
 // and single quotes keep any space or shell metacharacter inside the name or path.
-function shellWord(s: string): string {
+export function shellWord(s: string): string {
   const clean = s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();
   return `'${clean.replace(/'/g, `'\\''`)}'`;
 }

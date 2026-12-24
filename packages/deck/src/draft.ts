@@ -5,6 +5,7 @@ import { fail, pyOsError } from './fail.ts';
 import { Document, type ListEntry, type Part } from './markdown.ts';
 import { Pages } from './assemble.ts';
 import { meta } from './config.ts';
+import { shellWord } from './template/check.ts';
 import { amountsOf, cellNumber, headingUnit, type CellNumber } from './units.ts';
 import {
   cpLen, htmlEscape, pyJsonDumps, pyResolve, pyRound, splitWhitespace, stripChars,
@@ -376,7 +377,7 @@ export function draft(args: DraftArgs): void {
   console.log('- Add speaker notes where the speaker needs a transition or a qualification.');
   const parent = path.dirname(out);
   const talk = parent === '.' ? 'talk.html' : path.join(parent, 'talk.html');
-  const tpl = brief.template ? ` --template ${brief.template}` : '';
+  const tpl = brief.template ? ` --template ${shellWord(brief.template)}` : '';
   console.log(`Then: npx zz-deck deck build ${args.out} --doc ${args.doc} --lang ${brief.Language}${tpl} --out ${talk}`);
 }
 

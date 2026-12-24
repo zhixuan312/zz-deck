@@ -659,6 +659,7 @@ async function runTrials(argv) {
         const inputPath = path.join(INPUTS, inputRel);
         if (!fs.existsSync(inputPath)) throw new Error(`missing input fixture ${inputRel}`);
         let project = null;
+        let runHome = null;
         const entry = {
           company, lang, input: kind, run: n, agent: args.agent, dir: relDir, status: 'setup',
           startedAt: new Date().toISOString(), seconds: 0, timedOut: false, exitCode: null,
@@ -667,6 +668,8 @@ async function runTrials(argv) {
         };
         summary.runs.push(entry);
         try {
+          runHome = tempProjectDir('zz-trial-home-');
+          process.env.DECK_HOME = runHome;
           project = tempProjectDir('zz-trial-project-');
           fs.writeFileSync(path.join(project, 'package.json'), '{"name":"zz-deck-trial","private":true}\n');
           const install = run('npm', ['install', '--no-audit', '--no-fund', tgz], { cwd: project, timeout: 300000 });
@@ -787,6 +790,7 @@ async function runTrials(argv) {
             }
             fs.rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
           }
+          if (runHome) fs.rmSync(runHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
         }
         fs.writeFileSync(path.join(runDir, 'run.json'), JSON.stringify(entry, null, 2) + '\n', 'utf8');
         console.log(summaryLine(entry));

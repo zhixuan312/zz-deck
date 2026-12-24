@@ -1506,13 +1506,21 @@ cp "$W/brief.md" "$W/brief.start"
 grep -v '^Template:' "$V/talk.en-US/brief.md" > "$W/brief.md"; grep '^Template:' "$W/brief.start" >> "$W/brief.md"
 cp "$V/talk.en-US/article.md" "$V/talk.en-US/slides.html" "$W/"
 out="$(DECK_HOME="$TD/home-a" zz-deck deck draft "$W/article.md" --brief "$W/brief.md" --out "$W/draft.html" 2>&1)"; rc=$?; keep "$out"
-want "deck draft carries the brief's template into the build command it prints" "$out" "--template $TD/home-a/templates/read-sample"
+want "deck draft carries the brief's template into the build command it prints" "$out" "--template '$TD/home-a/templates/read-sample'"
 out="$(DECK_HOME="$TD/home-a" zz-deck deck build "$W/slides.html" --doc "$W/article.md" --lang en-US --out "$W/talk.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Look: read-sample (default: read-sample)' && grep -q '<meta name="zz-template" content="read-sample">' "$W/talk.html"; then echo "ok    deck build in another work folder without --template wears the default"; else echo "FAIL  default build: exit $rc, got: $(printf '%s' "$out" | grep -E 'Look:|Cannot|Not built' | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 out="$(DECK_HOME="$TD/home-a" zz-deck deck build "$W/slides.html" --doc "$W/article.md" --lang en-US --template ours --out "$W/ours.html" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Look: general (given: ours)' && grep -q '<meta name="zz-template" content="general">' "$W/ours.html" && cmp -s "$W/ours.html" "$TD/empty-talk.html"; then echo "ok    --template ours gives our own look whatever the default is, byte for byte"; else echo "FAIL  --template ours: exit $rc, got: $(printf '%s' "$out" | grep -E 'Look:|Cannot|Not built' | head -2 | cut -c1-300)"; bad=$((bad+1)); fi
 out1="$(DECK_HOME="$TD/home-a" zz-deck layouts 2>&1)"; out2="$(DECK_HOME="$TD/empty" zz-deck layouts --template "$TD/look-a" 2>&1)"
 if [ "$out1" = "$out2" ]; then echo "ok    layouts without --template follows the default"; else echo "FAIL  layouts follows default: outputs differ"; bad=$((bad+1)); fi
+# A default in a home folder with a space: deck draft prints the template path quoted, and the printed command runs.
+SP="$TD/home with space"; mkdir -p "$SP"; cp -R "$TD/home-a/templates" "$SP/templates"; cp "$TD/home-a/default" "$SP/default"
+WSP="$TD/work-space"; out="$(DECK_HOME="$SP" zz-deck deck start --out "$WSP" 2>&1)"; rc=$?; keep "$out"
+cp "$WSP/brief.md" "$WSP/brief.start"; grep -v '^Template:' "$V/talk.en-US/brief.md" > "$WSP/brief.md"; grep '^Template:' "$WSP/brief.start" >> "$WSP/brief.md"
+cp "$V/talk.en-US/article.md" "$V/talk.en-US/slides.html" "$WSP/"
+out="$(DECK_HOME="$SP" zz-deck deck draft "$WSP/article.md" --brief "$WSP/brief.md" --out "$WSP/draft.html" 2>&1)"; rc=$?; keep "$out"
+want "deck draft quotes a template path with a space as template read quotes --pages" "$out" "--template '$SP/templates/read-sample'"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | tail -1 | grep -q -- "--template '$SP/templates/read-sample' --out "; then echo "ok    the brief's template path with a space is one quoted word in the printed build command"; else echo "FAIL  quoted draft command: exit $rc, got: $(printf '%s' "$out" | tail -1 | cut -c1-300)"; bad=$((bad+1)); fi
 # A second template moves the default; the first stays kept and can be chosen again by name.
 out="$(DECK_HOME="$TD/home-a" zz-deck template use "$S/checks/samples/tessimer" 2>&1)"; rc=$?; keep "$out"
 want "a second template moves the default" "$out" "Default template: tessimer (kept in $TD/home-a/templates/tessimer)"
@@ -1557,6 +1565,10 @@ out="$(DECK_HOME="$TD/home-a" zz-deck template use "$TD/evil" 2>&1)"; rc=$?; kee
 if [ "$rc" -eq 0 ] && [ -d "$TD/home-a/templates/x" ] && [ ! -e "$TD/home-a/x" ] && [ ! -e "$TD/x" ]; then echo "ok    a name such as ../../x is made safe and stays inside the templates folder"; else echo "FAIL  hostile derived name: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-200)"; bad=$((bad+1)); fi
 out="$(DECK_HOME="$TD/home-a" zz-deck template use "$TD/look-a" --name "../../x" 2>&1)"; rc=$?; keep "$out"
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'not valid' && [ ! -e "$TD/home-a/x" ]; then echo "ok    template use refuses an explicit bad name such as ../../x"; else echo "FAIL  explicit bad name: exit $rc, got: $(printf '%s' "$out" | head -1 | cut -c1-200)"; bad=$((bad+1)); fi
+# A stop between the two renames of template use leaves the old copy under .<name>.old-*: the next command puts it back.
+OH="$TD/home-orph"; mkdir -p "$OH/templates"; cp -R "$TD/home-a/templates/read-sample" "$OH/templates/read-sample"; mv "$OH/templates/read-sample" "$OH/templates/.read-sample.old-123-abcd1234"; mkdir "$OH/templates/.read-sample.new-456-12345678"; printf 'read-sample\n' > "$OH/default"
+out="$(DECK_HOME="$OH" zz-deck template 2>&1)"; rc=$?; keep "$out"
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Default template: read-sample (kept in' && [ -f "$OH/templates/read-sample/look.json" ] && [ ! -e "$OH/templates/.read-sample.old-123-abcd1234" ] && [ ! -e "$OH/templates/.read-sample.new-456-12345678" ]; then echo "ok    an old kept copy left under .<name>.old-* is put back and a leftover new copy is cleared"; else echo "FAIL  orphan recovery: exit $rc, $(ls -a "$OH/templates" 2>/dev/null | tr '\n' ' ')"; bad=$((bad+1)); fi
 # A damaged default stops the command with one line: its name, the reason and the two ways on. It never falls back to our look in silence.
 out="$(DECK_HOME="$TD/home-a" zz-deck template use read-sample 2>&1)"; keep "$out"
 node -e 'const fs=require("fs"),p=process.argv[1]+"/look.json"; const l=JSON.parse(fs.readFileSync(p)); l.source.name="Broken"; fs.writeFileSync(p,JSON.stringify(l,null,2)+"\n")' "$TD/home-a/templates/read-sample"
@@ -1567,4 +1579,12 @@ printf 'gone\n' > "$TD/home-b/default"
 out="$(DECK_HOME="$TD/home-b" zz-deck deck start --out "$TD/w-missing" 2>&1)"; rc=$?; keep "$out"
 lines="$(printf '%s\n' "$out" | grep -c .)"
 if [ "$rc" -ne 0 ] && [ "$lines" -eq 1 ] && printf '%s' "$out" | grep -q 'default template "gone" cannot be used' && printf '%s' "$out" | grep -q 'is missing' && printf '%s' "$out" | grep -q 'npx zz-deck template use ours' && [ ! -e "$TD/w-missing" ]; then echo "ok    a missing default stops deck start with one line naming it, the reason and both ways on"; else echo "FAIL  missing default start: exit $rc, lines $lines, got: $(printf '%s' "$out" | head -2 | cut -c1-400)"; bad=$((bad+1)); fi
+mkdir -p "$TD/home-blank"; printf '\n' > "$TD/home-blank/default"
+out="$(DECK_HOME="$TD/home-blank" zz-deck deck start --out "$TD/w-blank" 2>&1)"; rc=$?; keep "$out"
+lines="$(printf '%s\n' "$out" | grep -c .)"
+if [ "$rc" -ne 0 ] && [ "$lines" -eq 1 ] && printf '%s' "$out" | grep -q "default template file $TD/home-blank/default cannot be used: it is blank" && printf '%s' "$out" | grep -q 'npx zz-deck template use ours' && [ ! -e "$TD/w-blank" ]; then echo "ok    a blank default file stops deck start with one line naming it, the reason and both ways on"; else echo "FAIL  blank default: exit $rc, lines $lines, got: $(printf '%s' "$out" | head -2 | cut -c1-400)"; bad=$((bad+1)); fi
+mkdir -p "$TD/home-dir/default"
+out="$(DECK_HOME="$TD/home-dir" zz-deck template 2>&1)"; rc=$?; keep "$out"
+lines="$(printf '%s\n' "$out" | grep -c .)"
+if [ "$rc" -ne 0 ] && [ "$lines" -eq 1 ] && printf '%s' "$out" | grep -q "default template file $TD/home-dir/default cannot be used: it is a folder" && printf '%s' "$out" | grep -q 'npx zz-deck template use ours'; then echo "ok    an unreadable default file stops template with one line naming it, the reason and both ways on"; else echo "FAIL  unreadable default: exit $rc, lines $lines, got: $(printf '%s' "$out" | head -2 | cut -c1-400)"; bad=$((bad+1)); fi
 if [ "$bad" -eq 0 ]; then echo 'commands: all pass'; else echo "commands: $bad FAILED"; exit 1; fi
