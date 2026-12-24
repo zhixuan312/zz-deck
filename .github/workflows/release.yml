@@ -5,12 +5,19 @@ on:
     branches:
       - release-deck
   workflow_dispatch:
+    inputs:
+      promote:
+        description: Package version to move to dist-tag latest (leave empty to run the checks only)
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   checks:
+    # With a promote input, only the promote job runs; a push or a manual run without it runs the checks.
+    if: github.event_name == 'push' || inputs.promote == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -55,7 +62,7 @@ jobs:
 
   release:
     needs: checks
-    # A manual run (workflow_dispatch) runs the checks job only: no tag check, publish or GitHub Release.
+    # A manual run (workflow_dispatch) runs the checks or promote job only: no tag check, publish or GitHub Release.
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     # The npm environment's deployment branch policy allows only release-deck.
@@ -71,7 +78,8 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '22.18.0'
+          # Node 26.15.0 carries npm 11.21.3, which supports trusted publishing and dist-tag by OIDC.
+          node-version: '26.15.0'
           registry-url: https://registry.npmjs.org
 
       - name: Check the pushed commit carries its release tag
@@ -86,6 +94,23 @@ jobs:
           fi
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
           echo "TAG=${TAG}" >> "$GITHUB_ENV"
+
+      - name: Check the npm version supports trusted publishing
+        shell: bash
+        run: |
+          NPM_VERSION="$(npm --version)"
+          if ! node -e 'const v = process.argv[1].split(".").map(Number); process.exit(v[0] > 11 || (v[0] === 11 && (v[1] > 21 || (v[1] === 21 && v[2] >= 0))) ? 0 : 1)' "$NPM_VERSION"; then
+            echo "::error::npm ${NPM_VERSION} is older than 11.21.0; trusted publishing needs npm 11.21.0 or later." >&2
+            exit 1
+          fi
+
+      - name: Check the job is offered an OIDC token
+        shell: bash
+        run: |
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            echo "::error::no OIDC token is offered to this job; trusted publishing needs the id-token: write permission." >&2
+            exit 1
+          fi
 
       # No scripts run here: this job holds the publish permission.
       - name: Install dependencies
@@ -111,9 +136,8 @@ jobs:
 
       - name: Publish the tarball under next
         if: steps.published.outputs.exists != 'true'
-        # Provenance is on: it needs the public repository and the package's repository field.
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        # No npm token: npm exchanges this job's OIDC token (trusted publishing), and provenance is automatic
+        # for the public repository and the package's repository field.
         run: npm publish "$TGZ" --tag next --access public --provenance
 
       - name: Create the GitHub Release
@@ -127,3 +151,55 @@ jobs:
             exit 1
           fi
           gh release create "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
+
+  promote:
+    # A manual run with a promote input runs only this job, in the npm environment that allows release-deck.
+    if: github.event_name == 'workflow_dispatch' && inputs.promote != ''
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          # dist-tag by OIDC needs npm 11.21.0 or later.
+          node-version: '26.15.0'
+          registry-url: https://registry.npmjs.org
+
+      - name: Check the version is valid and exists on npm
+        shell: bash
+        env:
+          VERSION: ${{ inputs.promote }}
+        run: |
+          if ! printf '%s' "$VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+            echo "::error::version must be x.y.z" >&2
+            exit 1
+          fi
+          if ! npm view "zz-deck@${VERSION}" version >/dev/null 2>&1; then
+            echo "::error::zz-deck@${VERSION} is not on the registry" >&2
+            exit 1
+          fi
+
+      - name: Check the npm version supports trusted publishing
+        shell: bash
+        run: |
+          NPM_VERSION="$(npm --version)"
+          if ! node -e 'const v = process.argv[1].split(".").map(Number); process.exit(v[0] > 11 || (v[0] === 11 && (v[1] > 21 || (v[1] === 21 && v[2] >= 0))) ? 0 : 1)' "$NPM_VERSION"; then
+            echo "::error::npm ${NPM_VERSION} is older than 11.21.0; trusted publishing needs npm 11.21.0 or later." >&2
+            exit 1
+          fi
+
+      - name: Check the job is offered an OIDC token
+        shell: bash
+        run: |
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            echo "::error::no OIDC token is offered to this job; trusted publishing needs the id-token: write permission." >&2
+            exit 1
+          fi
+
+      - name: Move latest to the version and print dist-tags
+        env:
+          VERSION: ${{ inputs.promote }}
+        run: |
+          npm dist-tag add "zz-deck@${VERSION}" latest
+          npm dist-tag ls zz-deck

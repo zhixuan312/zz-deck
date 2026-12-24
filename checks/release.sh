@@ -1,7 +1,7 @@
 #!/bin/sh
 # release.sh  Checks scripts/release.mjs in a throwaway clone with a local bare remote: every refusal with --dry-run,
 # a good dry run that changes nothing, then a real run with ZZ_RELEASE_SKIP_WAIT=1 and its commit, tag, release-deck
-# and changelog.
+# and changelog; an empty ## [Unreleased] (just after a release) is given a note so the good runs have something to release.
 set -e
 S="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d -t zz-deck-release.XXXXXX)"
@@ -55,7 +55,7 @@ git -C "$C" tag v3.3.0
 want_refusal "an existing tag" "tag v3.3.0 already exists" 3.3.0 --dry-run
 git -C "$C" tag -d v3.3.0 >/dev/null
 
-# Empty Unreleased section, committed so the tree is clean.
+# Empty Unreleased section, committed so the tree is clean (it is already empty just after a release).
 (cd "$C" && node <<'JS'
 const fs = require('node:fs');
 const file = 'packages/deck/CHANGELOG.md';
@@ -64,14 +64,38 @@ const start = lines.findIndex((line) => line.trim() === '## [Unreleased]');
 if (start < 0) process.exit(1);
 let end = lines.length;
 for (let i = start + 1; i < lines.length; i++) if (lines[i].startsWith('## ')) { end = i; break; }
-lines.splice(start + 1, end - start - 1, '');
-fs.writeFileSync(file, lines.join('\n'));
+if (lines.slice(start + 1, end).some((line) => line.trim())) {
+  lines.splice(start + 1, end - start - 1, '');
+  fs.writeFileSync(file, lines.join('\n'));
+}
 JS
 )
-git -C "$C" add packages/deck/CHANGELOG.md
-git -C "$C" commit -m "empty changelog" >/dev/null
+if [ -n "$(git -C "$C" status --porcelain)" ]; then
+  git -C "$C" add packages/deck/CHANGELOG.md
+  git -C "$C" commit -m "empty changelog" >/dev/null
+fi
 want_refusal "an empty Unreleased section" 'empty "## [Unreleased]"' 3.3.0 --dry-run
 git -C "$C" reset --hard "$BASE" >/dev/null
+
+# The good runs need something to release: just after a release the clone's Unreleased section is empty.
+(cd "$C" && node <<'JS'
+const fs = require('node:fs');
+const file = 'packages/deck/CHANGELOG.md';
+const lines = fs.readFileSync(file, 'utf8').split('\n');
+const start = lines.findIndex((line) => line.trim() === '## [Unreleased]');
+if (start < 0) process.exit(1);
+let end = lines.length;
+for (let i = start + 1; i < lines.length; i++) if (lines[i].startsWith('## ')) { end = i; break; }
+if (!lines.slice(start + 1, end).some((line) => line.trim())) {
+  lines.splice(start + 1, 0, '', '- Test release note.');
+  fs.writeFileSync(file, lines.join('\n'));
+}
+JS
+)
+if [ -n "$(git -C "$C" status --porcelain)" ]; then
+  git -C "$C" add packages/deck/CHANGELOG.md
+  git -C "$C" commit -m "prepare changelog for release" >/dev/null
+fi
 
 # A release-deck branch that would not move by fast-forward.
 git -C "$C" checkout -b release-deck >/dev/null 2>&1

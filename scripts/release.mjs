@@ -11,7 +11,8 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const CHANGELOG = path.join(ROOT, 'packages/deck/CHANGELOG.md');
 const PACKAGE_JSON = path.join(ROOT, 'packages/deck/package.json');
 const LOCK_JSON = path.join(ROOT, 'package-lock.json');
-const WAIT_LIMIT_MS = 20 * 60 * 1000;
+const WAIT_MINUTES = 60;
+const WAIT_LIMIT_MS = WAIT_MINUTES * 60 * 1000;
 const POLL_MS = 10 * 1000;
 
 const firstLine = (text) => String(text ?? '').trim().split(/\r?\n/)[0] ?? '';
@@ -173,7 +174,7 @@ async function waitForRelease(version) {
     if (elapsed >= WAIT_LIMIT_MS) {
       const seen = [registry && 'zz-deck on dist-tag next', release && 'GitHub Release'].filter(Boolean);
       const missing = [!registry && `zz-deck@${version} on dist-tag next`, !release && `GitHub Release v${version}`].filter(Boolean);
-      refuse(`timed out after 20 minutes: seen ${seen.length ? seen.join(', ') : 'nothing'}; not seen ${missing.join(', ')}`);
+      refuse(`timed out after ${WAIT_MINUTES} minutes: seen ${seen.length ? seen.join(', ') : 'nothing'}; not seen ${missing.join(', ')}`);
     }
     await new Promise((resolve) => setTimeout(resolve, Math.min(POLL_MS, WAIT_LIMIT_MS - elapsed)));
   }
