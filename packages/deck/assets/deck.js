@@ -40,21 +40,8 @@ const markup=man.guide?new Map(slides.map(s=>[s,s.outerHTML])):null;
 const hasSource=new Set(slides.filter(s=>$('.source',s)?.textContent.trim())),last0=slides.length-1;
 // Quoted words as a person searches for them: a line break is one space, or none between two Chinese characters.
 const CJK_CHAR=/[\u2e80-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/,BLOCK_TAGS=new Set(['ADDRESS','ARTICLE','ASIDE','BLOCKQUOTE','DIV','DL','DT','DD','FIGCAPTION','FIGURE','FOOTER','H1','H2','H3','H4','H5','H6','HEADER','LI','MAIN','NAV','OL','P','PRE','SECTION','TABLE','TBODY','TD','TFOOT','TH','THEAD','TR','UL']);
-const quoteText=(source,skip)=>{
-  const BR='\u0000';let raw='';
-  if(typeof source==='string')raw=source;
-  else if(source){
-    const walk=n=>{
-      if(n.nodeType===3){raw+=n.textContent;return}
-      if(n.nodeType!==1||(skip&&skip(n)))return;
-      if(n.tagName==='BR'){raw+=BR;return}
-      const block=BLOCK_TAGS.has(n.tagName);
-      if(block)raw+=BR;
-      for(const c of n.childNodes)walk(c);
-      if(block)raw+=BR;
-    };
-    walk(source);
-  }
+const normalizeQuote=raw=>{
+  const BR='\u0000';
   let out='',pending=false,pendingBreak=false;
   for(let i=0;i<raw.length;){
     const ch=raw[i];
@@ -71,6 +58,23 @@ const quoteText=(source,skip)=>{
     out+=ch;i++;
   }
   return out;
+};
+const quoteText=(source,skip)=>{
+  const BR='\u0000';let raw='';
+  if(typeof source==='string')raw=source;
+  else if(source){
+    const walk=n=>{
+      if(n.nodeType===3){raw+=n.textContent;return}
+      if(n.nodeType!==1||(skip&&skip(n)))return;
+      if(n.tagName==='BR'){raw+=BR;return}
+      const block=BLOCK_TAGS.has(n.tagName);
+      if(block)raw+=BR;
+      for(const c of n.childNodes)walk(c);
+      if(block)raw+=BR;
+    };
+    walk(source);
+  }
+  return normalizeQuote(raw);
 };
 const quoteWords=(source,max,skip)=>{const s=quoteText(source,skip);return max?s.slice(0,max):s};
 // The talk's chapters, in order: a run of slides that name the same chapter.
@@ -314,9 +318,17 @@ function notDrawn(s){
     const w=quoteWords(el,0,skipped);
     return w?[w]:[];
   };
-  const visible=[];const w=document.createTreeWalker(s,NodeFilter.SHOW_TEXT);let n;
-  while((n=w.nextNode())){const t=clean(n.textContent);if(!t)continue;const p=n.parentElement;if(!p||p.closest('script,style,.notes,details,figcaption,.talk,.no'))continue;const cs=getComputedStyle(p);if(cs.display==='none'||cs.visibility!=='visible')continue;const r=document.createRange();r.selectNodeContents(n);const b=r.getBoundingClientRect();if(!b.width&&!b.height)continue;visible.push(t)}
-  const drawn=visible.join(' ');
+  let raw='';const BR='\u0000';
+  const walk=n=>{
+    if(n.nodeType===3){const t=clean(n.textContent),p=n.parentElement;if(!t||!p||p.closest('script,style,.notes,details,figcaption,.talk,.no'))return;const cs=getComputedStyle(p);if(cs.display==='none'||cs.visibility!=='visible')return;const r=document.createRange();r.selectNodeContents(n);const b=r.getBoundingClientRect();if(!b.width&&!b.height)return;raw+=n.textContent;return}
+    if(n.nodeType!==1)return;
+    if(n.tagName==='BR'){raw+=BR;return}
+    const block=BLOCK_TAGS.has(n.tagName);if(block)raw+=BR;
+    for(const c of n.childNodes)walk(c);
+    if(block)raw+=BR;
+  };
+  walk(s);
+  const drawn=normalizeQuote(raw);
   const out=[];
   const emit=(el,words,reason)=>{const missing=words.filter(x=>!drawn.includes(x));if(!missing.length)return;const q=missing.map(x=>`"${x}"`).join(', ');out.push(`Not drawn in this look: ${q} (${reason}).${el.matches('.cover>.meta')?` Put what the room must know in the title or the line under it.`:''}`)};
   for(const el of s.querySelectorAll('.cover :is(.eyebrow,[data-sign]),.cover>.meta')){

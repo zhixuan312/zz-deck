@@ -2454,7 +2454,9 @@ async function quoteProof() {
     const content = en ? 'First line<br>second line' : '第一行<br>第二行';
     const contentJoined = en ? 'First line second line' : '第一行第二行';
     const contentOld = en ? 'First linesecond line' : '第一行第二行';
-    const src = eyebrowCoverSlides(lang, { longTitle: true }) + `\n<section class="slide" data-slide-id="s3" data-chapter="${en ? 'The trial' : '方案'}" data-ground="paper" aria-label="Content quote"><header class="head"><h2>${en ? 'A content title' : '一个内容标题'}</h2></header><div class="stage"><div class="copy"><p style="font-size:12px;color:#888888;position:absolute;left:1450px;top:120px">${content}</p><p>${en ? 'One.' : '一张图说明一件事。'}</p></div></div></section>\n`;
+    const inlineWords = en ? 'Alpha<em>Beta</em>' : '第一行<br>第二行';
+    const inlineShownAsOne = en ? 'AlphaBeta' : '第一行第二行';
+    const src = eyebrowCoverSlides(lang, { longTitle: true }) + `\n<section class="slide" data-slide-id="s3" data-chapter="${en ? 'The trial' : '方案'}" data-ground="paper" aria-label="Content quote"><header class="head"><h2>${en ? 'A content title' : '一个内容标题'}</h2></header><div class="stage"><div class="copy"><p>${inlineWords}</p><p style="display:none">${inlineWords}</p><p style="font-size:12px;color:#888888;position:absolute;left:1450px;top:120px">${content}</p><p>${en ? 'One.' : '一张图说明一件事。'}</p></div></div></section>\n`;
     const slides = path.join(tmp, `quote-${lang}.html`);
     fs.writeFileSync(slides, src, 'utf8');
     const deck = path.join(tmp, `quote-${lang}-deck.html`);
@@ -2467,6 +2469,7 @@ async function quoteProof() {
     ok(r.out.includes(`Fit: Text leaves its box: "${contentJoined}".`), `${lang} quoted content words join their line breaks`, lines);
     ok(r.out.includes(`Size: Text is under 18: "${contentJoined}".`), `${lang} quoted small words join their line breaks`, lines);
     ok(!r.out.includes(coverOld) && (!en || !r.out.includes(contentOld)), `${lang} quoted words have no run-together form`, lines);
+    ok(!r.out.includes(`Not drawn in this look: "${inlineShownAsOne}"`), `${lang} hidden words also shown with inline markup are not reported as not drawn`, r.out.split('\n').filter((l) => l.includes('Not drawn')).slice(0, 4).join(' | '));
   }
   console.log('\nQuoted words: a line break in a finding is one space, or none between two Chinese characters');
   console.log(`quoted words proof: ${checks - fail.length} of ${checks} match${fail.length ? ', MISMATCH: ' + fail.join(', ') : ''}`);
