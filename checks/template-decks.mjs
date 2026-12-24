@@ -115,6 +115,24 @@ function eyebrowCoverSlides(lang, opts = {}) {
 function longText(ch, n) {
   return ch.repeat(n).match(/.{1,6}/g).join('<br>');
 }
+// The same overfull words alone: a 300-character subtitle with every title short, and a 200-character title
+// with every subtitle short. The Fit line must name the part that does not fit with that part's own first words.
+function overfullSubtitleSlides(lang) {
+  const L = longText('N', 300);
+  const source = lang === 'zh-CN' ? 'Source: 虚构示例。' : 'Source: fictional example.';
+  return `<section class="slide" data-slide-id="cover" data-chapter="Open" data-ground="paper" aria-label="cover"><div class="stage"><div class="cover"><h1>Short cover title</h1><p class="lede">${L}</p></div></div></section>
+<section class="slide" data-slide-id="statement" data-chapter="Say" data-ground="night" aria-label="statement"><div class="stage"><div class="statement"><h1>Short statement</h1><p class="lede">${L}</p></div></div></section>
+<section class="slide" data-slide-id="close" data-chapter="Close" data-ground="night" aria-label="close"><div class="stage"><div class="statement"><h1>Short closing</h1><p class="lede">${L}</p></div></div><p class="source">${source}</p></section>`;
+}
+function overfullTitleSlides(lang) {
+  const T = longText('M', 200);
+  const source = lang === 'zh-CN' ? 'Source: 虚构示例。' : 'Source: fictional example.';
+  return `<section class="slide" data-slide-id="cover" data-chapter="Open" data-ground="paper" aria-label="cover"><div class="stage"><div class="cover"><h1>${T}</h1><p class="lede">Short subtitle.</p></div></div></section>
+<section class="slide" data-slide-id="content" data-chapter="Open" data-ground="paper" aria-label="content"><header class="head"><h2>${T}</h2></header><div class="stage"><div class="copy"><p>One sentence.</p></div></div></section>
+<section class="slide" data-slide-id="statement" data-chapter="Say" data-ground="night" aria-label="statement"><div class="stage"><div class="statement"><h1>${T}</h1><p class="lede">Short subtitle.</p></div></div></section>
+<section class="slide" data-slide-id="section" data-chapter="Say" data-ground="paper" aria-label="section"><div class="stage"><div class="section"><span class="no">02</span><h1>${T}</h1></div></div></section>
+<section class="slide" data-slide-id="close" data-chapter="Close" data-ground="night" aria-label="close"><div class="stage"><div class="statement"><h1>${T}</h1><p class="lede">Short subtitle.</p></div></div><p class="source">${source}</p></section>`;
+}
 // One slide of each kind that no fixed box can hold: cover title and lede, content title, a night statement's title and
 // lede, a section opener's number and title, and a closing title and lede.
 function overfullSlides(lang) {
@@ -2397,7 +2415,8 @@ async function overfullProof() {
     ['cover', /Fit: The cover title does not fit its box: "M{10}/, 'cover title'],
     ['cover', /Fit: The cover subtitle does not fit its box: "N{10}/, 'cover subtitle'],
     ['content', /Fit: The slide title does not fit its box: "M{10}/, 'slide title'],
-    ['statement', /Fit: The statement does not fit its box: "M{10}/, 'statement title and lede'],
+    ['statement', /Fit: The statement title does not fit its box: "M{10}/, 'statement title'],
+    ['statement', /Fit: The statement subtitle does not fit its box: "N{10}/, 'statement subtitle'],
     ['section', /Fit: The section opener does not fit its box: "M{10}/, 'section number and title'],
     ['close', /Fit: The closing title does not fit its box: "M{10}/, 'closing title'],
     ['close', /Fit: The closing subtitle does not fit its box: "N{10}/, 'closing subtitle'],
@@ -2418,6 +2437,36 @@ async function overfullProof() {
       for (const [id, re, what] of want) {
         const line = lines.find((l) => new RegExp(`^\\s+\\d+\\s+${id}\\s+`).test(l) && re.test(l));
         ok(!!line && /Cut words\./.test(line), `${info.id} ${lang} ${what} does not fit its box is flagged by name with what to do`, lines.filter((l) => /does not fit its box/.test(l)).slice(0, 8).join(' | '));
+      }
+      // The same kinds with only the subtitle long and only the title long: each Fit line names its own part with its own words.
+      for (const [tag, build, wantPart] of [
+        ['subtitle-only', overfullSubtitleSlides, { flagged: 3, lines: [
+          ['cover', /Fit: The cover subtitle does not fit its box: "N{10}/, 'cover subtitle'],
+          ['statement', /Fit: The statement subtitle does not fit its box: "N{10}/, 'statement subtitle'],
+          ['close', /Fit: The closing subtitle does not fit its box: "N{10}/, 'closing subtitle'],
+        ] }],
+        ['title-only', overfullTitleSlides, { flagged: 5, lines: [
+          ['cover', /Fit: The cover title does not fit its box: "M{10}/, 'cover title'],
+          ['content', /Fit: The slide title does not fit its box: "M{10}/, 'slide title'],
+          ['statement', /Fit: The statement title does not fit its box: "M{10}/, 'statement title'],
+          ['section', /Fit: The section opener does not fit its box: "M{10}/, 'section opener'],
+          ['close', /Fit: The closing title does not fit its box: "M{10}/, 'closing title'],
+        ] }],
+      ]) {
+        const src = path.join(tmp, `overfull-${tag}-${info.id}-${lang}.html`);
+        fs.writeFileSync(src, build(lang), 'utf8');
+        const dk = path.join(tmp, `overfull-${tag}-${info.id}-${lang}-deck.html`);
+        must(['deck', 'build', src, '--lang', lang, '--template', info.template, '--out', dk]);
+        const r = cli(['deck', 'check', dk]);
+        const c = countOf(r.out);
+        ok(c && c.flagged === wantPart.flagged && c.pass === 0, `${info.id} ${lang} overfull ${tag} flags its ${wantPart.flagged} slides`,
+          r.out.trim().split('\n').filter((l) => /flagged|All \d+ pass|does not fit its box/.test(l)).slice(0, 8).join(' | '));
+        const lines = r.out.split('\n');
+        for (const [id, re, what] of wantPart.lines) {
+          const line = lines.find((l) => new RegExp(`^\\s+\\d+\\s+${id}\\s+`).test(l) && re.test(l));
+          ok(!!line && /Cut words\./.test(line), `${info.id} ${lang} ${what} alone does not fit its box is flagged by name with its own words`, lines.filter((l) => /does not fit its box/.test(l)).slice(0, 8).join(' | '));
+        }
+        if (tag === 'subtitle-only') ok(!/does not fit its box: "Short /.test(r.out), `${info.id} ${lang} subtitle-only names no short title as what does not fit`, lines.filter((l) => /does not fit its box/.test(l)).slice(0, 6).join(' | '));
       }
     }
   }

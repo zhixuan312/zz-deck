@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Fit findings name the part.** When words on a cover, section page, night statement or closing page do not fit their box in a company's look, `deck check` names the part that does not fit (title, subtitle, label or source) with its first words, and names each when two parts do not fit, so you cut the right words.
+
 ## [3.0.0] · 2026-12-24
 
 - **The skill.** `npx zz-deck@latest skill --global` installs the zz-deck skill for coding agents such as Claude Code and Codex. It tells the agent how to learn a company's look and take a document, brief, notes or plain deck through the deck commands from first outline to final check.

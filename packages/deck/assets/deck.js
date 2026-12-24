@@ -321,6 +321,8 @@ function fitBoxFindings(s){
   const add=(el,label)=>{const tx=clean(el.textContent);if(tx)out.push(['Fit',`${label} does not fit its box: "${tx}". Cut words.`])};
   for(const el of $$('[data-tpl-fit]',s)){
     if(el.matches('.section'))add($('h1',el)||el,'The section opener');
+    else if(el.matches('.section .no'))add(el,'The section number');
+    else if(el.matches('.section h1'))add(el,'The section opener');
     else if(el.matches('.statement'))add($('h1',el)||el,'The statement');
     else if(el.matches('.cover>h1'))add(el,'The cover title');
     else if(el.matches('.cover>.lede'))add(el,'The cover subtitle');
@@ -335,7 +337,7 @@ function fitBoxFindings(s){
     const b=el.getBoundingClientRect();if(!(b.width>0&&b.height>0))return;
     if(b.left<box.left-0.5*k||b.right>box.right+0.5*k||b.top<box.top-0.5*k||b.bottom>box.bottom+0.5*k)add(el,label)};
   flow($('.cover>.lede',s),'The cover subtitle');
-  const sec=$('.section',s);if(sec&&!sec.dataset.tplFit)flow($('h1',sec)||sec,'The section opener');
+  const sec=$('.section',s);if(sec&&!sec.querySelector('[data-tpl-fit]'))flow($('h1',sec)||sec,'The section opener');
   return out;
 }
 function check(s){
@@ -392,6 +394,15 @@ function check(s){
         if(Math.hypot(dx,dy)/k<12-0.5){wrong=true;break}
       }
       if(wrong)inStage.push([lab,b]);
+    }
+  }
+  {
+    const clean=t=>String(t||'').replace(/\s+/g,' ').trim().slice(0,50),seenLab=new Set(),seenSrc=new Set();
+    for(const [e] of [...out,...inStage]){
+      const lab=e.closest?.('.cover>.tpl-label-above,.cover>.eyebrow,.cover>[data-sign]');
+      if(lab&&!seenLab.has(lab)){seenLab.add(lab);const tx=clean(lab.textContent);if(tx)bad.push(['Fit',`The cover label does not fit its box: "${tx}". Cut words.`])}
+      const src=e.closest?.('.source');
+      if(src&&!src.hasAttribute('data-foot-chapter')&&!seenSrc.has(src)){seenSrc.add(src);const tx=clean(src.textContent);const kd=slideKind(s),label=kd==='closing'?'The closing source':$('.statement',s)?'The statement source':kd==='cover'?'The cover source':(kd==='section'||$('.section',s))?'The section source':'';if(tx&&label)bad.push(['Fit',`${label} does not fit its box: "${tx}". Cut words.`])}
     }
   }
   if(out.length||inStage.length)bad.push(['Fit','Text leaves its box: "'+(out[0]||inStage[0])[0].textContent.trim().slice(0,50)+'". Cut words or split the slide.']);
@@ -1405,7 +1416,15 @@ function fitTpl(isPrint=false){
             for(const ls of lSteps){l.style.fontSize=ls+'px';if(t.offsetHeight+gap+l.offsetHeight<=H+1){done=true;break outer}}
           }else if(t.offsetHeight<=H+1){done=true;break}
         }
-        if(!done&&tSteps.length){t.style.fontSize=tSteps[tSteps.length-1]+'px';if(l)l.style.fontSize='12px';st.dataset.tplFit='smallest'}else if(st)delete st.dataset.tplFit
+        delete st.dataset.tplFit;delete t.dataset.tplFit;if(l)delete l.dataset.tplFit;
+        if(!done&&tSteps.length){
+          t.style.fontSize=tSteps[tSteps.length-1]+'px';if(l)l.style.fontSize='12px';
+          const lim=H+1,th=t.offsetHeight,lh=l?l.offsetHeight:0;
+          const sT=th>lim,sL=!!l&&lh>lim;
+          if(sT)t.dataset.tplFit='smallest';
+          if(sL)l.dataset.tplFit='smallest';
+          if(!sT&&!sL){t.dataset.tplFit='smallest';if(l)l.dataset.tplFit='smallest'}
+        }
       }
     }else if(kind==='content'&&spec.titleFit){
       const head=$('.head',s),t=$('.head h2',s);
@@ -1449,7 +1468,14 @@ function fitTpl(isPrint=false){
       const fits=()=>((no?no.offsetHeight:0)+(no&&h1?gap:0)+(h1?h1.offsetHeight:0))<=spec.section.height+1;
       let done=false;
       outer:for(const ns of spec.section.noSteps){if(no)no.style.fontSize=ns+'px';for(const hs of spec.section.hSteps){if(h1)h1.style.fontSize=hs+'px';if(fits()){done=true;break outer}}}
-      if(!done)sec.dataset.tplFit='smallest';else delete sec.dataset.tplFit
+      delete sec.dataset.tplFit;if(no)delete no.dataset.tplFit;if(h1)delete h1.dataset.tplFit;
+      if(!done){
+        const lim=spec.section.height+1,nh=no?no.offsetHeight:0,hh=h1?h1.offsetHeight:0;
+        const sN=!!no&&nh>lim,sH=!!h1&&hh>lim;
+        if(sN)no.dataset.tplFit='smallest';
+        if(sH)h1.dataset.tplFit='smallest';
+        if(!sN&&!sH){if(no)no.dataset.tplFit='smallest';if(h1)h1.dataset.tplFit='smallest'}
+      }
     }
     // A section page with no chapter row names its chapter under the title. The line follows the title it is measured against.
     if(mark==='section'){
