@@ -263,6 +263,34 @@ function dataUrl(file: string, mime: string): string {
   return `data:${mime};base64,${fs.readFileSync(file).toString('base64')}`;
 }
 
+// The first element open tag, skipping leading comments, processing instructions and CDATA, so a namespace is
+// added to the root and never to a "<svg" written inside a leading comment.
+function rootOpenTag(text: string): { start: number; end: number; nameEnd: number; tag: string } | null {
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    const lt = text.indexOf('<', i);
+    if (lt < 0) return null;
+    if (text.startsWith('<!--', lt)) { const e = text.indexOf('-->', lt + 4); if (e < 0) return null; i = e + 3; continue; }
+    if (text.startsWith('<![CDATA[', lt)) { const e = text.indexOf(']]>', lt + 9); if (e < 0) return null; i = e + 3; continue; }
+    if (text.startsWith('<?', lt)) { const e = text.indexOf('?>', lt + 2); if (e < 0) return null; i = e + 2; continue; }
+    if (text.startsWith('<!', lt)) { const e = text.indexOf('>', lt + 2); if (e < 0) return null; i = e + 1; continue; }
+    const nm = /^<[A-Za-z_][\w:.-]*/.exec(text.slice(lt));
+    if (!nm) { i = lt + 1; continue; }
+    let j = lt + nm[0].length, q = '';
+    while (j < n) {
+      const c = text[j]!;
+      if (q) { if (c === q) q = ''; }
+      else if (c === '"' || c === "'") q = c;
+      else if (c === '>') break;
+      j++;
+    }
+    if (j >= n) return null;
+    return { start: lt, end: j + 1, nameEnd: lt + nm[0].length, tag: text.slice(lt, j + 1) };
+  }
+  return null;
+}
+
 export function logoMarkup(rt: ResolvedTemplate, logo: LogoValue): string {
   if (logo.kind === 'none') return '';
   if (logo.kind === 'text') return `<span>${htmlText(logo.text)}</span>`;
@@ -274,8 +302,10 @@ export function logoMarkup(rt: ResolvedTemplate, logo: LogoValue): string {
   // Every picture enters the deck as an img data URL, never as markup. An SVG needs its namespace to load as an image.
   if (mime === 'image/svg+xml') {
     let text = data.toString('utf8');
-    const rootTag = /<svg\b[^>]*>/i.exec(text)?.[0] ?? '';
-    if (!/\sxmlns\s*=/.test(rootTag)) text = text.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+    const root = rootOpenTag(text);
+    if (root && !/\sxmlns\s*=/.test(root.tag)) {
+      text = text.slice(0, root.nameEnd) + ' xmlns="http://www.w3.org/2000/svg"' + text.slice(root.nameEnd);
+    }
     // An SVG drawn as an image does not inherit CSS colour: give currentColor the look's emphasis colour.
     const emphasis = rt.material.colors[rt.material.parts.emphasis.color.value]?.value;
     if (isColourValue(emphasis) && text.includes('currentColor')) text = text.replaceAll('currentColor', emphasis);

@@ -523,20 +523,6 @@ export function pngRgba(bytes: Buffer): RgbaImage | null {
   }
   return { w, h, rgba };
 }
-export function pngAlpha(bytes: Buffer): Raster | null {
-  const img = pngRgba(bytes);
-  if (!img) return null;
-  const alpha = new Uint8Array(img.w * img.h);
-  for (let i = 0; i < alpha.length; i++) alpha[i] = img.rgba[i * 4 + 3]!;
-  return { w: img.w, h: img.h, alpha };
-}
-
-export function parseSvgTree(text: string, budget?: RasterBudget): SvgNode | null {
-  if (text.length > MAX_SVG_BYTES) return null;
-  const scan = scanSvg(text, budget);
-  if (!scan.ok || !scan.svg) return null;
-  return scan.svg;
-}
 type Pt = [number, number];
 interface SubPath { pts: Pt[]; closed: boolean; box: [number, number, number, number] }
 interface SvgPaint { r: number; g: number; b: number; a: number }
@@ -546,16 +532,10 @@ type FillRule = 'nonzero' | 'evenodd';
 // The closed list. Anything outside it, anywhere in the logo, refuses the whole logo before any measuring.
 const NS_SVG = 'http://www.w3.org/2000/svg';
 const NS_XLINK = 'http://www.w3.org/1999/xlink';
-// Namespaces an editor adds that a viewer never draws; other prefixes are refused and take the small slide.
-const KNOWN_FOREIGN_NS = new Set([
-  'http://www.inkscape.org/namespaces/inkscape',
-  'http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd',
-  'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
-  'http://creativecommons.org/ns#',
-  'http://purl.org/dc/elements/1.1/',
-  'http://www.w3.org/XML/1998/namespace',
-]);
-const isKnownNamespace = (uri: string): boolean => uri === NS_SVG || uri === NS_XLINK || KNOWN_FOREIGN_NS.has(uri) || uri.startsWith('http://ns.adobe.com/');
+const NS_XML = 'http://www.w3.org/XML/1998/namespace';
+// A viewer never draws elements or attributes in a namespace that is not SVG, XLink or XML, whatever program
+// wrote them; ignore them by the namespace address, and still refuse a prefix that is not declared at all.
+const isForeignNamespace = (uri: string): boolean => uri !== NS_SVG && uri !== NS_XLINK && uri !== NS_XML;
 const SVG_SKIP = new Set(['defs', 'title', 'desc', 'metadata']);
 const SVG_META = new Set(['title', 'desc', 'metadata']);
 const SVG_ALLOWED = new Set(['svg', 'g', 'a', 'defs', 'title', 'desc', 'metadata', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path']);
@@ -1129,8 +1109,12 @@ function validateSvgForRaster(root: SvgNode, budget: RasterBudget): boolean {
       if (!lname.startsWith('xmlns:')) continue;
       const prefix = lname.slice(6);
       const uri = value.trim();
-      if (!prefix || !isKnownNamespace(uri)) return null;
-      if (ns === parent) ns = new Map(parent);
+      if (!prefix || !uri) return null;
+      if (ns === parent) {
+        if (!spendRead(budget, parent.size * 4)) return null;
+        ns = new Map(parent);
+      }
+      if (!spendRead(budget, name.length + value.length)) return null;
       ns.set(prefix, uri);
     }
     return ns;
@@ -1146,7 +1130,10 @@ function validateSvgForRaster(root: SvgNode, budget: RasterBudget): boolean {
     if (colon >= 0) {
       const uri = ns.get(rawName.slice(0, colon).toLowerCase());
       if (!uri) return bad();
-      if (uri !== NS_SVG) { node.foreign = true; return true; }
+      if (uri !== NS_SVG) {
+        if (isForeignNamespace(uri)) { node.foreign = true; return true; }
+        return bad();
+      }
       if (ln === 'svg' && depth > 0) return bad();
     } else if (ln === 'svg' && depth > 0) return bad();
     if (!SVG_ALLOWED.has(ln)) return bad();
@@ -1160,7 +1147,6 @@ function validateSvgForRaster(root: SvgNode, budget: RasterBudget): boolean {
       }
       if (lname.startsWith('xmlns:')) continue;
       const aln = localName(name);
-      if (isEventAttrName(aln)) return bad();
       if (lname.startsWith('xml:')) {
         if (seenLocal.has(aln)) return bad();
         seenLocal.add(aln);
@@ -1169,9 +1155,10 @@ function validateSvgForRaster(root: SvgNode, budget: RasterBudget): boolean {
       if (name.includes(':')) {
         const prefix = name.slice(0, name.indexOf(':')).toLowerCase();
         const uri = ns.get(prefix);
-        if (!uri || !isKnownNamespace(uri)) return bad();
-        const editorAttr = uri !== NS_SVG && uri !== NS_XLINK && aln !== 'href' && aln !== 'style';
-        if (editorAttr) continue;
+        if (!uri) return bad();
+        if (isForeignNamespace(uri)) continue;
+        if (uri === NS_XML) continue;
+        if (isEventAttrName(aln)) return bad();
         if (seenLocal.has(aln)) return bad();
         seenLocal.add(aln);
         if (aln === 'href') {
@@ -1186,6 +1173,7 @@ function validateSvgForRaster(root: SvgNode, budget: RasterBudget): boolean {
         }
         continue;
       }
+      if (isEventAttrName(aln)) return bad();
       if (seenLocal.has(aln)) return bad();
       seenLocal.add(aln);
       if (aln === 'href') {
@@ -1501,10 +1489,4 @@ export function svgRaster(bytes: Buffer, maxSide = 512): SvgDocument | null {
   }
   if (budget.over) return null;
   return { vb: paint.vb, root: paint.root, raster: { w, h, alpha, rgba } };
-}
-export function logoRaster(bytes: Buffer, ext: string, maxSide = 512): Raster | null {
-  const e = ext.toLowerCase();
-  if (e === '.png') return pngAlpha(bytes);
-  if (e === '.svg') { const doc = svgRaster(bytes, maxSide); return doc ? doc.raster : null; }
-  return null;
 }
