@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.0.0] · 2026-12-24
+
 - **The skill.** `npx zz-deck@latest skill --global` installs the zz-deck skill for coding agents such as Claude Code and Codex. It tells the agent how to learn a company's look and take a document, brief, notes or plain deck through the deck commands from first outline to final check.
 - **The inputs.** Start from a Markdown document, a short brief, notes or an existing deck; `deck draft` writes one slide for each section and leaves a TO DO slide where no layout fits, which `deck build` refuses until it is settled.
 - **Learning a look.** `template read` learns the colours, typefaces, logo and page frames from a PowerPoint, Word or PDF file into a reusable template folder. `--pages`, `--slides`, `--font` and `--logo` refine the read, `template check`, `template proof` and `template seal` validate, compare and seal the result, and a built deck embeds only the font characters it draws.
