@@ -320,7 +320,7 @@ function notDrawn(s){
   };
   let raw='';const BR='\u0000';
   const walk=n=>{
-    if(n.nodeType===3){const t=clean(n.textContent),p=n.parentElement;if(!t||!p||p.closest('script,style,.notes,details,figcaption,.talk,.no'))return;const cs=getComputedStyle(p);if(cs.display==='none'||cs.visibility!=='visible')return;const r=document.createRange();r.selectNodeContents(n);const b=r.getBoundingClientRect();if(!b.width&&!b.height)return;raw+=n.textContent;return}
+    if(n.nodeType===3){const p=n.parentElement;if(!p||p.closest('script,style,.notes,details,figcaption,.talk,.no'))return;const cs=getComputedStyle(p);if(cs.display==='none'||cs.visibility!=='visible')return;const r=document.createRange();r.selectNodeContents(n);const b=r.getBoundingClientRect();if(!b.width&&!b.height)return;raw+=n.textContent;return}
     if(n.nodeType!==1)return;
     if(n.tagName==='BR'){raw+=BR;return}
     const block=BLOCK_TAGS.has(n.tagName);if(block)raw+=BR;
