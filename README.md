@@ -2,7 +2,7 @@
 
 Hand over your content. Get back a professional deck. Teach Deck your look once: every deck wears it.
 
-zz-deck is a skill for coding agents such as Claude Code and Codex. It makes a presentation from your document, in its own look or in the look it learned from your PowerPoint, Word or PDF template (the colours, the typefaces, the logo and the frame of each page). The result is one HTML file that works offline.
+zz-deck is a skill for coding agents such as Claude Code and Codex. It makes a presentation from your document, in its own look or in the look it learned from your PowerPoint, Word or PDF template (the colours, the typefaces, the logo, the frame of each page, and the order of its sections or slides). The result is one HTML file that works offline.
 
 See it: [deck.zz.place](https://deck.zz.place)
 

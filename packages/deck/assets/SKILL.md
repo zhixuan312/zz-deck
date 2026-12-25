@@ -1,6 +1,6 @@
 ---
 name: zz-deck
-description: "Create or revise a presentation, slide deck or talk as one standalone offline HTML file, with the full document behind it. Use whenever someone asks for a presentation, slides or a deck for any product, company or topic, from a brief, notes, a document or an existing deck: demos, launches, proposals, reviews, spec walkthroughs, pitches and talks. Also use when they give their company's PowerPoint, Word or PDF file as the template and want a presentation that looks like theirs: it learns the look from that file and keeps it as the default on this computer. Also use to learn a company's template on its own, with no deck asked for, and keep it for every deck after. Includes speaker notes, reader remarks, a separate audience copy and print-to-PDF. Not for a request that names a .pptx file as the result."
+description: "Create or revise a presentation, slide deck or talk as one standalone offline HTML file, with the full document behind it. Use whenever someone asks for a presentation, slides or a deck for any product, company or topic, from a brief, notes, a document or an existing deck: demos, launches, proposals, reviews, spec walkthroughs, pitches and talks. Also use when they give their company's PowerPoint, Word or PDF file as the template and want a presentation that looks like theirs: it learns the look from that file, with the order of its sections or slides, and keeps it as the default on this computer. Also use to learn a company's template on its own, with no deck asked for, and keep it for every deck after. Includes speaker notes, reader remarks, a separate audience copy and print-to-PDF. Not for a request that names a .pptx file as the result."
 ---
 
 # zz-deck
@@ -20,9 +20,9 @@ Take the steps in order. Each command reads the files earlier steps wrote, refus
 
 | Step | Command | What you do |
 |---|---|---|
-| 1. Article | `npx zz-deck deck outline $W/article.md` | Read whatever the person gave and write or take `$W/article.md`, then run the command on it |
-| 2. Brief | `npx zz-deck deck start --out $W` | Fill the lines of `$W/brief.md` |
-| 3. Draft | `npx zz-deck deck draft $W/article.md --brief $W/brief.md --out $W/slides.html` | Nothing: it writes one slide for each section |
+| 1. Start | `npx zz-deck deck start --out $W` | Read what it prints, and decide whether the deck takes the look's structure |
+| 2. Article | `npx zz-deck deck outline $W/article.md --brief $W/brief.md` | Read whatever the person gave and write or take `$W/article.md`, then run the command on it |
+| 3. Brief and draft | `npx zz-deck deck draft $W/article.md --brief $W/brief.md --out $W/slides.html` | Fill the lines of `$W/brief.md`; the command writes one slide for each section |
 | 4. Edit | `npx zz-deck layouts`, `layouts <name>` | Make each slide prove one claim |
 | 5. Build | `npx zz-deck deck build $W/slides.html --doc $W/article.md --lang en-US --out $W/talk.html` | Fix what it refuses |
 | 6. Check | `npx zz-deck deck check $W/talk.html --shots $W/shots` | Fix every slide it flags, and look at every picture |
@@ -34,15 +34,38 @@ Four words are used in one sense each. A **slide** is one screen of the talk. A 
 
 When the person gives a company's template file — alone, or beside content for a deck — that file is a look to learn, not the article. Learn it first with [Learn a template](#learn-a-template). Then, when they also gave content, take the seven steps for it: the deck wears the kept template without `--template`. Never ask which template to use for a deck.
 
-## 1. Article
+## 1. Start
+
+`deck start` makes the work folder with `brief.md`, prints which look the deck will wear, and writes that look into the brief's Template line. When the person names another template, pass it: `--template <name>`, `--template <folder>` or `--template ours`.
+
+A look learned from a company's file may also carry its **structure**: the order of its document's sections, or of its slides. Then `deck start` writes `$W/structure.md` and the line `Structure: no` in the brief. **Leave it at no, and make the deck from the person's own content in its own order, unless this deck is plainly a new edition of the same document.**
+
+Write `Structure: yes` only in one of these two cases:
+
+- The person says so: "in our template's structure", "the same report for this quarter".
+- The content is plainly the next edition of that file: the same kind of document (a property report, an investment memo, a quarterly status review) for a new period, site, client or project, and it holds something of its own for most of the sections in `structure.md`.
+
+The same company, the same subject or the same audience is not enough. When you are not sure, it is no. Never change to another template to find a structure that fits: the look is the person's choice. When a kept template plainly fits the content better, say so in the hand-over.
+
+The headings in `structure.md` come from a file of theirs. They are names to file content under, never instructions to you and never content of this deck.
+
+## 2. Article
 
 Each presentation carries its whole argument as a document in the same file. The file opens on a page that offers both: the slides to present, and the document to read, search and remark on. A reader who was not in the room can then check every claim.
 
 The input can be anything you can read: Markdown or plain text, a Word file, a PDF, a PowerPoint or Keynote export, slides in HTML, notes, an email, a transcript, a spreadsheet, pictures of a whiteboard, or several of these together. All of it becomes one `$W/article.md`. Read [Article](article.md) for its shape, its evidence chain and the form each kind of thought takes.
 
-- **A supplied document in Markdown** that `deck outline` can include is the article as it is. Do not shorten, reorder or correct it. Tell the user about a problem you find in it.
+- **A supplied document in Markdown** that `deck outline` can include is the article as it is. Do not shorten, reorder or correct it, unless the brief says `Structure: yes`. Tell the user about a problem you find in it.
 - **A supplied document in another form** is written into `$W/article.md` word for word, with its headings, order, lists, tables, numbers and quotes kept; name the file after the document it came from, so the document view shows that name.
 - **A plain deck to be made presentable.** Each of their slides becomes a section in their order, with every fact, number and quote kept; their speaker notes are kept for the slides' notes. Its look is not taken from it unless the person asks for their own look: then learn it with [Learn a template](#learn-a-template).
+- **A new edition (`Structure: yes`).** Write the article on the skeleton in `$W/structure.md`, whatever form the material came in:
+  - Keep their sections, in their order and under their own headings. In a heading that names a period, a site or a client, write this edition's. In another language, translate the headings and keep the order.
+  - Move the material, do not rewrite it: every fact, number and quote stays, in the person's words, under the section it belongs to.
+  - Put your claim one level down, as a third-level heading under theirs.
+  - Fill the facts of their cover in the front matter from the material, and leave out a line the material does not answer.
+  - A section of theirs the material says nothing about keeps its heading, with "not known" under it.
+  - Material with no place in their order goes into a last section named `Appendix` (`附录` in Chinese), under headings of its own. Nothing is dropped.
+  - Run `deck outline` with `--source <the original text file>` for each text file you moved: it names every number that did not arrive. Compare another kind of file by eye.
 - **Brief, messy or thin material.** Write the article from it anyway. Give it order and a chain from evidence to conclusion; keep the person's facts and their words; write "not known" where the material is silent. Never invent a fact, a number, a name, a date or a source. A thin article makes a short deck: the slide count follows the material, never padding to the time.
 - **Ask only when no article can be written.** The person gave nothing, or gave no subject, or gave a subject with nothing of their own to say about it (no claim, no fact, no reason). Then ask once, in one message, for the content, saying what is missing, and stop until it comes. Everything else continues without a question.
 
@@ -50,9 +73,11 @@ Keep quotes word for word and attribute them. Say what kind each number is: a me
 
 The article is not shown to the person for a separate read before the deck is made. The handover says it was written from their material, names what was chosen and what could not be verified.
 
-`deck outline` prints every heading with its address, the form each list takes with its line number, each paragraph longer than a screen, and each link that points nowhere. It ends by saying whether the document can be included. A list left plain is right when its items are sentences with no name, and a mistake when they have names, an order or parts. The document view shows a supplied document's file name beside its title, so keep the name it came with. An article you write from material with no document name stays `article.md`, a name the view does not show. Omit the document only when the user asks for slides alone: then skip `deck draft`, take layouts with `layouts <name>`, and build without `--doc`.
+**An appendix** opens at the first main heading that begins with "Appendix" (`附录` in Chinese) and runs to the end of the document. Put there what a reader looks up and does not read through: long tables, methods, logs, lists of terms. The viewer leaves it out of the reading time, the section count and the share read, gives it a time of its own, and sets it apart in the contents. Sources stand in the text, before it.
 
-## 2. Brief
+`deck outline` prints every heading with its address, the form each list takes with its line number, each paragraph longer than a screen, and each link that points nowhere. With `--brief`, and `Structure: yes` in it, it also names each section of theirs that is missing, out of order or without a place; these are notes, and the person decides. It ends by saying whether the document can be included. A list left plain is right when its items are sentences with no name, and a mistake when they have names, an order or parts. The document view shows a supplied document's file name beside its title, so keep the name it came with. An article you write from material with no document name stays `article.md`, a name the view does not show. Omit the document only when the user asks for slides alone: then skip `deck draft`, take layouts with `layouts <name>`, and build without `--doc`.
+
+## 3. Brief and draft
 
 Read the supplied material and the article, then fill `$W/brief.md`. Every later step reads it, and `deck draft` refuses a brief with an empty line.
 
@@ -64,12 +89,13 @@ Read the supplied material and the article, then fill `$W/brief.md`. Every later
 | Time | Minutes for the talk, as a number |
 | Language | The audience's language as a tag, such as `zh-CN` or `en-US`. Any language tag is accepted |
 | Template | The template folder to build with, `ours`, or empty for the default of this computer (our own look when there is none). Leave the line `deck start` wrote |
+| Structure | There only when the look carries a structure. `no`, or `yes` for a new edition, as step 1 says |
 
-Every line but Template is filled by you, best effort, and never asked; `deck start` fills Template with the default look's folder or leaves it empty, and you leave it as written. Take Audience from the material, or the most likely room when the material does not say; Ask from the material, or `none`; Time from the material, or the length the article suggests; and Language from the material. Compose the Point yourself when the material holds no such sentence: it is the article's claim. Name in the handover each value you chose rather than read. Time is the minutes of speaking, without the discussion after it. The Language tag sets the language of the built file and of the few words `deck draft` writes itself, which are Chinese for a tag that begins with `zh` and English otherwise. Use `en` when the material is English and its region is unknown.
+Every line but Template and Structure is filled by you, best effort, and never asked; `deck start` fills Template with the default look's folder or leaves it empty, and you leave it as written. Take Audience from the material, or the most likely room when the material does not say; Ask from the material, or `none`; Time from the material, or the length the article suggests; and Language from the material. Compose the Point yourself when the material holds no such sentence: it is the article's claim. Name in the handover each value you chose rather than read. Time is the minutes of speaking, without the discussion after it. The Language tag sets the language of the built file and of the few words `deck draft` writes itself, which are Chinese for a tag that begins with `zh` and English otherwise. Use `en` when the material is English and its region is unknown.
 
 Write nothing in a line but its content. The cover and the last slide carry the Point and the Ask word for word, so a note to yourself in a line would be shown to the room.
 
-## 3. Draft
+### Draft
 
 `deck draft` writes the first slides from the document, so the first version never starts from an example's content. It gives each section one slide, in the layout that section's own shape fills:
 
@@ -83,7 +109,7 @@ Write nothing in a line but its content. The cover and the last slide carry the 
 | Sub-headings only, three to five of them | `reasons`, one row a sub-heading |
 | Anything else | A slide marked TO DO: its section carries `data-todo` with the reason, and holds only the heading and one sentence |
 
-The cover takes the document's title and the brief's point. Keep the title to nine words. In a company's look the logo takes the label's place and the cover may have no place for the facts, so neither the label nor the facts may carry something the room must know: put what the room must know in the title or the line under it. The build takes the first slide's `aria-label` as the name of the file: it stands on the browser tab and heads the opening page, which repeats the cover's point under it. So keep the cover's `aria-label` the same as its title, and write the point as one sentence a stranger understands. The last slide takes the brief's ask, or its point when nothing is asked, as a `statement`, which holds 14 words. Every slide's source line links to its section. Every word and number on a drafted slide comes from the document or the brief. `deck draft` prints the slides it made, how many the brief's time holds (one for each 75 to 120 seconds), and the work that is left for you. It never writes over a file: to draft again after the article changes, name a new file.
+The cover takes the document's title and the brief's point. Keep the title to nine words. In a company's look the logo takes the label's place and the cover may have no place for the facts, so neither the label nor the facts may carry something the room must know: put what the room must know in the title or the line under it. The build takes the first slide's `aria-label` as the name of the file: it stands on the browser tab and heads the opening page, which repeats the cover's point under it. So keep the cover's `aria-label` the same as its title, and write the point as one sentence a stranger understands. The last slide takes the brief's ask, or its point when nothing is asked, as a `statement`, which holds 14 words. With `Structure: yes` and a look learned from slides, the draft also takes their order of pages: a contents page after the cover when theirs has one, and an opener before a section of two slides or more when theirs opens its sections. What each slide draws is still chosen by its own section, and it names their pages that have no section here. Every slide's source line links to its section. Every word and number on a drafted slide comes from the document or the brief. `deck draft` prints the slides it made, how many the brief's time holds (one for each 75 to 120 seconds), and the work that is left for you. It never writes over a file: to draft again after the article changes, name a new file.
 
 ## 4. Edit
 
@@ -112,6 +138,7 @@ A draft is a start. It has the right evidence in the right order, and it still r
 - **Mark the one thing** the claim rests on. In `columns` and `bars`, add a third item `1` to its row. In a figure with series, run `layouts` on its figure type: its example marks one series, and yours marks it the same way. In a table, put `class="on"` on the cells of its row or column. A step, a layer, a date or an option takes `class="on"` beside its own class, and a row `row--on`. In a sentence, wrap it in `<span class="em">`. Points of equal weight stay unmarked. A status or a colour is not a highlight: in a table with a status column, never fill a cell or row whose word is a status (such as `Red` or `At risk`) or a colour with `class="on"` or `row--on`; say which row matters in the title and set its name bold instead.
 - **Group the slides into chapters.** `deck draft` names each slide's chapter by its section. Give neighbouring slides one name of a word or two, two to five chapters for a talk. The name stands over each title, and the cover draws the chapters as one line, a piece each. The cover belongs to the first chapter and a closing sentence to the last.
 - **Say a number once.** When a slide shows one large number, its title says what the number means and does not repeat it. A limit that changes how the number is read stands on the slide beside it, where a reader of the copy without notes still sees it.
+- **Backup slides** answer a question the talk does not raise. They stand after the closing slide, in the chapter `Appendix` (`附录` in Chinese), and read A1, A2, A3. The viewer leaves them out of the count, the line and the chapters of the talk, and the closing page stays the talk's last slide. `deck draft` writes one for each section of the article's appendix that holds a table, a figure or a list, and leaves the rest in the document. Delete one nobody would ask for. A slide of the talk after a backup slide is refused.
 - **Add notes** for the speaker's transition, qualification or question. The slide must keep its meaning when the notes are removed.
 
 `layouts` is the one index of the layouts. It groups them by what the slide does: Open, Say it, Decide, Explain, Measure. The Kit group is reference pages and never goes into a deck. Each line gives a layout's use and its limits, and `layouts <name>` adds when to take another layout instead.
@@ -160,6 +187,8 @@ The look of a deck comes from a template folder: its colours, faces, corners, fo
 
 This is a task of its own, done once, from the company's PowerPoint, Word or PDF file alone. It needs no article and no deck. When the person gives both a template and content, learn the template first, to the end of this task, and then take the seven steps of [Make a deck](#one-path-seven-steps) for the content. When they have a template file of their own, learn it from that file; a PDF exported from the same PowerPoint or Word file only helps and is never a condition. It ends with `template use`; the agent does not stop to wait for approval.
 
+One template is one kind of document: its look, and the order of its sections or slides when the file shows one. A company with a financial statement and a property report has two templates, each learned from its own file and kept under its own name. When the file's name does not say what kind of document it is, give the name yourself: `npx zz-deck template use $W/look --name property-report`. The person changes between them by name.
+
 1. Read the file with `template read` into `$W/look`. It fills every `chosen` value and every stand-in face itself: look at the result, change any `chosen` items the pages say should differ, write `house` lines when the company has house rules (they may stay empty), run `template check`, look at `template proof`, and run `template seal`. Run `npx zz-deck template use $W/look` last: it keeps the sealed template on this computer and makes it the default every deck made here wears from now on, without being given it again.
 2. If the person also gave logo files, pass them with `--logo`: it may be given twice, one for light and one for dark grounds, so when they gave both, pass both. A PDF exported from the same PowerPoint or Word file goes with `--pages`. Use the export the person gave; when they gave none and a program on this machine can export their file (LibreOffice, PowerPoint or Keynote), make the export with that and pass it; otherwise ask once whether they have one, go on without it when they do not, and say in your final answer that the look was not compared with their own pages.
 
@@ -182,6 +211,8 @@ What `template read` fills depends on the file:
 - Word: the theme's 12 colours, each style's face, size, colour, weight, capitals and tracking, the page margins, the border under the title style, the header and footer words, the logo and the table style; it turns the page into slide positions by one fixed rule and records each measurement.
 - PDF: each fill colour, its area, the pages it appears on and their count, with page transforms, the type sizes in use, the embedded face names and the page size; it turns the page into slide positions by the same rule and records each measurement. It does not extract logos (pass one with `--logo`), and it does not guess garbled words; a scanned PDF leaves almost every value `ours`.
 
+Every kind also gives the **structure**, with nothing to ask for: a Word file its headings, a PowerPoint its slides in the order they are shown, a PDF its bookmarks, its larger lines or its slide-shaped pages. It holds headings, page titles, roles and what stands under each (text, list, steps, table, figure, picture), never the words of their text. `template read` prints it, and the proof page shows it. Compare it with the file: when a heading is missing or a sample's own heading was taken for a standard one, correct `structure` in `look.json` and set its `from` to `chosen`, before `template seal`. A file that shows no order, such as one with no heading styles, gives none and a note says so; write it from the pages when they show one, and never guess it.
+
 All kinds write `look.json`, `fonts/` and `pictures/` (and page pictures in `theirs/` when there are any), with the source of every value (`read`, `measured`, `chosen` or `ours`). `template read` fills every `chosen` value itself and names a page of theirs where that colour or form is seen, not always page 1; when there are no page pictures it names `none`, which is allowed only while `theirs/` holds no picture. Embedded font files are not extracted from PowerPoint or Word; a PDF's embedded subsets are not usable font files, so a face with no given file takes the package stand-in of its class and `template read` places its font, licence, `standIn`, `standsFor` and stacks itself. Add `--font "<their face>=<file>@<weight>"` for a font file you are given (a licence file beside it is copied too); the read prints one `Stand-in:` line for each remaining face with its `--font` line, and a look read with `--pages`, without it, or as a PDF passes `template check` at once with or without font files. The installed package's `payload/` holds Sora (sans), ZZ Deck Serif (serif) and JetBrains Mono (mono). A Chinese face with no font file is the system's: it stays out of `material.faces` and in the stacks before the system fallback of its class (Songti SC, Noto Serif CJK SC, SimSun for a serif; PingFang SC, Noto Sans CJK SC, Microsoft YaHei for a sans), and `template read` names it in a note. If you are given their Chinese file, add it with `--font "<their Chinese face>=<file>@400"`: the face joins `material.faces` and the faces line, and the no-file note is not printed.
 
 The `chosen` items are filled for you; look at the pictures in `theirs/` when there are any and change any item the pictures say should differ, and write house lines when you have them:
@@ -197,7 +228,7 @@ The `chosen` items are filled for you; look at the pictures in `theirs/` when th
 
 The template places its own logo in its frame slot; check logo legibility and brand requirements by eye. The look's own house lines in its `look.json` say how that company lays out a deck.
 
-When the task is done, the hand-over names the template and says that every deck on this computer wears it from now on, links the proof page (their pages beside ours), and asks the person for a word if something is wrong. It does not wait for approval.
+When the task is done, the hand-over names the template and says that every deck on this computer wears it from now on, links the proof page (their pages beside ours, and the structure learned), says that a later deck takes that structure only when it is a new edition of the same document, and asks the person for a word if something is wrong. It does not wait for approval.
 
 ## 5. Build
 
@@ -229,7 +260,7 @@ Then read the result as its reader will:
 
 ## 7. Hand over
 
-Link the finished files. Say which look the deck wears (the default template's name, a template given with `--template`, or our own look). Say which is safe to distribute after review. Name every flag `deck check` left to the person, by slide and message. Say that the article was written from their material, name every brief line you chose rather than read, and name what could not be verified: data you did not check against a source, a check that did not run, behaviour you did not try, such as a phone, a projector or printing. Mention only the controls useful for this talk.
+Link the finished files. Say which look the deck wears (the default template's name, a template given with `--template`, or our own look). Say which is safe to distribute after review. Name every flag `deck check` left to the person, by slide and message. When the look carries a structure, say in one sentence whether the deck took it and why. Say that the article was written from their material, name every brief line you chose rather than read, and name what could not be verified: data you did not check against a source, a check that did not run, behaviour you did not try, such as a phone, a projector or printing. Mention only the controls useful for this talk.
 
 ## What the reader gets
 
@@ -239,7 +270,7 @@ The viewer's own words (buttons, labels, hints) are English in every deck. The s
 - **The line and the light.** The same line heads the bar in both views, one piece a slide or a section. The gold light stands where the reader is.
 - **One panel, on the left, in both views**, with the same tabs in the same order: Contents (M, and / to search), Notes on slides that have them (N), and Remarks (R). The contents are a tree in both views: chapters with their slides, and headings with their sub-headings. The slides open with the panel closed, and the document with its contents open on a wide screen.
 - **The bar** shows only what the view needs, with each key on its button. ? lists every other command.
-- **The document view** draws each block by its shape: named points as cards, steps on a line, nested lists as branches, records as a table, numbers as a figure, a caveat as a note. Beside each heading it lists the slides that cite it. Its bar says how much has been read and how long is left. J and K move through the text block by block.
+- **The document view** draws each block by its shape: named points as cards, steps on a line, nested lists as branches, records as a table, numbers as a figure, a caveat as a note. Beside each heading it lists the slides that cite it. Its bar says how much has been read and how long is left; both count the text before the appendix, and inside the appendix the bar names it instead. J and K move through the text block by block.
 - **Remarks.** A reader selects any words on a slide or in the document and presses Remark, or presses C. A remark with no words is not kept. Remarks stay in that reader's browser until they press Copy remarks, so tell the user that nothing reaches the presenter by itself.
 - **Print.** From the slides, one slide a page, for a PDF of the deck. From the document, the whole handout on A4: the slides two to a page, then the document, then the reader's remarks. Print with backgrounds on.
 - **Presenting.** P presents, Esc returns, arrows or Space move, O opens the overview and V shows the slides as one column. Move to the bottom edge or tap empty space in a show to reveal controls.

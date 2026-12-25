@@ -142,6 +142,8 @@ function pdfJsFile(name: string): string {
   return fs.readFileSync(file, 'utf8');
 }
 
+const RESULT_PART = 1_000_000;
+
 async function evaluateInChrome(exe: string, url: string, timeoutMs = 120000): Promise<unknown> {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zz-deck-cdp-'));
   trackDir(tmp);
@@ -196,7 +198,7 @@ async function evaluateInChrome(exe: string, url: string, timeoutMs = 120000): P
     for (;;) {
       if (closed) throw new Error('the browser exited while it drew the pages');
       const remaining = Math.max(1, idleLimit - (Date.now() - idleSince));
-      const stateExpr = 'window.__done===true ? {done:true, value: window.__value} : {done:false, progress: Number(window.__progress)||0}';
+      const stateExpr = 'window.__done===true ? {done:true, size: (window.__text ??= JSON.stringify(window.__value) ?? "").length} : {done:false, progress: Number(window.__progress)||0}';
       let r: Record<string, unknown>;
       let pollTimer: NodeJS.Timeout | undefined;
       try {
@@ -210,12 +212,21 @@ async function evaluateInChrome(exe: string, url: string, timeoutMs = 120000): P
       } finally {
         if (pollTimer) clearTimeout(pollTimer);
       }
-      const st = (r.result as { value?: { done?: boolean; value?: unknown; progress?: number } } | undefined)?.value;
+      const st = (r.result as { value?: { done?: boolean; size?: number; progress?: number } } | undefined)?.value;
       if (st?.done) {
-        if (st.value === undefined) throw new Error('the browser returned no result');
+        if (!st.size) throw new Error('the browser returned no result');
+        // The pictures of a file with photographs are many megabytes, and Node's WebSocket closes on a message over its own
+        // bound, so the result is read in parts.
+        let text = '';
+        while (text.length < st.size) {
+          const part = await send('Runtime.evaluate', { expression: `window.__text.slice(${text.length}, ${text.length + RESULT_PART})`, returnByValue: true });
+          const got = (part.result as { value?: unknown } | undefined)?.value;
+          if (typeof got !== 'string' || !got) throw new Error('the browser returned only part of its result');
+          text += got;
+        }
         socket.close();
         link.sock = null;
-        return st.value;
+        return JSON.parse(text);
       }
       const progress = Number(st?.progress ?? 0);
       if (progress !== lastProgress) { lastProgress = progress; idleSince = Date.now(); }

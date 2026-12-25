@@ -23,6 +23,9 @@ Use the parts the argument needs, in this order. A short talk may need five of t
 | Proposal | What will be done, by whom, by when and at what cost. How success will be measured, and what would stop the work |
 | Risks and open questions | What is not known, and what would change the conclusion |
 | Sources | Each document, dataset, person and date behind the evidence |
+| Appendix | What a reader looks up and does not read through: long tables, methods, logs. Its main heading begins with "Appendix", or "附录" in Chinese, and it stands last |
+
+When the brief says `Structure: yes`, the parts and their order are the ones in `structure.md`, under their own headings, and the table above only says what a good section holds. The skill's step 2 says how the material moves into them.
 
 ## The evidence chain
 
@@ -36,7 +39,7 @@ Use the parts the argument needs, in this order. A short talk may need five of t
 ## Writing
 
 - Use the audience's language. One idea a paragraph, with the idea in its first sentence.
-- Every section heading states what the section shows, such as "Readers arrive after closing", never a bare label like "Summary" or "Proposal": a slide's source line names the section it links to, so the heading is read on the slide as the source. The outline alone should tell the story.
+- Except where a new edition keeps the headings of its template, every section heading states what the section shows, such as "Readers arrive after closing", never a bare label like "Summary" or "Proposal": a slide's source line names the section it links to, so the heading is read on the slide as the source. The outline alone should tell the story.
 - Use a table for records a reader compares, a list for parallel items, and prose for reasoning.
 - Write as long as the argument needs. A ten-minute talk usually rests on 800 to 1,500 words.
 - Put pictures beside the article and name them by a relative path. Each needs alt text.
@@ -83,6 +86,7 @@ The contents are drawn as a tree, so the structure of the headings is the map a 
 - What explains, qualifies or details a step goes under it as a third-level heading. It then hangs off that step as a branch, and a reader who wants only the main line can pass it.
 - When sections are numbered, write "section 4" in the text to point at one. The document view turns those words into a link and lists, beside each section, what it points to and what points to it. In a document without numbers, link the heading: `[the evidence](#the-evidence)`. `deck outline` prints each heading's address as `#/doc/the-evidence`: a slide links to that whole address, and the article to the part after `/doc/`, with `#` before it. The address is the heading in lower case, with punctuation removed and spaces as hyphens, so "1,240 sales" becomes `1240-sales`. A link in the article to a heading that does not exist is kept as plain words, and the build says how many there were.
 - A reader sees how long each section takes. Split a section that runs past ten minutes.
+- The appendix begins at the first second-level heading that opens with "Appendix" or "附录", and everything after it belongs to it. The reading time, the section count and the share read stop before it, and it carries its own time. Sources and references are part of the text: put them before it. No other word opens an appendix.
 
 ## Before the slides
 

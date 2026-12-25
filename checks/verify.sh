@@ -7,6 +7,8 @@ S="$(cd "$(dirname "$0")/.." && pwd)"; V="$S/out/verify"; rm -rf "$V"; mkdir -p 
 DECK_HOME="$(mktemp -d -t zz-deck-verify-home.XXXXXX)"; export DECK_HOME; trap 'rm -rf "$DECK_HOME"' EXIT INT TERM
 # zz-deck is the package bin built in packages/deck/dist.
 printf '#!/bin/sh\nexec node "%s/packages/deck/dist/cli.js" "$@"\n' "$S" > "$V/bin/zz-deck"; chmod +x "$V/bin/zz-deck"; PATH="$V/bin:$PATH"; export PATH
+# macOS has no timeout command: perl's alarm ends a command that runs past its seconds.
+command -v timeout >/dev/null 2>&1 || timeout() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 # The real browser the checks use: the fake browsers below fail once and then hand the next launch to it.
 REAL_BROWSER="${DECK_BROWSER:-}"
 if [ -z "$REAL_BROWSER" ]; then

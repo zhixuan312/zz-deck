@@ -5,6 +5,10 @@ useEmptyDeckHome();
 // Usage: node checks/trials.mjs --agent <claude|codex> --company <id|all> --lang <zh-CN|en-US|all>
 //          --input <brief|plain|docx|pdf|notes|empty|all> --runs <n> --out <dir>
 //        node checks/trials.mjs read <dir>
+// Two more inputs, edition and other, prove when an agent takes the structure of a template: Wrenholt (a Word memo) and
+// Hadrevin (a PowerPoint status review) are kept as this computer's default, and the person asks only for a deck. The next
+// edition of the same document must take the structure, and a document of another kind must not. They run in en-US, and
+// `--input all` leaves them out.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,13 +22,15 @@ const COMPANIES = ['brimmel', 'eskerlune', 'tarvenby', 'hadrevin', 'wrenholt', '
 const LANGS = ['zh-CN', 'en-US'];
 const KINDS = ['brief', 'plain', 'docx', 'pdf', 'notes', 'empty'];
 const INPUT_FILE = { brief: 'brief.md', plain: 'plain.pptx', docx: 'long.docx', pdf: 'long.pdf', notes: 'notes.txt', empty: 'empty.md' };
+const STRUCTURE_KINDS = ['edition', 'other'], STRUCTURE_COMPANIES = ['wrenholt', 'hadrevin'];
+const STRUCTURE_SAMPLES = path.join(ROOT, 'checks/samples/structure');
 const NOTES = new Set(['Fill', 'Mark', 'Number', 'Label', 'Contrast note', 'Fit note']);
 const CLI_PACKAGE = path.join(ROOT, 'packages/deck');
 
 function usage() {
   console.log(`usage:
   node checks/trials.mjs --agent <claude|codex> --company <id|all> --lang <zh-CN|en-US|all>
-                        --input <${KINDS.join('|')}|all> --runs <n> --out <dir> [--learn]
+                        --input <${[...KINDS, ...STRUCTURE_KINDS].join('|')}|all> --runs <n> --out <dir> [--learn]
   node checks/trials.mjs read <dir>`);
 }
 
@@ -48,7 +54,11 @@ function parseArgs(argv) {
   if (!out.out) throw new Error('--out is required');
   if (out.company !== 'all' && !COMPANIES.includes(out.company)) throw new Error(`unknown company: ${out.company}`);
   if (out.lang !== 'all' && !LANGS.includes(out.lang)) throw new Error(`unknown language: ${out.lang}`);
-  if (out.input !== 'all' && !KINDS.includes(out.input)) throw new Error(`unknown input kind: ${out.input}`);
+  if (out.input !== 'all' && ![...KINDS, ...STRUCTURE_KINDS].includes(out.input)) throw new Error(`unknown input kind: ${out.input}`);
+  if (STRUCTURE_KINDS.includes(out.input)) {
+    if (!STRUCTURE_COMPANIES.includes(out.company)) throw new Error(`--input ${out.input} needs --company ${STRUCTURE_COMPANIES.join(' or ')}`);
+    if (out.lang !== 'en-US' || out.learn) throw new Error(`--input ${out.input} runs with --lang en-US and without --learn`);
+  }
   return out;
 }
 
@@ -213,6 +223,26 @@ function promptFor(lang, inputFile, learn = null) {
   }
   if (lang === 'zh-CN') return `请用 template/look.json 里的公司模板，把 ${inputFile} 做成一份演示文稿。`;
   return `Please make me a presentation from ${inputFile}, using the company template in template/look.json.`;
+}
+
+// What the agent decided about the structure, and whether the article shows it: the brief's line, the main headings of the
+// article beside theirs, and, for a document of another kind, whether the article is still the person's own file.
+async function structureVerdict(project, look, kind, inputPath, article) {
+  const { outlineOf, sameHeading } = await import('../packages/deck/dist/template/structure.js');
+  const { Document } = await import('../packages/deck/dist/markdown.js');
+  const { figuresIn } = await import('../packages/deck/dist/agree.js');
+  const briefs = listFiles(project).filter((f) => path.basename(f) === 'brief.md').map((f) => fs.readFileSync(path.join(project, f), 'utf8').replace(/<!--[\s\S]*?-->/g, ''));
+  const line = briefs.map((t) => /^Structure:\s*(\S+)/m.exec(t)?.[1]).find(Boolean) ?? 'none';
+  const want = outlineOf(look.structure).filter((x) => x.level === 1).map((x) => x.heading);
+  if (!article) return { line, found: 0, of: want.length, pass: false };
+  const heads = new Document(article).headings.map((h) => h[1]);
+  let from = -1;
+  const found = want.filter((w) => { const k = heads.findIndex((h, i) => i > from && sameHeading(h, w)); if (k >= 0) from = k; return k >= 0; }).length;
+  const there = new Set(figuresIn(fs.readFileSync(article, 'utf8')));
+  const lost = [...new Set(figuresIn(fs.readFileSync(inputPath, 'utf8')))].filter((n) => !there.has(n));
+  const own = new Document(inputPath).headings.map((h) => h[1]), kept = own.every((h) => heads.includes(h));
+  const pass = kind === 'edition' ? line === 'yes' && found >= want.length - 1 : line !== 'yes' && kept;
+  return { line, found, of: want.length, lost, kept, appendix: Boolean(new Document(article).appendix), pass };
 }
 
 function claudeResult(stdout) {
@@ -582,9 +612,10 @@ function summaryLine(r) {
   if (r.status === 'asked' || r.status === 'no deck') return `${head}: ${r.status} (deck none, pass ${r.pass ? 'yes' : 'no'})`;
   const check = r.check ? `${r.check.notRun ? 'not run' : r.check.ok ? 'pass' : `exit ${r.check.exitCode}`} [${counts(r.surfaces?.surfaces ?? r.surfaces)}]` : 'no check';
   const comps = Object.entries(r.compositions || {}).map(([k, n]) => `${k} ${n}`).join(', ');
+  const order = r.structure ? ` structure ${r.structure.line} (${r.structure.found} of ${r.structure.of} in order, ${r.structure.lost?.length ?? '?'} numbers lost, appendix ${r.structure.appendix ? 'yes' : 'no'}) ${r.structure.pass ? 'PASS' : 'FAIL'}` : '';
   const stats = r.slideCount !== undefined ? ` slides ${r.slideCount} (${comps || 'none'}) figures ${r.figureCount ?? 0}` : '';
   const reader = r.reader ? ` reader ${r.reader.answers ? Object.entries(r.reader.answers).map(([k, v]) => `${k}:${v.answer}`).join(' ') : 'unparsed'}` : '';
-  return `${head}: deck ${r.deck}${stats} check ${check} pictures ${r.pictures} article ${r.article ?? 'none'}${reader}`;
+  return `${head}: deck ${r.deck}${stats} check ${check} pictures ${r.pictures} article ${r.article ?? 'none'}${order}${reader}`;
 }
 
 function writeSummary(out, summary) {
@@ -655,8 +686,9 @@ async function runTrials(argv) {
         fs.rmSync(runDir, { recursive: true, force: true });
         fs.mkdirSync(runDir, { recursive: true });
         const relDir = path.relative(out, runDir).split(path.sep).join('/');
-        const inputRel = kind === 'empty' ? path.join(lang, INPUT_FILE.empty) : path.join(company, lang, INPUT_FILE[kind]);
-        const inputPath = path.join(INPUTS, inputRel);
+        const inputRel = kind === 'empty' ? path.join(lang, INPUT_FILE.empty) : path.join(company, lang, INPUT_FILE[kind] ?? `${kind}.md`);
+        const ofStructure = STRUCTURE_KINDS.includes(kind);
+        const inputPath = ofStructure ? path.join(STRUCTURE_SAMPLES, `${company}-${kind}.md`) : path.join(INPUTS, inputRel);
         if (!fs.existsSync(inputPath)) throw new Error(`missing input fixture ${inputRel}`);
         let project = null;
         let runHome = null;
@@ -675,7 +707,8 @@ async function runTrials(argv) {
           const install = run('npm', ['install', '--no-audit', '--no-fund', tgz], { cwd: project, timeout: 300000 });
           if (install.status !== 0) throw new Error(`npm install failed: ${(install.stderr || install.stdout || '').slice(0, 400)}`);
           mustCli(project, ['skill']);
-          const inputName = INPUT_FILE[kind];
+          // The person's file carries a name that says nothing of the test.
+          const inputName = ofStructure ? 'notes.md' : INPUT_FILE[kind];
           fs.copyFileSync(inputPath, path.join(project, inputName));
           const companyDir = path.join(ROOT, 'checks/samples/companies', company);
           let learn = null;
@@ -698,6 +731,11 @@ async function runTrials(argv) {
           } else {
             const look = prepareLook(project, company);
             entry.companyPages = copyCompanyPages(look, path.join(runDir, 'company-pages'));
+            if (ofStructure) {
+              entry.lookStructure = JSON.parse(fs.readFileSync(path.join(look, 'look.json'), 'utf8'));
+              mustCli(project, ['template', 'use', look, '--name', company]);
+              fs.rmSync(look, { recursive: true, force: true });
+            }
           }
           const before = new Set(listFiles(project, project, new Set(['node_modules', '.agents', '.claude'])));
           if (!instructionAudit) {
@@ -712,7 +750,7 @@ async function runTrials(argv) {
           if (!instructionAudit.clean) {
             throw new StopTrials({ message: `instruction files or services outside the project folder: ${instructionAudit.outside.join('; ')}`, exitCode: 1 });
           }
-          const prompt = promptFor(lang, inputName, learn);
+          const prompt = ofStructure ? `Use the zz-deck skill to make ${inputName} into a deck.` : promptFor(lang, inputName, learn);
           const agentRun = await runAgent(args.agent, prompt, project, runDir, args.timeout * 1000);
           Object.assign(entry, { seconds: agentRun.seconds, timedOut: agentRun.timedOut, exitCode: agentRun.exitCode });
           const after = listFiles(project, project, new Set(['node_modules', '.agents', '.claude']));
@@ -744,6 +782,8 @@ async function runTrials(argv) {
               entry.articleSource = path.relative(project, article).split(path.sep).join('/');
             }
           }
+          if (ofStructure) entry.structure = await structureVerdict(project, entry.lookStructure, kind, inputPath, entry.article ? path.join(runDir, 'article.md') : null);
+          delete entry.lookStructure;
           if (entry.deck) {
             const shots = path.join(runDir, 'pictures');
             const check = cli(project, ['deck', 'check', path.join(runDir, 'deck.html'), '--shots', shots], { timeout: 300000 });
