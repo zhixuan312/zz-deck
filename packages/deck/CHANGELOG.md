@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.2.0] · 2026-12-25
+
 - **The structure of your template.** `template read` also learns the order of a file's sections or slides: a Word file's headings, a PowerPoint's slides as they are shown, a PDF's bookmarks, larger lines or slide-shaped pages. It keeps headings, page titles, roles and what stands under them, never the words of the text; the proof page and `zz-deck template` show it. A deck takes this order only when it is a new edition of the same document, which the brief says in a line `Structure: yes`; it is `no` by default. `deck start` writes the order and a skeleton of the article into `structure.md`, `deck outline --brief` names what is missing, out of order or without a place, and `deck draft` follows their contents page and section openers.
 - **The appendix is counted apart.** From the first main heading that begins with "Appendix" (`附录` in Chinese) a document is looked up, not read through: the reading time, the section count and the share read stop before it, and it has a time of its own.
 - **Backup slides.** Slides in the chapter `Appendix` or `附录` stand after the closing slide, read A1, A2, A3 and are left out of the talk's count, line and chapters. `deck draft` writes one for each section of the appendix that holds a table, a figure or a list. `deck build` now refuses a slide of another chapter after them: a deck that used `Appendix` for a chapter in the middle needs another name for it.
