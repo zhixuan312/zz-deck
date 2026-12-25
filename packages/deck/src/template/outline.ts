@@ -152,17 +152,18 @@ export function pptxStructure(deck: Pptx, kinds: KindName[]): DeckStructure | un
   return deckFrom(pages, 'read');
 }
 
-interface Line { page: number; y: number; x: number; size: number; least: number; text: string; marks: number }
+interface Line { page: number; y: number; x: number; end: number; size: number; least: number; text: string; marks: number }
 function linesOf(runs: Run[]): Line[] {
   const out: (Line & { runs: Run[] })[] = [];
   for (const r of runs) {
     if (r.garbled || r.repeat || (!r.words && !r.mark)) continue;
     const hit = out.find((l) => l.page === r.page && Math.abs(l.y - r.y) <= Math.max(1, r.size * 0.3));
-    if (hit) { hit.runs.push(r); hit.size = Math.max(hit.size, r.size); hit.least = Math.min(hit.least, r.size); hit.x = Math.min(hit.x, r.x); } else out.push({ page: r.page, y: r.y, x: r.x, size: r.size, least: r.size, text: '', marks: 0, runs: [r] });
+    if (hit) { hit.runs.push(r); hit.size = Math.max(hit.size, r.size); hit.least = Math.min(hit.least, r.size); hit.x = Math.min(hit.x, r.x); } else out.push({ page: r.page, y: r.y, x: r.x, end: r.x + r.width, size: r.size, least: r.size, text: '', marks: 0, runs: [r] });
   }
   for (const l of out) {
     l.runs.sort((a, b) => a.x - b.x);
     l.marks = l.runs.filter((r) => r.mark || /^[\u2022\u25aa\u25cf\u25e6\u2013-]$/.test(r.words ?? '')).length;
+    l.end = Math.max(...l.runs.map((r) => r.x + r.width));
     let end = -Infinity;
     for (const r of l.runs) {
       // Letters set apart are one word: "S C O P E".
@@ -197,9 +198,22 @@ export function pdfDocumentStructure(runs: Run[], marks: PdfBookmark[] | null): 
   if (!text) return undefined;
   // A size seen on the first page alone is the title's, not a heading's. A line that holds two sizes is no heading.
   const large = lines.filter((l) => round(l.size) >= text * 1.15 && l.least >= l.size * 0.9 && /\p{L}{2}/u.test(l.text));
-  const tiers = [...new Set(large.filter((l) => l.page > 1).map((l) => round(l.size)))].sort((a, b) => b - a).slice(0, 3);
+  // Headings of one size start at one place, or stand on one middle line, and there are at least two of them: a logo set in
+  // type, a specimen or a large number does neither.
+  const place = (v: number): number => Math.round(v / 3);
+  const most = (values: number[]): number => { const n = new Map<number, number>(); for (const v of values) n.set(v, (n.get(v) ?? 0) + 1); return [...n].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? NaN; };
+  const standing = new Set<Line>();
+  for (const size of new Set(large.map((l) => round(l.size)))) {
+    const same = large.filter((l) => l.page > 1 && round(l.size) === size);
+    const left = most(same.map((l) => place(l.x))), middle = most(same.map((l) => place((l.x + l.end) / 2)));
+    const atLeft = (l: Line): boolean => Math.abs(place(l.x) - left) <= 1, atMiddle = (l: Line): boolean => Math.abs(place((l.x + l.end) / 2) - middle) <= 1;
+    const stands = same.filter(atMiddle).length > same.filter(atLeft).length ? atMiddle : atLeft;
+    if (same.filter(stands).length >= 2) for (const l of large) if (round(l.size) === size && stands(l)) standing.add(l);
+  }
+  const tiers = [...new Set([...standing].map((l) => round(l.size)))].sort((a, b) => b - a).slice(0, 3);
   const heads: { level: number; text: string; page: number; y: number; size: number }[] = [];
   for (const l of large) {
+    if (!standing.has(l)) continue;
     const level = tiers.indexOf(round(l.size)) + 1;
     if (!level) continue;
     const prev = heads[heads.length - 1];

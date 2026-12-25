@@ -1,5 +1,5 @@
 // The one rule for what is an appendix, in the document and in the slides. The word is "Appendix" in English and
-// "附录" in Chinese, at the start of a heading or a chapter name, with or without a number before it.
+// U+9644 U+5F55 in Chinese, at the start of a heading or a chapter name, with or without a number before it.
 
 const NUMBER = '(?:(?:\\d+(?:\\.\\d+)*|[A-Za-z]|[IVXivx]+)[.)\\u3001:\\uff1a]?\\s+|\\d+(?:\\.\\d+)*[.)\\u3001:\\uff1a]\\s*|[\\u4e00\\u4e8c\\u4e09\\u56db\\u4e94\\u516d\\u4e03\\u516b\\u4e5d\\u5341]+[\\u3001.\\uff0e]\\s*|\\u7b2c[\\d\\u4e00-\\u9fff]+[\\u7ae0\\u8282\\u90e8\\u5206]+\\s*)?';
 // A whole word: "Appendicitis" is not one, and neither is \u9644\u5f55\u97f3 (an attached recording).

@@ -6,7 +6,8 @@ import { Document, type ListEntry, type Part } from './markdown.ts';
 import { Pages } from './assemble.ts';
 import { slideLabel } from './appendix.ts';
 import { meta } from './config.ts';
-import { shellWord } from './template/check.ts';
+import { shellWord, templateReport } from './template/check.ts';
+import type { LookJson } from './template/types.ts';
 import { chooseLook } from './template/store.ts';
 import { readLook, resolveTemplate } from './template/load.ts';
 import { excludedLayouts } from './template/fit.ts';
@@ -66,12 +67,20 @@ export function briefLook(filePath: string): { template: string; structure: bool
   return { template: briefTemplate(line('Template'), filePath), structure: said === 'yes' || said === '\u662f' };
 }
 
+/** A look whose words go to a person or an agent: read only after template check passes, as `deck build` does. */
+export function checkedLook(dir: string): LookJson {
+  let issues: { file: string; item: string; message: string }[];
+  try { issues = templateReport(dir).issues; }
+  catch (e) { fail(`Cannot read the template ${dir}. ${e instanceof Error ? e.message : String(e)}`); }
+  if (issues.length) fail(`template check refused ${dir}:\n${issues.map((x) => `- ${x.file}: ${x.item}: ${x.message}`).join('\n')}`);
+  return readLook(dir);
+}
+
 /** The structure of the look a brief names, when the brief takes it. */
 export function briefStructure(brief: { template: string; structure: boolean }): { structure: Structure; id: string; dir: string } | null {
   if (!brief.structure) return null;
   const look = chooseLook(brief.template || undefined);
-  let structure: Structure | undefined;
-  try { structure = readLook(look.dir).structure; } catch { /* the build names a look that cannot be read */ }
+  const structure = checkedLook(look.dir).structure;
   if (!hasStructure(structure)) {
     console.log(`Structure: the brief says yes, and the look ${look.id || look.dir} carries none. It is made as any other deck. To learn it, read the company's file again with npx zz-deck template read.`);
     return null;

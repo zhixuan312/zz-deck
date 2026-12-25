@@ -78,7 +78,7 @@ Optional: the order their file shows, learned with the rest of the look by `temp
 |---|---|
 | Word | Paragraphs with an outline level of their own or of their style, content controls included; a table of contents, deleted words, empty headings and captions are left out. The cover's fields come from its two-column table and from words before a colon |
 | PowerPoint | The slides in the order `presentation.xml` lists them, a hidden slide left out: the title placeholder, the kind of its layout, and what its placeholders, tables, charts and pictures hold |
-| PDF, a document | Its bookmarks. Without them, the lines at least 1.15 times the size of the text, in up to three sizes, a size seen on page 1 alone and a line of two sizes left out; when these are unclear, nothing |
+| PDF, a document | Its bookmarks. Without them, the lines at least 1.15 times the size of the text, in up to three sizes, at least two of a size starting at one place or centred on one line, a size seen on page 1 alone and a line of two sizes left out; when these are unclear, nothing |
 | PDF, every page 16:9 or 4:3 | A page for each slide: the largest words are its title, and a page of at most 20 other words between two others opens a section |
 | PDF with `--slides` | The slides the named pages show; the guide itself gives no document |
 

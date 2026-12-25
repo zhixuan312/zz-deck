@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { build, guide } from './assemble.ts';
 import { check, hiddenInTemplate } from './check.ts';
-import { draft, briefLook, briefStructure, BRIEF_FILE } from './draft.ts';
+import { draft, briefLook, checkedLook, briefStructure, BRIEF_FILE } from './draft.ts';
 import { CliExit, fail, pyOsError } from './fail.ts';
 import { figuresIn } from './agree.ts';
 import { mainLevel } from './appendix.ts';
@@ -15,7 +15,7 @@ import { meta, PAYLOAD, VERSION } from './config.ts';
 import { checkTemplate, sealTemplate } from './template/check.ts';
 import { readTemplate } from './template/read.ts';
 import { writeProof } from './template/proof.ts';
-import { readLook, resolveTemplate } from './template/load.ts';
+import { resolveTemplate } from './template/load.ts';
 import { compareOutline, hasStructure, structureFile, structureLine } from './template/structure.ts';
 import { excludedLayouts, layoutNeed } from './template/fit.ts';
 import { chooseLook, listTemplates, lookLine, useTemplate } from './template/store.ts';
@@ -226,9 +226,7 @@ function commandOutline(docPath: string, brief?: string, sources: string[] = [])
 
 function commandStart(out: string, template?: string): void {
   const choice = chooseLook(template);
-  if (choice.origin === 'given' && choice.label !== 'ours') {
-    try { readLook(choice.dir); } catch (e) { fail(`Cannot read the template ${template}. ${e instanceof Error ? e.message : String(e)}`); }
-  }
+  const learned = checkedLook(choice.dir);
   const p = path.normalize(out);
   if (fs.existsSync(p)) {
     const st = fs.statSync(p);
@@ -238,7 +236,7 @@ function commandStart(out: string, template?: string): void {
   const brief = path.join(p, 'brief.md'), article = path.join(p, 'article.md'), slides = path.join(p, 'slides.html');
   const look = choice.origin === 'default' ? ` ${choice.dir}` : choice.origin === 'given' ? ` ${choice.label === 'ours' ? 'ours' : path.resolve(choice.dir)}` : '';
   // A look with a structure offers it, and leaves it unused until the brief says yes.
-  const learned = readLook(choice.dir), structure = hasStructure(learned.structure) ? learned.structure : null;
+  const structure = hasStructure(learned.structure) ? learned.structure : null;
   const briefText = BRIEF_FILE.replace('Language:\n', `Language:\nTemplate:${look}\n${structure ? 'Structure: no\n' : ''}`)
     .replace('such as zh-CN or en-US.\n-->', `such as zh-CN or en-US.\n${structure ? 'Structure  yes only when this deck is plainly a new edition of the file the look was learned from; otherwise no.\n' : ''}-->`);
   fs.writeFileSync(brief, briefText, 'utf8');

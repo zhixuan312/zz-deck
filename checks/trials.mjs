@@ -5,9 +5,9 @@ useEmptyDeckHome();
 // Usage: node checks/trials.mjs --agent <claude|codex> --company <id|all> --lang <zh-CN|en-US|all>
 //          --input <brief|plain|docx|pdf|notes|empty|all> --runs <n> --out <dir>
 //        node checks/trials.mjs read <dir>
-// Two more inputs, edition and other, prove when an agent takes the structure of a template: Wrenholt (a Word memo) and
+// Three more inputs, edition, near and other, prove when an agent takes the structure of a template: Wrenholt (a Word memo) and
 // Hadrevin (a PowerPoint status review) are kept as this computer's default, and the person asks only for a deck. The next
-// edition of the same document must take the structure, and a document of another kind must not. They run in en-US, and
+// edition of the same document must take the structure; a document of another kind for the same committee (near) and one of another subject (other) must not. They run in en-US, and
 // `--input all` leaves them out.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,7 +22,7 @@ const COMPANIES = ['brimmel', 'eskerlune', 'tarvenby', 'hadrevin', 'wrenholt', '
 const LANGS = ['zh-CN', 'en-US'];
 const KINDS = ['brief', 'plain', 'docx', 'pdf', 'notes', 'empty'];
 const INPUT_FILE = { brief: 'brief.md', plain: 'plain.pptx', docx: 'long.docx', pdf: 'long.pdf', notes: 'notes.txt', empty: 'empty.md' };
-const STRUCTURE_KINDS = ['edition', 'other'], STRUCTURE_COMPANIES = ['wrenholt', 'hadrevin'];
+const STRUCTURE_KINDS = ['edition', 'near', 'other'], STRUCTURE_COMPANIES = ['wrenholt', 'hadrevin'];
 const STRUCTURE_SAMPLES = path.join(ROOT, 'checks/samples/structure');
 const NOTES = new Set(['Fill', 'Mark', 'Number', 'Label', 'Contrast note', 'Fit note']);
 const CLI_PACKAGE = path.join(ROOT, 'packages/deck');
