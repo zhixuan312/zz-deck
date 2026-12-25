@@ -158,6 +158,15 @@ try {
     const chips = await p.evaluate(() => [...document.querySelectorAll('#doc .sec.apart .cite a')].map((a) => a.textContent));
     ok(`${tag}: a section cited by backup slides names A1 and A3`, chips.join() === 'A1,A3', chips.join());
 
+    // The number of a step, the Remark button and its Save button stand on the look's deep colour: their words hold on it.
+    const pairs = await p.evaluate(() => {
+      const lum = (c) => { const a = c.match(/[\d.]+/g).slice(0, 3).map((v) => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2]; };
+      const list = document.createElement('ol'); list.className = 'form form-steps'; list.innerHTML = '<li>One</li>'; document.querySelector('#doc .sec-body').append(list);
+      const out = [getComputedStyle(list.firstChild, '::before'), getComputedStyle(document.querySelector('#remark-chip')), getComputedStyle(document.querySelector('#remark-card [type=submit]'))].map((c) => { const x = lum(c.color), y = lum(c.backgroundColor); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); });
+      list.remove(); return out;
+    });
+    ok(`${tag}: step numbers and the remark buttons can be read`, pairs.every((x) => x >= 4.5), pairs.map((x) => x.toFixed(2)).join());
+
     // A phone held upright, and paper.
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: engine === 'chromium', hasTouch: true, offline: true, reducedMotion: 'reduce' });
     const q = await phone.newPage();

@@ -501,7 +501,9 @@ function projectFile(project, arg, slidesArg) {
 function articleFromTranscript(runDir, project, deckSource) {
   const transcriptFile = path.join(runDir, 'transcript.txt');
   if (!fs.existsSync(transcriptFile)) return null;
-  const builds = buildCommands(fs.readFileSync(transcriptFile, 'utf8'));
+  // The skill's own commands name files through $W, the folder the deck stands in.
+  const inW = (v) => (v ? v.replace(/^\$(?:W|\{W\})(?=\/)/, path.dirname(deckSource)) : v);
+  const builds = buildCommands(fs.readFileSync(transcriptFile, 'utf8')).map((b) => ({ doc: inW(b.doc), out: inW(b.out), slides: inW(b.slides) }));
   const written = builds.filter((b) => deckArgMatches(project, deckSource, b.out));
   const last = written.length ? written[written.length - 1] : null;
   if (!last || !last.doc) return null;
@@ -750,7 +752,7 @@ async function runTrials(argv) {
           if (!instructionAudit.clean) {
             throw new StopTrials({ message: `instruction files or services outside the project folder: ${instructionAudit.outside.join('; ')}`, exitCode: 1 });
           }
-          const prompt = ofStructure ? `Use the zz-deck skill to make ${inputName} into a deck.` : promptFor(lang, inputName, learn);
+          const prompt = ofStructure ? `Use the zz-deck skill to make ${inputName} into a deck. Keep everything you write inside this folder.` : promptFor(lang, inputName, learn);
           const agentRun = await runAgent(args.agent, prompt, project, runDir, args.timeout * 1000);
           Object.assign(entry, { seconds: agentRun.seconds, timedOut: agentRun.timedOut, exitCode: agentRun.exitCode });
           const after = listFiles(project, project, new Set(['node_modules', '.agents', '.claude']));

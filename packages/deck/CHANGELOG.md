@@ -9,6 +9,7 @@
 - **Numbers that did not arrive.** `deck outline --source <text file>` looks for every number of an original in the document written from it and names the ones that are missing, with their line.
 - **Slides in their own order.** `template read` follows the order a PowerPoint file shows its slides in. It used the order they were made in, which could give a page picture to the wrong slide.
 - **Page pictures of a file with photographs.** `template read` with `--pages`, or with a PDF, no longer stops with "the browser closed the page" when the pictures of the pages are larger than 4 MB together.
+- **Step numbers in the document.** In a learned look the numbers of a list of steps, and the words of the Remark and Save buttons, take the colour that holds on their ground; in some looks they were dark on dark.
 - **Front matter in any language.** A line above the title such as `编制单位：` is shown like an English one.
 - **Hidden words that are also shown.** `deck check` no longer reports a slide's hidden words as not drawn when the same words are shown with bold, italic or a line break inside them.
 

@@ -54,6 +54,9 @@ jobs:
       - name: Run the browser checks
         run: node checks/verify.mjs out chromium
 
+      - name: Run the appendix and structure checks
+        run: node checks/appendix.mjs chromium && node checks/structure.mjs
+
       - name: Run the packed install checks
         run: sh checks/install.sh
 
