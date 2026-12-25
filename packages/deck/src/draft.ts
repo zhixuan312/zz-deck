@@ -148,7 +148,7 @@ function units(document: Document): Unit[] {
 // "Appendix A. Replay results" names its slide "Replay results": the chapter already says it is the appendix.
 function backupName(heading: string): string {
   const name = bare(heading);
-  return name.replace(/^(?:appendix|\u9644\u5f55)(?:\s*[A-Z\d\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341]{1,3}(?![\p{L}\p{N}]))?\s*[.:\uff1a\u3001\u2013\u2014-]*\s*/iu, '').trim() || name;
+  return name.replace(/^(?:appendix|\u9644\u5f55)(?:\s*(?:[A-Z]|\d{1,2}|[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341]{1,2})(?![\p{L}\p{N}]))?\s*[.:\uff1a\u3001\u2013\u2014-]*\s*/iu, '').trim() || name;
 }
 
 function bare(heading: string): string {
@@ -339,15 +339,15 @@ export function draft(args: DraftArgs): void {
   // before each section that takes two slides or more. What a content slide draws is still chosen by its own section.
   const taken = briefStructure(brief);
   const pages = taken?.structure.deck?.pages ?? [];
-  const out0 = taken ? new Set(excludedLayouts(['reasons', 'section'], resolveTemplate(taken.dir).frame.kinds.content.body.box).map((x) => x.id)) : new Set<string>();
+  const unfit = taken ? new Set(excludedLayouts(['reasons', 'section'], resolveTemplate(taken.dir).frame.kinds.content.body.box).map((x) => x.id)) : new Set<string>();
   const contents = pages.find((p) => p.role === 'contents');
-  if (contents && !out0.has('reasons')) {
+  if (contents && !unfit.has('reasons')) {
     const tops = allUnits.filter((u) => u.top), fits = tops.length >= 3 && tops.length <= 5;
     const why = fits ? '' : `their contents page lists the main sections, and the article has ${tops.length}: a slide holds three to five, so group them`;
     if (!fits) todo += 1;
     add('contents', WORDS.start, withoutNumber(contents.title) || 'Contents', fits ? 'reasons' : 'TO DO', fits ? rowsOf(tops.map((u) => [bare(u.heading), ''])) : '<div class="copy"></div>', undefined, true, '', why || 'the article\'s main sections, where their file has its contents page', why);
   }
-  const opens = pages.some((p) => p.role === 'section') && !out0.has('section');
+  const opens = pages.some((p) => p.role === 'section') && !unfit.has('section');
   let part = 0;
   const opener = (unit: Unit): void => {
     if (!opens || !unit.top) return;

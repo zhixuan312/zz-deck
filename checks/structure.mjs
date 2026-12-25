@@ -1,5 +1,5 @@
 import { useEmptyDeckHome } from './deck-home.mjs';
-const HOME = useEmptyDeckHome();
+useEmptyDeckHome();
 // node checks/structure.mjs
 // The structure of a company's file, learned as part of its look and taken only by a new edition.
 // 1. Reading: what each kind of file gives (Word headings, PowerPoint slides in the order they are shown, PDF bookmarks,
@@ -13,7 +13,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { readZip } from '../packages/deck/dist/template/zip.js';
 import { zip } from './samples/companies/lib/ooxml.mjs';
-import { layoutFor, matchKey, outlineOf, sameHeading, withoutNumber } from '../packages/deck/dist/template/structure.js';
+import { layoutFor, matchKey, sameHeading, withoutNumber } from '../packages/deck/dist/template/structure.js';
 import { guide } from '../packages/deck/dist/assemble.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -166,7 +166,7 @@ const memo = start('work-memo', 'investment-memo');
 {
   const article = path.join(memo.w, 'article.md');
   const skeleton = /````markdown\n([\s\S]*?)````/.exec(fs.readFileSync(path.join(memo.w, 'structure.md'), 'utf8'))[1];
-  fs.writeFileSync(article, skeleton.replace('Prepared for: ', 'Prepared for: The Calder Trust').replace(/(## .*\n)/g, '$1\nThe portfolio is GBP 268.0 million.\n').concat('\n## Appendix\n\n### Managers\n\n| Manager | Fee (%) |\n|---|---|\n| Aldermoor | 0.55 |\n| Pellfield | 0.62 |\n| Norrick | 0.71 |\n\n### Method\n\nWe ran 10,000 paths.\n'));
+  fs.writeFileSync(article, skeleton.replace('Prepared for: ', 'Prepared for: The Calder Trust').replace(/(## .*\n)/g, '$1\nThe portfolio is GBP 268.0 million.\n').concat('\n## Appendix\n\n### Appendix Key terms\n\n- **Path.** One run.\n- **Mix.** The weights.\n- **Rule.** The payout.\n\n### Appendix B. Managers\n\n| Manager | Fee (%) |\n|---|---|\n| Aldermoor | 0.55 |\n| Pellfield | 0.62 |\n| Norrick | 0.71 |\n\n### Method\n\nWe ran 10,000 paths.\n'));
   memo.fill('no');
   const off = must('deck', 'outline', article, '--brief', path.join(memo.w, 'brief.md'));
   ok('with no, outline compares nothing', !/Structure:/.test(off), off);
@@ -185,7 +185,7 @@ const memo = start('work-memo', 'investment-memo');
   ok('a source that is no text file is refused', /is not a text file/.test(cli('deck', 'outline', mixed, '--source', company('wrenholt', 'wrenholt-report.docx')).out));
   const drafted = must('deck', 'draft', article, '--brief', path.join(memo.w, 'brief.md'), '--out', path.join(memo.w, 'slides.html'));
   const html = fs.readFileSync(path.join(memo.w, 'slides.html'), 'utf8');
-  ok('an appendix section with a table becomes a backup slide after the close', /7 slides and 1 backup slide drafted/.test(drafted) && /A1 {2}managers +ranking|A1 {2}managers/.test(drafted) && html.indexOf('data-slide-id="close"') < html.indexOf('data-slide-id="managers"') && /data-slide-id="managers" data-chapter="Appendix"/.test(html), drafted);
+  ok('an appendix section with a table becomes a backup slide after the close', /7 slides and 2 backup slides drafted/.test(drafted) && /aria-label="Key terms"/.test(html) && /aria-label="Managers"/.test(html) && html.indexOf('data-slide-id="close"') < html.indexOf('data-slide-id="appendix-b-managers"') && /data-slide-id="appendix-b-managers" data-chapter="Appendix"/.test(html), drafted);
   ok('an appendix section of prose has no slide and no TO DO', /1 section of the appendix stays in the document only: Method/.test(drafted) && !/data-slide-id="method"/.test(html), drafted);
 }
 {
@@ -245,6 +245,5 @@ const memo = start('work-memo', 'investment-memo');
   const file = fs.readFileSync(path.join(w, 'structure.md'), 'utf8');
   ok('a sign in a heading cannot leave its place in structure.md', (file.match(/^````/gm) ?? []).length === 2 && !/<script>/.test(file.split('````markdown')[0]), file.slice(-600));
 }
-void HOME; void outlineOf;
 console.log(`${ran - bad} of ${ran} hold`);
 process.exitCode = bad ? 1 : 0;
