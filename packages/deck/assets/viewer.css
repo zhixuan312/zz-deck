@@ -2,7 +2,7 @@
 #bar,#side{color:var(--bar-ink)}
 #stage{left:calc(var(--dock) + (100% - var(--dock))/2)}
 html:not(.reading,.overview) .frame{display:contents}
-.frame>details,.caption,.readhead,.fig>figcaption{display:none}
+.frame>details,.caption,.readhead,.fig>figcaption,#stage>.apart{display:none}
 .sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
 :focus-visible{outline:2px solid var(--bar-focus);outline-offset:2px}
 :is(#bar,#side,.readhead) button{display:inline-flex;align-items:center;justify-content:center;flex:none;gap:6px;border:none;background:none;border-radius:var(--corner-control);min-width:var(--ctl);min-height:var(--ctl);font-weight:500;padding:0 10px;cursor:pointer;transition:background .1s var(--ease)}
@@ -60,6 +60,8 @@ html.overview #stage{max-width:none;grid-template-columns:repeat(auto-fill,minma
 html.overview .frame{cursor:pointer;border-radius:var(--corner-panel);scroll-margin-bottom:calc(var(--bar) + 12px)}
 html.overview .frame:is(:hover,.on){box-shadow:0 0 0 2px var(--bar-primary-hover)}
 html.overview .frame:focus-visible{outline-offset:4px}
+/* The backup slides stand under a line of their own, after the talk. */
+html:is(.reading,.overview) #stage>.apart{display:block;grid-column:1/-1;margin:12px 0 0;padding:14px 0 0;border-top:2px solid var(--bar-mid);font:600 17px/24px var(--sans);color:var(--bar-ink)}
 html.overview .caption{display:flex;align-items:baseline;gap:14px;font-size:15px;line-height:24px;padding:14px 16px;border-top:1px solid var(--bar-ground)}
 .caption span{color:var(--bar-active-ink);font-variant-numeric:tabular-nums}
 html.reading .frame>details{display:block;padding:0 24px 8px;font-size:19px;line-height:1.65;border-top:1px solid var(--bar-ground)}
@@ -100,7 +102,7 @@ html.reading .frame>details{display:block;padding:0 24px 8px;font-size:19px;line
 @page{size:1440px 810px;margin:0}
 @media print{
   html,body,html.presenting body{height:auto;overflow:visible;background:none}
-  #bar,#side,.frame>details,.readhead,.caption,.fig>figcaption{display:none!important}
+  #bar,#side,.frame>details,.readhead,.caption,.fig>figcaption,html:not(.doc) #stage>.apart{display:none!important}
   #stage{position:static!important;transform:none!important;width:1440px!important;height:auto!important;overflow:visible!important;box-shadow:none!important;display:block!important;padding:0!important;max-width:none!important}
   .frame{display:block!important;border-radius:0!important;box-shadow:none!important;outline:none!important}
   .frame .slide{zoom:1!important;position:relative!important;visibility:visible!important;opacity:1!important;break-after:page;break-inside:avoid}

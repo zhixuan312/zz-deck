@@ -103,14 +103,14 @@ if(doc){
   Object.assign(W, zh?{
     doc:'全文',deck:'幻灯片',home:'回到首页',docKind:'全文',prevDoc:'上一节',nextDoc:'下一节',
     openDeck:'看幻灯片',openDoc:'读全文',two:'可以看幻灯片，也可以读全文。',
-    factSlides:'幻灯片',factSections:'章节',factTime:'阅读时长',
+    factSlides:'幻灯片',factSections:'章节',factTime:'阅读时长',factAppendix:'附录',
     time:n=>n<60?`约 ${n} 分钟`:`约 ${Math.round(n/30)/2} 小时`,docFind:'搜索全文',docHint:'搜索全文',docEmpty:'没有找到。换一个词试试。',
     cite:a=>a.length>1?`幻灯片第 ${a.join('、')} 页`:`幻灯片第 ${a[0]} 页`,copy:'复制',
     left:n=>n<1?'还剩不到 1 分钟':n<60?`还剩 ${n} 分钟`:(m=>m?`还剩 ${Math.floor(n/60)} 小时 ${m} 分钟`:`还剩 ${Math.floor(n/60)} 小时`)(Math.floor(n%60/5)*5),readAll:'已读完',fold:n=>`${n} 个小节`
   }:{
     doc:'Document',deck:'Slides',home:'Back to the start',docKind:'Full document',prevDoc:'Previous',nextDoc:'Next',
     openDeck:'Open the slides',openDoc:'Read the document',two:'Watch the slides, or read it in full.',
-    factSlides:'Slides',factSections:'Sections',factTime:'Reading',
+    factSlides:'Slides',factSections:'Sections',factTime:'Reading',factAppendix:'Appendix',
     time:n=>n<60?`about ${n} min`:`about ${Math.round(n/30)/2} hr`,docFind:'Search the document',docHint:'Search the document',docEmpty:'Nothing found. Try another word.',
     cite:a=>`${a.length>1?'Slides':'Slide'} ${a.join(', ')}`,copy:'Copy',
     left:n=>n<1?'under a minute left':n<60?`${n} min left`:`${Math.floor(n/60)} hr ${Math.floor(n%60/5)*5} min left`.replace(' 0 min',''),readAll:'read to the end',fold:n=>`${n} parts`
@@ -132,6 +132,10 @@ if(doc){
       }else depth.set(h,(under?1:0)+lv(h)-level);
       trunkOf.set(h,trunk);topOf.set(h,top);
     }}
+  // The appendix is what the build marked: its first main heading and all after it. It is looked up, not read through,
+  // so the sections, the time and the share read count the text before it.
+  const appendix=doc.dataset.appendix?document.getElementById('doc-'+doc.dataset.appendix):null;
+  const textTops=appendix&&tops.indexOf(appendix)>0?tops.indexOf(appendix):tops.length;
   const kidsOf=t=>outline.filter(h=>trunkOf.get(h)===t&&h!==t).length;
   // One card a section. What stands before the first section is the opening card.
   const cards=[document.createElement('section')];cards[0].className='sec intro';
@@ -145,7 +149,9 @@ if(doc){
   /*FORMS*/
   dress();
   const words=t=>{const han=(t.match(/[\u3400-\u9fff]/g)||[]).length,latin=(t.replace(/[\u3400-\u9fff]/g,' ').match(/[A-Za-z0-9][\w'.-]*/g)||[]).length;return han/400+latin/230};
-  const minutes=Math.max(1,Math.ceil(words(doc.textContent))),size=tops.map(h=>cardOf(h).textContent.length),mins=tops.map(h=>Math.max(1,Math.round(words(cardOf(h).textContent))));
+  // Two sums of words: the text a reader is asked to read, and the appendix after it.
+  const cardWords=set=>set.reduce((a,c)=>a+words(c.textContent),0),firstCard=textTops<tops.length?cards.indexOf(cardOf(tops[textTops])):cards.length;
+  const minutes=Math.max(1,Math.ceil(textTops<tops.length?cardWords(cards.slice(0,firstCard)):words(doc.textContent))),aside=textTops<tops.length?Math.max(1,Math.ceil(cardWords(cards.slice(firstCard)))):0,size=tops.map(h=>cardOf(h).textContent.length),mins=tops.map(h=>Math.max(1,Math.round(words(cardOf(h).textContent))));
   for(const t of $$('table',doc)){
     const rows=$$('tr',t);
     $$('th',t).forEach((th,j)=>{const n=Math.max(...rows.map(r=>r.cells[j]?.textContent.length||0));th.style.minWidth=n>400?'clamp(12em,42cqw,24em)':n>140?'clamp(9em,28cqw,16em)':n>48?'clamp(7em,18cqw,11em)':n>16?'clamp(4.5em,11cqw,7em)':'';th.dataset.minw=th.style.minWidth;if(!j&&n<=30)t.classList.add('keyed')});
@@ -181,10 +187,12 @@ if(doc){
     const h=document.getElementById(id);
     if(!h)continue;
     const chip=document.createElement('span');chip.className='cite';
-    chip.innerHTML=W.cite([...set].sort((a,b)=>a-b).map(i=>`<a href="#${encodeURIComponent(slides[i].dataset.slideId)}" title="${esc(title(slides[i])).replace(/"/g,'&quot;')}">${i+1}</a>`));
+    chip.innerHTML=W.cite([...set].sort((a,b)=>a-b).map(i=>`<a href="#${encodeURIComponent(slides[i].dataset.slideId)}" title="${esc(title(slides[i])).replace(/"/g,'&quot;')}">${slideNo(i)}</a>`));
     h.append(chip);
   }
   tops.forEach((h,i)=>{const k=document.createElement('p');k.className='sec-kicker';k.dataset.ui='';k.textContent=W.time(mins[i]);h.before(k)});
+  if(textTops<tops.length)cardOf(tops[textTops]).classList.add('apart');
+  const apart=aside?[[W.factAppendix,W.time(aside)]]:[];
   // The document opens on one tile: what it is, its title, its first words, and its facts, each a name with its value.
   {const intro=cards.find(c=>c.matches('.intro')),tile=document.createElement('header'),say=document.createElement('div');
     tile.className='doc-tile';say.className='words';
@@ -195,7 +203,7 @@ if(doc){
     if(first?.matches('p')&&first.textContent.length<520){first.classList.add('lede');say.append(first)}
     if(meta)say.append(meta);
     tile.append(say);
-    tile.insertAdjacentHTML('beforeend',`<dl class="facts" data-ui>${facts([[W.factSections,tops.length],[W.factTime,W.time(minutes)],[W.factSlides,slides.length]])}</dl>`);
+    tile.insertAdjacentHTML('beforeend',`<dl class="facts" data-ui>${facts([[W.factSections,textTops],[W.factTime,W.time(minutes)],[W.factSlides,main],...apart])}</dl>`);
     doc.prepend(tile);
     if(intro&&!intro.children.length){intro.remove();cards.splice(cards.indexOf(intro),1)}
   }
@@ -239,20 +247,21 @@ if(doc){
 
   // How far the reader is, and how long is left: the share of the words that have been on the screen.
   const readOut=document.createElement('span');readOut.className='read';$('.pager',bar).append(readOut);
-  const weight=cards.map(c=>words(c.textContent)),total=weight.reduce((a,b)=>a+b,0)||1;
+  const text=textTops<tops.length?cards.slice(0,cards.indexOf(cardOf(tops[textTops]))):cards;
+  const weight=text.map(c=>words(c.textContent)),total=weight.reduce((a,b)=>a+b,0)||1;
   const current=()=>{let k=-1;for(let i=0;i<tops.length;i++){if(cardOf(tops[i]).getBoundingClientRect().top<=150)k=i;else break}return k};
   const here=()=>{let k=-1;for(let i=0;i<outline.length;i++){if(outline[i].getBoundingClientRect().top<=150)k=i;else break}return k};
   const open=new Set;let shown=-2,shownTop=-2;
   const folds=outline.length>60;
   function docTrack(){
     const k=current(),now=here(),max=root.scrollHeight-innerHeight,count=$('#count');
-    count.textContent=tops.length?`${Math.max(1,k+1)} / ${tops.length}`:'1 / 1';
+    count.textContent=!tops.length?'1 / 1':k<textTops?`${Math.max(1,k+1)} / ${textTops}`:`A${k-textTops+1} / A${tops.length-textTops}`;
     count.setAttribute('aria-label',count.textContent);
     const edge=innerHeight-bar.offsetHeight,end=max<=0||scrollY>=max-2;
-    const part=cards.map(c=>{const r=c.getBoundingClientRect();return end||r.bottom<=edge?1:r.top>=edge?0:(edge-r.top)/r.height});
+    const part=text.map(c=>{const r=c.getBoundingClientRect();return end||r.bottom<=edge?1:r.top>=edge?0:(edge-r.top)/r.height});
     const share=end?1:part.reduce((a,p,i)=>a+p*weight[i],0)/total,pct=Math.round(share*100);
     trail(weight,part);
-    readOut.innerHTML=`<b>${pct}%</b><span>${pct>=100?W.readAll:W.left(Math.ceil(total*(1-share)))}</span>`;
+    readOut.innerHTML=k>=textTops&&tops.length?`<b>${W.factAppendix}</b><span>${W.time(aside)}</span>`:`<b>${pct}%</b><span>${pct>=100?W.readAll:W.left(Math.ceil(total*(1-share)))}</span>`;
     control('prev').setAttribute('aria-disabled',scrollY<2);
     control('next').setAttribute('aria-disabled',k>=tops.length-1);
     document.title=(k>=0?name.get(tops[k])+' · ':'')+man.doc.title;
@@ -280,7 +289,7 @@ if(doc){
         const d=depth.get(h),t=trunkOf.get(h),shut=folds&&d&&t!==nowTrunk&&!open.has(t);
         if(shut)return '';
         const kids=folds&&!d?kidsOf(h):0,n=notes.get(h.id),top=tops.includes(h);
-        return `<button class="node d${Math.min(d,3)}${top&&seen.has(h.id)?' read':''}${kids&&h!==nowTrunk?' has-fold':''}" data-sec="${i}" ${i===now?'aria-current="true"':''}><i></i><span>${esc(name.get(h))}</span>${n?`<em><b title="${W.items(n)}">${n}</b></em>`:''}</button>`
+        return `<button class="node d${Math.min(d,3)}${top&&seen.has(h.id)?' read':''}${kids&&h!==nowTrunk?' has-fold':''}${h===tops[textTops]?' apart':''}" data-sec="${i}" ${i===now?'aria-current="true"':''}><i></i><span>${esc(name.get(h))}</span>${n?`<em><b title="${W.items(n)}">${n}</b></em>`:''}</button>`
           +(kids&&h!==nowTrunk?`<button class="fold" data-fold="${i}" aria-expanded="${open.has(h)}" aria-label="${W.fold(kids)}">${open.has(h)?'&minus;':'+'+kids}</button>`:'');
       }).join('');
       $('[aria-current]',list)?.scrollIntoView({block:'nearest'});
@@ -362,7 +371,7 @@ if(doc){
   const arrow=svg('next');
   const parts=chapters.map(c=>['#'+encodeURIComponent(slides[c.from].dataset.slideId),c.n,c.name,String(c.from+1).padStart(2,'0')]);
   // Slides that name no chapters leave the line to the document's own sections.
-  const stops=named?parts:tops.map((h,i)=>[docRef(h),size[i]||1,name.get(h),String(i+1).padStart(2,'0')]);
+  const stops=named?parts:tops.slice(0,textTops).map((h,i)=>[docRef(h),size[i]||1,name.get(h),String(i+1).padStart(2,'0')]);
   // The pen takes 960 ms for the whole line, each piece its share, after the page has come in.
   const whole=stops.reduce((a,s)=>a+s[1],0)||1;let inked=0;
   const tracks=least=>stops.map(s=>`minmax(${least},${s[1]}fr)`).join(' ');
@@ -371,9 +380,9 @@ if(doc){
     return `<a href="${href}" style="--n:${k+1}" title="${esc(text).replace(/"/g,'&quot;')}"><span>${no}</span><b>${esc(text)}</b></a><i style="--n:${k+1};--d:${d}ms;--t:${Math.round(960*w/whole)}ms"></i>`;
   }).join('')}<em aria-hidden="true">${light('d')}</em></nav>`:'';
   const point=$('.cover h1+p',slides[0])?.textContent.trim();
-  const n=slides.length;
+  const n=main;
   door=document.createElement('section');door.id='door';door.setAttribute('aria-label',man.name);
-  door.innerHTML=`<div class="top"><p class="eyebrow"></p><dl class="facts">${facts([[W.factSlides,n],[W.factSections,tops.length],[W.factTime,W.time(minutes)]])}</dl></div>
+  door.innerHTML=`<div class="top"><p class="eyebrow"></p><dl class="facts">${facts([[W.factSlides,n],[W.factSections,textTops],[W.factTime,W.time(minutes)],...apart])}</dl></div>
 <header><h1>${esc(man.name)}</h1><p class="lede">${point?esc(point):W.two}</p>
 <p class="ways"><a class="way" href="#/doc">${W.openDoc}<kbd>D</kbd></a><a class="way way--deck" href="#${encodeURIComponent(slides[0].dataset.slideId)}">${W.openDeck}${arrow}<kbd>Enter</kbd></a></p></header>
 ${path}`;
@@ -422,7 +431,7 @@ ${path}`;
     $('.way--deck',door).href=slideHash();
     const lit=$('.path em',door);if(!lit)return;
     const down=matchMedia('(min-width:1000px)').matches;let k=0,share=0;
-    if(stops===parts&&at>0){let from=0;k=parts.findIndex(c=>(from+=c[1])>at);share=(at+1-(from-parts[k][1]))/parts[k][1]}
+    if(stops===parts&&at>0){const now=Math.min(at,main-1);let from=0;k=parts.findIndex(c=>(from+=c[1])>now);share=(now+1-(from-parts[k][1]))/parts[k][1]}
     const p=$$('.path i',door)[k];
     lit.style.transform=down?`translateY(${p.offsetTop+p.offsetHeight*share}px)`:`translateX(${p.offsetLeft+p.offsetWidth*share}px)`;
   };

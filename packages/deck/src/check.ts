@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { CliExit, fail } from './fail.ts';
 import { htmlUnescape, isFile, pyResolve } from './py.ts';
 import { killGroup, killTrackedGroups, removeDir, trackDir, trackGroup, untrackDir, untrackGroup } from './cleanup.ts';
+import { slideLabel } from './appendix.ts';
 import { printedOverlaps } from './printcheck.ts';
 import { CdpSocket, findBrowser, isRoot, launchLimitMs, sleep } from './browser.ts';
 import { resolveTemplate } from './template/load.ts';
@@ -260,6 +261,9 @@ function articleNotes(file: string): string[] {
       for (const a of m[1]!.matchAll(/href="#\/doc\/([^"]+)"/g)) cited.add(a[1]!);
     }
   }
+  // The appendix is looked up, not presented, so its tables ask for no slide.
+  const appendix = /<article id="doc"[^>]*\bdata-appendix="([^"]*)"/.exec(html)?.[1];
+  let inAppendix = false;
   const notes: string[] = [];
   const stack: { level: number; anchor: string; name: string }[] = [];
   const blocks = /<h([1-6])\b[^>]*\bid="doc-([^"]+)"[^>]*>([\s\S]*?)<\/h\1>|<div class="doc-table"[^>]*>([\s\S]*?)<\/table>\s*<\/div>/g;
@@ -269,6 +273,7 @@ function articleNotes(file: string): string[] {
       const level = Number(m[1]);
       while (stack.length && stack[stack.length - 1]!.level >= level) stack.pop();
       stack.push({ level, anchor: m[2]!, name: stripTags(m[3]!) });
+      if (appendix && m[2] === appendix) inAppendix = true;
       continue;
     }
     const table = m[4]!;
@@ -279,7 +284,7 @@ function articleNotes(file: string): string[] {
       const cells = (row.match(/<t[dh]\b[\s\S]*?<\/t[dh]>/g) ?? []).map((c) => stripTags(c));
       if (cells.some((c) => /\d/.test(c))) numeric += 1;
     }
-    if (numeric >= 2 && !stack.some((h) => cited.has(h.anchor))) {
+    if (!inAppendix && numeric >= 2 && !stack.some((h) => cited.has(h.anchor))) {
       const name = stack.length ? stack[stack.length - 1]!.name : '';
       notes.push(`Table note: the article table${name ? ` under "${name}"` : ''} has ${numeric} rows with numbers, and no slide cites this section. Consider a figure or a slide that uses its numbers.`);
     }
@@ -365,6 +370,12 @@ export function hiddenInTemplate(file: string, templateDir: string): { n: number
   return out;
 }
 
+/** How many slides the talk has, as the build recorded it: the slides after them are the backup slides. */
+function mainCount(file: string, all: number): number {
+  const found = /<script id="deck-manifest"[^>]*>([\s\S]*?)<\/script>/.exec(fs.readFileSync(file, 'utf8'));
+  try { return (JSON.parse(found![1]!) as { main?: number }).main ?? all; } catch { return all; }
+}
+
 interface BadItem extends Array<string> { 0: string; 1: string }
 interface SlideReport { n: number; id: string; title: string; bad: BadItem[] }
 interface SectionReport { name: string; anchor: string | null; bad: BadItem[] }
@@ -444,6 +455,8 @@ export async function check(args: { file: string; shots?: string }): Promise<voi
     const flagged = slides.filter((s) => s.bad.some(([name]) => !notes.includes(name)));
     const sections = (report.sections ?? []).map((s) => ({ ...s, bad: s.bad.filter(([name]) => !notes.includes(name)) })).filter((s) => s.bad.length);
     console.log(`${slides.length} slides measured at 1440 x 810 in ${path.basename(exe)}.`);
+    const main = mainCount(file, slides.length);
+    if (main < slides.length) console.log(`The talk is slides 1 to ${main}. The backup slides after it read ${slideLabel(main, main)}${slides.length - main > 1 ? ` to ${slideLabel(slides.length - 1, main)}` : ''} on the slide and stand here as ${main + 1}${slides.length - main > 1 ? ` to ${slides.length}` : ''}.`);
     if (handoutLine) console.log(handoutLine);
     for (const s of flagged) {
       for (const [name, what] of s.bad) {

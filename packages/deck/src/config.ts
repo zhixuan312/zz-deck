@@ -7,7 +7,7 @@ export const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.
 export const PAYLOAD = path.join(PACKAGE_ROOT, 'payload');
 export const VERSION: string = JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT, 'package.json'), 'utf8')).version as string;
 
-export interface DraftWords { source: string; lq: string; rq: string; start: string; end: string }
+export interface DraftWords { source: string; lq: string; rq: string; start: string; end: string; appendix: string }
 export interface Meta {
   version: string;
   figures: string[];

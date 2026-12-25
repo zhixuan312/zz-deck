@@ -1,4 +1,6 @@
 // The fixed schema of a template folder. Every design value names where it came from.
+import type { Structure } from './structure.ts';
+
 export type From = 'read' | 'measured' | 'chosen' | 'ours' | 'given';
 
 export interface Measure { [key: string]: number | string }
@@ -182,6 +184,7 @@ export interface LookJson {
   frame: FrameJson | null;
   material: MaterialJson;
   house: string[];
+  structure?: Structure;
 }
 
 export interface ResolvedTemplate {
@@ -192,6 +195,7 @@ export interface ResolvedTemplate {
   frame: FrameJson;
   material: MaterialJson;
   house: string[];
+  structure?: Structure;
 }
 
 export const KIND_NAMES = ['content', 'cover', 'dark', 'section'] as const;

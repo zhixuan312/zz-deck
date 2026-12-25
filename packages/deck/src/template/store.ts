@@ -8,6 +8,7 @@ import { fail } from '../fail.ts';
 import { templateReport } from './check.ts';
 import { LOOK_FILE, OURS_DIR, readJson, readLook, resolveTemplate } from './load.ts';
 import { terminalText } from './writers.ts';
+import { hasStructure, structureLine } from './structure.ts';
 import type { LookJson } from './types.ts';
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -200,7 +201,12 @@ export function listTemplates(): void {
     return;
   }
   console.log(terminalText(`Kept templates in ${root}:`));
-  for (const name of kept) console.log(terminalText(`  ${name}${name === def ? '  (default)' : ''}  ${path.join(root, name)}`));
+  for (const name of kept) {
+    const dir = path.join(root, name);
+    let holds = '';
+    try { const s = readLook(dir).structure; if (hasStructure(s)) holds = `  [structure: ${structureLine(s)}]`; } catch { /* a damaged look is named when it is used */ }
+    console.log(terminalText(`  ${name}${name === def ? '  (default)' : ''}  ${dir}${holds}`));
+  }
 }
 
 function copyTemplate(src: string, name: string): string {

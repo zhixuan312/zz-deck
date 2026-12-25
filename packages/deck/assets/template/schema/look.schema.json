@@ -1501,6 +1501,152 @@
         "type": "string"
       },
       "description": "At most ten lines, each naming a page of theirs: <page> | <layout or *> | <rule>."
+    },
+    "structure": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional. The order of their document's sections and of their deck's pages: headings, page roles and the shape of what stands under them, never the words of their text. A deck takes it only when it is a new edition of the same file.",
+      "properties": {
+        "document": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "numbered",
+            "fields",
+            "sections"
+          ],
+          "properties": {
+            "from": {
+              "enum": [
+                "read",
+                "measured",
+                "chosen"
+              ]
+            },
+            "numbered": {
+              "type": "boolean"
+            },
+            "fields": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "description": "The names of the facts their cover gives."
+            },
+            "sections": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "level",
+                  "heading",
+                  "holds"
+                ],
+                "properties": {
+                  "level": {
+                    "enum": [
+                      1,
+                      2,
+                      3
+                    ]
+                  },
+                  "heading": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "holds": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                      "enum": [
+                        "text",
+                        "list",
+                        "steps",
+                        "table",
+                        "figure",
+                        "picture"
+                      ]
+                    }
+                  },
+                  "appendix": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "deck": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "pages"
+          ],
+          "properties": {
+            "from": {
+              "enum": [
+                "read",
+                "measured",
+                "chosen"
+              ]
+            },
+            "pages": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "role",
+                  "title",
+                  "holds"
+                ],
+                "properties": {
+                  "role": {
+                    "enum": [
+                      "cover",
+                      "contents",
+                      "summary",
+                      "section",
+                      "content",
+                      "closing",
+                      "appendix"
+                    ]
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  "holds": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                      "enum": [
+                        "text",
+                        "list",
+                        "steps",
+                        "table",
+                        "figure",
+                        "picture"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

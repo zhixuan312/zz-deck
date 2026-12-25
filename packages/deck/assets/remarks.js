@@ -59,7 +59,7 @@ if(!man.guide){
     if(!side.hidden&&tab==='contents'&&!query.trim())drawList();
   };
   const clip=(s,n)=>s.length>n?s.slice(0,n).trimEnd()+'…':s;
-  const place=r=>{const i=slideAt(r.scope);return r.scope==='doc'?r.section||man.doc.title:i<0?'':`${W.slideNo(i+1)} · ${title(slides[i])}`};
+  const place=r=>{const i=slideAt(r.scope);return r.scope==='doc'?r.section||man.doc.title:i<0?'':`${W.slideNo(slideNo(i))} · ${title(slides[i])}`};
 
   const chip=document.createElement('button'),card=document.createElement('form');
   chip.id='remark-chip';chip.type='button';chip.hidden=true;chip.innerHTML=svg('remarks')+`<span>${W.remark}</span><kbd>C</kbd>`;

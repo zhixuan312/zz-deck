@@ -13,12 +13,14 @@ import { trackDir, untrackDir } from '../cleanup.ts';
 import { htmlEsc } from './render.ts';
 import { tabIcon } from './icon.ts';
 import { cssColor } from './writers.ts';
+import { hasStructure } from './structure.ts';
 import type { From, LookJson } from './types.ts';
 
 const TEXT = {
   'en-US': {
     title: 'Proof for',
     their: 'Theirs', ours: 'Ours', doc: 'The document page', phone: 'The phone page',
+    structure: 'The structure learned', structureUse: 'A deck takes this order only when it is a new edition of this file. Otherwise it takes the look alone.', noStructure: 'No order of sections or slides was found in the file.',
     source: 'Source of every item', notes: 'Notes', none: 'No note: every value meets our standard, or is ours.',
     missing: 'No page picture in theirs/.',
     kinds: { cover: 'Cover', section: 'Section', content: 'Content', dark: 'Dark' } as Record<string, string>,
@@ -31,6 +33,7 @@ const TEXT = {
   'zh-CN': {
     title: '外观样张',
     their: '他们的页面', ours: '我们的页面', doc: '文档页', phone: '手机页',
+    structure: '学到的结构', structureUse: '只有当新的演示是这份文件的新一期时，才按这个顺序做；其他时候只用外观。', noStructure: '文件里没有找到章节或页面的顺序。',
     source: '每一项的来源', notes: '备注', none: '没有备注：每个数值都符合我们的标准，或者是我们自己的。',
     missing: 'theirs/ 里没有页面图片。',
     kinds: { cover: '封面', section: '章节页', content: '内容页', dark: '深色页' } as Record<string, string>,
@@ -90,6 +93,23 @@ function sourceLines(look: LookJson): string[] {
   lines.push(`House lines: ${look.house.length}.`);
   if (look.source.learnedFrom) lines.push(`Learned from ${look.source.learnedFrom.name} (${look.source.learnedFrom.sha256.slice(0, 12)}…).`);
   return lines;
+}
+
+function structureHtml(look: LookJson, t: { structureUse: string; noStructure: string }): string {
+  const s = look.structure;
+  if (!hasStructure(s)) return `<div class="order"><p>${htmlEsc(t.noStructure)}</p></div>`;
+  const holds = (h: string[]): string => (h.length ? ` <small>${htmlEsc(h.join(', '))}</small>` : '');
+  const out = [`<p class="use">${htmlEsc(t.structureUse)}</p>`];
+  if (s.document) {
+    if (s.document.fields.length) out.push(`<p><small>${htmlEsc(s.document.fields.join(' · '))}</small></p>`);
+    let no = 0;
+    for (const x of s.document.sections) {
+      if (x.level === 1 && !x.appendix) no += 1;
+      out.push(`<p class="l${x.level}">${x.level === 1 && s.document.numbered && !x.appendix ? `${no}. ` : ''}${htmlEsc(x.heading)}${holds(x.holds)}</p>`);
+    }
+  }
+  s.deck?.pages.forEach((p, i) => out.push(`<p><b class="role">${i + 1} ${htmlEsc(p.role)}</b>${htmlEsc(p.title)}${holds(p.holds)}</p>`));
+  return `<div class="order">${out.join('')}</div>`;
 }
 
 function dataUri(file: string): string {
@@ -199,8 +219,10 @@ img{display:block;width:100%;height:auto;border-radius:4px}
 .phone{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;width:min(390px,100%)}
 .source,.notes{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 20px}
 .source p,.notes p,.notes li{margin:0 0 6px}
+.order{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 20px;columns:2;column-gap:40px}.order p{margin:0 0 6px;break-inside:avoid}.order p.use{column-span:all;margin-bottom:12px}
+.order .l2{padding-left:20px}.order .l3{padding-left:40px}.order .l2,.order .l3,.order small{color:var(--quiet)}.order b.role{display:inline-block;min-width:88px;font-weight:600}
 .missing{padding:24px;color:var(--quiet)}
-@media(max-width:760px){.two{grid-template-columns:1fr}}
+@media(max-width:760px){.two{grid-template-columns:1fr}.order{columns:1}}
 </style>
 </head>
 <body><main>
@@ -208,7 +230,9 @@ img{display:block;width:100%;height:auto;border-radius:4px}
 <p class="meta">${htmlEsc(rt.source.learnedFrom ? rt.source.learnedFrom.name : '—')} · ${htmlEsc(lang)}</p>
 ${rows}
 ${docHtml}
-<h2>${htmlEsc(t.source)}</h2>
+${look.source.learnedFrom ? `<h2>${htmlEsc(t.structure)}</h2>
+${structureHtml(look, t)}
+` : ''}<h2>${htmlEsc(t.source)}</h2>
 <div class="source">${sourceLines(look).map((l) => `<p>${htmlEsc(l)}</p>`).join('')}</div>
 <h2>${htmlEsc(t.notes)}</h2>
 <div class="notes">${noteHtml}</div>

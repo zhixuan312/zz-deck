@@ -76,6 +76,7 @@ html.tpl-frame :is(#door .path em,#trail) svg stop{stop-color:var(--door-lit)}
  #door{padding:calc(24px + env(safe-area-inset-top)) 20px calc(32px + env(safe-area-inset-bottom));row-gap:20px}
  #door .top{display:grid;gap:20px}
  #door .top .facts{margin-left:0}
+ #door .facts:has(div:nth-child(4)){column-gap:20px}
  #door header{align-self:end;padding-bottom:8px}
  #door h1{font-size:var(--s6);line-height:44px;letter-spacing:-.02em}
  #door .ways{display:grid;width:100%;gap:10px}
@@ -93,6 +94,8 @@ html.doc #doc{display:block}
 #doc:lang(zh){line-break:strict;text-autospace:normal}
 #doc .sec{display:grid;grid-template-columns:264px minmax(0,1fr);column-gap:56px;align-items:start;padding:40px 0 44px;border-top:1px solid var(--mark);scroll-margin-top:0}
 #doc .doc-tile+.sec{border-top:0}
+/* The appendix opens under a heavier line than the sections do: it is looked up, not read through. */
+#doc .sec.apart{margin-top:40px;border-top:3px solid var(--doc-mid)}
 #doc .sec.intro{display:block;padding:32px 0}
 /* It opens on one tile, as the opening page does. */
 #doc .doc-tile{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px 64px;align-items:end;margin:0 -40px;padding:36px 40px 40px;border-radius:var(--corner-sheet-top);corner-shape:squircle;background:var(--doc-tile-ground);color:var(--doc-tile-ink)}
@@ -275,6 +278,9 @@ html.doc #bar .read{display:inline-flex}
 #side nav b{margin-left:4px}
 #side .tree{display:block;padding:4px 8px 24px;position:relative}
 #side .node{position:relative;display:grid;vertical-align:top;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start;justify-content:stretch;text-align:left;width:100%;min-width:0;padding:4px 8px 4px 32px;line-height:24px;font-weight:500}
+#side .node.apart{margin-top:17px}
+#side .node.apart:before{content:"";position:absolute;left:8px;right:8px;top:-9px;height:1px;background:var(--bar-mid)}
+#side .node.apart:after{top:16px}
 #side .node.has-fold{display:inline-grid;width:calc(100% - 40px)}
 #side .node[aria-current]{background:var(--bar-active-ground);color:var(--bar-active-ink);box-shadow:0 0 0 1px var(--bar-active-shadow),0 1px 2px var(--bar-active-shadow2)}
 #side .node:after{content:"";position:absolute;left:13px;top:0;bottom:0;width:2px;background:var(--bar-pale)}
@@ -370,6 +376,7 @@ mark.note:is(:hover,.open,:focus-visible){background:var(--doc-pale);outline:non
  html.doc #stage:before{content:"Slides";display:block;font:600 15pt/1.3 var(--sans);margin:0 0 12pt}
  html:lang(zh).doc #stage:before{content:"幻灯片"}
  html.doc .frame{break-inside:avoid;margin:0 0 16pt}
+ html.doc #stage>.apart{display:block;break-after:avoid;margin:0 0 12pt;font:600 15pt/1.3 var(--sans)}
  html.doc .frame .slide{zoom:.47!important;break-after:auto!important;break-inside:avoid;box-shadow:inset 0 0 0 3px var(--hair)}
  html.doc .frame>.caption{display:flex!important;align-items:baseline;gap:10px;padding:5pt 0 0;border:0;font:500 9pt/1.4 var(--sans)}
  html.doc #doc{break-before:page}
@@ -381,6 +388,7 @@ mark.note:is(:hover,.open,:focus-visible){background:var(--doc-pale);outline:non
  html.doc body{padding:0!important;background:none!important}
  html.doc #doc{display:block;padding:0;border-radius:0;box-shadow:none;font-size:10.5pt;line-height:1.6}
  html.doc #doc .sec{display:block;padding:0;margin:0 0 18pt;border:0}
+ html.doc #doc .sec.apart{margin-top:24pt;padding-top:14pt;border-top:1.5pt solid var(--doc-mid)}
  html.doc #doc .sec-head{position:static;display:block;margin:0 0 6pt}
  html.doc #doc .sec-head :is(h1,h2,h3,h4,h5,h6){font-size:15pt;line-height:1.3}
  html.doc #doc .doc-tile{display:block;margin:0 0 18pt;padding:0;border-radius:0;background:none;color:inherit}

@@ -10,6 +10,7 @@ import { contrast, softRole } from './soft.ts';
 import { STAND_INS } from './standins.ts';
 import { placeDerivedClosingRule } from './closing.ts';
 import { deriveShell } from './shell.ts';
+import { isSlidePdf, panelDeckStructure, pdfDeckStructure, pdfDocumentStructure, type PdfBookmark } from './outline.ts';
 import { findSlidePanels, measureSlideLook, questionLine, slideGroundHex, slideShape, type PdfRect, type SlidePanel } from './slides.ts';
 import type { Box, FaceClass, FrameJson, FrameKind, FrameShape, KindName, LookJson, MaterialJson, Value } from './types.ts';
 import { ALL_KIND_NAMES, KIND_NAMES, TITLE_PX } from './types.ts';
@@ -876,6 +877,19 @@ export async function learnPdf(file: string, bytes: Buffer, slidePages?: number[
     },
     frame, material, house: [],
   };
+  // Slides a guide shows, pages that are slides themselves, or a document's own headings: a PDF is one of the three.
+  if (slidesMeta?.answer === 'slides') {
+    const shown = panelDeckStructure(runs, slidesMeta.panels ?? []);
+    if (shown) look.structure = { deck: shown };
+  } else if (isSlidePdf(pageSizes)) {
+    const pages = pdfDeckStructure(runs, numPages, new Set(pageImages.filter((x) => { const s = pageSizes[x.page - 1]!; return (x.box[2] - x.box[0]) * (x.box[3] - x.box[1]) >= s.w * s.h * 0.08; }).map((x) => x.page)));
+    if (pages) look.structure = { deck: pages };
+  } else {
+    let marks: PdfBookmark[] | null = null;
+    try { marks = await doc.getOutline() as PdfBookmark[] | null; } catch { /* a PDF with a broken outline has none */ }
+    const sections = pdfDocumentStructure(runs, marks);
+    if (sections) look.structure = { document: sections };
+  }
 
   const summary: string[] = [];
   summary.push(`PDF: ${numPages} pages, ${pageSizes[0]!.w.toFixed(2)} x ${pageSizes[0]!.h.toFixed(2)} pt`);

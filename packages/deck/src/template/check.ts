@@ -16,6 +16,7 @@ import { questionLine } from './slides.ts';
 import { build, guide } from '../assemble.ts';
 import { isColourValue, isFamilyName, isHexColour, isLengthValue, isStackValue, isStyleValue, isWeightValue, terminalText } from './writers.ts';
 import { pngIssue, svgLogoIssue, svgWellFormed } from './media.ts';
+import { HOLDS, MAX_FIELDS, MAX_PAGES, MAX_SECTIONS, MAX_WORDS, PAGE_ROLES, isPlainWords } from './structure.ts';
 import type { FrameJson, LookJson, LookSource, MaterialJson } from './types.ts';
 
 interface Issue { file: string; item: string; message: string }
@@ -854,6 +855,56 @@ function checkFrame(fileFrame: FrameJson, raw: Raw, issues: Issue[]): void {
   }
 }
 
+/** The structure is names and roles from a closed list: every word of it is one plain line, bounded in length and in count. */
+function checkStructure(value: unknown, issues: Issue[]): void {
+  if (value === undefined) return;
+  const say = (item: string, message: string): void => { issues.push({ file: LOOK_FILE, item: `structure${item}`, message }); };
+  const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+  const keys = (o: Record<string, unknown>, at: string, known: string[]): void => { for (const k of Object.keys(o)) if (!known.includes(k)) say(`${at}.${k}`, `the name "${k}" is not in the schema`); };
+  const from = (o: Record<string, unknown>, at: string): void => { if (o.from !== 'read' && o.from !== 'measured' && o.from !== 'chosen') say(`${at}.from`, 'the structure must say where it came from: read, measured or chosen'); };
+  const holds = (v: unknown, at: string): void => { if (!Array.isArray(v) || v.some((x) => !(HOLDS as readonly unknown[]).includes(x))) say(`${at}.holds`, `holds is a list of ${HOLDS.join(', ')}`); };
+  if (!isObject(value)) { say('', 'structure is an object with document, deck or both'); return; }
+  keys(value, '', ['document', 'deck']);
+  if (value.document !== undefined) {
+    const d = value.document;
+    if (!isObject(d)) say('.document', 'the document structure must be an object');
+    else {
+      keys(d, '.document', ['from', 'numbered', 'fields', 'sections']);
+      from(d, '.document');
+      if (typeof d.numbered !== 'boolean') say('.document.numbered', 'numbered must be true or false');
+      if (!Array.isArray(d.fields) || d.fields.length > MAX_FIELDS || d.fields.some((x) => !isPlainWords(x) || !x || x.length > 40)) say('.document.fields', `fields is a list of at most ${MAX_FIELDS} names, each one plain line of at most 40 characters`);
+      if (!Array.isArray(d.sections) || !d.sections.length || d.sections.length > MAX_SECTIONS) say('.document.sections', `sections is a list of 1 to ${MAX_SECTIONS} sections`);
+      else d.sections.forEach((x: unknown, i) => {
+        const at = `.document.sections.${i}`;
+        if (!isObject(x)) { say(at, 'a section must be an object'); return; }
+        keys(x, at, ['level', 'heading', 'holds', 'appendix']);
+        if (![1, 2, 3].includes(x.level as number)) say(`${at}.level`, 'a level is 1, 2 or 3');
+        else if (i === 0 && x.level !== 1) say(`${at}.level`, 'the first section must be level 1');
+        if (!isPlainWords(x.heading) || !x.heading) say(`${at}.heading`, `a heading is one plain line of 1 to ${MAX_WORDS} characters`);
+        holds(x.holds, at);
+        if (x.appendix !== undefined && typeof x.appendix !== 'boolean') say(`${at}.appendix`, 'appendix must be true or false');
+      });
+    }
+  }
+  if (value.deck !== undefined) {
+    const d = value.deck;
+    if (!isObject(d)) say('.deck', 'the slide structure must be an object');
+    else {
+      keys(d, '.deck', ['from', 'pages']);
+      from(d, '.deck');
+      if (!Array.isArray(d.pages) || !d.pages.length || d.pages.length > MAX_PAGES) say('.deck.pages', `pages is a list of 1 to ${MAX_PAGES} pages`);
+      else d.pages.forEach((x: unknown, i) => {
+        const at = `.deck.pages.${i}`;
+        if (!isObject(x)) { say(at, 'a page must be an object'); return; }
+        keys(x, at, ['role', 'title', 'holds']);
+        if (!(PAGE_ROLES as readonly unknown[]).includes(x.role)) say(`${at}.role`, `a role is one of ${PAGE_ROLES.join(', ')}`);
+        if (!isPlainWords(x.title)) say(`${at}.title`, `a title is one plain line of at most ${MAX_WORDS} characters`);
+        holds(x.holds, at);
+      });
+    }
+  }
+}
+
 function checkHouse(lines: unknown, raw: Raw, issues: Issue[]): void {
   const F = LOOK_FILE;
   if (!Array.isArray(lines) || lines.some((x) => typeof x !== 'string')) { issues.push({ file: F, item: 'house', message: 'house is a list of lines' }); return; }
@@ -894,6 +945,7 @@ export function templateReport(dir: string): { issues: Issue[]; notes: string[] 
       walkValues(raw.material, 'material', raw.dir, issues);
     } else issues.push({ file: LOOK_FILE, item: 'material', message: 'the material section is missing' });
     checkHouse(look.house, raw, issues);
+    checkStructure((look as unknown as Record<string, unknown>).structure, issues);
     if (raw.frame?.kinds?.content?.body?.box) {
       const left = excludedLayouts(knownIds(), raw.frame.kinds.content.body.box);
       if (left.length > 8) notes.push(`note ${LOOK_FILE}: ${left.length} layouts of ours do not fit the body box ${raw.frame.kinds.content.body.box.join(', ')}; they are left out for this look.`);

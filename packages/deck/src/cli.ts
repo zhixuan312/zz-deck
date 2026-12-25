@@ -5,15 +5,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { build, guide } from './assemble.ts';
 import { check, hiddenInTemplate } from './check.ts';
-import { draft, BRIEF_FILE } from './draft.ts';
-import { CliExit, fail } from './fail.ts';
+import { draft, briefLook, briefStructure, BRIEF_FILE } from './draft.ts';
+import { CliExit, fail, pyOsError } from './fail.ts';
+import { figuresIn } from './agree.ts';
+import { mainLevel } from './appendix.ts';
 import { Document } from './markdown.ts';
 import { pyResolve } from './py.ts';
 import { meta, PAYLOAD, VERSION } from './config.ts';
 import { checkTemplate, sealTemplate } from './template/check.ts';
 import { readTemplate } from './template/read.ts';
 import { writeProof } from './template/proof.ts';
-import { resolveTemplate } from './template/load.ts';
+import { readLook, resolveTemplate } from './template/load.ts';
+import { compareOutline, hasStructure, structureFile, structureLine } from './template/structure.ts';
 import { excludedLayouts, layoutNeed } from './template/fit.ts';
 import { chooseLook, listTemplates, lookLine, useTemplate } from './template/store.ts';
 import { terminalText } from './template/writers.ts';
@@ -27,10 +30,11 @@ function cliError(...args: unknown[]): void {
   rawError(...args.map((a) => (typeof a === 'string' ? terminalText(a) : a)));
 }
 
-const DECK_STEP_LINES = `  npx zz-deck deck start --out <dir>
-      Begin a talk: a work folder with brief.md, five lines to fill first.
-  npx zz-deck deck outline <doc>
-      The document's headings, each with its address, and its shapes.
+const DECK_STEP_LINES = `  npx zz-deck deck start --out <dir> [--template <folder|name|ours>]
+      Begin a talk: a work folder with brief.md, five lines to fill first, and structure.md when the look has a structure.
+  npx zz-deck deck outline <doc> [--brief <file>] [--source <file>]...
+      The document's headings, each with its address, and its shapes. --brief compares them with the structure
+      the brief takes; --source names a text file it was written from, and looks for each of its numbers.
   npx zz-deck deck draft <doc> --brief <file> --out <file>
       A first set of slides from the document, one for each section.
   npx zz-deck deck build <slides.html> --doc <article.md> --lang <tag> --out <file> [--audience-out <file>]
@@ -180,18 +184,51 @@ function installSkill(root: string): void {
   }
 }
 
-function commandOutline(docPath: string): void {
+/** Every number of the text files a document was written from, looked for in the document. A note: a number can be left out on purpose. */
+function sourceNumbers(docPath: string, sources: string[]): void {
+  const there = new Set(figuresIn(fs.readFileSync(docPath, 'utf8')));
+  for (const source of sources) {
+    let text: string;
+    try { text = fs.readFileSync(source, 'utf8'); } catch (e) { fail(`Cannot read ${source}. ${pyOsError(e, source)}`); }
+    if (text.includes('\u0000')) fail(`${source} is not a text file. --source reads text such as Markdown or notes; compare another kind of file by eye.`);
+    const gone = new Map<string, number>();
+    let looked = 0;
+    text.split(/\r?\n/).forEach((row, i) => {
+      // The number of a heading or of a list item counts the text; it is not a fact in it.
+      const words = row.replace(/^\s*(?:#{1,6}\s+\d+(?:\.\d+)*[.)\u3001]?\s|\d+[.)\u3001]\s)/, ' ').replace(/https?:\/\/\S+/g, ' ');
+      for (const n of figuresIn(words)) { looked += 1; if (!there.has(n) && !gone.has(n)) gone.set(n, i + 1); }
+    });
+    cliLog(gone.size
+      ? `Numbers of ${path.basename(source)}: ${looked} were looked for, and ${gone.size} ${gone.size === 1 ? 'is' : 'are'} not in the document: ${[...gone].map(([n, line]) => `${n} (line ${line})`).join(', ')}. Put each back, or leave it out on purpose and say so in the hand-over.`
+      : `Numbers of ${path.basename(source)}: ${looked} were looked for, and each is in the document.`);
+  }
+}
+
+function commandOutline(docPath: string, brief?: string, sources: string[] = []): void {
   const document = new Document(docPath);
   for (const [level, text, anchor] of document.headings) cliLog(`${'  '.repeat(level - 1)}${text}   #/doc/${anchor}`);
   cliLog(document.report().join('\n'));
+  if (document.appendix) cliLog(`Appendix: from "${document.headings.find((h) => h[2] === document.appendix)![1]}" to the end. Its time is not counted in the reading time.`);
+  if (sources.length) sourceNumbers(docPath, sources);
+  const taken = brief ? briefStructure(briefLook(brief)) : null;
+  if (taken) {
+    const heads = document.parts.filter((p) => p[0] === 'h') as ['h', number, string, string][];
+    const main = mainLevel(heads.map((h) => h[1]).filter((n) => n <= 4));
+    let appendix = false;
+    const mains = heads.flatMap(([, level, text, anchor]) => { if (anchor === document.appendix) appendix = true; return level === main ? [{ text, appendix }] : []; });
+    for (const line of compareOutline(taken.structure, mains)) cliLog(line);
+  }
   if (document.errors.length) fail(`Cannot be included yet.\n- ${document.errors.join('\n- ')}`);
   cliLog('It can be included as it is.' + (document.plain.length || document.lost.length || document.long.length
     ? ' Look at each plain list, long paragraph and link named above: fix the ones that are a mistake, and leave the rest.'
     : ' Nothing to fix.'));
 }
 
-function commandStart(out: string): void {
-  const choice = chooseLook(undefined);
+function commandStart(out: string, template?: string): void {
+  const choice = chooseLook(template);
+  if (choice.origin === 'given' && choice.label !== 'ours') {
+    try { readLook(choice.dir); } catch (e) { fail(`Cannot read the template ${template}. ${e instanceof Error ? e.message : String(e)}`); }
+  }
   const p = path.normalize(out);
   if (fs.existsSync(p)) {
     const st = fs.statSync(p);
@@ -199,10 +236,16 @@ function commandStart(out: string): void {
   }
   fs.mkdirSync(p, { recursive: true });
   const brief = path.join(p, 'brief.md'), article = path.join(p, 'article.md'), slides = path.join(p, 'slides.html');
-  const briefText = BRIEF_FILE.replace('Language:\n', `Language:\nTemplate:${choice.origin === 'default' ? ` ${choice.dir}` : ''}\n`);
+  const look = choice.origin === 'default' ? ` ${choice.dir}` : choice.origin === 'given' ? ` ${choice.label === 'ours' ? 'ours' : path.resolve(choice.dir)}` : '';
+  // A look with a structure offers it, and leaves it unused until the brief says yes.
+  const learned = readLook(choice.dir), structure = hasStructure(learned.structure) ? learned.structure : null;
+  const briefText = BRIEF_FILE.replace('Language:\n', `Language:\nTemplate:${look}\n${structure ? 'Structure: no\n' : ''}`)
+    .replace('such as zh-CN or en-US.\n-->', `such as zh-CN or en-US.\n${structure ? 'Structure  yes only when this deck is plainly a new edition of the file the look was learned from; otherwise no.\n' : ''}-->`);
   fs.writeFileSync(brief, briefText, 'utf8');
-  cliLog(`${pyResolve(brief)}\n${lookLine(choice)}\nWrite ${article} first from whatever the user gave, or take their Markdown document as it is when deck outline accepts it. Then fill the brief's lines from the article, best effort, and run these two in order:\n`
-    + `  npx zz-deck deck outline ${article}\n`
+  if (structure) fs.writeFileSync(path.join(p, 'structure.md'), structureFile(structure, learned.source.learnedFrom?.name ?? learned.source.name), 'utf8');
+  const offer = structure ? `\nStructure: this look also carries the order of ${terminalText(learned.source.learnedFrom?.name ?? learned.source.name)} (${structureLine(structure)}), written in ${path.join(p, 'structure.md')}. The brief says "Structure: no". Change it to yes only when this deck is plainly a new edition of that file, and then write the article on its skeleton.` : '';
+  cliLog(`${pyResolve(brief)}\n${lookLine(choice)}${offer}\nWrite ${article} first from whatever the user gave, or take their Markdown document as it is when deck outline accepts it. Then fill the brief's lines from the article, best effort, and run these two in order:\n`
+    + `  npx zz-deck deck outline ${article}${structure ? ` --brief ${brief}` : ''}\n`
     + `  npx zz-deck deck draft ${article} --brief ${brief} --out ${slides}`);
 }
 
@@ -296,17 +339,17 @@ async function deckCommand(rest: string[]): Promise<void> {
   const step = rest[0]!;
   const args = rest.slice(1);
   if (step === 'start') {
-    const a = parseArgs(args, { '--out': 'value' });
-    if (a.help) { cliLog('usage: zz-deck deck start [-h] --out DIR'); return; }
+    const a = parseArgs(args, { '--out': 'value', '--template': 'value' });
+    if (a.help) { cliLog('usage: zz-deck deck start [-h] [--template DIR|NAME|ours] --out DIR'); return; }
     requirePos(a.pos, 0, ''); required(a.values, ['--out']);
-    commandStart(a.values['--out'] as string);
+    commandStart(a.values['--out'] as string, a.values['--template'] as string | undefined);
     return;
   }
   if (step === 'outline') {
-    const a = parseArgs(args, {});
-    if (a.help) { cliLog('usage: zz-deck deck outline [-h] doc'); return; }
+    const a = parseArgs(args, { '--brief': 'value', '--source': 'list' });
+    if (a.help) { cliLog('usage: zz-deck deck outline [-h] [--brief FILE] [--source FILE]... doc\n  --brief FILE: compare the headings with the structure of the look, when the brief says "Structure: yes"\n  --source FILE: a text file the document was written from; each of its numbers is looked for in the document'); return; }
     requirePos(a.pos, 1, 'doc');
-    commandOutline(a.pos[0]!);
+    commandOutline(a.pos[0]!, a.values['--brief'] as string | undefined, a.lists['--source'] ?? []);
     return;
   }
   if (step === 'draft') {

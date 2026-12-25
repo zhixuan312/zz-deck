@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fail } from './fail.ts';
 import { HTMLParser, type Attr } from './htmlparser.ts';
 import { Document } from './markdown.ts';
+import { backupFrom, isAppendix, slideLabel } from './appendix.ts';
 import { checkSeries } from './series.ts';
 import {
   htmlEscape, htmlUnescape, isFile, pyJsonDumps, pyJsonLoads, pyResolve, splitWhitespace,
@@ -316,6 +317,13 @@ export function build(args: BuildArgs): void {
       if (!(e[key] ?? '').trim()) wrong.push(`Slide ${e.number} needs a ${key}.`);
     }
   }
+  // The backup slides are the chapter Appendix, and they stand after the closing slide.
+  const main = backupFrom(entries.map((e) => e.chapter));
+  if (main === 0 && entries.length) wrong.push(`Slide 1 is in the chapter "${entries[0]!.chapter}". The backup slides stand after the talk: give the slides before them their own chapters.`);
+  else {
+    const stray = entries.findIndex((e, i) => i > main && !isAppendix(e.chapter));
+    if (stray >= 0) wrong.push(`Slide ${stray + 1} is in the chapter "${entries[stray]!.chapter}", after the backup slides that begin at slide ${main + 1}. Backup slides stand last: move the slide before them, or give it the chapter "${entries[main]!.chapter}".`);
+  }
   args.title = args.title || (entries[0]?.title ?? '') || 'Presentation';
   for (const i of [...new Set(ids.filter((id) => ids.filter((x) => x === id).length > 1))].sort()) wrong.push(`Two slides have the id "${i}".`);
   for (const i of ids) if (i.startsWith('/')) wrong.push(`The slide id "${i}" cannot begin with a slash.`);
@@ -350,7 +358,7 @@ export function build(args: BuildArgs): void {
   const [labelSaid, labelFindings]: [string[], Finding[]] = document ? labelAgree(pages, entries, parsed.cites, document) : [[], []];
   if (labelFindings.length) about.labels = labelFindings.map((f) => ({ n: f.n, id: f.id, say: f.say }));
   const write = (outPath: string, body: string, audience: boolean) => {
-    const manifest = { name: args.title, version: meta().version, slides: entries, audience, ...about };
+    const manifest = { name: args.title, version: meta().version, slides: entries, ...(main < entries.length ? { main } : {}), audience, ...about };
     const metaJson = pyJsonDumps(manifest, { ensureAscii: false }).replaceAll('<', '\\u003c');
     let deck = base.replace(marker, () => `${body}\n<script id="deck-manifest" type="application/json">${metaJson}</script>`);
     deck = deck.replace('<html lang="en" data-product="general">', () => `<html lang="${htmlEscape(args.lang)}" data-product="${htmlAttr(rt.source.id)}">`);
@@ -362,7 +370,9 @@ export function build(args: BuildArgs): void {
       ? `without their ${notes} notes. Everything else is in it${document ? ', the whole document included' : ''}: read it before it is sent.`
       : `${notes} notes.`;
     const size = Buffer.byteLength(deck, 'utf8');
-    log(`${pyResolve(outPath)}  ${entries.length} slides, ${tail} Size: ${formatBytes(size)}.`);
+    const backup = entries.length - main;
+    const held = backup ? `${main} slides and ${backup} backup slide${backup === 1 ? '' : 's'} (${slideLabel(main, main)}${backup > 1 ? ` to ${slideLabel(entries.length - 1, main)}` : ''})` : `${entries.length} slides`;
+    log(`${pyResolve(outPath)}  ${held}, ${tail} Size: ${formatBytes(size)}.`);
     if (size > 8 * 1024 * 1024) {
       const parts: { name: string; size: number }[] = [
         { name: 'the document', size: Buffer.byteLength(documentHtml, 'utf8') },
@@ -377,8 +387,8 @@ export function build(args: BuildArgs): void {
       log(`Largest part: ${largest.name} (${formatBytes(largest.size)}).`);
     }
   };
-  write(args.out, injectFrame(pages, rt), false);
-  if (args.audienceOut) write(args.audienceOut, injectFrame(parsed.audience(), rt), true);
+  write(args.out, injectFrame(pages, rt, main), false);
+  if (args.audienceOut) write(args.audienceOut, injectFrame(parsed.audience(), rt, main), true);
   if (document) {
     const countWord = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
     log(`Whole document included in each file: ${path.basename(document.path)}, ${countWord(document.headings.length, 'heading')}, ${countWord(document.tables, 'table')}, `

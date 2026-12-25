@@ -899,12 +899,13 @@ export function renderCss(rt: ResolvedTemplate): string {
   return [base, learnedCss(rt), mark, FINDING_COPY_CSS].filter(Boolean).join('\n');
 }
 
-export function kindOfSlide(openTag: string, inner: string, learned = false, index = 0, total = 0): KindName {
+// `main` is the count of the slides of the talk: the backup slides after it never close it.
+export function kindOfSlide(openTag: string, inner: string, learned = false, index = 0, main = 0): KindName {
   if (/class="[^"]*\bcover\b/.test(inner)) return 'cover';
   if (/class="[^"]*\bsection\b/.test(inner)) return 'section';
   if (learned) {
     if (/class="[^"]*\bverdict\b/.test(inner)) return 'content';
-    if (/class="[^"]*\bstatement\b/.test(inner)) return total > 0 && index === total - 1 ? 'closing' : 'section';
+    if (/class="[^"]*\bstatement\b/.test(inner)) return main > 0 && index === main - 1 ? 'closing' : 'section';
   }
   if (/data-ground="night"/.test(openTag)) return 'dark';
   return 'content';
@@ -1034,7 +1035,7 @@ function moveFullSource(pages: string): string {
   });
 }
 
-export function injectFrame(pages: string, rt: ResolvedTemplate): string {
+export function injectFrame(pages: string, rt: ResolvedTemplate, main?: number): string {
   pages = moveFullSource(pages);
   const hasFrame = KIND_NAMES.some((k) => {
     const kind = rt.frame.kinds[k];
@@ -1042,13 +1043,13 @@ export function injectFrame(pages: string, rt: ResolvedTemplate): string {
   });
   if (!hasFrame) return pages;
   const learned = rt.source.learnedFrom !== null;
-  const total = (pages.match(/<section\b[^>]*class="[^"]*\bslide\b/g) ?? []).length;
+  const last = main ?? (pages.match(/<section\b[^>]*class="[^"]*\bslide\b/g) ?? []).length;
   let index = 0;
   return pages.replace(/<section\b([^>]*)>([\s\S]*?)<\/section>/g, (whole, attrs: string, inner: string) => {
     const isSlide = /class="[^"]*\bslide\b/.test(`<section${attrs}>`);
     if (!isSlide) return whole;
     const rawOpen = `<section${attrs}>`;
-    const kind = kindOfSlide(rawOpen, inner, learned, index, total);
+    const kind = kindOfSlide(rawOpen, inner, learned, index, last);
     index++;
     let marker = '';
     if (learned) {

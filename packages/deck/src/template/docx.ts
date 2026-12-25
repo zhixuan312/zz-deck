@@ -13,6 +13,7 @@ import { pngIssue, visibleLogoSlot } from './media.ts';
 import { classFromWord, inferFaceClass } from './standins.ts';
 import { placeDerivedClosingRule } from './closing.ts';
 import { deriveShell } from './shell.ts';
+import { docxStructure } from './outline.ts';
 
 const SLOT_ROLE: Record<string, string> = {
   dk1: 'ink', lt1: 'white', dk2: 'quiet', lt2: 'paper', accent1: 'accent', accent2: 'deep',
@@ -643,6 +644,8 @@ export function learnDocx(file: string, bytes: Buffer): ReadResult {
     },
     frame, material, house: [],
   };
+  const sections = docxStructure(doc, body);
+  if (sections) look.structure = { document: sections };
 
   const summary: string[] = [];
   summary.push(`Theme: ${doc.theme.name || '(none)'} · colour scheme ${doc.theme.colourScheme || '(none)'}`);

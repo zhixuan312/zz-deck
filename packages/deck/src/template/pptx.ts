@@ -105,8 +105,12 @@ export class Pptx {
     this.masterPart = masters[0]!;
     this.layoutParts = this.names.filter((n) => /^ppt\/slideLayouts\/slideLayout\d+\.xml$/.test(n))
       .sort((a, b) => Number(/(\d+)\.xml$/.exec(a)![1]) - Number(/(\d+)\.xml$/.exec(b)![1]));
-    this.slideParts = this.names.filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))
+    // The slides in the order they are shown, which the presentation lists; the numbers in the part names are the order they were made in.
+    const byName = this.names.filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))
       .sort((a, b) => Number(/(\d+)\.xml$/.exec(a)![1]) - Number(/(\d+)\.xml$/.exec(b)![1]));
+    const targets = this.rels('ppt/presentation.xml');
+    const listed = descendants(pres, 'sldId').map((n) => targets[attr(n, 'r:id') ?? ''] ?? '').filter((part) => byName.includes(part));
+    this.slideParts = listed.length ? [...new Set(listed)] : byName;
     const themePart = Object.values(this.rels(this.masterPart)).find((p) => /theme\/theme\d+\.xml$/.test(p))
       ?? this.names.find((n) => /^ppt\/theme\/theme\d+\.xml$/.test(n));
     if (!themePart) throw new ZipRefusal('the presentation has no theme');

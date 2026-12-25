@@ -18,6 +18,8 @@ import { completeLook } from './ready.ts';
 import { learnDocx } from './docx.ts';
 import { learnPdf } from './pdf.ts';
 import { inferFaceClass } from './standins.ts';
+import { pptxStructure } from './outline.ts';
+import { structureLines } from './structure.ts';
 import { logoFileIssue, missingPagesCommand, missingPagesNote } from './check.ts';
 import type { Box, BoxValue, FrameJson, FrameKind, FrameShape, KindName, LookJson, MaterialJson, Value } from './types.ts';
 import { ALL_KIND_NAMES, KIND_NAMES, TITLE_PX } from './types.ts';
@@ -887,6 +889,8 @@ export function learnPptx(file: string, bytes: Buffer): ReadResult {
     const lp = layoutOfSlide(p);
     return (lp ? kindByLayout.get(lp) : undefined) ?? 'content';
   });
+  const pages = pptxStructure(deck, pageKinds);
+  if (pages) look.structure = { deck: pages };
   return { look, pictures: ctx.pictures, summary: summary.map(terminalText), notes: notes.map(terminalText), slideCount: deck.slideParts.length, pageKinds };
 }
 
@@ -1185,6 +1189,8 @@ export async function readTemplate(file: string, outDir: string, pages: string |
     if (at >= 0) result.summary[at] = facesLine;
     else result.summary.push(facesLine);
   }
+  if (result.look.structure) result.summary.push(...structureLines(result.look.structure), 'A deck takes this order only when it is a new edition of this file: "Structure: yes" in its brief.');
+  else result.notes.push('structure: this file shows no order of sections or slides (no heading styles, no bookmarks, or a single slide), so none was learned.');
   writeResult(result, absOut, pageBuffers);
   console.log(terminalText(`template ${result.look.source.id} read from ${path.basename(file)}:`));
   for (const line of result.summary) console.log(terminalText(line));

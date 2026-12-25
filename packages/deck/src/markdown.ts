@@ -7,6 +7,7 @@ import {
   pyPathJoin, splitWhitespace, stripChars,
 } from './py.ts';
 import { checkSeries } from './series.ts';
+import { appendixAt } from './appendix.ts';
 import { meta as deckMeta } from './config.ts';
 
 export type FormName = 'plain' | 'cards' | 'rows' | 'steps' | 'columns' | 'tree';
@@ -62,6 +63,8 @@ export class Document {
   parts: Part[] = [];
   html = '';
   title = '';
+  /** The address of the heading that opens the appendix, or empty. Everything from it to the end is the appendix. */
+  appendix = '';
   want: { form: string; arr: string[]; len: number } | null = null;
 
   constructor(filePath: string) {
@@ -75,7 +78,7 @@ export class Document {
       for (let i = 1; i < lines.length; i++) {
         if (['---', '...'].includes(lines[i]!.trim())) {
           for (const row of lines.slice(1, i)) {
-            const m = /^([A-Za-z_][\p{L}\p{N}_ -]*):[ \t]+(\S.*)/u.exec(row);
+            const m = /^([\p{L}_][\p{L}\p{N}_ -]*)(?::[ \t]+|\uff1a[ \t]*)(\S.*)/u.exec(row);
             if (m) this.meta.push([m[1]!.trim(), stripChars(m[2]!.trim(), '"\'')]);
           }
           first = i + 1;
@@ -101,6 +104,9 @@ export class Document {
     });
     this.html = html;
     this.title = this.headings.find((h) => h[0] === 1)?.[1] ?? path.parse(this.path).name;
+    const outline = this.parts.filter((p) => p[0] === 'h') as ['h', number, string, string][];
+    const at = appendixAt(outline.map(([, level, text]) => ({ level, text })));
+    if (at >= 0) this.appendix = outline[at]![3];
     if (!this.html.trim()) this.errors.push('the document is empty');
   }
 
@@ -520,7 +526,7 @@ export class Document {
 
   article(lang: string): string {
     const metaHtml = this.meta.map(([k, v]) => `<div><dt>${htmlEscape(k)}</dt><dd>${htmlEscape(v)}</dd></div>`).join('');
-    return `<article id="doc" lang="${htmlEscape(lang)}" data-file="${htmlEscape(path.basename(this.path))}" data-title="${htmlEscape(this.title)}">\n`
+    return `<article id="doc" lang="${htmlEscape(lang)}" data-file="${htmlEscape(path.basename(this.path))}" data-title="${htmlEscape(this.title)}"${this.appendix ? ` data-appendix="${htmlEscape(this.appendix)}"` : ''}>\n`
       + (metaHtml ? `<dl class="doc-meta">${metaHtml}</dl>\n` : '') + this.html + '\n</article>';
   }
 }

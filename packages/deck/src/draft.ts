@@ -4,8 +4,13 @@ import path from 'node:path';
 import { fail, pyOsError } from './fail.ts';
 import { Document, type ListEntry, type Part } from './markdown.ts';
 import { Pages } from './assemble.ts';
+import { slideLabel } from './appendix.ts';
 import { meta } from './config.ts';
 import { shellWord } from './template/check.ts';
+import { chooseLook } from './template/store.ts';
+import { readLook, resolveTemplate } from './template/load.ts';
+import { excludedLayouts } from './template/fit.ts';
+import { hasStructure, sameHeading, withoutNumber, type Structure } from './template/structure.ts';
 import { amountsOf, cellNumber, headingUnit, type CellNumber } from './units.ts';
 import {
   cpLen, htmlEscape, pyJsonDumps, pyResolve, pyRound, splitWhitespace, stripChars,
@@ -30,7 +35,7 @@ Language   The audience's language as a tag, such as zh-CN or en-US.
 
 const BRIEF = ['Audience', 'Point', 'Ask', 'Time', 'Language'] as const;
 type BriefName = typeof BRIEF[number];
-export interface Brief extends Record<BriefName, string> { template: string; minutes: number; asks: boolean }
+export interface Brief extends Record<BriefName, string> { template: string; structure: boolean; minutes: number; asks: boolean }
 
 // A brief's Template line is a folder (relative to the brief), "ours", or empty (follow the default rule).
 function briefTemplate(raw: string, briefPath: string): string {
@@ -43,13 +48,39 @@ function briefTemplate(raw: string, briefPath: string): string {
   return value;
 }
 
-export function readBrief(filePath: string): Brief {
+function briefText(filePath: string): string {
   let text: string;
   try { text = fs.readFileSync(filePath, 'utf8'); }
   catch (e) {
     fail(`Cannot read the brief ${filePath}. ${pyOsError(e, filePath)}\nMake one with: npx zz-deck deck start --out ${path.dirname(filePath)}`);
   }
-  text = text.replace(/<!--.*?-->/gs, '');
+  return text.replace(/<!--.*?-->/gs, '');
+}
+
+/** The two lines that name the look and say whether its structure is taken. Left out, the look is the default and the structure stays unused. */
+export function briefLook(filePath: string): { template: string; structure: boolean } {
+  const text = briefText(filePath);
+  const line = (name: string): string => new RegExp(`^[ \\t]*${name}[ \\t]*[:\\uff1a][ \\t]*(.*)$`, 'mi').exec(text)?.[1]!.trim() ?? '';
+  const said = line('Structure').replace(/[.\u3002]$/, '').toLowerCase();
+  if (!['', 'yes', 'no', '\u662f', '\u5426'].includes(said)) fail(`The brief ${filePath} is not finished.\n- Structure is "yes" or "no": yes only when this deck is a new edition of the file the look was learned from.`);
+  return { template: briefTemplate(line('Template'), filePath), structure: said === 'yes' || said === '\u662f' };
+}
+
+/** The structure of the look a brief names, when the brief takes it. */
+export function briefStructure(brief: { template: string; structure: boolean }): { structure: Structure; id: string; dir: string } | null {
+  if (!brief.structure) return null;
+  const look = chooseLook(brief.template || undefined);
+  let structure: Structure | undefined;
+  try { structure = readLook(look.dir).structure; } catch { /* the build names a look that cannot be read */ }
+  if (!hasStructure(structure)) {
+    console.log(`Structure: the brief says yes, and the look ${look.id || look.dir} carries none. It is made as any other deck. To learn it, read the company's file again with npx zz-deck template read.`);
+    return null;
+  }
+  return { structure, id: look.id, dir: look.dir };
+}
+
+export function readBrief(filePath: string): Brief {
+  const text = briefText(filePath);
   const brief: Partial<Brief> & Record<string, unknown> = {};
   const wrong: string[] = [];
   for (const name of BRIEF) {
@@ -66,8 +97,7 @@ export function readBrief(filePath: string): Brief {
   if (wrong.length) fail(`The brief ${filePath} is not finished.\n- ${wrong.join('\n- ')}\nFill it from the article, best effort, and name the value you chose in the handover.`);
   brief.minutes = parseInt(minutes![0], 10);
   brief.asks = !['none', 'nothing', 'no', '\u65e0', '\u6ca1\u6709'].includes(stripChars(brief.Ask as string, ' ."\'').toLowerCase());
-  const tm = /^[ \t]*Template[ \t]*[:\uff1a][ \t]*(.*)$/mi.exec(text);
-  brief.template = tm ? briefTemplate(tm[1]!.trim(), filePath) : '';
+  Object.assign(brief, briefLook(filePath));
   return brief as Brief;
 }
 
@@ -83,6 +113,7 @@ interface Unit {
   blocks: Part[];
   children: Unit[];
   chapter: string;
+  appendix: boolean;
   layout?: string;
   stage?: string;
   held?: string;
@@ -97,12 +128,13 @@ function units(document: Document): Unit[] {
     if (levels.filter((l) => l === n).length > 1) { base = n; break; }
   }
   const out: Unit[] = [];
-  let unit: Unit | null = null, parent: Unit | null = null;
+  let unit: Unit | null = null, parent: Unit | null = null, appendix = false;
   for (const part of document.parts) {
+    if (part[0] === 'h' && document.appendix && part[3] === document.appendix) appendix = true;
     if (part[0] === 'h' && base <= part[1] && part[1] <= base + 1) {
       const [, level, text, anchor] = part;
       const top: boolean = level === base || parent === null;
-      unit = { top, heading: text, anchor, blocks: [], children: [], chapter: top ? text : parent!.heading };
+      unit = { top, heading: text, anchor, blocks: [], children: [], chapter: top ? text : parent!.heading, appendix };
       if (top) parent = unit;
       else parent!.children.push(unit);
       out.push(unit);
@@ -111,6 +143,12 @@ function units(document: Document): Unit[] {
     }
   }
   return out;
+}
+
+// "Appendix A. Replay results" names its slide "Replay results": the chapter already says it is the appendix.
+function backupName(heading: string): string {
+  const name = bare(heading);
+  return name.replace(/^(?:appendix|\u9644\u5f55)(?:\s*[A-Z\d\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341]{1,3}(?![\p{L}\p{N}]))?\s*[.:\uff1a\u3001\u2013\u2014-]*\s*/iu, '').trim() || name;
 }
 
 function bare(heading: string): string {
@@ -295,10 +333,34 @@ export function draft(args: DraftArgs): void {
     "the article's title" + (same ? '' : ", and the brief's point under it"));
   let todo = 0;
   const shown = new Set<Unit>();
-  const allUnits = units(document);
-  for (const unit of allUnits) [unit.layout, unit.stage, unit.held, unit.todo, unit.info] = choose(unit);
+  const every = units(document);
+  const allUnits = every.filter((u) => !u.appendix), backups = every.filter((u) => u.appendix);
+  // Their order of pages, when this deck is a new edition of their file: a contents page after the cover, and an opener
+  // before each section that takes two slides or more. What a content slide draws is still chosen by its own section.
+  const taken = briefStructure(brief);
+  const pages = taken?.structure.deck?.pages ?? [];
+  const out0 = taken ? new Set(excludedLayouts(['reasons', 'section'], resolveTemplate(taken.dir).frame.kinds.content.body.box).map((x) => x.id)) : new Set<string>();
+  const contents = pages.find((p) => p.role === 'contents');
+  if (contents && !out0.has('reasons')) {
+    const tops = allUnits.filter((u) => u.top), fits = tops.length >= 3 && tops.length <= 5;
+    const why = fits ? '' : `their contents page lists the main sections, and the article has ${tops.length}: a slide holds three to five, so group them`;
+    if (!fits) todo += 1;
+    add('contents', WORDS.start, withoutNumber(contents.title) || 'Contents', fits ? 'reasons' : 'TO DO', fits ? rowsOf(tops.map((u) => [bare(u.heading), ''])) : '<div class="copy"></div>', undefined, true, '', why || 'the article\'s main sections, where their file has its contents page', why);
+  }
+  const opens = pages.some((p) => p.role === 'section') && !out0.has('section');
+  let part = 0;
+  const opener = (unit: Unit): void => {
+    if (!opens || !unit.top) return;
+    part += 1;
+    const slidesOf = [unit, ...unit.children].filter((u) => u.layout).length;
+    if (slidesOf < 2) return;
+    const name = bare(unit.heading);
+    add(`part-${unit.anchor}`, name, name, 'section', `<div class="section"><span class="no">${String(part).padStart(2, '0')}</span><h1>${e(name)}</h1></div>`, undefined, false, 'mist', 'opens the section, as their file does');
+  };
+  for (const unit of every) [unit.layout, unit.stage, unit.held, unit.todo, unit.info] = choose(unit);
   for (const unit of allUnits) {
     const name = bare(unit.heading), chapter = bare(unit.chapter);
+    opener(unit);
     if (unit.layout) {
       const quote = unit.layout === 'quote', left = unit.todo || '';
       if (left) todo += 1;
@@ -329,6 +391,13 @@ export function draft(args: DraftArgs): void {
   } else {
     add('close', WORDS.end, point, 'statement', `<div class="statement"><h1>${e(point)}</h1></div>`, undefined, false, 'paper', "the brief's point");
   }
+  const n = slides.length;
+  // The backup slides stand after the close. A section of the appendix takes one when a slide holds its shape; the rest are read in the document.
+  for (const unit of backups) {
+    if (!unit.layout) continue;
+    const quote = unit.layout === 'quote';
+    add(unit.anchor, WORDS.appendix, backupName(unit.heading), unit.layout, unit.stage!, unit, !quote, quote ? 'paper' : '', unit.todo || unit.info || '');
+  }
   const text = slides.join('\n\n') + '\n';
   const wrong = new Pages(text).errors.filter((x) => !x.includes('TO DO'));
   if (wrong.length) fail(`Not drafted. Report this with the article:\n- ${wrong.join('\n- ')}`);
@@ -336,12 +405,12 @@ export function draft(args: DraftArgs): void {
   fs.writeFileSync(out, text, 'utf8');
   const low = Math.max(3, pyRound(brief.minutes / 2));
   const high = Math.max(low, pyRound(brief.minutes / 1.25));
-  const n = slides.length;
+  const backup = slides.length - n;
   const fit = low <= n && n <= high ? 'which fits' : n > high ? `so merge or cut ${n - high}` : 'so the talk has room for more evidence';
-  console.log(`${pyResolve(out)}  ${n} slides drafted from ${path.basename(document.path)}. ${brief.minutes} minutes hold ${low} to ${high}, ${fit}.`);
+  console.log(`${pyResolve(out)}  ${n} slides${backup ? ` and ${backup} backup slide${backup === 1 ? '' : 's'}` : ''} drafted from ${path.basename(document.path)}. ${brief.minutes} minutes hold ${low} to ${high}, ${fit}.`);
   const width = Math.max(...lines.map(([key]) => cpLen(key)));
   lines.forEach(([key, layout, note], k) => {
-    console.log(`  ${String(k + 1).padStart(2, '0')}  ${key.padEnd(width)}  ${layout.padEnd(10)}` + (note ? `  ${note}` : ''));
+    console.log(`  ${slideLabel(k, n).padStart(2, '0')}  ${key.padEnd(width)}  ${layout.padEnd(10)}` + (note ? `  ${note}` : ''));
   });
   const left = allUnits.filter((u) => !shown.has(u) && u.blocks.some((b) => b[0] !== 'h')).map((u) => bare(u.heading));
   const firstIdx = document.parts.findIndex((p) => p[0] === 'h' && allUnits.length > 0 && (p as ['h', number, string, string])[3] === allUnits[0]!.anchor);
@@ -353,6 +422,12 @@ export function draft(args: DraftArgs): void {
   console.log('Still for you, because no command can do them:');
   if (left.length) {
     console.log(`- ${left.length} section${left.length > 1 ? 's have' : ' has'} no slide and stay${left.length > 1 ? '' : 's'} in the document only: ${left.join('; ')}. Read each: a limit or a risk the room must hear goes on the slide beside it.`);
+  }
+  const aside = backups.filter((u) => !u.layout && u.blocks.length).map((u) => backupName(u.heading));
+  if (aside.length) console.log(`- ${aside.length} section${aside.length > 1 ? 's' : ''} of the appendix stay${aside.length > 1 ? '' : 's'} in the document only: ${aside.join('; ')}. A slide can still cite them.`);
+  if (taken) {
+    const without = pages.filter((p) => (p.role === 'content' || p.role === 'summary') && p.title && !every.some((u) => sameHeading(u.heading, p.title)));
+    console.log(`- The order is that of ${taken.id}, as the brief asks.${without.length ? ` Their pages with no section of their name here: ${without.map((p) => `"${p.title}"`).join('; ')}. Add the section when the material holds it.` : ''}`);
   }
   if (above && n > 2) console.log("- The text above the first section stays in the document only. The cover carries the brief's point in its place.");
   const last = brief.asks ? brief.Ask : point;

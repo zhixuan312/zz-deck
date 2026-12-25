@@ -77,7 +77,7 @@ export function resolveTemplate(dir: string, fallback = OURS_DIR): ResolvedTempl
   const baseDir = materialOnly ? fallback : abs;
   const frame = materialOnly ? readLook(fallback).frame : look.frame;
   if (!frame) throw new Error(`The look in ${abs} has no frame.`);
-  return { dir: abs, baseDir, materialOnly, source: look.source, frame, material: look.material, house: look.house };
+  return { dir: abs, baseDir, materialOnly, source: look.source, frame, material: look.material, house: look.house, ...(look.structure ? { structure: look.structure } : {}) };
 }
 
 export function fontPath(rt: ResolvedTemplate, file: string): string {

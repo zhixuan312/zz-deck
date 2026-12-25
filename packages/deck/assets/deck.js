@@ -9,6 +9,8 @@ for(const u of $$('.figure-no small',stage))u.classList.toggle('han',/^[\u2e80-\
 if(!slides.length)return;
 const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 const doc=$('#doc'),man=JSON.parse($('#deck-manifest').textContent),entry=s=>man.slides.find(e=>e.id===s.dataset.slideId)||{};
+// The backup slides stand after the talk: the slides before them are the talk, and only those are counted. A person reads 1, 2, 3 and then A1, A2.
+const main=man.main||slides.length,slideNo=i=>i<main?String(i+1):'A'+(i-main+1),slideNo2=i=>slideNo(i).padStart(2,'0');
 // The viewer's own words follow the slides' language: Chinese when the deck's lang starts with zh, English otherwise.
 // Words only the maker reads (the Check tab, the guidebook) stay English in both.
 const zh=document.documentElement.lang.startsWith('zh');
@@ -37,7 +39,7 @@ const viewerIcons=/*ICONS*/{},TEMPLATE_LOGO=/*TEMPLATE_LOGO*/"",LIGHT=/*LIGHT*/"
 // The light is drawn once in each place it stands, each drawing with its own names.
 const light=k=>LIGHT.replace(/(id="|url\(#)/g,'$1'+k);
 const markup=man.guide?new Map(slides.map(s=>[s,s.outerHTML])):null;
-const hasSource=new Set(slides.filter(s=>$('.source',s)?.textContent.trim())),last0=slides.length-1;
+const hasSource=new Set(slides.filter(s=>$('.source',s)?.textContent.trim())),last0=main-1;
 // Quoted words as a person searches for them: a line break is one space, or none between two Chinese characters.
 const CJK_CHAR=/[\u2e80-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/,BLOCK_TAGS=new Set(['ADDRESS','ARTICLE','ASIDE','BLOCKQUOTE','DIV','DL','DT','DD','FIGCAPTION','FIGURE','FOOTER','H1','H2','H3','H4','H5','H6','HEADER','LI','MAIN','NAV','OL','P','PRE','SECTION','TABLE','TBODY','TD','TFOOT','TH','THEAD','TR','UL']);
 const normalizeQuote=raw=>{
@@ -79,26 +81,26 @@ const quoteText=(source,skip)=>{
 const quoteWords=(source,max,skip)=>{const s=quoteText(source,skip);return max?s.slice(0,max):s};
 // The talk's chapters, in order: a run of slides that name the same chapter.
 const chapters=[];
-slides.forEach((s,i)=>{const c=s.dataset.chapter||'',l=chapters.at(-1);if(l&&l.name===c)l.n++;else chapters.push({name:c,from:i,n:1})});
+slides.slice(0,main).forEach((s,i)=>{const c=s.dataset.chapter||'',l=chapters.at(-1);if(l&&l.name===c)l.n++;else chapters.push({name:c,from:i,n:1})});
 // A cover and a closing sentence are not chapters of their own: each joins the chapter beside it.
 if(chapters.length>1&&chapters[0].n===1&&$('.cover',slides[0])){chapters[1].from=0;chapters[1].n++;chapters.shift()}
 const closing=chapters.length>1&&chapters.at(-1).n===1&&$('.statement',slides[last0])&&!$(':scope>.head',slides[last0]);
 if(closing){chapters.at(-2).n++;chapters.pop()}
 const named=chapters.length>1&&chapters.every(c=>c.name);
-const chapterOf=i=>chapters.find(c=>i<c.from+c.n).name;
+const chapterOf=i=>i<main?chapters.find(c=>i<c.from+c.n).name:slides[i].dataset.chapter;
 slides.forEach((s,i)=>{
   const frame=document.createElement('div');frame.className='frame';frame.tabIndex=-1;s.before(frame);frame.append(s);
   if(TEMPLATE_LOGO)for(const host of $$('[data-sign]',s)){const words=quoteWords(host);if(words)host.dataset.signWords=words;host.innerHTML=TEMPLATE_LOGO;host.classList.add('product-sign')}
   const foot=document.createElement('div'),src=s.querySelector(':scope>.source');foot.className='foot';
   if(src)foot.append(src);else{const c=document.createElement('p');c.className='source';c.setAttribute('data-foot-chapter','');c.textContent=closing&&i===last0?'':chapterOf(i);foot.append(c)}
-  const n=document.createElement('p');n.className='no';n.textContent=String(i+1).padStart(2,'0');
+  const n=document.createElement('p');n.className='no';n.textContent=slideNo2(i);
   foot.append(n);s.append(foot);
   // The chapter stands over the title. A slide with no title of its own says it in the foot, where a source would stand.
   const head=$(':scope>.head',s);
   if(head&&named&&chapterOf(i).trim()!==title(s).trim()){const k=document.createElement('p');k.className='kicker';k.textContent=chapterOf(i);head.prepend(k)}
   if(head&&!src)foot.firstElementChild.textContent='';
   // A slide that opens the talk or opens a chapter draws the whole line, with each chapter's name.
-  const opens=i===0&&$('.cover',s)&&!s.matches('.bleed'),turns=!!$('.section',s);
+  const opens=i===0&&$('.cover',s)&&!s.matches('.bleed'),turns=i<main&&!!$('.section',s);
   if(named&&(opens||turns)){
     const at=chapters.findIndex(c=>i<c.from+c.n);
     s.insertAdjacentHTML('beforeend',`<div class="talk" aria-hidden="true">${chapters.map((c,k)=>`<span class="${k<at?'read':turns&&k===at?'now':''}${k>chapters.length/2?' end':''}" style="flex:${c.n} 1 0"><i></i><b>${esc(c.name)}</b></span>`).join('')}</div>`);
@@ -835,8 +837,9 @@ function compositionOf(s){
   return first?(first.classList[0]||first.tagName.toLowerCase()):'empty';
 }
 function joinNumbers(nums){return nums.length<2?String(nums[0]??''):nums.slice(0,-1).join(', ')+' and '+nums[nums.length-1]}
-function repetitionFindings(slides,comps){
-  const out=slides.map(()=>[]),n=slides.length;
+function repetitionFindings(all,comps){
+  // The backup slides are looked up one at a time, so their compositions are not compared.
+  const out=all.map(()=>[]),slides=all.slice(0,main),n=slides.length;
   if(n<3)return out;
   const excluded=slides.map((_,i)=>{
     const c=comps[i];
@@ -959,6 +962,7 @@ if(man.guide){
     fit();mark(subset?.[0]??0);scrollTo(0,0);
   };
 }
+const placeNo=i=>i<main?`${i+1} / ${main}`:`${slideNo(i)} / ${slideNo(last)}`;
 const bound=(i)=>subset?subset[Math.max(0,Math.min(subset.length-1,i))]:i;
 const move=(i,step)=>show(bound((subset?subset.indexOf(i):i)+step));
 const presenting=()=>root.classList.contains('presenting');
@@ -967,10 +971,12 @@ const narrow=()=>matchMedia('(max-width: 743px)').matches,upright=()=>narrow()&&
 const home=()=>upright()?'reading':'slide';
 const modal=()=>!side.hidden&&root.clientWidth<1000;
 const hashIndex=()=>slides.findIndex(s=>'#'+s.dataset.slideId===location.hash||'#'+encodeURIComponent(s.dataset.slideId)===location.hash);
-const label=(s,i)=>`${i+1} · ${man.guide?entry(s).layout:title(s)}`;
+const label=(s,i)=>`${slideNo(i)} · ${man.guide?entry(s).layout:title(s)}`;
 frames.forEach((f,i)=>{
   const s=slides[i],tag=document.createElement('div');
-  tag.className='caption';tag.innerHTML=`<span>${String(i+1).padStart(2,'0')}</span><strong>${esc(man.guide?entry(s).layout:title(s))}</strong>`;
+  // Where the slides stand together, one line with the chapter's name parts the talk from its backup slides.
+  if(i===main){const part=document.createElement('p');part.className='apart';part.textContent=s.dataset.chapter;f.before(part)}
+  tag.className='caption';tag.innerHTML=`<span>${slideNo2(i)}</span><strong>${esc(man.guide?entry(s).layout:title(s))}</strong>`;
   f.append(tag);
   if(!hasSource.has(s))$('.foot .source',s).classList.add('only-chapter');
   for(const table of $$('table',s)){
@@ -981,7 +987,7 @@ frames.forEach((f,i)=>{
     }
   }
   const readHead=document.createElement('div');readHead.className='readhead';
-  readHead.innerHTML=`<span>${String(i+1).padStart(2,'0')}　${esc(man.guide?entry(s).layout:s.dataset.chapter)}</span><button data-to="${i}">${W.expand}</button>`;
+  readHead.innerHTML=`<span>${slideNo2(i)}　${esc(man.guide?entry(s).layout:s.dataset.chapter)}</span><button data-to="${i}">${W.expand}</button>`;
   f.prepend(readHead);
 });
 function fit(){
@@ -1006,9 +1012,9 @@ function mark(i,hash=true){
     if(mode==='overview'&&at===k)frames[k].setAttribute('aria-current','page');else frames[k].removeAttribute('aria-current');
   });
   if(view==='doc')return;
-  const count=$('#count');count.textContent=`${at+1} / ${last+1}`;
+  const count=$('#count');count.textContent=placeNo(at);
   count.setAttribute('aria-label',W.find+' · '+count.textContent);
-  trail(Array.from({length:last+1},()=>1),Array.from({length:last+1},(x,i)=>+(i<=at)));
+  trail(Array.from({length:main},()=>1),Array.from({length:main},(x,i)=>+(i<=at)));
   control('prev').setAttribute('aria-disabled',at===bound(0)&&!(doc&&mode==='slide'&&!presenting()));
   control('next').setAttribute('aria-disabled',at===bound(last));
   document.title=view==='door'?man.name:title(slides[at])+' · '+man.name;
@@ -1124,19 +1130,19 @@ function results(){
     let chapter=null,out='';
     slides.forEach((s,i)=>{
       const c=s.dataset.chapter||'',n=notes.get('slide:'+s.dataset.slideId);
-      if(c!==chapter){chapter=c;out+=`<button class="node d0${i<=at?' read':''}" data-to="${i}"><i></i><span>${esc(c||title(s))}</span></button>`}
-      out+=`<button class="node d1" data-to="${i}" ${i===at?'aria-current="page"':''}><i></i><span><small>${String(i+1).padStart(2,'0')}</small>${esc(title(s))}</span>${n?`<em><b title="${W.items(n)}">${n}</b></em>`:''}</button>`;
+      if(c!==chapter){chapter=c;out+=`<button class="node d0${i<=at?' read':''}${i===main?' apart':''}" data-to="${i}"><i></i><span>${esc(c||title(s))}</span></button>`}
+      out+=`<button class="node d1" data-to="${i}" ${i===at?'aria-current="page"':''}><i></i><span><small>${slideNo2(i)}</small>${esc(title(s))}</span>${n?`<em><b title="${W.items(n)}">${n}</b></em>`:''}</button>`;
     });
     list.className='matches tree';list.innerHTML=out;
     $('[aria-current]',list)?.scrollIntoView({block:'nearest'});
     return;
   }
   list.className='matches';
-  const numeric=/^\d+$/.test(q)&&+q>0&&+q<=slides.length;
-  const ids=slides.map((s,i)=>i).filter(i=>numeric?i===+q-1:searchIndex[i].includes(q));
+  const byNumber=/^a?\d+$/.test(q)?slides.findIndex((s,i)=>slideNo(i).toLowerCase()===q.replace(/^(a?)0+/,'$1')):-1;
+  const ids=slides.map((s,i)=>i).filter(i=>byNumber>=0?i===byNumber:searchIndex[i].includes(q));
   list.innerHTML=ids.map(i=>{
     const s=slides[i],e=entry(s);
-    return `<button class="item" data-to="${i}" ${i===at?'aria-current="page"':''}><span>${String(i+1).padStart(2,'0')}</span><span>${man.guide?`<strong>${esc(e.layout)}</strong><br>`:''}${esc(title(s))}</span></button>`;
+    return `<button class="item" data-to="${i}" ${i===at?'aria-current="page"':''}><span>${slideNo2(i)}</span><span>${man.guide?`<strong>${esc(e.layout)}</strong><br>`:''}${esc(title(s))}</span></button>`;
   }).join('')||`<p role="status">${W.empty}</p>`;
   if(!q)$('[aria-current]',list)?.scrollIntoView({block:'nearest'});else list.scrollTop=0;
 }
@@ -1154,7 +1160,7 @@ function panel(name){
     return;
   }
   if(name==='notes')b.classList.add('script');
-  if(name==='notes')b.innerHTML=`<span class="kicker">${at+1} / ${last+1}　${esc(e.chapter)}</span><h4>${esc(title(s))}</h4>${$('.notes',s)?.innerHTML||`<p>${W.none}</p>`}`;
+  if(name==='notes')b.innerHTML=`<span class="kicker">${placeNo(at)}　${esc(e.chapter)}</span><h4>${esc(title(s))}</h4>${$('.notes',s)?.innerHTML||`<p>${W.none}</p>`}`;
   if(name==='guide')b.innerHTML=`<span class="kicker">${esc(e.chapter)}　/　${esc(e.id)}</span><h4>${esc(e.layout)}</h4>`+
     [['Use it when',e.use],['Choose another layout when',e.avoid],['Limits',e.limits]].filter(x=>x[1]).map(x=>`<h5>${x[0]}</h5><p>${esc(x[1])}</p>`).join('')+'<button data-tab="code" class="use">View HTML</button>';
   if(name==='code'){
@@ -1166,7 +1172,7 @@ function panel(name){
       if(!side.contains(b)||tab!=='check')return;
       const flagged=res.slides.filter(x=>x.bad.length),secs=res.sections||[];
       b.innerHTML=flagged.length||secs.length
-        ? flagged.map(({i,bad})=>`<button class="item" data-to="${i}"><span>${i+1}</span><span>${bad.map(x=>`<b>${x[0]}</b> ${esc(x[1])}`).join('<br>')}</span></button>`).join('')
+        ? flagged.map(({i,bad})=>`<button class="item" data-to="${i}"><span>${slideNo(i)}</span><span>${bad.map(x=>`<b>${x[0]}</b> ${esc(x[1])}`).join('<br>')}</span></button>`).join('')
           +secs.map(sec=>`<div class="item"><span></span><span><b>${esc(sec.name)}</b><br>${sec.bad.map(x=>`<b>${x[0]}</b> ${esc(x[1])}`).join('<br>')}</span></div>`).join('')
         :`<p>${W.ok}</p>`;
     };
@@ -1317,7 +1323,7 @@ addEventListener('keydown',e=>{
     const delta={ArrowRight:1,PageDown:1,' ':1,ArrowDown:1,ArrowLeft:-1,PageUp:-1,ArrowUp:-1}[k];
     if(delta||k==='Home'||k==='End'){
       e.preventDefault();const i=mode==='overview'&&e.target.matches('.frame')?frames.indexOf(e.target):at;
-      const focus=side.contains(e.target);if(delta<0&&doc&&mode==='slide'&&i===0&&!presenting())open('#/');else if(delta)move(i,delta);else show(bound(k==='Home'?0:last));
+      const focus=side.contains(e.target);if(delta<0&&doc&&mode==='slide'&&i===0&&!presenting())open('#/');else if(delta)move(i,delta);else show(bound(k==='Home'?0:i<main-1?main-1:last));
       if(mode==='overview')frames[at].focus({preventScroll:true});
       else if(focus)$('[aria-pressed=true]',side).focus({preventScroll:true});
     }
